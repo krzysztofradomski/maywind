@@ -104,6 +104,22 @@ The demo never reads the database. Its data is canned: at build time `scripts/de
 
 The demo game's key is public (`pk_demo`), so anyone who can reach a deployment can send events into it. Setting the `DEMO_READ_ONLY` variable to `true` refuses those events; loading the demo and "Send demo players" in the admin still work. app.maywind.app has it on. Leave it empty for local use, where the SDK example page sends to the demo game.
 
+## Run it on your own machines (celld)
+
+[celld](https://github.com/denoland/celld) runs Cloudflare Workers applications on machines you run, with the data in your own S3, R2, Google Cloud Storage or Azure bucket. Maywind runs on it from the same `wrangler.jsonc`:
+
+```bash
+pnpm run dev:celld
+```
+
+tries it locally (http://127.0.0.1:9876, token from `.dev.vars`), and
+
+```bash
+CELLD_BUCKET=s3://my-maywind ADMIN_TOKEN="$(openssl rand -hex 24)" pnpm run deploy:celld
+```
+
+deploys it to running celld nodes. You put a TLS proxy in front, which also supplies the caller's address and country that Cloudflare's edge gives the Worker; rate limits are counted per node. [doc/celld.md](doc/celld.md) has the details: installing celld, starting nodes, a proxy config, the differences from Cloudflare, and what is and isn't tested.
+
 ## Ask your agent
 
 The MCP server is at `/mcp`, behind the admin token. It has seven tools, one per job:
@@ -152,6 +168,7 @@ Retention is strict: an install counts for day N only if it played exactly N day
 | `src/catalogue.ts`, `src/metrics.ts`        | The KPI catalogue and the queries behind it, plus summary, findings and the live feed                                                                                          |
 | `src/config.ts`                             | Remote config versions and A/B tests                                                                                                                                           |
 | `src/api.ts`                                | Admin JSON API and sign-in                                                                                                                                                     |
+| `src/limit.ts`                              | Rate limits: Cloudflare's bindings, or a counter per isolate where there are none (celld)                                                                                      |
 | `src/mcp.ts`                                | The MCP server: an adapter over the same metric engine the admin uses                                                                                                          |
 | `src/demo.ts`                               | The demo game generator                                                                                                                                                        |
 | `admin/`                                    | The admin app (Preact, hand-drawn SVG charts, no chart library). `admin/public/_headers` sets its content policy: scripts only from the deployment itself                      |
@@ -160,6 +177,7 @@ Retention is strict: an install counts for day N only if it played exactly N day
 | `site/`, `wrangler.site.jsonc`              | The maywind.app landing page (`pnpm run deploy:site`)                                                                                                                          |
 | `admin/theme.ts`, `example/`                | The script that sets the admin's theme before first paint, and the SDK example page with its script                                                                            |
 | `admin/src/demo.ts`, `scripts/demo-data.ts` | The public demo: a mock adapter in the app, and the build step that makes its canned data without any Cloudflare database                                                      |
+| `scripts/celld.ts`, `scripts/celld-dev.ts`  | Running on celld: the config and deploy steps, and the local entry that applies migrations ([doc/celld.md](doc/celld.md))                                                      |
 | `vite.config.ts`, `scripts/build.ts`        | The build. Vite bundles the admin app and the landing page's script, `tsc` compiles the SDK, and Wrangler bundles the Worker                                                   |
 
 Everything is TypeScript, including the tests and the build scripts: Node 24 and newer run `.ts` files as they are. A test fails if a JavaScript file or a script written inside a page is added.
@@ -179,20 +197,23 @@ Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm r
 | `admin.test.ts`                                 | The admin app's helpers and built-in dashboards                                                                                   |
 | `site.test.ts`                                  | The landing page                                                                                                                  |
 | `scripts.test.ts`                               | What the build writes and what `create-project` does                                                                              |
+| `limit.test.ts`                                 | Rate limits where there is no Cloudflare binding, and the caller's address they count by                                          |
+| `celld.test.ts`, `celld-dev.test.ts`            | The config and deploy steps for celld, and the local celld entry that applies migrations                                          |
 | `demo-data.test.ts`                             | The public demo's canned data and mock adapter: an answer for every chart, dates that follow today, a Live recording that repeats |
 
-| End-to-end tests (`test/e2e/`): the product through its outer surfaces | What it tests                                                                                                     |
-| ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `stack.test.ts`                                                        | The built project under `wrangler dev`, over HTTP: static files and headers, sign-in, events in, numbers out, MCP |
-| `admin-app.test.ts`                                                    | The whole admin app in a DOM, driving the real Worker: every screen and the charts                                |
-| `example.test.ts`                                                      | The SDK example page: its buttons, through the built SDK, into the Worker                                         |
+| End-to-end tests (`test/e2e/`): the product through its outer surfaces | What it tests                                                                                                                                                                   |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `stack.test.ts`                                                        | The built project under `wrangler dev`, over HTTP: static files and headers, sign-in, events in, numbers out, MCP                                                               |
+| `admin-app.test.ts`                                                    | The whole admin app in a DOM, driving the real Worker: every screen and the charts                                                                                              |
+| `example.test.ts`                                                      | The SDK example page: its buttons, through the built SDK, into the Worker                                                                                                       |
+| `celld.test.ts`                                                        | The built project on a real `celld dev` node: pages, sign-in limits, events in with a country, config out. Skipped without celld, except on pull requests, where CI installs it |
 
 `test/worker.ts` is the shared setup for the Worker's tests.
 
 `pnpm run coverage` runs every test and enforces two minimums, on every commit to `main` and every pull request (`.github/workflows/test.yml`):
 
 - Overall: 95% of lines, 85% of functions, 85% of branches.
-- Hot paths, each file on its own: 75% of lines, functions and branches. The hot paths are the code every event and every chart goes through (the wire format, validation, the event endpoint, the game store, the router, the metric engine and the SDK), listed in `hot-paths.c8.json`.
+- Hot paths, each file on its own: 75% of lines, functions and branches. The hot paths are the code every event and every chart goes through (the wire format, validation, the event endpoint, its rate limit, the game store, the router, the metric engine and the SDK), listed in `hot-paths.c8.json`.
 
 New behaviour is written test first, and a bug fix comes with a test that failed before the fix.
 

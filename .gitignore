@@ -11,3 +11,7 @@ test/.build/
 coverage/
 admin/public/theme.js
 admin/public/demo-data/
+# celld (scripts/celld.ts): local state, and the generated configs (the deploy one holds the admin token)
+.celld/
+wrangler.celld.json
+wrangler.celld-dev.json

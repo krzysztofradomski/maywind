@@ -1,10 +1,12 @@
 // The public endpoints games talk to.
 //   POST /v1/e          batched events, as text/plain JSON (no CORS preflight, works with navigator.sendBeacon)
 //   GET  /v1/c?k=<key>  the game's remote config and running experiments
-// IP addresses and user agents are never read. Country is Cloudflare's two-letter edge lookup.
+// IP addresses and user agents are never read. Country is Cloudflare's two-letter edge lookup or, off Cloudflare
+// (celld), the x-client-country header your TLS proxy sets from its own GeoIP lookup.
 import { liveConfig } from "./config.ts";
 import { append } from "./db.ts";
 import { DEMO_ID } from "./demo.ts";
+import { allowed, EVENTS } from "./limit.ts";
 import { MAX_BODY_BYTES, validate } from "./validate.ts";
 
 // Reads at most `limit` bytes so an oversized or endless body can't exhaust memory.
@@ -47,8 +49,7 @@ const reply = (status: number, error?: string) =>
 	});
 
 async function project(env: Env, key: string): Promise<string | Response> {
-	const { success } = await env.LIMITER.limit({ key });
-	if (!success) return reply(429, "rate limited");
+	if (!(await allowed(env.LIMITER, key, EVENTS))) return reply(429, "rate limited");
 	return (await env.KEYS.get(key, { cacheTtl: 300 })) ?? reply(403, "unknown key");
 }
 
@@ -69,7 +70,8 @@ async function events(req: Request, env: Env): Promise<Response> {
 	// On an instance others can reach, the demo game stays as it was loaded: nobody outside can add to it.
 	if (projectId === DEMO_ID && env.DEMO_READ_ONLY === "true") return reply(403, "the demo game is read only");
 
-	const cc: unknown = (req as Request<unknown, IncomingRequestCfProperties>).cf?.country;
+	const cc: unknown =
+		(req as Request<unknown, IncomingRequestCfProperties>).cf?.country ?? req.headers.get("x-client-country");
 	const country = typeof cc === "string" && /^[A-Z]{2}$/.test(cc) && cc !== "XX" && cc !== "T1" ? cc : null;
 	// biome-ignore lint/complexity/useMathMinMax: days are "2026-12-03" strings; Math.min would turn them into NaN
 	const firstDay = batch.rows.reduce((d, r) => (r.day < d ? r.day : d), batch.rows[0].day);

@@ -64,6 +64,21 @@ test("in-page links land somewhere, images are described and sized, and the page
 	await w.happyDOM.close();
 });
 
+test("the run section offers Cloudflare, your own machines with celld, and hosting, side by side", async () => {
+	const w = page(),
+		d = w.document;
+	const plans = [...d.querySelectorAll("#run .plan")];
+	assert.deepEqual(
+		plans.map((p) => p.querySelector("h3")?.textContent),
+		["In your own Cloudflare account", "On your own machines", "Hosted by us"],
+	);
+	const links = [...plans[1].querySelectorAll("a")].map((a) => a.getAttribute("href"));
+	assert.ok(links.includes("https://github.com/denoland/celld"), "names celld");
+	assert.ok(links.includes("https://github.com/krzysztofradomski/maywind/blob/main/doc/celld.md"), "links the how-to");
+	assert.match(html, /\.plans \{[^}]*repeat\(3,/, "three columns on a wide screen");
+	await w.happyDOM.close();
+});
+
 test("a link to a section lands on its heading, not on the empty padding above it", () => {
 	const rule = html.match(/\n\t\tsection \{([^}]*)\}/)?.[1] ?? "";
 	assert.match(rule, /--pad:\s*clamp\(/, "the section's padding has a name");

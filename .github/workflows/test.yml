@@ -33,8 +33,30 @@ jobs:
         run: pnpm audit --prod
       - name: Formatting, lint and unused code
         run: pnpm run lint
+      # celld runs the end-to-end test on self-hosted Workers (test/e2e/celld.test.ts, doc/celld.md), on pull requests
+      # only. The release file is pinned by its SHA-256, and its build attestation must show that celld's own release
+      # workflow built it.
+      - name: Install celld
+        if: github.event_name == 'pull_request'
+        env:
+          CELLD_VERSION: v0.6.3
+          CELLD_FILE: celld-x86_64-unknown-linux-gnu.gz
+          CELLD_SHA256: 5084a083472cf036551a7eac63fa24d22bb9a56323c517f63205724c12783047
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$CELLD_VERSION" -R denoland/celld -p "$CELLD_FILE" -D "$RUNNER_TEMP"
+          echo "$CELLD_SHA256  $RUNNER_TEMP/$CELLD_FILE" | sha256sum -c -
+          gh attestation verify "$RUNNER_TEMP/$CELLD_FILE" --repo denoland/celld \
+            --signer-workflow denoland/celld/.github/workflows/release.yml
+          mkdir -p .celld/bin
+          gunzip -c "$RUNNER_TEMP/$CELLD_FILE" > .celld/bin/celld
+          chmod +x .celld/bin/celld
+          .celld/bin/celld --version
       - name: Build, type checks, unit and end-to-end tests, coverage minimums
         run: pnpm run coverage
+        env:
+          # On pull requests the celld test must run, not skip; on pushes to main it skips.
+          MAYWIND_REQUIRE_CELLD: ${{ github.event_name == 'pull_request' }}
 
   # Checks the workflow files themselves: actionlint for mistakes, zizmor for security problems.
   # Locally: `pnpm run lint:workflows` (needs `brew install actionlint zizmor`).

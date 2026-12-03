@@ -76,6 +76,34 @@ test("the project comes from the key, not the payload", async () => {
 	assert.equal(row.project_id, "B");
 });
 
+test("off Cloudflare, country comes from the proxy's x-client-country header; Cloudflare's own lookup wins", async () => {
+	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Proxied" } })).body;
+	const req = (install: string, header: string, cf?: { country: string }) =>
+		Object.assign(
+			new Request("http://x/v1/e", {
+				method: "POST",
+				body: JSON.stringify(batch({ key, install })),
+				headers: { "x-client-country": header },
+			}),
+			cf ? { cf } : {},
+		);
+	for (const r of [req("install-px01", "PL"), req("install-px02", "pl"), req("install-px03", "PL", { country: "DE" })])
+		assert.equal((await handle(r, env)).status, 204);
+	const { results } = await env.DB.prepare(
+		"SELECT install_id, country FROM install_log WHERE project_id = ? ORDER BY install_id",
+	)
+		.bind(id)
+		.all<{ install_id: string; country: string | null }>();
+	assert.deepEqual(
+		results.map((r) => [r.install_id, r.country]),
+		[
+			["install-px01", "PL"],
+			["install-px02", null],
+			["install-px03", "DE"],
+		],
+	);
+});
+
 test("a rate-limited key gets 429 and writes nothing; country is kept only when it is a real code", async () => {
 	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Edges" } })).body;
 	const limited = { ...env, LIMITER: { limit: async () => ({ success: false }) } };

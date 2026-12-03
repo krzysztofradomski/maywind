@@ -5,6 +5,7 @@ import { type Dim, METRIC } from "./catalogue.ts";
 import { ConfigError, deleteExperiment, getConfig, listExperiments, publishConfig, saveExperiment } from "./config.ts";
 import { eraseProject, getProject, listProjects, projectQuery, randomHex, renameProject, setUpGame } from "./db.ts";
 import { DEMO_ID, DEMO_PARTS, seedDemo, simulateLive } from "./demo.ts";
+import { allowed, clientAddress, SIGN_IN } from "./limit.ts";
 import {
 	addDays,
 	type Ctx,
@@ -146,11 +147,12 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
 		// Slows token guessing to 10 tries a minute per address. The address is only the limiter's short-lived counter
 		// key: it is never written to D1, KV or logs.
 		// ponytail: only the sign-in form is limited; Bearer calls rely on ADMIN_TOKEN being long and random.
-		if (!(await env.LOGIN_LIMITER.limit({ key: req.headers.get("cf-connecting-ip") ?? "local" })).success)
+		if (!(await allowed(env.LOGIN_LIMITER, clientAddress(req, !!env.LOGIN_LIMITER), SIGN_IN)))
 			throw new HttpError(429, "Too many sign-in tries. Wait a minute and try again.");
 		const { token } = await body(req);
 		if (typeof token !== "string" || !env.ADMIN_TOKEN || !(await same(token, env.ADMIN_TOKEN)))
 			throw new HttpError(401, "That token doesn't match this deployment's ADMIN_TOKEN.");
+		// Behind celld's TLS proxy the URL is https only when the node runs with CELLD_TRUST_FORWARDED_HEADERS=true.
 		const secure = url.protocol === "https:" ? " Secure;" : "";
 		return json(
 			{ ok: true },

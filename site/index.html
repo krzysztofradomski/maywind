@@ -350,7 +350,7 @@
 		}
 		.plans {
 			display: grid;
-			grid-template-columns: repeat(2, minmax(0, 1fr));
+			grid-template-columns: repeat(3, minmax(0, 1fr));
 			gap: 22px;
 		}
 		.plan {
@@ -616,6 +616,21 @@ that group came back more.</pre>
 								style="justify-self: start;"
 								href="https://deploy.workers.cloudflare.com/?url=https://github.com/krzysztofradomski/maywind"
 								>Deploy to Cloudflare</a
+							>
+						</div>
+						<div class="plan">
+							<h3>On your own machines</h3>
+							<div class="price">Free</div>
+							<p>
+								The same Worker runs on <a href="https://github.com/denoland/celld">celld</a>, Deno's open-source
+								runtime for Workers apps, on servers you run, with the data in your own S3, R2, Google Cloud or Azure
+								bucket.
+							</p>
+							<a
+								class="btn"
+								style="justify-self: start;"
+								href="https://github.com/krzysztofradomski/maywind/blob/main/doc/celld.md"
+								>How to run it</a
 							>
 						</div>
 						<div class="plan">

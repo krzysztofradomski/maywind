@@ -11,8 +11,9 @@
 		"test/*/*.test.ts"
 	],
 	"project": ["src/**", "admin/src/**", "example/*.ts", "sdk/*.ts", "site/*.ts", "scripts/**", "test/**"],
-	// The workflow linters come from Homebrew or the pipeline, not from npm.
-	"ignoreBinaries": ["actionlint", "zizmor"],
+	// The workflow linters come from Homebrew or the pipeline, and celld (scripts/celld.ts) from its own installer,
+	// not from npm.
+	"ignoreBinaries": ["actionlint", "zizmor", "celld"],
 	"ignoreDependencies": [
 		// Fonts: the build copies their files by path and the stylesheet names them in url().
 		"@fontsource-variable/.+"

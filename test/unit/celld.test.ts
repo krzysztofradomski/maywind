@@ -1,0 +1,95 @@
+// scripts/celld.ts: the config celld gets from wrangler.jsonc, and what a celld deploy runs.
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, copyFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+import { experimental_readRawConfig } from "wrangler";
+import { celldConfig } from "../../scripts/celld.ts";
+
+// The top-level keys `celld deploy` accepts (docs/cloudflare-compat.md in denoland/celld, v0.6.3). Any other key
+// stops its deploy.
+const CELLD_KEYS = [
+	"$schema",
+	"name",
+	"main",
+	"no_bundle",
+	"compatibility_date",
+	"compatibility_flags",
+	"durable_objects",
+	"migrations",
+	"assets",
+	"services",
+	"triggers",
+	"vars",
+	"d1_databases",
+	"kv_namespaces",
+	"queues",
+	"workflows",
+	"r2_buckets",
+	"worker_loaders",
+	"containers",
+	"define",
+	"rules",
+];
+const { rawConfig } = experimental_readRawConfig({ config: "wrangler.jsonc" });
+
+test("celld gets wrangler.jsonc without the keys it refuses, and nothing else changes", () => {
+	const out = celldConfig(rawConfig);
+	for (const key of Object.keys(out)) assert.ok(CELLD_KEYS.includes(key), `celld deploy refuses "${key}"`);
+	for (const key of ["ratelimits", "secrets", "env", "observability"]) assert.ok(!(key in out), key);
+	assert.deepEqual(out.assets, rawConfig.assets);
+	assert.deepEqual(out.d1_databases, rawConfig.d1_databases);
+	assert.deepEqual(out.kv_namespaces, rawConfig.kv_namespaces);
+	assert.deepEqual(out.vars, rawConfig.vars);
+	assert.equal(out.main, "src/index.ts");
+});
+
+test("the admin token goes into vars and the entry can be swapped, without touching the input", () => {
+	const out = celldConfig(rawConfig, { main: "scripts/celld-dev.ts", vars: { ADMIN_TOKEN: "t0ken" } });
+	assert.equal(out.main, "scripts/celld-dev.ts");
+	assert.deepEqual(out.vars, { ...rawConfig.vars, ADMIN_TOKEN: "t0ken" });
+	assert.equal(rawConfig.main, "src/index.ts");
+	assert.ok(!(rawConfig.vars && "ADMIN_TOKEN" in rawConfig.vars));
+});
+
+// Runs `node scripts/celld.ts deploy` in a copy of the project's config, with a fake celld that logs its arguments.
+function deploy(env: Record<string, string>) {
+	const dir = mkdtempSync(join(tmpdir(), "maywind-celld-"));
+	copyFileSync("wrangler.jsonc", join(dir, "wrangler.jsonc"));
+	const calls = join(dir, "calls");
+	writeFileSync(join(dir, "celld"), `#!/bin/sh\necho "$@" >> "${calls}"\n`);
+	chmodSync(join(dir, "celld"), 0o755);
+	const run = spawnSync(process.execPath, [resolve("scripts/celld.ts"), "deploy"], {
+		cwd: dir,
+		encoding: "utf8",
+		env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, ...env },
+	});
+	const read = (f: string) => {
+		try {
+			return readFileSync(join(dir, f), "utf8");
+		} catch {
+			return "";
+		}
+	};
+	return { ...run, calls: read("calls"), config: read("wrangler.celld.json") };
+}
+
+test("a deploy writes the config with the token, deploys it, then applies the migrations", () => {
+	const run = deploy({ ADMIN_TOKEN: "a-long-random-token" });
+	assert.equal(run.status, 0, run.stderr);
+	assert.equal(run.calls, "deploy wrangler.celld.json\nd1 migrations apply maywind wrangler.celld.json\n");
+	const config = JSON.parse(run.config);
+	assert.equal(config.vars.ADMIN_TOKEN, "a-long-random-token");
+	assert.equal(config.main, "src/index.ts");
+});
+
+test("a deploy without ADMIN_TOKEN stops before celld runs", () => {
+	const run = deploy({ ADMIN_TOKEN: "" });
+	assert.notEqual(run.status, 0);
+	assert.match(run.stderr, /ADMIN_TOKEN/);
+	assert.equal(run.calls, "");
+	assert.equal(run.config, "");
+});
