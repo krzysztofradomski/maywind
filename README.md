@@ -131,14 +131,15 @@ Retention is strict: an install counts for day N only if it played exactly N day
 |---|---|
 | `src/index.ts` | The Worker: routes `/v1/*` (games), `/api/*` (admin), `/mcp`, and serves the admin app |
 | `src/ingest.ts`, `src/validate.ts` | The event endpoint and remote config download; what is accepted and stored |
-| `src/db.ts` | `projectQuery`, the only way event data is read. Queries see views already filtered to one game and may not name the real tables |
+| `sdk/wire.ts` | The wire format: names, platforms, statuses and batch size, shared by the SDK and the Worker |
+| `src/db.ts` | The game store: `projectQuery` (the only way event data is read; queries see views already filtered to one game and may not name the real tables), `append` and `eraseProject` |
 | `src/catalogue.ts`, `src/metrics.ts` | The KPI catalogue and the queries behind it, plus summary, findings and the live feed |
 | `src/config.ts` | Remote config versions and A/B tests |
 | `src/api.ts` | Admin JSON API and sign-in |
 | `src/mcp.ts` | The MCP server: an adapter over the same metric engine the admin uses |
 | `src/demo.ts` | The demo game generator |
 | `admin/` | The admin app (Preact, hand-drawn SVG charts, no chart library) |
-| `sdk/maywind.ts` | The SDK |
+| `sdk/maywind.ts` | The SDK. The build inlines `sdk/wire.ts`, so what ships is one file |
 | `migrations/` | D1 schema. `project_id` is on every row and leads every index |
 | `site/`, `wrangler.site.jsonc` | The maywind.app landing page (`npm run deploy:site`) |
 

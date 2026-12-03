@@ -1,4 +1,4 @@
-// The project store: the one module that names the per-project tables.
+// The game store (a game is a "project" in table and function names): the one module that names the per-project tables.
 //   projectQuery   reads one project's rows         append        writes events for one project
 //   eraseProject   removes a project everywhere     setUpGame     creates one
 //
