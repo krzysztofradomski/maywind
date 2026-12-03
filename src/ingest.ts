@@ -4,6 +4,7 @@
 // IP addresses and user agents are never read. Country is Cloudflare's two-letter edge lookup.
 import { liveConfig } from "./config.ts";
 import { append } from "./db.ts";
+import { DEMO_ID } from "./demo.ts";
 import { MAX_BODY_BYTES, validate } from "./validate.ts";
 
 // Reads at most `limit` bytes so an oversized or endless body can't exhaust memory.
@@ -65,6 +66,8 @@ async function events(req: Request, env: Env): Promise<Response> {
 
 	const projectId = await project(env, batch.key);
 	if (projectId instanceof Response) return projectId;
+	// On an instance others can look at, the demo game stays as it was loaded: nobody outside can add to it.
+	if (projectId === DEMO_ID && env.DEMO_READ_ONLY === "true") return reply(403, "the demo game is read only");
 
 	const cc: unknown = (req as Request<unknown, IncomingRequestCfProperties>).cf?.country;
 	const country = typeof cc === "string" && /^[A-Z]{2}$/.test(cc) && cc !== "XX" && cc !== "T1" ? cc : null;

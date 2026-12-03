@@ -58,6 +58,9 @@
 			},
 			"INGEST_URL": {
 				"description": "Leave empty unless games should send events to a different hostname than the admin."
+			},
+			"DEMO_READ_ONLY": {
+				"description": "Leave empty. Set to true if other people can reach this deployment and the demo game should not take events from outside."
 			}
 		}
 	},

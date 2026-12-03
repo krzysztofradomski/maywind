@@ -35,7 +35,10 @@
 	],
 	"vars": {
 		// Address put into the SDK snippet. Leave empty to use the address the admin is opened on.
-		"INGEST_URL": ""
+		"INGEST_URL": "",
+		// Set to "true" to stop the demo game taking events from outside (its key is public). Leave empty for
+		// local use, where the SDK example page sends to the demo game.
+		"DEMO_READ_ONLY": ""
 	},
 	"secrets": { "required": ["ADMIN_TOKEN"] },
 	// The maywind.app deployment itself (`pnpm run deploy:hosted`). If you host your own, ignore or delete this
@@ -63,7 +66,7 @@
 				{ "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 1000, "period": 10 } },
 				{ "name": "LOGIN_LIMITER", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } }
 			],
-			"vars": { "INGEST_URL": "https://in.maywind.app" },
+			"vars": { "INGEST_URL": "https://in.maywind.app", "DEMO_READ_ONLY": "true" },
 			"secrets": { "required": ["ADMIN_TOKEN"] }
 		}
 	},

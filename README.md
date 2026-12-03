@@ -98,6 +98,8 @@ The rate limit is per game key, 1000 requests per 10 seconds (`ratelimits` in `w
 
 The instance at app.maywind.app is deployed from this repository with `pnpm run deploy:hosted`, which uses the `hosted` environment in `wrangler.jsonc` (its own database, key-value store and addresses). If you host your own, ignore it.
 
+The demo game's key is public (`pk_demo`), so anyone who can reach a deployment can send events into it. Setting the `DEMO_READ_ONLY` variable to `true` refuses those events; loading the demo and "Send demo players" in the admin still work. app.maywind.app has it on. Leave it empty for local use, where the SDK example page sends to the demo game.
+
 ## Ask your agent
 
 The MCP server is at `/mcp`, behind the admin token. It has seven tools, one per job:

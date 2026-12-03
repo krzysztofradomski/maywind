@@ -753,7 +753,9 @@ export function SetupPage() {
 	const sendTest = async () => {
 		const hex = () =>
 			Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
-		const res = await fetch(`${origin}/v1/e`, {
+		// Sent to the admin's own address, which takes events too: the page's content policy allows no other,
+		// and `origin` may be a different hostname that only games use.
+		const res = await fetch("/v1/e", {
 			method: "POST",
 			headers: { "content-type": "text/plain" },
 			body: JSON.stringify({

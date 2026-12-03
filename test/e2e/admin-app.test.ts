@@ -208,6 +208,8 @@ function openBrowser(hash = "#/") {
 		// Requests go to the Worker, with the session cookie a browser would keep.
 		fetch: async (url: string | URL, init: RequestInit = {}) => {
 			const u = new URL(String(url), "http://x");
+			// The admin's content policy (connect-src 'self') lets the page talk to its own address only.
+			if (u.origin !== "http://x") throw new TypeError(`Refused to connect to ${u.origin}`);
 			requests.push(`${init.method ?? "GET"} ${u.pathname}${u.search}`);
 			const headers = new Headers(init.headers);
 			if (jar) headers.set("cookie", jar);
@@ -375,6 +377,27 @@ test("adding a game opens its setup page with its key; a test event from there i
 	await click("Send a test event from here");
 	await until(() => /Sent\. It shows up on the Live page/.test(text()), "the confirmation");
 	await until(() => /Receiving events from 1 installs/.test(text()), "the page to notice the first event");
+});
+
+test("the setup page's test event works when games send to another address than the admin's", async () => {
+	// As on a deployment with INGEST_URL set: the snippet names that address, but the page itself may only
+	// talk to its own, so the test event has to go there.
+	const usual = env;
+	env = { ...env, INGEST_URL: "https://in.example" };
+	try {
+		const { id } = await server<Created>("/api/games", { method: "POST", body: { name: "Two Addresses" } });
+		await open(`#/g/${id}/setup`);
+		await until(() => /https:\/\/in\.example/.test(text()), "the games' address in the snippet");
+		await click("Send a test event from here");
+		await until(() => /Sent\./.test(text()), "the confirmation");
+		assert.equal(lastRequest("/v1/e"), "POST /v1/e");
+		const stored = await env.DB.prepare("SELECT COUNT(*) AS n FROM events WHERE project_id = ?")
+			.bind(id)
+			.first<{ n: number }>();
+		assert.equal(stored?.n, 2, "the session start and the test event");
+	} finally {
+		env = usual;
+	}
 });
 
 test("a game is renamed from setup, and deleted only after its name is typed", async () => {

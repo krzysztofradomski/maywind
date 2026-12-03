@@ -108,3 +108,31 @@ test("a rate-limited key gets 429 and writes nothing; country is kept only when 
 		],
 	);
 });
+
+test("with DEMO_READ_ONLY set, the demo game takes no events from outside; other games and its config are untouched", async () => {
+	await env.DB.prepare(
+		"INSERT INTO projects (id, name, created_at, public_key) VALUES ('demo', 'Paper Kites (demo)', 0, 'pk_demo')",
+	).run();
+	await env.KEYS.put("pk_demo", "demo");
+	const event = (key: string) =>
+		new Request("http://x/v1/e", { method: "POST", body: JSON.stringify(batch({ key, install: "install-demo1" })) });
+	const locked: Env = { ...env, DEMO_READ_ONLY: "true" };
+
+	const refused = await handle(event("pk_demo"), locked);
+	assert.equal(refused.status, 403);
+	assert.deepEqual(await refused.json(), { error: "the demo game is read only" });
+	assert.equal(await count("demo"), 0);
+	assert.equal((await handle(event("pk_a"), locked)).status, 204, "other games still take events");
+	assert.equal(
+		(await handle(new Request("http://x/v1/c?k=pk_demo"), locked)).status,
+		200,
+		"its config is still served",
+	);
+
+	assert.equal(
+		(await handle(event("pk_demo"), env)).status,
+		204,
+		"without the setting it takes events, as the example page needs",
+	);
+	assert.equal(await count("demo"), 1);
+});
