@@ -7,7 +7,7 @@ Game analytics, remote config and experiments that a studio runs in its own Clou
 ### What is measured
 
 **Game**:
-One title a studio collects data for; everything Maywind stores belongs to exactly one game.
+One title a studio collects data for. Its events, config, experiments and dashboards belong to that game; members, links, API tokens and the audit log belong to the deployment.
 _Avoid_: tenant, app, title. "Project" means the same thing in storage names only.
 
 **Install**:
@@ -85,6 +85,48 @@ _Avoid_: test, split test (the admin's page title "A/B tests" is the one excepti
 **Variant**:
 One group in an experiment and the config values it receives.
 _Avoid_: arm, bucket, cohort
+
+### Who uses the admin
+
+**Member**:
+A person who uses the admin, with a name, email, password, role and access to all games or selected games.
+_Avoid_: user, player, install, seat
+
+**Role**:
+What a member or API token can do: viewer, editor, admin or owner. Game access says which games they can do it for.
+_Avoid_: permission level, tier, rank
+
+**Viewer**:
+A role that reads a game's data and settings without changing them.
+_Avoid_: reader, guest, read-only user
+
+**Editor**:
+A role that also saves custom dashboards, publishes remote config and manages experiments for its games.
+_Avoid_: analyst, contributor
+
+**Admin**:
+A role that also manages games and members within its own access. Adding games needs access to all games.
+_Avoid_: superuser, owner (an owner has a separate role)
+
+**Owner**:
+A role with access to every game and member. The admin token acts as an owner too.
+_Avoid_: root, superadmin, admin (an admin can be limited to selected games)
+
+**API token**:
+A secret starting with `mw_` that lets a script or agent call Maywind with a chosen role, games, write setting and optional expiry. It is shown once and never has more access than its member has now. It cannot manage members or create tokens.
+_Avoid_: API key, public key, admin token, password
+
+**Invite**:
+A link a member follows to set their first password. It is shown once, works once and lasts 7 days.
+_Avoid_: invitation code, signup link, reset link
+
+**Reset link**:
+A link a member follows to replace their password. It is shown once, works once and lasts 1 day.
+_Avoid_: temporary password, recovery code, invite
+
+**Audit log**:
+The deployment's history of successful changes: who did what, when, to which game and target. It keeps no passwords, tokens or hashes.
+_Avoid_: event log, activity feed, game events
 
 ### How it is built
 

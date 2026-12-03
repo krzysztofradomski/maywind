@@ -161,9 +161,61 @@ CELLD_BUCKET=s3://my-maywind ADMIN_TOKEN="$(openssl rand -hex 24)" pnpm run depl
 
 deploys it to running celld nodes. You put a TLS proxy in front, which also supplies the caller's address and country that Cloudflare's edge gives the Worker; rate limits are counted per node. [doc/celld.md](doc/celld.md) has the details: installing celld, starting nodes, a proxy config, the differences from Cloudflare, and what is and isn't tested.
 
+## Members and roles
+
+Members are people who use the admin. Invite them from Team. Each member has a role and access to all games or a list of selected games (up to 200 existing game ids).
+
+- **Viewer.** Reads metrics, dashboards, live events, remote config and experiment results. Cannot change them.
+- **Editor.** Reads everything a viewer can, saves and deletes custom dashboards, publishes remote config, and saves and deletes experiments.
+- **Admin.** Does everything an editor can, renames and deletes games, and manages members within their own access. Can add games only with access to all games. Loading the demo needs access to the demo game.
+- **Owner.** Does everything an admin can, across all games, regardless of the selected games list. Can give any role, including owner.
+
+Access is **contained**: a member can only give or change access they have. An admin cannot change a member whose role is higher or whose games extend beyond theirs. The new access must also fit within the admin's own role and games. A member cannot change their own role or games.
+
+The admin token (`ADMIN_TOKEN`) is the break-glass owner: it can recover access and manage every game and member. A deployment with no members works as before: sign in with the admin token.
+
+### Invites and reset links
+
+An invite or reset link is shown once. Copy it and send it to the member. An invite lasts 7 days; a reset link lasts 1 day. The member follows it to set a password of at least 12 characters. Each link works once. A new link replaces older unused links of the same kind for that member.
+
+Any change to a member ends their sessions, their unused links, and the unused links they issued. A link also stops working if its issuer can no longer manage that member. Links issued with the admin token are not rechecked later, even if `ADMIN_TOKEN` changes. To rotate a link, issue a new one; changing `ADMIN_TOKEN` alone does not replace it.
+
+## API tokens
+
+Create an API token on Tokens while signed in. It starts with `mw_…`, is shown once, and is stored only as a SHA-256 hash. Copy it before dismissing it. Choose a role no higher than yours, games within yours, whether writes are allowed, and an optional expiry. You can revoke it on Tokens.
+
+A token never has more access than its member has now. Reducing the member's role or games reduces the token's access too; disabling the member stops it. Tokens made with the admin token have no member to check against.
+
+Tokens can read and, with writes allowed and the right role, save dashboards, tune remote config and experiments, or manage games. They cannot manage members or create more tokens: do that while signed in. Turning writes on does not add permissions to the chosen role. API tokens keep working without `ADMIN_TOKEN` set; sessions need it.
+
+For MCP, use the same command with your API token:
+
+```bash
+claude mcp add --transport http maywind http://localhost:8787/mcp --header "Authorization: Bearer mw_…"
+```
+
+## Audit log
+
+The audit log records every successful change through the admin API or MCP: who made it, what they did, when, the game and the target, where they apply. This includes changes to games, dashboards, remote config, experiments, members and tokens, and accepting an invite or reset link. It never records passwords, tokens or their hashes. Detail is limited to 2 KB; larger detail is shortened and marked as truncated. Published config version metadata is kept in addition to that limit.
+
+Owners and the admin token can read the whole log. Admins with all games can too. An admin limited to selected games sees only those games' entries, without deployment-wide entries. Editors and viewers cannot read it. An API token with an admin or owner role and writes allowed can read it within the same limits. Deleting a game keeps its audit history. Audit writes are separate from the change: if recording fails, the change still succeeds and the log can have a gap.
+
+## REST API
+
+The **Metrics API** reads game metrics. The **Organisation API** manages members and API tokens. Both are free on every deployment.
+
+`GET /api/openapi.json` returns the OpenAPI reference without signing in. It is generated from the same route table that checks access. Protected routes accept `Authorization: Bearer <token>` (an API token or the admin token), or the `mw_session` cookie from signing in. The public demo refuses this route and all other API routes except `GET /api/me`.
+
+For example, read daily active installs with an API token. Replace `GAME_ID` with one of your token's games and `mw_…` with the token:
+
+```bash
+curl 'https://your-maywind.example/api/games/GAME_ID/metrics/dau?from=2026-12-01&to=2026-12-04' \
+  --header 'Authorization: Bearer mw_…'
+```
+
 ## Ask your agent
 
-The MCP server is at `/mcp`, behind the admin token. It has seven tools, one per job:
+The MCP server is at `/mcp`, behind an API token or the admin token. Its tools follow the same role and game limits as the admin API. It has seven tools, one per job:
 
 | Tool                 | The question it answers                                                                                                                                  |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -218,7 +270,7 @@ Retention is strict: an install counts for day N only if it played exactly N day
 | `src/demo.ts`                               | The demo game generator                                                                                                                                                        |
 | `admin/`                                    | The admin app (Preact, hand-drawn SVG charts, no chart library). `admin/public/_headers` sets its content policy: scripts only from the deployment itself                      |
 | `sdk/maywind.ts`                            | The SDK. The build inlines `sdk/wire.ts`, so what ships is one file                                                                                                            |
-| `migrations/`                               | D1 schema. `project_id` is on every row and leads every index                                                                                                                  |
+| `migrations/`                               | D1 schema. `project_id` is on every per-game row and leads every index. Deployment-wide tables (`users`, `invites`, `api_tokens`, `audit`) are named in `src/db.ts`            |
 | `site/`, `wrangler.site.jsonc`              | The maywind.app landing page (`pnpm run deploy:site`)                                                                                                                          |
 | `admin/theme.ts`, `example/`                | The script that sets the admin's theme before first paint, and the SDK example page with its script                                                                            |
 | `admin/src/demo.ts`, `scripts/demo-data.ts` | The public demo: a mock adapter in the app, and the build step that makes its canned data without any Cloudflare database                                                      |
@@ -238,6 +290,12 @@ Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm r
 | `metrics.test.ts`                               | Every metric with every breakdown, and exact headline numbers                                                                     |
 | `config.test.ts`                                | Remote config and A/B tests                                                                                                       |
 | `api.test.ts`, `mcp.test.ts`                    | The admin API and sign-in; the MCP server                                                                                         |
+| `auth.test.ts`                                  | Passwords, sessions and API token authentication, including changes to member access                                              |
+| `roles.test.ts`                                 | The four roles, game limits and contained access                                                                                  |
+| `permissions.test.ts`                           | Every admin route's access rules, token limits and audit coverage                                                                 |
+| `team.test.ts`                                  | Members, invites, reset links, API tokens and invalidation                                                                        |
+| `audit.test.ts`                                 | Recording changes, removing secrets, limiting detail and filtering access                                                         |
+| `openapi.test.ts`                               | The OpenAPI reference matches the routes, parameters and authentication                                                           |
 | `sdk.test.ts`                                   | The built SDK in a pretend browser                                                                                                |
 | `contract.test.ts`                              | `sdk/contract.json` is up to date, its cases are the TS SDK's answers, and every SDK's API test calls every call it should        |
 | `admin.test.ts`                                 | The admin app's helpers and built-in dashboards                                                                                   |
@@ -316,7 +374,6 @@ Types: `session_start`, `session_end`, `progress`, `design`, `business`, `resour
 - A game runs at most 10 A/B tests at once.
 - Revenue is summed per currency and dashboards show your most used one. There is no currency conversion.
 - A/B results use a two-proportion z-test against the first variant and need at least 30 installs per group.
-- One admin token signs in to the admin and the MCP server and can see every game. Per-user accounts are not built yet.
 
 ## Licence
 
