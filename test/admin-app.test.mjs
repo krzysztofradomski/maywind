@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { after, afterEach, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { build } from "esbuild";
 import { Window } from "happy-dom";
+import { build } from "vite";
 import { getPlatformProxy } from "wrangler";
 import { fmt } from "../admin/src/lib.ts";
 import { METRIC } from "../src/catalogue.ts";
@@ -51,27 +51,25 @@ before(async () => {
 
 	// The app as the build makes it, except that preact stays outside the bundle so tests share its one copy.
 	mkdirSync(OUT, { recursive: true });
-	const common = {
-		bundle: true,
-		format: "esm",
-		target: "es2022",
-		jsx: "automatic",
-		jsxImportSource: "preact",
-		external: ["preact", "preact/*"],
-		loader: { ".css": "empty", ".woff2": "empty" },
-		logLevel: "silent",
-	};
-	await build({ ...common, entryPoints: ["admin/src/main.tsx"], outfile: `${OUT}/app.mjs` });
-	await build({
-		...common,
-		outfile: `${OUT}/parts.mjs`,
-		stdin: {
-			resolveDir: ".",
-			loader: "ts",
-			contents:
-				'export * from "./admin/src/charts.tsx"; export { Delta, Widget } from "./admin/src/widgets.tsx"; export { csv, AppCtx } from "./admin/src/lib.ts";',
-		},
-	});
+	const bundle = (entry, file) =>
+		build({
+			configFile: false,
+			logLevel: "silent",
+			oxc: { jsx: { runtime: "automatic", importSource: "preact" } },
+			// Styles and fonts do nothing in a test DOM.
+			plugins: [{ name: "no-styles", enforce: "pre", load: (id) => (id.endsWith(".css") ? "" : null) }],
+			build: {
+				lib: { entry, formats: ["es"], fileName: () => file },
+				outDir: OUT,
+				emptyOutDir: false,
+				copyPublicDir: false,
+				target: "es2022",
+				minify: false,
+				rolldownOptions: { external: [/^preact/] },
+			},
+		});
+	await bundle("admin/src/main.tsx", "app.mjs");
+	await bundle("test/parts.ts", "parts.mjs");
 });
 after(async () => {
 	await proxy?.dispose();

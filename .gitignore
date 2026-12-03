@@ -2,7 +2,7 @@ node_modules/
 .wrangler/
 .dev.vars
 sdk/dist/
-public/
+/public/
 site/hero.js
 site/fonts/
 .DS_Store

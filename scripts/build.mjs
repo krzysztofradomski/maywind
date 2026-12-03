@@ -1,10 +1,11 @@
 // Builds everything the Worker serves from ./public: the admin app, the SDK and the example page.
 //   node scripts/build.mjs          one build
 //   node scripts/build.mjs --watch  rebuild the admin app on change
+// Vite bundles the admin app and the landing page's script; tsc compiles the SDK; Wrangler bundles the Worker.
 
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { context } from "esbuild";
+import { build } from "vite";
 
 const watch = process.argv.includes("--watch");
 rmSync("public", { recursive: true, force: true });
@@ -23,41 +24,22 @@ writeFileSync(
 );
 execFileSync("pnpm", ["exec", "tsc", "-p", "sdk"], { stdio: "inherit" });
 cpSync("example", "public/example", { recursive: true });
-for (const f of ["index.html", "theme.js", "_headers"]) cpSync(`admin/${f}`, `public/${f}`);
-
-const ctx = await context({
-	entryPoints: ["admin/src/main.tsx"],
-	outdir: "public/assets",
-	bundle: true,
-	format: "esm",
-	target: "es2022",
-	minify: !watch,
-	sourcemap: watch,
-	jsx: "automatic",
-	jsxImportSource: "preact",
-	loader: { ".woff2": "file" },
-	assetNames: "[name]",
-	logLevel: "info",
-});
-if (watch) await ctx.watch();
-else {
-	await ctx.rebuild();
-	await ctx.dispose();
-}
+// The admin app, by Vite (vite.config.ts): index.html, the bundle, and what is in admin/public.
+await build({ build: { minify: !watch, sourcemap: watch, watch: watch ? {} : null }, logLevel: "warn" });
 
 // The landing page (site/) shares the wind field and the fonts with the admin.
 // A classic script, not a module, so the page also works when opened straight from disk.
-const site = await context({
-	entryPoints: ["site/hero.ts"],
-	outfile: "site/hero.js",
-	bundle: true,
-	format: "iife",
-	target: "es2022",
-	minify: true,
-	logLevel: "warning",
+await build({
+	configFile: false,
+	logLevel: "warn",
+	build: {
+		lib: { entry: "site/hero.ts", formats: ["iife"], name: "hero", fileName: () => "hero.js" },
+		outDir: "site",
+		emptyOutDir: false,
+		copyPublicDir: false,
+		target: "es2022",
+	},
 });
-await site.rebuild();
-await site.dispose();
 mkdirSync("site/fonts", { recursive: true });
 cpSync(
 	"node_modules/@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-standard-normal.woff2",

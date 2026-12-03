@@ -23,7 +23,13 @@ test("the build writes everything the Worker serves", () => {
 	]) {
 		assert.ok(existsSync(f) && statSync(f).size > 0, `${f} was not built`);
 	}
-	assert.match(readFileSync("public/index.html", "utf8"), /<script type="module" src="\/assets\/main\.js">/);
+	const page = readFileSync("public/index.html", "utf8");
+	assert.match(page, /<script type="module"[^>]* src="\/assets\/main\.js">/);
+	assert.match(page, /<link rel="stylesheet"[^>]* href="\/assets\/main\.css">/);
+	assert.ok(
+		page.indexOf('src="/theme.js"') < page.indexOf("/assets/main.css"),
+		"the theme is set before the stylesheet loads",
+	);
 	assert.doesNotMatch(
 		readFileSync("site/hero.js", "utf8"),
 		/^\s*(import|export)\s/m,

@@ -1,9 +1,8 @@
 // Finds files, exports and dependencies nothing uses. `entry` lists where the code starts
-// (the Worker's own entry is read from wrangler.jsonc).
+// (the Worker's entry is read from wrangler.jsonc and the admin app's from admin/index.html, through vite.config.ts).
 {
 	"$schema": "./node_modules/knip/schema-jsonc.json",
 	"entry": [
-		"admin/src/main.tsx", // the admin app
 		"sdk/maywind.ts", // the SDK
 		"site/hero.ts", // the landing page's script
 		"scripts/*.mjs",

@@ -146,10 +146,11 @@ Retention is strict: an install counts for day N only if it played exactly N day
 | `src/api.ts` | Admin JSON API and sign-in |
 | `src/mcp.ts` | The MCP server: an adapter over the same metric engine the admin uses |
 | `src/demo.ts` | The demo game generator |
-| `admin/` | The admin app (Preact, hand-drawn SVG charts, no chart library). `admin/_headers` sets its content policy: scripts only from the deployment itself |
+| `admin/` | The admin app (Preact, hand-drawn SVG charts, no chart library). `admin/public/_headers` sets its content policy: scripts only from the deployment itself |
 | `sdk/maywind.ts` | The SDK. The build inlines `sdk/wire.ts`, so what ships is one file |
 | `migrations/` | D1 schema. `project_id` is on every row and leads every index |
 | `site/`, `wrangler.site.jsonc` | The maywind.app landing page (`pnpm run deploy:site`) |
+| `vite.config.ts`, `scripts/build.mjs` | The build. Vite bundles the admin app and the landing page's script, `tsc` compiles the SDK, and Wrangler bundles the Worker |
 
 ### Tests
 
