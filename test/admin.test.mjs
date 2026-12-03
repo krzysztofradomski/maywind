@@ -11,6 +11,8 @@ test("numbers read the way a person would say them", () => {
     [0, "count", "0"], [0.1, "count", "0.1"], [1854, "count", "1,854"], [12345, "count", "12.3K"],
     [46.94, "percent", "46.9%"], [100, "percent", "100%"],
     [42, "seconds", "42s"], [300, "seconds", "5m 00s"], [3725, "seconds", "1h 2m"],
+    [0.025, "number", "0.025"], [0.1, "number", "0.1"], [49.688, "number", "49.69"],
+    [850.4, "ms", "850 ms"], [1000, "ms", "1 s"], [2540, "ms", "2.5 s"], [0, "ms", "0 ms"],
     [1.5, "money", "$1.50"], [654.44, "money", "$654"], [25000, "money", "$25K"],
   ];
   for (const [v, unit, want] of cases) assert.equal(fmt(v, unit), want, `${v} ${unit}`);

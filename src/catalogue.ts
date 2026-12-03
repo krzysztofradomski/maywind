@@ -1,10 +1,10 @@
 // The KPI catalogue: every metric Maywind can chart, with its plain-language definition.
 // Pure data, imported by both the Worker (to run metrics) and the admin app (to describe and pick them).
 
-export type Unit = "count" | "percent" | "seconds" | "money" | "number";
+export type Unit = "count" | "percent" | "seconds" | "ms" | "money" | "number";
 export type Dim = "platform" | "version" | "country" | "name" | "status" | "item";
 export type Kind = "series" | "table" | "cohort" | "curve" | "funnel";
-export type Group = "Engagement" | "Retention" | "Progression" | "Monetization" | "Economy" | "Custom events" | "Quality" | "Audience";
+export type Group = "Engagement" | "Retention" | "Progression" | "Monetization" | "Economy" | "Custom events" | "Quality" | "Performance" | "Audience";
 
 export type MetricDef = {
   id: string;
@@ -123,6 +123,24 @@ export const METRICS: MetricDef[] = [
     about: "Installs that reported at least one error that day." },
   { id: "top_errors", title: "Top errors", group: "Quality", unit: "count", kind: "table", event: "text",
     about: "Error messages ranked by how often they happen, with the versions and platforms they appear on." },
+
+  // --- Performance: measured in players' browsers by the SDK. Timings show the 75th percentile: three in four sessions were at least this fast.
+  { id: "lcp", title: "Largest contentful paint", group: "Performance", unit: "ms", kind: "series", dims: SEG, good: "down",
+    about: "How long until the biggest thing on screen had appeared: when the game looked loaded. The 75th percentile: three in four sessions were at least this fast. Under 2.5 seconds is good, over 4 is poor." },
+  { id: "inp", title: "Interaction delay", group: "Performance", unit: "ms", kind: "series", dims: SEG, good: "down",
+    about: "The slowest response to a tap, click or key press in a session (Interaction to Next Paint), 75th percentile. Under 200 ms feels instant, over 500 ms feels broken." },
+  { id: "cls", title: "Layout shift", group: "Performance", unit: "number", kind: "series", dims: SEG, good: "down",
+    about: "How much the page jumped around without the player causing it (Cumulative Layout Shift), 75th percentile. Under 0.1 is good, over 0.25 is poor." },
+  { id: "fcp", title: "First contentful paint", group: "Performance", unit: "ms", kind: "series", dims: SEG, good: "down",
+    about: "How long until anything at all appeared on screen, 75th percentile. Under 1.8 seconds is good." },
+  { id: "ttfb", title: "Time to first byte", group: "Performance", unit: "ms", kind: "series", dims: SEG, good: "down",
+    about: "How long the server took to start answering the page request, 75th percentile. Under 0.8 seconds is good. Slow here means hosting or network, not the game's code." },
+  { id: "load_time", title: "Page load time", group: "Performance", unit: "ms", kind: "series", dims: SEG, good: "down",
+    about: "How long until the page and everything it loads at start had finished loading, 75th percentile." },
+  { id: "fps", title: "Frame rate", group: "Performance", unit: "number", kind: "series", dims: SEG, good: "up",
+    about: "Average frames per second while the game was on screen. 60 is smooth on most displays; under 30 feels choppy." },
+  { id: "slow_frames", title: "Slow frames", group: "Performance", unit: "percent", kind: "series", dims: SEG, good: "down",
+    about: "Share of frames that took longer than 50 ms: the stutters a player notices." },
 
   // --- Audience
   { id: "platforms", title: "Platforms", group: "Audience", unit: "count", kind: "table",

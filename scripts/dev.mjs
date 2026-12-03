@@ -15,8 +15,8 @@ const run = (cmd, args) => spawn(cmd, args, { stdio: "inherit" }).on("exit", (co
 run("node", ["scripts/build.mjs", "--watch"]);
 while (!existsSync("public/assets/main.js")) await new Promise((r) => setTimeout(r, 200));
 wrangler("d1", "migrations", "apply", "DB", "--local");
-run("npx", ["wrangler", "dev", "--port", PORT]);
-run("npx", ["wrangler", "dev", "-c", "wrangler.site.jsonc", "--port", PORT + 1, "--inspector-port", 9230]);
+run("pnpm", ["exec", "wrangler", "dev", "--port", PORT]);
+run("pnpm", ["exec", "wrangler", "dev", "-c", "wrangler.site.jsonc", "--port", PORT + 1, "--inspector-port", 9230]);
 
 const api = (path, init) => fetch(`http://localhost:${PORT}/api${path}`, { ...init, headers: { authorization: `Bearer ${token}` } });
 while (!(await api("/me").then((r) => r.ok, () => false))) await new Promise((r) => setTimeout(r, 300));

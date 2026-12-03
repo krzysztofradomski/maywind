@@ -57,6 +57,7 @@ export function useSize<T extends HTMLElement>() {
 
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const plain = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const small = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 }); // scores under 1 (layout shift) need the third digit
 
 export function fmt(v: number | null | undefined, unit: Unit | "text" | undefined, currency = "USD", short = false): string {
   if (v === null || v === undefined || Number.isNaN(v)) return "–";
@@ -66,10 +67,11 @@ export function fmt(v: number | null | undefined, unit: Unit | "text" | undefine
       const s = Math.round(v);
       return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s` : `${s}s`;
     }
+    case "ms": return v >= 1000 ? `${plain.format(Math.round(v / 100) / 10)} s` : `${Math.round(v)} ms`;
     case "money":
       try { return new Intl.NumberFormat("en-US", { style: "currency", currency, notation: Math.abs(v) >= 10000 ? "compact" : "standard", maximumFractionDigits: Math.abs(v) < 100 ? 2 : 0 }).format(v); }
       catch { return `${plain.format(v)} ${currency}`; }
-    default: return Math.abs(v) >= 10000 || short && Math.abs(v) >= 1000 ? compact.format(v) : plain.format(v);
+    default: return Math.abs(v) >= 10000 || short && Math.abs(v) >= 1000 ? compact.format(v) : Math.abs(v) < 1 ? small.format(v) : plain.format(v);
   }
 }
 

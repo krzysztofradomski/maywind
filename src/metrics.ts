@@ -289,6 +289,19 @@ const economyRows = (c: Ctx) => q<{ currency: string; item: string; earned: numb
      COUNT(DISTINCT install_id) AS installs
    FROM f WHERE type = 'resource' AND day BETWEEN :from AND :to GROUP BY currency, item ORDER BY earned + spent DESC LIMIT 80`);
 
+// A measurement the SDK takes itself (a web vital), as its 75th percentile per day and over the whole period:
+// three in four sessions were at least this good. The period's figure is its own percentile, not an average of the days.
+async function p75(c: Ctx, name: string, unit: Unit): Promise<SeriesResult> {
+  const at = (day: string, k: string) => `, v AS (SELECT ${day} AS day, ${k} AS k, value FROM f WHERE type = 'perf' AND name = :perf AND day BETWEEN :from AND :to),
+      r AS (SELECT day, k, value, ROW_NUMBER() OVER (PARTITION BY day, k ORDER BY value) AS rn, COUNT(*) OVER (PARTITION BY day, k) AS n FROM v)
+    SELECT day, k, value AS v FROM r WHERE rn = (n * 3 + 3) / 4`;
+  const [daily, [whole]] = await Promise.all([q<Row3>(c, at("day", dimSql(c)), { perf: name }), q<Row3>(c, at("''", `'${ALL}'`), { perf: name })]);
+  return toSeries(c, unit, grid(daily), { total: "overall", overall: whole ? round(Number(whole.v), unit) : null });
+}
+// The plain average of a measurement, weighted by how many sessions reported it.
+const perfAverage = async (c: Ctx, name: string, unit: Unit) =>
+  ratio(c, unit, await evDaily(c, "SUM(value)", `type = 'perf' AND name = '${name}'`), await evDaily(c, "COUNT(*)", `type = 'perf' AND name = '${name}'`));
+
 // --- the metrics
 
 const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
@@ -371,6 +384,15 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
   },
   ad_impressions: async (c) => toSeries(c, "count", await evDaily(c, "COUNT(*)", c.dim === "status" ? "type = 'ad'" : "type = 'ad' AND status = 'show'"), { total: "total", additive: true }),
   ad_revenue: async (c) => toSeries(c, "money", await evDaily(c, "SUM(value)", "type = 'ad' AND value IS NOT NULL"), { total: "total", additive: true }),
+
+  lcp: (c) => p75(c, "lcp", "ms"),
+  inp: (c) => p75(c, "inp", "ms"),
+  cls: (c) => p75(c, "cls", "number"),
+  fcp: (c) => p75(c, "fcp", "ms"),
+  ttfb: (c) => p75(c, "ttfb", "ms"),
+  load_time: (c) => p75(c, "load", "ms"),
+  fps: (c) => perfAverage(c, "fps", "number"),
+  slow_frames: (c) => perfAverage(c, "slow_frames", "percent"),
 
   resource_earned: async (c) => toSeries(c, "number", await evDaily(c, "SUM(value)", "type = 'resource' AND status = 'source'", true), { total: "total", additive: true }),
   resource_spent: async (c) => toSeries(c, "number", await evDaily(c, "SUM(value)", "type = 'resource' AND status = 'sink'", true), { total: "total", additive: true }),
@@ -547,7 +569,7 @@ export async function live(db: D1Database, id: string, since: number) {
   const from = Math.max(since, now - 120000);
   const [events, [active], minutes, stages] = await Promise.all([
     projectQuery(db, id,
-      "SELECT type, name, status, value, platform, country, version, ts, substr(session_id, -6) AS session FROM ev WHERE ts > :after AND ts <= :now ORDER BY ts DESC LIMIT 400", { after: from, now }),
+      "SELECT type, name, status, value, platform, country, version, ts, substr(session_id, -6) AS session FROM ev WHERE ts > :after AND ts <= :now AND type != 'perf' ORDER BY ts DESC LIMIT 400", { after: from, now }),
     projectQuery<{ n: number; sessions: number }>(db, id, "SELECT COUNT(DISTINCT install_id) AS n, COUNT(DISTINCT session_id) AS sessions FROM ev WHERE ts > :after AND ts <= :now", { after: now - 300000, now }),
     projectQuery<{ m: number; n: number; installs: number }>(db, id,
       "SELECT CAST(ts / 60000 AS INTEGER) AS m, COUNT(*) AS n, COUNT(DISTINCT install_id) AS installs FROM ev WHERE ts > :after AND ts <= :now GROUP BY m ORDER BY m", { after: now - 1800000, now }),

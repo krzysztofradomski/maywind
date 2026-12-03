@@ -16,7 +16,7 @@ if (!wireImport.test(sdk)) throw new Error("build: sdk/maywind.ts must import ./
 mkdirSync("sdk/dist", { recursive: true });
 // Its types stay exported (games name Platform); its constants become internals, so they are not public SDK API.
 writeFileSync("sdk/dist/maywind.ts", sdk.replace(wireImport, () => readFileSync("sdk/wire.ts", "utf8").replace(/^export const /gm, "const ")));
-execFileSync("npx", ["tsc", "-p", "sdk"], { stdio: "inherit" });
+execFileSync("pnpm", ["exec", "tsc", "-p", "sdk"], { stdio: "inherit" });
 cpSync("example", "public/example", { recursive: true });
 for (const f of ["index.html", "theme.js", "_headers"]) cpSync(`admin/${f}`, `public/${f}`);
 

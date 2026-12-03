@@ -1,0 +1,102 @@
+// Remote config and A/B experiments (src/config.ts).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { api, batch, call, env, post, send, useWorker } from "./worker.mjs";
+
+useWorker({ seed: true });
+
+test("remote config is versioned, guarded against overwrites, and served to the game by key", async () => {
+  const empty = await (await send("/v1/c?k=pk_a")).json();
+  assert.deepEqual(empty, { v: 0, values: {}, experiments: [] });
+  const v1 = await api("/games/A/config", { method: "PUT", body: { values: { speed: 1, title: "Hi" }, note: "first", expected_version: 0 } });
+  assert.equal(v1.body.version, 1);
+  const stale = await api("/games/A/config", { method: "PUT", body: { values: { speed: 2 }, expected_version: 0 } });
+  assert.equal(stale.status, 400);
+  assert.match(stale.body.error, /version 1/);
+  assert.equal((await api("/games/A/config", { method: "PUT", body: { values: { "bad key": 1 } } })).status, 400);
+  await api("/games/A/config", { method: "PUT", body: { values: { speed: 2, title: "Hi" }, expected_version: 1 } });
+  const got = (await api("/games/A/config")).body;
+  assert.equal(got.version, 2);
+  assert.deepEqual(got.history.map((h) => h.version), [2, 1]);
+
+  const res = await send("/v1/c?k=pk_a");
+  assert.equal(res.headers.get("access-control-allow-origin"), "*");
+  assert.deepEqual(await res.json(), { v: 2, values: { speed: 2, title: "Hi" }, experiments: [] });
+  assert.deepEqual((await (await send("/v1/c?k=pk_b")).json()).values, {}, "game B has its own config");
+});
+
+test("running experiments are published to the game and results are counted per variant", async () => {
+  const exp = { id: "speed_test", name: "Speed", status: "running", goal: "shop:buy", variants: [{ name: "slow", weight: 1, values: { speed: 1 } }, { name: "fast", weight: 1, values: { speed: 3 } }] };
+  assert.equal((await api("/games/A/experiments", { method: "PUT", body: exp })).status, 200);
+  assert.equal((await api("/games/A/experiments", { method: "PUT", body: { ...exp, variants: [exp.variants[0]] } })).status, 400);
+  const live = await (await send("/v1/c?k=pk_a")).json();
+  assert.deepEqual(live.experiments, [{ id: "speed_test", variants: exp.variants }]);
+
+  await post(batch({ install: "install-0001", session: "session-0002" }, { type: "design", name: "shop:buy", value: 5 }));
+  const { experiments } = (await api("/games/A/experiments")).body;
+  const fast = experiments[0].results.find((r) => r.variant === "fast");
+  assert.equal(fast.installs, 1);
+  assert.deepEqual(fast.goal, { n: 1, of: 1 });
+
+  await api("/games/A/experiments", { method: "PUT", body: { ...exp, status: "stopped" } });
+  assert.deepEqual((await (await send("/v1/c?k=pk_a")).json()).experiments, []);
+});
+
+test("a game runs at most ten experiments at once, the most one batch may report", async () => {
+  const { id, key } = (await api("/games", { method: "POST", body: { name: "Many tests" } })).body;
+  const exp = (n, status = "running") => ({ id: `exp-${n}`, status, variants: [{ name: "a", weight: 1 }, { name: "b", weight: 1 }] });
+  for (let n = 1; n <= 10; n++) assert.equal((await api(`/games/${id}/experiments`, { method: "PUT", body: exp(n) })).status, 200);
+  const eleventh = await api(`/games/${id}/experiments`, { method: "PUT", body: exp(11) });
+  assert.equal(eleventh.status, 400);
+  assert.match(eleventh.body.error, /10 experiments.*Stop one/);
+  assert.equal((await api(`/games/${id}/experiments`, { method: "PUT", body: exp(11, "draft") })).status, 200, "a draft is fine");
+  assert.equal((await api(`/games/${id}/experiments`, { method: "PUT", body: exp(3) })).status, 200, "saving one that already runs is fine");
+  const live = await (await send(`/v1/c?k=${key}`)).json();
+  assert.equal(live.experiments.length, 10);
+  // What the SDK would report for all of them is a batch the Worker takes.
+  const ab = Object.fromEntries(live.experiments.map((e) => [e.id, "a"]));
+  assert.equal((await post(batch({ key, ab }))).status, 204);
+});
+
+test("deleting an experiment removes its assignments and stops publishing it", async () => {
+  const { id, key } = (await api("/games", { method: "POST", body: { name: "One test" } })).body;
+  await api(`/games/${id}/experiments`, { method: "PUT", body: { id: "pace", status: "running", variants: [{ name: "a", weight: 1 }, { name: "b", weight: 1 }] } });
+  await post(batch({ key, ab: { pace: "a" } }));
+  const left = async () => (await env.DB.prepare("SELECT (SELECT COUNT(*) FROM assignments WHERE project_id = ?1) + (SELECT COUNT(*) FROM experiments WHERE project_id = ?1) AS n").bind(id).first()).n;
+  assert.equal(await left(), 2);
+  assert.equal((await api(`/games/${id}/experiments/pace`, { method: "DELETE" })).status, 200);
+  assert.equal(await left(), 0);
+  assert.deepEqual((await (await send(`/v1/c?k=${key}`)).json()).experiments, []);
+});
+
+test("config and experiment input is checked, and each refusal says what to fix", async () => {
+  const { id } = (await api("/games", { method: "POST", body: { name: "Checks" } })).body;
+  const config = async (values) => (await api(`/games/${id}/config`, { method: "PUT", body: { values } })).body.error;
+  assert.match(await config([1, 2]), /object of key\/value pairs/);
+  assert.match(await config(null), /object of key\/value pairs/);
+  assert.match(await config({ "two words": 1 }), /Bad config key "two words"/);
+  assert.match(await config({ big: "x".repeat(33000) }), /larger than 32 KB/);
+  const noted = (await api(`/games/${id}/config`, { method: "PUT", body: { values: { a: 1 }, note: "n".repeat(500) } })).body;
+  assert.equal(noted.history[0].note.length, 200, "a long note is cut, not refused");
+
+  const two = [{ name: "a", weight: 1 }, { name: "b", weight: 1 }];
+  const experiment = async (over) => (await api(`/games/${id}/experiments`, { method: "PUT", body: { id: "exp", variants: two, ...over } })).body.error;
+  assert.match(await experiment({ id: "has space" }), /Experiment id uses/);
+  assert.match(await experiment({ status: "paused" }), /draft, running or stopped/);
+  assert.match(await experiment({ goal: "not a name!" }), /Goal must be a custom event name/);
+  assert.match(await experiment({ variants: [two[0]] }), /2 to 6 variants/);
+  assert.match(await experiment({ variants: [two[0], two[0]] }), /both named "a"/);
+  assert.match(await experiment({ variants: [two[0], { name: "b", weight: 0 }] }), /"b" needs a weight above 0/);
+  assert.match(await experiment({ variants: [two[0], { name: "b!", weight: 1 }] }), /Variant names use/);
+  assert.match(await experiment({ variants: [two[0], { name: "b", weight: 1, values: { "bad key": 1 } }] }), /Bad config key/);
+  assert.match(await experiment({ variants: [two[0], null] }), /Variant names use/);
+  assert.equal(await experiment({ goal: "shop:*" }), undefined, "a prefix goal is fine");
+  const saved = (await api(`/games/${id}/experiments`)).body.experiments[0];
+  assert.deepEqual([saved.status, saved.name, saved.goal, saved.started_at], ["draft", "exp", "shop:*", null], "defaults: a draft named after its id");
+
+  const tune = async (args) => (await call("update_game_config", { game: id, ...args })).content[0].text;
+  assert.match(await tune({ expected_version: 1, set: "wind=1" }), /"set" must be an object/);
+  assert.match(await tune({ expected_version: 1, remove: "wind" }), /"set" must be an object/);
+  assert.match(await tune({ expected_version: 1 }), /Nothing to change/);
+  assert.match(await tune({ expected_version: 1, set: { "bad key": 1 } }), /Bad config key/);
+});

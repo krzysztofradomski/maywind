@@ -55,6 +55,12 @@ export const PRESETS: (Dashboard & { about: string })[] = [
     { metric: "top_errors", w: 12 },
     { metric: "error_installs", w: 12 },
   ] },
+  { id: "performance", name: "Performance", about: "How fast the game loads and how smoothly it runs, measured in players' browsers.", layout: [
+    { metric: "lcp", w: 4 }, { metric: "inp", w: 4 }, { metric: "cls", w: 4 },
+    { metric: "fps", w: 6 }, { metric: "slow_frames", w: 6 },
+    { metric: "lcp", dim: "platform", w: 6, title: "Largest contentful paint by platform" }, { metric: "fps", dim: "version", w: 6, title: "Frame rate by version" },
+    { metric: "load_time", w: 4 }, { metric: "fcp", w: 4 }, { metric: "ttfb", w: 4 },
+  ] },
   { id: "audience", name: "Audience", about: "Who plays: platforms, countries and game versions.", layout: [
     { metric: "dau", dim: "platform", w: 6, title: "Active installs by platform" }, { metric: "new_installs", dim: "country", viz: "bar", w: 6, title: "New installs by country" },
     { metric: "countries", w: 12 }, { metric: "platforms", w: 12 }, { metric: "versions", w: 12 },

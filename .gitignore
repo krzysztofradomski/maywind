@@ -7,3 +7,5 @@ site/hero.js
 site/fonts/
 .DS_Store
 preview/
+test/.build/
+coverage/

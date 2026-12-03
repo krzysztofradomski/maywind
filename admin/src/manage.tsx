@@ -330,7 +330,7 @@ export function SetupPage() {
         <div class="panel stack">
           <ol class="steps">
             <li class="done"><div class="stack"><b>Copy the SDK into your game</b>
-              <span class="muted">One file, no dependencies, about 3 KB compressed. It works on the web, in Capacitor and in Electron.</span>
+              <span class="muted">One file, no dependencies, about 4 KB compressed. It works on the web, in Capacitor and in Electron.</span>
               <div class="row"><a class="btn" href="/sdk/maywind.js" download><Icon name="download" />Download maywind.js</a><a class="btn quiet" href="/sdk/maywind.d.ts" download>TypeScript types</a></div></div></li>
             <li class="done"><div class="stack"><b>Start it when the game starts</b>
               <Code text={`import * as maywind from "./maywind.js";\n\nmaywind.init({\n  key: "${game.public_key}",\n  version: "1.0.0", // your game's version\n  endpoint: "${origin}",\n});`} /></div></li>

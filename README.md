@@ -7,7 +7,7 @@ Open game analytics you run yourself, with remote config and A/B tests. Built fo
 - **Admin app.** An overview that says in plain words what changed, eight default dashboards, a live view, and custom dashboards you build from 47 metrics.
 - **Remote config and A/B tests.** Change a number in the admin and players get it on their next launch, with no new build.
 - **MCP server.** Claude, ChatGPT, Cursor and other agents can answer "where do players quit?" and tune the config.
-- **SDK.** One TypeScript file, no dependencies, about 3 KB compressed.
+- **SDK.** One TypeScript file, no dependencies, about 4 KB compressed.
 
 It is one Cloudflare Worker with a D1 (SQLite) database. One deployment serves every game you make.
 
@@ -41,21 +41,29 @@ maywind.variant("level6_difficulty");                 // "control" | "easier" | 
 maywind.optOut(true); // stops sending and deletes queued events; remembered
 ```
 
+**Performance is measured for you.** In a browser, the SDK also records how fast the game loaded (time to first byte, first and largest contentful paint, page load), how it responded (interaction delay, layout shift) and how smoothly it ran (frame rate, share of slow frames), and sends them when the page is hidden. They appear on the Performance dashboard, timings as the 75th percentile. A browser that cannot measure one of them sends the rest. Turn it off with `init({ ..., performance: false })`.
+
 Sessions start on `init` and after the game has been in the background for more than 5 minutes. Events are queued in `localStorage`, sent every 10 seconds and when the page is hidden or closed, and kept for retry while offline (up to 500 events). Remote config is cached, so the last known values work offline. An event the server would refuse (a zero or negative `earn`, a currency that is not three letters, an empty error message, a name with spaces) is dropped by the SDK with a console warning, so it cannot take the rest of its batch with it. If the server refuses a batch anyway (wrong key, a version string with spaces), the SDK logs the reason once.
 
 **Choose the event address once.** Every shipped build sends to it, so it is permanent. Avoid `analytics`, `telemetry` or `track` in the hostname: ad blockers drop requests that contain them.
 
 ## Run it locally
 
-Needs Node 24 or newer.
+Needs Node 24 or newer and [pnpm](https://pnpm.io) 12.
 
 ```bash
-npm install
-npm test
-npm run dev
+pnpm install
 ```
 
-`npm run dev` builds the admin, applies migrations, starts the Worker and loads a demo game ("Paper Kites": 90 days of players, purchases, errors and an A/B test).
+```bash
+pnpm test
+```
+
+```bash
+pnpm run dev
+```
+
+`pnpm run dev` builds the admin, applies migrations, starts the Worker and loads a demo game ("Paper Kites": 90 days of players, purchases, errors and an A/B test).
 
 | | |
 |---|---|
@@ -71,19 +79,19 @@ On the Live page of the demo game, "Send demo players" makes simulated players a
 
 **By hand.**
 
-1. `npx wrangler login`
+1. `pnpm exec wrangler login`
 2. Create the database and key store, and paste their ids into `wrangler.jsonc`:
 
    ```bash
-   npx wrangler d1 create maywind
+   pnpm exec wrangler d1 create maywind
    ```
 
    ```bash
-   npx wrangler kv namespace create maywind
+   pnpm exec wrangler kv namespace create maywind
    ```
 
-3. Set your admin password: `npx wrangler secret put ADMIN_TOKEN`
-4. Deploy (builds, applies migrations, deploys): `npm run deploy`
+3. Set your admin password: `pnpm exec wrangler secret put ADMIN_TOKEN`
+4. Deploy (builds, applies migrations, deploys): `pnpm run deploy`
 5. Optional: uncomment `routes` in `wrangler.jsonc` to use your own hostnames, for example `in.example.com` for events and `maywind.example.com` for the admin. Both can point at the same Worker.
 
 The rate limit is per game key, 1000 requests per 10 seconds (`ratelimits` in `wrangler.jsonc`).
@@ -141,7 +149,30 @@ Retention is strict: an install counts for day N only if it played exactly N day
 | `admin/` | The admin app (Preact, hand-drawn SVG charts, no chart library). `admin/_headers` sets its content policy: scripts only from the deployment itself |
 | `sdk/maywind.ts` | The SDK. The build inlines `sdk/wire.ts`, so what ships is one file |
 | `migrations/` | D1 schema. `project_id` is on every row and leads every index |
-| `site/`, `wrangler.site.jsonc` | The maywind.app landing page (`npm run deploy:site`) |
+| `site/`, `wrangler.site.jsonc` | The maywind.app landing page (`pnpm run deploy:site`) |
+
+### Tests
+
+`pnpm test` builds, type-checks and runs every file in `test/`. `pnpm run coverage` does the same and fails under 95% of lines, 85% of functions or 85% of branches. Both run on every commit to `main` and every pull request (`.github/workflows/test.yml`).
+
+| File | What it tests |
+|---|---|
+| `validate.test.mjs`, `ingest.test.mjs` | What a batch must look like, and the public endpoints games talk to |
+| `db.test.mjs` | The game store: one game's rows only, appending, erasing |
+| `metrics.test.mjs` | Every metric with every breakdown, and exact headline numbers |
+| `config.test.mjs` | Remote config and A/B tests |
+| `api.test.mjs`, `mcp.test.mjs` | The admin API and sign-in; the MCP server |
+| `sdk.test.mjs` | The built SDK in a pretend browser, sending to the real Worker |
+| `admin-app.test.mjs`, `admin.test.mjs` | The admin app in a DOM against the real Worker: every screen, the charts, its helpers |
+| `site.test.mjs`, `example.test.mjs` | The landing page and the SDK example page |
+| `scripts.test.mjs` | What the build writes and what `create-project` does |
+| `e2e.test.mjs` | The built project under `wrangler dev`: static files and headers, sign-in, events in, numbers out, MCP |
+
+`test/worker.mjs` is the shared setup for the Worker's tests.
+
+### Dependencies
+
+Installed with pnpm, with these rules in `pnpm-workspace.yaml`: a release is not used until it is a day old, a version with weaker publisher verification than an earlier one is refused, dependencies of dependencies must come from the registry, and only `esbuild` and `workerd` may run install scripts.
 
 ### Event payload
 
@@ -160,7 +191,7 @@ Retention is strict: an install counts for day N only if it played exactly N day
 }
 ```
 
-Types: `session_start`, `session_end`, `progress`, `design`, `business`, `resource`, `ad`, `error`. Up to 100 events per batch; timestamps up to 30 days old are accepted. Any invalid event rejects the whole batch with `400`, so the SDK checks names before queueing.
+Types: `session_start`, `session_end`, `progress`, `design`, `business`, `resource`, `ad`, `error`, `perf` (a measurement: `name` such as `lcp` or `fps`, and a `value`). Up to 100 events per batch; timestamps up to 30 days old are accepted. Any invalid event rejects the whole batch with `400`, so the SDK checks names before queueing.
 
 ### Known limits
 

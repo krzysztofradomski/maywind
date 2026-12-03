@@ -372,3 +372,83 @@ test("variants are handed out by weight", async () => {
   await drain();
   assert.ok(fast > 70 && fast < 130, `about a quarter should be in "fast", got ${fast} of 400`);
 });
+
+// --- performance: web vitals and frame rate
+
+// The browser's measuring tools, faked: observers the test can feed entries to, and frames it can run by hand.
+function browserPerformance({ types = ["largest-contentful-paint", "paint", "layout-shift", "event"], navigation = { responseStart: 180.4, loadEventEnd: 1250 } } = {}) {
+  const real = { PO: globalThis.PerformanceObserver, entries: performance.getEntriesByType, raf: globalThis.requestAnimationFrame };
+  const observers = {};
+  let next = null;
+  globalThis.PerformanceObserver = class {
+    static supportedEntryTypes = types;
+    constructor(cb) { this.cb = cb; }
+    observe(o) { observers[o.type] = { cb: this.cb, options: o }; }
+  };
+  performance.getEntriesByType = (type) => (type === "navigation" && navigation ? [navigation] : []);
+  globalThis.requestAnimationFrame = (cb) => { next = cb; return 1; };
+  return {
+    observers,
+    emit: (type, ...entries) => observers[type].cb({ getEntries: () => entries }),
+    frames: (...times) => { for (const t of times) { const cb = next; next = null; cb(t); } },
+    restore: () => { globalThis.PerformanceObserver = real.PO; performance.getEntriesByType = real.entries; if (real.raf) globalThis.requestAnimationFrame = real.raf; else delete globalThis.requestAnimationFrame; },
+  };
+}
+const perfRows = async (id) => Object.fromEntries((await stored(id)).filter((r) => r.type === "perf").map((r) => [r.name, r.value]));
+
+test("web vitals and frame rate are measured by the browser and sent once, when the page is first hidden", async () => {
+  const game = await newGame();
+  const b = browserPerformance();
+  try {
+    const sdk = await start(game);
+    assert.deepEqual(Object.keys(b.observers).sort(), ["event", "largest-contentful-paint", "layout-shift", "paint"]);
+    assert.ok(Object.values(b.observers).every((o) => o.options.buffered), "entries from before init are still read");
+    b.emit("paint", { name: "first-paint", startTime: 300 }, { name: "first-contentful-paint", startTime: 412.6 });
+    b.emit("largest-contentful-paint", { startTime: 900 }, { startTime: 1840.2 }); // the last candidate is the one that counts
+    // Two bursts of layout shift; the worse one is the score. A shift right after input is the player's own doing.
+    b.emit("layout-shift", { startTime: 1000, value: 0.05 }, { startTime: 1500, value: 0.04 }, { startTime: 9000, value: 0.2, hadRecentInput: true }, { startTime: 20000, value: 0.03 });
+    b.emit("event", { duration: 500 }, { interactionId: 7, duration: 64 }, { interactionId: 8, duration: 216 }, { interactionId: 9, duration: 48 });
+    // 61 smooth frames (16 ms apart), then one that took 200 ms.
+    b.frames(...Array.from({ length: 62 }, (_, i) => 1000 + i * 16), 1000 + 61 * 16 + 200);
+    hide();
+    await drain();
+    assert.deepEqual(await perfRows(game.id), { fcp: 412.6, lcp: 1840.2, cls: 0.09, inp: 216, ttfb: 180.4, load: 1250, fps: 52.721, slow_frames: 1.613 });
+
+    // Coming back and leaving again: the page-load numbers are not sent twice, the frame rate of the new stretch is.
+    show();
+    b.frames(...Array.from({ length: 62 }, (_, i) => 50000 + i * 10));
+    hide();
+    await drain();
+    const rows = (await stored(game.id)).filter((r) => r.type === "perf");
+    assert.equal(rows.filter((r) => r.name === "lcp").length, 1);
+    assert.deepEqual(rows.filter((r) => r.name === "fps").map((r) => r.value), [52.721, 100], "the time spent hidden is not counted as one long frame");
+    assert.ok(net.posts.every((p) => p.status === 204), "the Worker accepts every measurement");
+    void sdk;
+  } finally { b.restore(); }
+});
+
+test("only what the browser can measure is sent, and performance: false sends none of it", async () => {
+  const game = await newGame();
+  let b = browserPerformance({ types: ["paint"], navigation: null });
+  try {
+    await start(game);
+    assert.deepEqual(Object.keys(b.observers), ["paint"]);
+    b.emit("paint", { name: "first-contentful-paint", startTime: 300 });
+    b.frames(1, 2, 3); // too few frames to call a frame rate
+    hide();
+    await drain();
+    assert.deepEqual(await perfRows(game.id), { fcp: 300 }, "no layout-shift support means no score, not a score of 0");
+  } finally { b.restore(); }
+
+  browser();
+  const other = await newGame();
+  b = browserPerformance();
+  try {
+    await start(other, { performance: false });
+    assert.deepEqual(Object.keys(b.observers), []);
+    hide();
+    await drain();
+    assert.deepEqual(await perfRows(other.id), {});
+    assert.deepEqual((await stored(other.id)).map((r) => r.type), ["session_start", "session_end"]);
+  } finally { b.restore(); }
+});

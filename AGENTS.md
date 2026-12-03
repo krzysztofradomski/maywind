@@ -14,6 +14,10 @@ Rules that must survive every change:
 - **SDK stays dependency-free** and small, and must work on plain web, Capacitor and Electron.
 - **Charts** follow the rules in `admin/src/charts.tsx`: one axis, thin marks, a legend for two or more series, a tooltip that lists every series, a table view, and colours that follow the entity (a platform keeps its colour everywhere).
 
-Before finishing: `npm test`, and for anything visible `npm run dev` and look at it in the browser, in both themes. After changing `wrangler.jsonc`, run `npm run types`.
+Before finishing: `pnpm test`, and for anything visible `pnpm run dev` and look at it in the browser, in both themes. After changing `wrangler.jsonc`, run `pnpm run types`.
 
 Ask before deploying, creating Cloudflare resources or buying domains.
+
+Tests live in `test/`, one file per module or surface (the table is in `README.md`). A change to a module comes with a test in that module's file, and a new surface gets a file of its own. `pnpm run coverage` must stay above its minimum; the pipeline in `.github/workflows/test.yml` runs it on every commit to `main`.
+
+Dependencies are installed with pnpm under the rules in `pnpm-workspace.yaml`. Don't loosen them, and don't add a package to `allowBuilds` without reading its install script.

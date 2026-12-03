@@ -15,6 +15,8 @@
 //   maywind.variant("level6_difficulty");                    // "control" | "easier" | null
 //
 //   maywind.optOut(true); // stops sending and clears queued events, remembered across launches
+//
+// Load time, web vitals and frame rate are measured in the browser and sent by themselves; init({ performance: false }) turns that off.
 
 import { MAX_EVENTS, problem, type AdAction, type Platform, type ProgressStatus, type Severity, type WireBatch, type WireEvent } from "./wire.ts";
 
@@ -30,6 +32,7 @@ export type Options = {
   platform?: Platform; // auto-detected for Capacitor; pass "steam" from Electron builds
   endpoint?: string;
   flushInterval?: number; // ms, default 10000
+  performance?: boolean; // measure web vitals, load time and frame rate; default true
 };
 
 type Event = WireEvent & { s: string; v: string }; // queued with the session and version it happened in
@@ -141,6 +144,58 @@ export function variant(experiment: string): string | null {
   return assigned[experiment] ?? null;
 }
 
+// --- performance: web vitals and frame rate, measured by the browser and sent when the page is hidden
+
+const vitals: Record<string, number> = {};
+let vitalsSent = false, frames = 0, slowFrames = 0, frameMs = 0, lastFrame = 0;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function watch(type: string, each: (e: any) => void, more = {}) {
+  if (!PerformanceObserver.supportedEntryTypes?.includes(type)) return false;
+  new PerformanceObserver((list) => list.getEntries().forEach(each)).observe({ type, buffered: true, ...more });
+  return true;
+}
+
+function measure() {
+  if (typeof PerformanceObserver === "undefined") return;
+  try {
+    watch("paint", (e) => { if (e.name === "first-contentful-paint") vitals.fcp = e.startTime; });
+    watch("largest-contentful-paint", (e) => { vitals.lcp = e.startTime; }); // the last candidate is the one that counts
+    // Layout shift: the worst burst of shifts (under 1 s apart, 5 s at most), leaving out ones the player's own input caused.
+    let burst = 0, first = 0, last = 0;
+    if (watch("layout-shift", (e) => {
+      if (e.hadRecentInput) return;
+      if (e.startTime - last > 1000 || e.startTime - first > 5000) { burst = 0; first = e.startTime; }
+      last = e.startTime;
+      burst += e.value;
+      vitals.cls = Math.max(vitals.cls, burst);
+    })) vitals.cls = 0;
+    // ponytail: the slowest interaction. The standard drops one outlier per 50 interactions; do that if long sessions skew it.
+    watch("event", (e) => { if (e.interactionId) vitals.inp = Math.max(vitals.inp ?? 0, e.duration); }, { durationThreshold: 40 });
+  } catch { /* an observer this browser refuses: send what the others measure */ }
+  if (typeof requestAnimationFrame !== "function") return;
+  const frame = (t: number) => {
+    if (lastFrame) { frames++; frameMs += t - lastFrame; if (t - lastFrame > 50) slowFrames++; }
+    lastFrame = t;
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
+function reportPerformance() {
+  const send = (name: string, value: number) => push({ type: "perf", name, value: Math.round(value * 1000) / 1000 });
+  if (!vitalsSent) { // page-load numbers go once; the page is hidden many times
+    vitalsSent = true;
+    const nav = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
+    if (nav?.responseStart) vitals.ttfb = nav.responseStart;
+    if (nav?.loadEventEnd) vitals.load = nav.loadEventEnd;
+    for (const name in vitals) send(name, vitals[name]);
+  }
+  // Frame rate over the stretch the page was visible, once there is about a second of it.
+  if (frames >= 60) { send("fps", (frames * 1000) / frameMs); send("slow_frames", (slowFrames / frames) * 100); }
+  frames = slowFrames = frameMs = lastFrame = 0; // lastFrame 0: the hidden time is not a frame
+}
+
 // --- sending
 
 // The leading run of events that share a session (the server takes one session per batch).
@@ -200,6 +255,7 @@ function flushNow() {
 function onVisibility() {
   if (document.visibilityState === "hidden") {
     hiddenAt = Date.now();
+    if (opts!.performance) reportPerformance();
     push({ type: "session_end", value: hiddenAt - sessionStart });
     flushNow();
   } else if (hiddenAt && Date.now() - hiddenAt > NEW_SESSION_AFTER_MS) {
@@ -210,13 +266,14 @@ function onVisibility() {
 export function init(o: Options): void {
   if (opts) return;
   if (!o.key || !o.version) throw new Error("maywind.init needs key and version");
-  opts = { platform: detectPlatform(), endpoint: DEFAULT_ENDPOINT, flushInterval: 10000, ...o };
+  opts = { platform: detectPlatform(), endpoint: DEFAULT_ENDPOINT, flushInterval: 10000, performance: true, ...o };
   opts.endpoint = opts.endpoint.replace(/\/+$/, "");
   // ponytail: one saved queue per game, so two open tabs can both send what one of them saved. Key it per tab if that shows up.
   try { queue = JSON.parse(store.get(Q) ?? "[]"); } catch { /* damaged: start empty */ }
   if (!Array.isArray(queue)) queue = [];
   try { const cached = store.get(CFG); if (cached) applyRemote(JSON.parse(cached)); } catch { /* bad cache: wait for a fresh copy */ }
   startSession();
+  if (opts.performance) measure();
   setInterval(flush, opts.flushInterval);
   addEventListener("pagehide", flushNow);
   document.addEventListener("visibilitychange", onVisibility);

@@ -1,11 +1,11 @@
 // Creates a project in D1 and its public key in KV, then prints both.
-//   npm run create-project -- "My Game"            (local, for wrangler dev)
-//   npm run create-project -- "My Game" --remote   (your Cloudflare account)
+//   pnpm create-project "My Game"            (local, for wrangler dev)
+//   pnpm create-project "My Game" --remote   (your Cloudflare account)
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 
 export function wrangler(...args) {
-  return execFileSync("npx", ["wrangler", ...args], { encoding: "utf8", env: { ...process.env, CI: "1" } });
+  return execFileSync("pnpm", ["exec", "wrangler", ...args], { encoding: "utf8", env: { ...process.env, CI: "1" } });
 }
 
 export function createProject(name, { remote = false, id = "p_" + randomBytes(6).toString("hex"), key = "pk_" + randomBytes(18).toString("base64url") } = {}) {
@@ -19,7 +19,7 @@ export function createProject(name, { remote = false, id = "p_" + randomBytes(6)
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const name = args.find((a) => !a.startsWith("--"));
-  if (!name) { console.error('usage: npm run create-project -- "Game name" [--remote]'); process.exit(1); }
+  if (!name) { console.error('usage: pnpm create-project "Game name" [--remote]'); process.exit(1); }
   const { id, key } = createProject(name, { remote: args.includes("--remote") });
   console.log(`project_id: ${id}\nkey:        ${key}   (public: ships inside your game)`);
 }

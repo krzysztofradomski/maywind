@@ -92,6 +92,20 @@ function session(r: () => number, p: Player, version: string, t0: number, end: n
   if (version === "1.1.0" && p.platform === "ios" && r() < 0.16) ev("error", "WebGL: CONTEXT_LOST_WEBGL: loseContext: context lost", "critical");
   else if (r() < 0.012) ev("error", "TypeError: Cannot read properties of undefined (reading 'position')", "error");
   else if (r() < 0.02) ev("error", "Audio playback was blocked until the first tap", "warning");
+  // What the SDK measures by itself, on a third of sessions. Its own random stream, so the rest of the story is unchanged.
+  // Android is the slow platform, and 1.1.0's iOS rendering bug shows up as dropped frames until 1.1.1.
+  const m = rng(t0 % 2147483647);
+  if (m() < 0.34) {
+    const slow = p.platform === "android" ? 1.7 : p.platform === "web" ? 1.15 : 1;
+    const janky = version === "1.1.0" && p.platform === "ios";
+    const fps = Math.max(12, (janky ? 34 : 58) - m() * m() * (janky ? 18 : 22) * slow);
+    const perf: [string, number][] = [
+      ["ttfb", 90 + m() * m() * 700 * slow], ["fcp", 500 + m() * m() * 1800 * slow], ["lcp", 900 + m() * m() * 4200 * slow], ["load", 1400 + m() * m() * 5200 * slow],
+      ["inp", 40 + m() * m() * 380 * slow * (janky ? 2 : 1)], ["cls", Math.round(m() * m() * 0.22 * 1000) / 1000],
+      ["fps", Math.round(fps * 10) / 10], ["slow_frames", Math.round(Math.max(0, (60 - fps) / 60) * 40 * 10) / 10],
+    ];
+    for (const [name, value] of perf) out.push({ install_id: p.id, session_id: sid, platform: p.platform, version, type: "perf", name, status: null, value: name === "cls" || name === "fps" || name === "slow_frames" ? value : Math.round(value), item: null, currency: null, country: p.country, ts: t, day: day() });
+  }
   ev("session_end", null, null, t - t0);
   return t;
 }

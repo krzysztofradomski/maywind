@@ -18,6 +18,10 @@ _Avoid_: user, player (as a count), device, account
 One stretch of play by an install, from launch until the game has been in the background for five minutes.
 _Avoid_: visit, run
 
+**Measurement**:
+A number the SDK takes by itself in the browser, with no call from the game: how fast it loaded, how it responded, how smoothly it ran. Timings are reported as the 75th percentile: three in four sessions were at least that fast.
+_Avoid_: telemetry, vitals (as the name of the whole set), perf event
+
 **Event**:
 One thing a game reports: a session starting or ending, progress, a custom event, a purchase, currency earned or spent, an ad, an error.
 _Avoid_: hit, log line

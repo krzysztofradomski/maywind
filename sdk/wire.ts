@@ -25,9 +25,9 @@ export type Severity = (typeof STATUS.error)[number];
 
 // Characters that never belong in an error message: control characters and line separators.
 export const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
-const TYPES = ["session_start", "session_end", "progress", "design", "error", "business", "resource", "ad"];
+const TYPES = ["session_start", "session_end", "progress", "design", "error", "business", "resource", "ad", "perf"];
 /** The event types that carry a name. An error carries a message instead; session events carry neither. */
-export const NAMED = ["progress", "design", "business", "resource", "ad"];
+export const NAMED = ["progress", "design", "business", "resource", "ad", "perf"];
 
 /** Why the Worker would refuse this event, or null when it is fine. The SDK asks before queueing, because one
  *  refused event takes its whole batch with it. `ts` is not judged here: only the Worker knows the time. */
@@ -46,6 +46,8 @@ export const problem = (e: { type?: unknown; name?: unknown; status?: unknown; v
     if (typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency)) return "business needs an ISO 4217 currency";
   }
   if (type === "resource" && (typeof value !== "number" || value <= 0)) return "resource needs a value > 0";
+  // A measurement the SDK takes itself: a web vital in milliseconds, a layout-shift score, a frame rate.
+  if (type === "perf" && (typeof value !== "number" || value < 0)) return "perf needs a value >= 0";
   return null;
 };
 

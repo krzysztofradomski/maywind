@@ -1,0 +1,19 @@
+# Supply-chain settings for installing this project's dependencies.
+
+# A new release of any package is not used until it is a day old, so one that is pulled as malicious
+# within hours never lands here. This is pnpm's default, written down so it cannot change unnoticed.
+# Raise it (in minutes) for more caution; today's wrangler was two days old when this was written.
+minimumReleaseAge: 1440
+
+# Refuse a version whose publisher verification is weaker than an earlier version's had
+# (for example: releases used to come from the project's CI with provenance, this one does not).
+trustPolicy: no-downgrade
+
+# Dependencies of dependencies must come from the registry, not from git URLs or tarballs.
+blockExoticSubdeps: true
+
+# Install scripts run only for the packages named here; a new one stops the install until it is reviewed.
+strictDepBuilds: true
+allowBuilds:
+  esbuild: true   # picks the binary for this machine
+  workerd: true   # the local Workers runtime behind wrangler dev and the tests
