@@ -31,11 +31,19 @@ export function openapi(origin: string): Record<string, unknown> {
 				content: { "application/json": { schema: {} } },
 			},
 		};
-		for (const [code, description] of Object.entries({
-			401: "Sign-in required.",
-			403: "Access refused.",
-			404: "Not found.",
-		}))
+		const errors: Record<string, string> = { 404: "Not found." };
+		if (route.need !== "public") {
+			errors[401] = "Sign-in required.";
+			errors[403] = "Access refused.";
+		}
+		if (route.method === "POST" && route.path === "/login") {
+			errors[401] = "Invalid credentials.";
+			errors[429] = "Too many sign-in attempts.";
+		}
+		if (route.method === "POST" && route.path === "/invites/:token")
+			errors[410] = "Invitation expired or already used.";
+		if (route.body || route.query) errors[400] = "Invalid request body or query parameters.";
+		for (const [code, description] of Object.entries(errors))
 			responses[code] = {
 				description,
 				content: {
@@ -84,7 +92,7 @@ export function openapi(origin: string): Record<string, unknown> {
 			title: "Maywind API",
 			version: "version" in packageInfo && typeof packageInfo.version === "string" ? packageInfo.version : "1",
 		},
-		servers: [{ url: `${origin}/api` }],
+		servers: [{ url: origin }],
 		components: {
 			securitySchemes: {
 				bearer: { type: "http", scheme: "bearer", description: "An API token (mw_…) or the admin token" },

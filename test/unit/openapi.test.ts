@@ -72,7 +72,7 @@ test("every operation describes its access, parameters and response", () => {
 			assert.deepEqual(op.requestBody?.content["application/json"].schema.properties[name], { description });
 		const creates = route.method === "POST" && ["/games", "/users", "/tokens"].includes(route.path);
 		assert.ok(op.responses[creates ? "201" : "200"].content["application/json"]);
-		for (const code of ["401", "403", "404"])
+		for (const code of route.need === "public" ? ["404"] : ["401", "403", "404"])
 			assert.deepEqual(op.responses[code].content["application/json"].schema, {
 				type: "object",
 				properties: { error: { type: "string" } },
@@ -82,11 +82,53 @@ test("every operation describes its access, parameters and response", () => {
 	assert.equal(doc.paths["/api/games/{game}/metrics/{metric}"].get.operationId, "getGamesGameMetricsMetric");
 });
 
+test("the games route resolves against the server without a duplicate API prefix", () => {
+	const doc = document();
+	const gamesPath = Object.keys(doc.paths).find((path) => path === "/api/games");
+	assert.ok(gamesPath);
+	assert.equal(doc.servers[0].url + gamesPath, "https://example.com/api/games");
+});
+
+test("public operations describe only their applicable authentication errors", () => {
+	const doc = document();
+	for (const route of ROUTES.filter((route) => route.need === "public")) {
+		const op = doc.paths[pathFor(route.path)][route.method.toLowerCase()];
+		assert.equal("401" in op.responses, route.method === "POST" && route.path === "/login", route.path);
+		assert.equal("403" in op.responses, false, route.path);
+	}
+	for (const [path, code] of [
+		["/api/login", "401"],
+		["/api/login", "429"],
+		["/api/invites/{token}", "410"],
+	])
+		assert.deepEqual(doc.paths[path].post.responses[code]?.content["application/json"].schema, {
+			type: "object",
+			properties: { error: { type: "string" } },
+			required: ["error"],
+		});
+});
+
+test("every operation reading a body or query documents bad input with the error schema", () => {
+	const doc = document();
+	for (const route of ROUTES.filter((route) => route.body || route.query)) {
+		const op = doc.paths[pathFor(route.path)][route.method.toLowerCase()];
+		assert.deepEqual(
+			op.responses["400"]?.content["application/json"].schema,
+			{
+				type: "object",
+				properties: { error: { type: "string" } },
+				required: ["error"],
+			},
+			`${route.method} ${route.path}`,
+		);
+	}
+});
+
 test("the document has OpenAPI 3.1 structure and resolvable references", () => {
 	const doc = document();
 	assert.ok(doc.openapi.startsWith("3.1"));
 	assert.deepEqual(doc.info, { title: "Maywind API", version: "1" });
-	assert.deepEqual(doc.servers, [{ url: "https://example.com/api" }]);
+	assert.deepEqual(doc.servers, [{ url: "https://example.com" }]);
 	assert.deepEqual(doc.components.securitySchemes, {
 		bearer: { type: "http", scheme: "bearer", description: "An API token (mw_…) or the admin token" },
 		cookie: { type: "apiKey", in: "cookie", name: "mw_session" },
