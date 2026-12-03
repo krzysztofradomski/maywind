@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs before every commit: formatting, lint, unused code and type checks (a few seconds).
+# `pnpm install` switches it on (the "prepare" script). Skip it once with `git commit --no-verify`.
+pnpm run lint && pnpm run typecheck

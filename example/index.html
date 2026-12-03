@@ -1,43 +1,107 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Maywind SDK example</title>
-  <style>
-    body{max-width:640px;margin:40px auto;padding:0 20px;font:16px/1.5 system-ui,sans-serif;color:#102743;background:#f7f2e8}
-    button{margin:4px 4px 4px 0;padding:8px 14px;font:inherit;border:1px solid #102743;background:#fff;cursor:pointer}
-    button:hover{background:#f4bf3c}code{font-size:.85em}#log{font:12px ui-monospace,monospace;white-space:pre-wrap;color:#4a5f78}
-  </style>
-</head>
-<body>
-  <h1>Tiny game</h1>
-  <p>Level <b id="level">1</b>. Each button sends events through the SDK to this Maywind. Open the <a href="/#/g/demo/live">Live page</a> of the demo game to watch them arrive.</p>
-  <button type="button" id="start">Start level</button><button type="button" id="win">Complete level</button><button type="button" id="lose">Fail level</button>
-  <br><button type="button" id="buy">Buy coin pack ($1.99)</button><button type="button" id="crash">Throw error</button>
-  <br><button type="button" id="flush">Send now</button><button type="button" id="opt"></button>
-  <p id="log"></p>
-  <script type="module">
-    import * as maywind from "/sdk/maywind.js";
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width,initial-scale=1">
+		<title>Maywind SDK example</title>
+		<style>
+		body {
+			max-width: 640px;
+			margin: 40px auto;
+			padding: 0 20px;
+			font:
+				16px / 1.5 system-ui,
+				sans-serif;
+			color: #102743;
+			background: #f7f2e8;
+		}
+		button {
+			margin: 4px 4px 4px 0;
+			padding: 8px 14px;
+			font: inherit;
+			border: 1px solid #102743;
+			background: #fff;
+			cursor: pointer;
+		}
+		button:hover {
+			background: #f4bf3c;
+		}
+		code {
+			font-size: 0.85em;
+		}
+		#log {
+			font:
+				12px ui-monospace,
+				monospace;
+			white-space: pre-wrap;
+			color: #4a5f78;
+		}
+		</style>
+	</head>
+	<body>
+		<h1>Tiny game</h1>
+		<p>
+			Level <b id="level">1</b>. Each button sends events through the SDK to this Maywind. Open the
+			<a href="/#/g/demo/live">Live page</a> of the demo game to watch them arrive.
+		</p>
+		<button type="button" id="start">Start level</button><button type="button" id="win">Complete level</button
+		><button type="button" id="lose">Fail level</button>
+		<br><button type="button" id="buy">Buy coin pack ($1.99)</button
+		><button type="button" id="crash">Throw error</button>
+		<br><button type="button" id="flush">Send now</button><button type="button" id="opt"></button>
+		<p id="log"></p>
+		<script type="module">
+		import * as maywind from "/sdk/maywind.js";
 
-    maywind.init({ key: "pk_demo", version: "1.1.1", endpoint: location.origin, flushInterval: 3000 });
-    maywind.onConfig(() => log(`config: daily_reward_coins = ${maywind.config("daily_reward_coins", 100)}, variant = ${maywind.variant("level6_difficulty")}`));
-    window.addEventListener("error", (e) => maywind.error(e.message));
+		maywind.init({ key: "pk_demo", version: "1.1.1", endpoint: location.origin, flushInterval: 3000 });
+		maywind.onConfig(() =>
+			log(
+				`config: daily_reward_coins = ${maywind.config("daily_reward_coins", 100)}, variant = ${maywind.variant("level6_difficulty")}`,
+			),
+		);
+		window.addEventListener("error", (e) => maywind.error(e.message));
 
-    let level = 1;
-    const $ = (id) => document.getElementById(id);
-    const log = (s) => ($("log").textContent = `${new Date().toLocaleTimeString()} ${s}\n${$("log").textContent}`);
-    const opt = () => ($("opt").textContent = maywind.isOptedOut() ? "Opt back in" : "Opt out");
-    opt();
+		let level = 1;
+		const $ = (id) => document.getElementById(id);
+		const log = (s) => ($("log").textContent = `${new Date().toLocaleTimeString()} ${s}\n${$("log").textContent}`);
+		const opt = () => ($("opt").textContent = maywind.isOptedOut() ? "Opt back in" : "Opt out");
+		opt();
 
-    const stage = () => `level-${String(level).padStart(2, "0")}`;
-    $("start").onclick = () => { maywind.progress(stage(), "start"); log(`progress ${stage()} start`); };
-    $("win").onclick = () => { maywind.progress(stage(), "complete", 1200); maywind.earn("coins", 60, "level_reward"); log(`progress ${stage()} complete, earned 60 coins`); $("level").textContent = ++level; };
-    $("lose").onclick = () => { maywind.progress(stage(), "fail"); log(`progress ${stage()} fail`); };
-    $("buy").onclick = () => { maywind.purchase("coin_pack_small", 1.99, "USD", "shop"); maywind.spend("coins", 200, "powerup"); log("purchase coin_pack_small 1.99 USD, spent 200 coins"); };
-    $("crash").onclick = () => { setTimeout(() => { throw new Error("Example crash from the crash button"); }); log("error thrown"); };
-    $("flush").onclick = async () => { await maywind.flush(); log("flushed"); };
-    $("opt").onclick = () => { maywind.optOut(!maywind.isOptedOut()); opt(); log(maywind.isOptedOut() ? "opted out" : "opted in"); };
-  </script>
-</body>
+		const stage = () => `level-${String(level).padStart(2, "0")}`;
+		$("start").onclick = () => {
+			maywind.progress(stage(), "start");
+			log(`progress ${stage()} start`);
+		};
+		$("win").onclick = () => {
+			maywind.progress(stage(), "complete", 1200);
+			maywind.earn("coins", 60, "level_reward");
+			log(`progress ${stage()} complete, earned 60 coins`);
+			$("level").textContent = ++level;
+		};
+		$("lose").onclick = () => {
+			maywind.progress(stage(), "fail");
+			log(`progress ${stage()} fail`);
+		};
+		$("buy").onclick = () => {
+			maywind.purchase("coin_pack_small", 1.99, "USD", "shop");
+			maywind.spend("coins", 200, "powerup");
+			log("purchase coin_pack_small 1.99 USD, spent 200 coins");
+		};
+		$("crash").onclick = () => {
+			setTimeout(() => {
+				throw new Error("Example crash from the crash button");
+			});
+			log("error thrown");
+		};
+		$("flush").onclick = async () => {
+			await maywind.flush();
+			log("flushed");
+		};
+		$("opt").onclick = () => {
+			maywind.optOut(!maywind.isOptedOut());
+			opt();
+			log(maywind.isOptedOut() ? "opted out" : "opted in");
+		};
+		</script>
+	</body>
 </html>

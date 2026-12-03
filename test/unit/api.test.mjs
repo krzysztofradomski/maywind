@@ -3,8 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import worker from "../src/index.ts";
-import { api, batch, count, env, post, proxy, send, useWorker } from "./worker.mjs";
+import { api, batch, count, env, handle, post, send, useWorker } from "../worker.mjs";
 
 useWorker({ seed: true });
 
@@ -126,14 +125,13 @@ test("an unexpected failure answers plainly and leaks nothing, to the admin and 
 	const realError = console.error;
 	console.error = () => {};
 	try {
-		const res = await worker.fetch(
+		const res = await handle(
 			new Request("http://x/api/games", { headers: { authorization: "Bearer s3cret" } }),
 			broken,
-			proxy.ctx,
 		);
 		assert.equal(res.status, 500);
 		assert.doesNotMatch(await res.text(), /SECRET|10\.0\.0\.7/);
-		const rpc = await worker.fetch(
+		const rpc = await handle(
 			new Request("http://x/mcp", {
 				method: "POST",
 				headers: { authorization: "Bearer s3cret" },
@@ -145,7 +143,6 @@ test("an unexpected failure answers plainly and leaks nothing, to the admin and 
 				}),
 			}),
 			broken,
-			proxy.ctx,
 		);
 		const reply = await rpc.json();
 		assert.equal(reply.id, 7);

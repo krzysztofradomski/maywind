@@ -7,7 +7,7 @@ import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
 import { getPlatformProxy } from "wrangler";
-import worker from "../src/index.ts";
+import { handle } from "../worker.mjs";
 
 let proxy, env;
 before(async () => {
@@ -31,6 +31,8 @@ before(async () => {
 });
 after(() => proxy?.dispose());
 
+// The tests replace browser globals with small fakes, which do not have the real ones' full types.
+const g = /** @type {any} */ (globalThis);
 test("each button on the example page sends what it says, and opting out stops it", async () => {
 	const html = readFileSync("example/index.html", "utf8");
 	const w = new Window({ url: "http://x/example/" });
@@ -38,20 +40,16 @@ test("each button on the example page sends what it says, and opting out stops i
 	const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
 	assert.match(script, /import \* as maywind from "\/sdk\/maywind\.js";/, "the page loads the SDK this Maywind serves");
 
-	const real = { fetch: globalThis.fetch, setInterval: globalThis.setInterval };
+	const real = { fetch: g.fetch, setInterval: g.setInterval };
 	const pending = new Set();
 	for (const k of ["window", "document", "location", "localStorage"])
 		Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: w[k] });
-	globalThis.addEventListener = w.addEventListener.bind(w);
+	g.addEventListener = w.addEventListener.bind(w);
 	Object.defineProperty(globalThis, "navigator", { configurable: true, writable: true, value: {} });
-	globalThis.setInterval = () => 0;
-	globalThis.fetch = (url, init = {}) => {
+	g.setInterval = () => 0;
+	g.fetch = (url, init = {}) => {
 		const u = new URL(String(url), "http://x");
-		const p = worker.fetch(
-			new Request(`http://x${u.pathname}${u.search}`, { method: init.method, body: init.body }),
-			env,
-			proxy.ctx,
-		);
+		const p = handle(new Request(`http://x${u.pathname}${u.search}`, { method: init.method, body: init.body }), env);
 		pending.add(p);
 		p.finally(() => pending.delete(p));
 		return p;
@@ -73,7 +71,7 @@ test("each button on the example page sends what it says, and opting out stops i
 		await import(`${pathToFileURL(resolve(file))}?${Date.now()}`);
 		await drain();
 
-		const $ = (id) => w.document.getElementById(id);
+		const $ = (id) => /** @type {any} */ (w.document.getElementById(id));
 		assert.equal($("opt").textContent, "Opt out");
 		assert.match(
 			$("log").textContent,
@@ -116,8 +114,8 @@ test("each button on the example page sends what it says, and opting out stops i
 		$("opt").click();
 		assert.equal($("opt").textContent, "Opt out");
 	} finally {
-		globalThis.fetch = real.fetch;
-		globalThis.setInterval = real.setInterval;
+		g.fetch = real.fetch;
+		g.setInterval = real.setInterval;
 		await w.happyDOM.close();
 	}
 });

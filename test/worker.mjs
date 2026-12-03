@@ -21,11 +21,23 @@ export const batch = (over = {}, ev = {}) => ({
 	events: [{ type: "progress", name: "level-1", status: "complete", ts: now, ...ev }],
 	...over,
 });
-export const send = (path, init) => worker.fetch(new Request(`http://x${path}`, init), env, proxy.ctx);
+/**
+ * Hands the Worker a request, as the runtime would. A test's plain Request stands in for the one Cloudflare
+ * builds (which also carries the caller's country), hence the cast.
+ * @param {Request} req
+ * @param {Env} bindings
+ * @returns {Promise<Response>}
+ */
+export const handle = (req, bindings) => worker.fetch(/** @type {any} */ (req), bindings);
+export const send = (path, init) => handle(new Request(`http://x${path}`, init), env);
 export const post = (body) =>
 	send("/v1/e", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) });
 export const count = async (project) =>
 	(await env.DB.prepare("SELECT COUNT(*) AS n FROM events WHERE project_id = ?").bind(project).first()).n;
+/**
+ * @param {string} path
+ * @param {{ method?: string, body?: unknown, token?: string, headers?: Record<string, string> }} [init]
+ */
 export const api = async (path, { method = "GET", body, token = "s3cret", headers = {} } = {}) => {
 	const res = await send(`/api${path}`, {
 		method,

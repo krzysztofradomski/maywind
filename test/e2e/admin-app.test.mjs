@@ -7,11 +7,13 @@ import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
 import { build } from "vite";
 import { getPlatformProxy } from "wrangler";
-import { fmt } from "../admin/src/lib.ts";
-import { METRIC } from "../src/catalogue.ts";
-import { DEMO_PARTS } from "../src/demo.ts";
-import worker from "../src/index.ts";
+import { fmt } from "../../admin/src/lib.ts";
+import { METRIC } from "../../src/catalogue.ts";
+import { DEMO_PARTS } from "../../src/demo.ts";
+import { handle } from "../worker.mjs";
 
+// The tests replace browser globals with small fakes, which do not have the real ones' full types.
+const g = /** @type {any} */ (globalThis);
 const OUT = "test/.build";
 let proxy,
 	env,
@@ -42,10 +44,9 @@ before(async () => {
 		await env.DB.prepare(stmt).run();
 	for (let part = 0; part < DEMO_PARTS; part++) await server("/api/demo", { method: "POST", body: { part } });
 	// One sign-in for the whole file (the Worker allows ten tries a minute); each test starts with this cookie.
-	const signIn = await worker.fetch(
+	const signIn = await handle(
 		new Request("http://x/api/login", { method: "POST", body: JSON.stringify({ token: "s3cret" }) }),
 		env,
-		proxy.ctx,
 	);
 	session = signIn.headers.get("set-cookie").split(";")[0];
 
@@ -69,27 +70,30 @@ before(async () => {
 			},
 		});
 	await bundle("admin/src/main.tsx", "app.mjs");
-	await bundle("test/parts.ts", "parts.mjs");
+	await bundle("test/e2e/parts.ts", "parts.mjs");
 });
 after(async () => {
 	await proxy?.dispose();
 });
 
 // Straight to the Worker as the admin token holder: for setting things up and for checking what the app did.
+/**
+ * @param {string} path
+ * @param {{ method?: string, body?: unknown }} [init]
+ */
 async function server(path, { method = "GET", body } = {}) {
-	const res = await worker.fetch(
+	const res = await handle(
 		new Request(`http://x${path}`, {
 			method,
 			body: body && JSON.stringify(body),
 			headers: { authorization: "Bearer s3cret" },
 		}),
 		env,
-		proxy.ctx,
 	);
 	return res.json();
 }
 const ingest = (key, install, events) =>
-	worker.fetch(
+	handle(
 		new Request("http://x/v1/e", {
 			method: "POST",
 			body: JSON.stringify({
@@ -102,7 +106,6 @@ const ingest = (key, install, events) =>
 			}),
 		}),
 		env,
-		proxy.ctx,
 	);
 
 // --- the browser
@@ -147,7 +150,7 @@ function openBrowser(hash = "#/") {
 	});
 	// No layout engine: every measured element is 900 wide and canvases draw nowhere. Frames do arrive (Preact runs
 	// effects after one), so the wind field animates into the void until its page is left.
-	globalThis.ResizeObserver = class {
+	g.ResizeObserver = class {
 		constructor(cb) {
 			this.cb = cb;
 		}
@@ -167,9 +170,9 @@ function openBrowser(hash = "#/") {
 		},
 	);
 	win.HTMLCanvasElement.prototype.getContext = () => ink;
-	globalThis.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 2);
-	globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
-	globalThis.confirm = () => true;
+	g.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 2);
+	g.cancelAnimationFrame = (id) => clearTimeout(id);
+	g.confirm = () => true;
 	const follow = win.HTMLAnchorElement.prototype.click;
 	win.HTMLAnchorElement.prototype.click = function () {
 		if (this.download) downloads.push(this.download);
@@ -180,22 +183,21 @@ function openBrowser(hash = "#/") {
 	copied = "";
 	downloads = [];
 	// Requests go to the Worker, with the session cookie a browser would keep.
-	globalThis.fetch = async (url, init = {}) => {
+	g.fetch = async (url, init = {}) => {
 		const u = new URL(String(url), "http://x");
 		requests.push(`${init.method ?? "GET"} ${u.pathname}${u.search}`);
 		const headers = new Headers(init.headers);
 		if (jar) headers.set("cookie", jar);
-		const res = await worker.fetch(
+		const res = await handle(
 			new Request(`http://x${u.pathname}${u.search}`, { method: init.method, body: init.body, headers }),
 			env,
-			proxy.ctx,
 		);
 		const cookie = res.headers.get("set-cookie");
 		if (cookie) jar = cookie.split(";")[0];
 		return res;
 	};
 }
-const realFetch = globalThis.fetch;
+const realFetch = g.fetch;
 afterEach(async () => {
 	if (!win) return;
 	if (preact) preact.render(null, win.document.getElementById("app")); // unmount: clears the app's timers
@@ -205,7 +207,7 @@ afterEach(async () => {
 		if (saved[k]) Object.defineProperty(globalThis, k, saved[k]);
 		else delete globalThis[k];
 	}
-	globalThis.fetch = realFetch;
+	g.fetch = realFetch;
 	win = null;
 });
 
@@ -382,14 +384,14 @@ test("the overview shows the numbers the API gives, a finding as its headline, a
 		s.insights.slice(1).map((f) => f.title),
 	);
 	const kpi = (label) => $$(".kpi").find((k) => text($("span", k)) === label);
-	for (const [label, key, unit] of [
+	for (const [label, key, unit] of /** @type {[string, string, Parameters<typeof fmt>[1]][]} */ ([
 		["Active installs", "active_installs", "count"],
 		["New installs", "new_installs", "count"],
 		["Day 1 retention", "d1", "percent"],
 		["Average session", "session_length", "seconds"],
 		["Revenue", "revenue", "money"],
 		["Error-free sessions", "error_free_sessions", "percent"],
-	]) {
+	])) {
 		assert.equal(text($("b", kpi(label))), fmt(s.current[key], unit, s.currency, true), label);
 	}
 	assert.match(text(kpi("Active installs")), /% vs before/);
@@ -627,8 +629,7 @@ test("the Performance dashboard shows web vitals in milliseconds and seconds, an
 
 test("remote config: settings are added, checked, published, removed and restored", async () => {
 	const { id, key } = await server("/api/games", { method: "POST", body: { name: "Tuned" } });
-	const live = async () =>
-		(await (await worker.fetch(new Request(`http://x/v1/c?k=${key}`), env, proxy.ctx)).json()).values;
+	const live = async () => (await (await handle(new Request(`http://x/v1/c?k=${key}`), env)).json()).values;
 	await open(`#/g/${id}/config`);
 	await until(() => /Nothing published yet/.test(text()), "the empty config");
 	await settled();
@@ -697,9 +698,7 @@ test("A/B tests: results show per group, and a test is drafted, started, stopped
 	assert.match(text(mine()), /kite = 2/);
 	assert.match(text(mine()), /the normal settings/);
 	const running = async () =>
-		(await (await worker.fetch(new Request("http://x/v1/c?k=pk_demo"), env, proxy.ctx)).json()).experiments.map(
-			(e) => e.id,
-		);
+		(await (await handle(new Request("http://x/v1/c?k=pk_demo"), env)).json()).experiments.map((e) => e.id);
 	assert.equal((await running()).includes("kite_size"), false);
 	await click("Start", mine());
 	await until(() => /Running for/.test(text(mine())), "it to start");

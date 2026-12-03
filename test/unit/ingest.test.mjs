@@ -2,9 +2,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import worker from "../src/index.ts";
-import { MAX_BODY_BYTES } from "../src/validate.ts";
-import { api, batch, count, env, now, post, proxy, send, today, useWorker } from "./worker.mjs";
+import { MAX_BODY_BYTES } from "../../src/validate.ts";
+import { api, batch, count, env, handle, now, post, send, today, useWorker } from "../worker.mjs";
 
 useWorker({ seed: false });
 
@@ -87,7 +86,7 @@ test("a rate-limited key gets 429 and writes nothing; country is kept only when 
 	const limited = { ...env, LIMITER: { limit: async () => ({ success: false }) } };
 	const req = (b, cf) =>
 		Object.assign(new Request("http://x/v1/e", { method: "POST", body: JSON.stringify(b) }), cf ? { cf } : {});
-	assert.equal((await worker.fetch(req(batch({ key })), limited, proxy.ctx)).status, 429);
+	assert.equal((await handle(req(batch({ key })), limited)).status, 429);
 	assert.equal(await count(id), 0);
 	for (const [install, country] of [
 		["install-de01", "DE"],
@@ -96,7 +95,7 @@ test("a rate-limited key gets 429 and writes nothing; country is kept only when 
 		["install-low1", "de"],
 		["install-none", undefined],
 	]) {
-		assert.equal((await worker.fetch(req(batch({ key, install }), { country }), env, proxy.ctx)).status, 204);
+		assert.equal((await handle(req(batch({ key, install }), { country }), env)).status, 204);
 	}
 	const { results } = await env.DB.prepare(
 		"SELECT install_id, country FROM install_log WHERE project_id = ? ORDER BY install_id",

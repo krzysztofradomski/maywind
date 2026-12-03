@@ -2,8 +2,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { append, projectQuery } from "../src/db.ts";
-import { api, batch, count, env, now, post, today, useWorker } from "./worker.mjs";
+import { append, projectQuery } from "../../src/db.ts";
+import { api, batch, count, env, now, post, today, useWorker } from "../worker.mjs";
 
 useWorker({ seed: true });
 

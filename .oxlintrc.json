@@ -13,8 +13,10 @@
 	"overrides": [
 		{
 			// Tests are plain JavaScript run by node:test, so several type-based rules have nothing to go on.
-			"files": ["test/**"],
+			"files": ["test/**", "scripts/**", "vite.config.ts"],
 			"rules": {
+				// Needs strict null checks, which test/tsconfig.json leaves off for plain JavaScript.
+				"typescript/no-useless-default-assignment": "off",
 				// test() returns a promise the runner collects itself.
 				"typescript/no-floating-promises": "off",
 				// Without types every value is "possibly an object".

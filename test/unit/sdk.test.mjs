@@ -4,11 +4,13 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 import { getPlatformProxy } from "wrangler";
-import worker from "../src/index.ts";
+import { handle } from "../worker.mjs";
 
+// The tests replace browser globals with small fakes, which do not have the real ones' full types.
+const g = /** @type {any} */ (globalThis);
 const ENDPOINT = "https://mw.test";
-const realFetch = globalThis.fetch,
-	realSetInterval = globalThis.setInterval,
+const realFetch = g.fetch,
+	realSetInterval = g.setInterval,
 	realWarn = console.warn;
 let proxy,
 	env,
@@ -36,31 +38,31 @@ let net, page, warnings;
 function browser(storage = {}) {
 	const kept = new Map(Object.entries(storage));
 	page = { storage: kept, on: {}, intervals: [] };
-	globalThis.localStorage = {
+	g.localStorage = {
 		getItem: (k) => kept.get(k) ?? null,
 		setItem: (k, v) => kept.set(k, String(v)),
 		removeItem: (k) => kept.delete(k),
 	};
-	globalThis.document = {
+	g.document = {
 		visibilityState: "visible",
 		addEventListener: (t, f) => {
 			page.on[t] = f;
 		},
 	};
-	globalThis.addEventListener = (t, f) => {
+	g.addEventListener = (t, f) => {
 		page.on[t] = f;
 	};
-	globalThis.setInterval = (f) => {
+	g.setInterval = (f) => {
 		page.intervals.push(f);
 		return 0;
 	}; // a real one would keep the test process alive
 }
 const hide = () => {
-	document.visibilityState = "hidden";
+	g.document.visibilityState = "hidden";
 	page.on.visibilitychange();
 };
 const show = () => {
-	document.visibilityState = "visible";
+	g.document.visibilityState = "visible";
 	page.on.visibilitychange();
 };
 
@@ -77,7 +79,7 @@ beforeEach(() => {
 		const res =
 			typeof net.mode === "number"
 				? new Response(null, { status: net.mode })
-				: await worker.fetch(new Request(`http://x${path}`, { method: init.method, body }), env, proxy.ctx);
+				: await handle(new Request(`http://x${path}`, { method: init.method, body }), env);
 		post.status = res.status;
 		return res;
 	};
@@ -89,7 +91,7 @@ beforeEach(() => {
 		);
 		return p;
 	};
-	globalThis.fetch = (url, init = {}) =>
+	g.fetch = (url, init = {}) =>
 		String(url).startsWith(ENDPOINT)
 			? tracked(deliver(String(url).slice(ENDPOINT.length), init, "fetch"))
 			: realFetch(url, init);
@@ -106,10 +108,10 @@ beforeEach(() => {
 	browser();
 });
 afterEach(() => {
-	globalThis.fetch = realFetch;
-	globalThis.setInterval = realSetInterval;
+	g.fetch = realFetch;
+	g.setInterval = realSetInterval;
 	console.warn = realWarn;
-	delete globalThis.Capacitor;
+	delete g.Capacitor;
 });
 
 // Lets everything the SDK started (config download, sends) finish.
@@ -120,16 +122,15 @@ async function drain() {
 	}
 }
 // A fresh copy of the SDK, as after a page load. Storage survives unless a new browser() is made.
-const load = () => import(`../public/sdk/maywind.js?${++n}`);
+const load = () => import(`../../public/sdk/maywind.js?${++n}`);
 const adminApi = async (path, method = "GET", body) => {
-	const res = await worker.fetch(
+	const res = await handle(
 		new Request(`http://x/api${path}`, {
 			method,
 			body: body && JSON.stringify(body),
 			headers: { authorization: "Bearer s3cret" },
 		}),
 		env,
-		proxy.ctx,
 	);
 	return res.json();
 };
@@ -190,7 +191,7 @@ test("init needs a key and a version, runs once, and detects Capacitor", async (
 	const sdk = await load();
 	assert.throws(() => sdk.init({ key: "", version: "1" }), /key and version/);
 	sdk.design("too-early"); // before init: ignored
-	globalThis.Capacitor = { getPlatform: () => "ios" };
+	g.Capacitor = { getPlatform: () => "ios" };
 	sdk.init({ key: game.key, version: "1.0.0", endpoint: ENDPOINT });
 	sdk.init({ key: "pk_other", version: "9.9.9", endpoint: ENDPOINT }); // ignored
 	await drain();
@@ -347,7 +348,7 @@ test("storage that refuses to work (private mode) still lets events through", as
 	const no = () => {
 		throw new Error("denied");
 	};
-	globalThis.localStorage = { getItem: no, setItem: no, removeItem: no };
+	g.localStorage = { getItem: no, setItem: no, removeItem: no };
 	const sdk = await load();
 	sdk.init({ key: game.key, version: "1.0.0", endpoint: ENDPOINT });
 	sdk.design("ok");
@@ -537,13 +538,13 @@ function browserPerformance({
 	navigation = { responseStart: 180.4, loadEventEnd: 1250 },
 } = {}) {
 	const real = {
-		PO: globalThis.PerformanceObserver,
+		PO: g.PerformanceObserver,
 		entries: performance.getEntriesByType,
-		raf: globalThis.requestAnimationFrame,
+		raf: g.requestAnimationFrame,
 	};
 	const observers = {};
 	let next = null;
-	globalThis.PerformanceObserver = class {
+	g.PerformanceObserver = class {
 		static supportedEntryTypes = types;
 		constructor(cb) {
 			this.cb = cb;
@@ -552,8 +553,8 @@ function browserPerformance({
 			observers[o.type] = { cb: this.cb, options: o };
 		}
 	};
-	performance.getEntriesByType = (type) => (type === "navigation" && navigation ? [navigation] : []);
-	globalThis.requestAnimationFrame = (cb) => {
+	g.performance.getEntriesByType = (type) => (type === "navigation" && navigation ? [navigation] : []);
+	g.requestAnimationFrame = (cb) => {
 		next = cb;
 		return 1;
 	};
@@ -568,10 +569,10 @@ function browserPerformance({
 			}
 		},
 		restore: () => {
-			globalThis.PerformanceObserver = real.PO;
+			g.PerformanceObserver = real.PO;
 			performance.getEntriesByType = real.entries;
-			if (real.raf) globalThis.requestAnimationFrame = real.raf;
-			else delete globalThis.requestAnimationFrame;
+			if (real.raf) g.requestAnimationFrame = real.raf;
+			else delete g.requestAnimationFrame;
 		},
 	};
 }

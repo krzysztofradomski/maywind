@@ -2,9 +2,9 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addDays, dayLabel, fmt, query, range } from "../admin/src/lib.ts";
-import { OVERVIEW, PRESETS } from "../admin/src/presets.ts";
-import { METRIC } from "../src/catalogue.ts";
+import { addDays, dayLabel, fmt, query, range } from "../../admin/src/lib.ts";
+import { OVERVIEW, PRESETS } from "../../admin/src/presets.ts";
+import { METRIC } from "../../src/catalogue.ts";
 
 test("numbers read the way a person would say them", () => {
 	const cases = [
@@ -31,7 +31,8 @@ test("numbers read the way a person would say them", () => {
 		[654.44, "money", "$654"],
 		[25000, "money", "$25K"],
 	];
-	for (const [v, unit, want] of cases) assert.equal(fmt(v, unit), want, `${v} ${unit}`);
+	for (const [v, unit, want] of /** @type {[number, Parameters<typeof fmt>[1], string][]} */ (cases))
+		assert.equal(fmt(v, unit), want, `${v} ${unit}`);
 	assert.equal(fmt(1500, "count", "USD", true), "1.5K", "short form for tight spaces");
 	assert.equal(fmt(3, "money", "EUR"), "€3.00");
 	assert.equal(fmt(3, "money", "not a currency"), "3 not a currency", "an unknown currency code still prints");
@@ -58,7 +59,11 @@ test("filters become the query the API expects", () => {
 });
 
 test("every built-in dashboard widget names a real metric, a breakdown it supports and a width that fits", () => {
-	const layouts = [["overview", OVERVIEW], ...PRESETS.map((p) => [p.id, p.layout])];
+	/** @type {[string, typeof OVERVIEW][]} */
+	const layouts = [
+		["overview", OVERVIEW],
+		...PRESETS.map((p) => /** @type {[string, typeof OVERVIEW]} */ ([p.id, p.layout])),
+	];
 	assert.equal(new Set(PRESETS.map((p) => p.id)).size, PRESETS.length, "preset ids are unique");
 	for (const [id, layout] of layouts) {
 		assert.ok(layout.length > 0, id);

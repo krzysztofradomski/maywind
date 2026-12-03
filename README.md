@@ -19,24 +19,24 @@ It is one Cloudflare Worker with a D1 (SQLite) database. One deployment serves e
 import * as maywind from "./maywind.js"; // download it from your admin's Setup page
 
 maywind.init({
-  key: "pk_...",                          // the game's key (public, it ships in the game)
-  version: "1.0.0",                       // your game version
-  endpoint: "https://your-maywind.example" // where you deployed Maywind
-  // platform: "steam",                   // web, ios and android are detected; pass "steam" from Electron builds
+	key: "pk_...", // the game's key (public, it ships in the game)
+	version: "1.0.0", // your game version
+	endpoint: "https://your-maywind.example", // where you deployed Maywind
+	// platform: "steam",                   // web, ios and android are detected; pass "steam" from Electron builds
 });
 
 maywind.progress("level-3", "start");
 maywind.progress("level-3", "complete", score); // or "fail"
-maywind.design("shop:open");                    // any custom event, optional number
-maywind.purchase("coin_pack", 1.99, "USD");     // real money
-maywind.earn("coins", 50, "level_reward");      // in-game currency in
-maywind.spend("coins", 200, "powerup");         // and out
+maywind.design("shop:open"); // any custom event, optional number
+maywind.purchase("coin_pack", 1.99, "USD"); // real money
+maywind.earn("coins", 50, "level_reward"); // in-game currency in
+maywind.spend("coins", 200, "powerup"); // and out
 maywind.ad("level_end", "show", { network: "admob", revenue: 0.01 });
-maywind.error("Boss fight crashed");            // severity: info | warning | error | critical
+maywind.error("Boss fight crashed"); // severity: info | warning | error | critical
 
 const speed = maywind.config("level6_wind_speed", 1); // remote config, with a fallback
-maywind.onConfig(() => applySettings());              // called when fresh values arrive
-maywind.variant("level6_difficulty");                 // "control" | "easier" | null
+maywind.onConfig(() => applySettings()); // called when fresh values arrive
+maywind.variant("level6_difficulty"); // "control" | "easier" | null
 
 maywind.optOut(true); // stops sending and deletes queued events; remembered
 ```
@@ -65,11 +65,11 @@ pnpm run dev
 
 `pnpm run dev` builds the admin, applies migrations, starts the Worker and loads a demo game ("Paper Kites": 90 days of players, purchases, errors and an A/B test).
 
-| | |
-|---|---|
-| Admin | http://localhost:8787 (token `dev`, from `.dev.vars`) |
-| Events | http://localhost:8787/v1/e |
-| SDK example game | http://localhost:8787/example/ |
+|                  |                                                       |
+| ---------------- | ----------------------------------------------------- |
+| Admin            | http://localhost:8787 (token `dev`, from `.dev.vars`) |
+| Events           | http://localhost:8787/v1/e                            |
+| SDK example game | http://localhost:8787/example/                        |
 
 On the Live page of the demo game, "Send demo players" makes simulated players arrive for 90 seconds.
 
@@ -100,15 +100,15 @@ The rate limit is per game key, 1000 requests per 10 seconds (`ratelimits` in `w
 
 The MCP server is at `/mcp`, behind the admin token. It has seven tools, one per job:
 
-| Tool | The question it answers |
-|---|---|
-| `get_game_report` | How is my game doing? Where do players quit? Did the new version help? |
-| `search_errors` | What's crashing, and is it fixed in the latest version? |
-| `get_metric` | How is one number changing? Any of the 47 metrics, day by day, with a breakdown (platform, version, country and, where it applies, name, status or item) |
-| `list_games` | Which games are there? |
-| `get_game_config` | What are the game's live settings? |
-| `update_game_config` | Change a setting without a new build. Needs the version you read, so two editors can't overwrite each other. |
-| `set_up_game` | Add Maywind to a new game. Safe to retry with the same `idempotency_key`. |
+| Tool                 | The question it answers                                                                                                                                  |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_game_report`    | How is my game doing? Where do players quit? Did the new version help?                                                                                   |
+| `search_errors`      | What's crashing, and is it fixed in the latest version?                                                                                                  |
+| `get_metric`         | How is one number changing? Any of the 47 metrics, day by day, with a breakdown (platform, version, country and, where it applies, name, status or item) |
+| `list_games`         | Which games are there?                                                                                                                                   |
+| `get_game_config`    | What are the game's live settings?                                                                                                                       |
+| `update_game_config` | Change a setting without a new build. Needs the version you read, so two editors can't overwrite each other.                                             |
+| `set_up_game`        | Add Maywind to a new game. Safe to retry with the same `idempotency_key`.                                                                                |
 
 ```bash
 claude mcp add --transport http maywind http://localhost:8787/mcp --header "Authorization: Bearer dev"
@@ -120,68 +120,84 @@ It is stateless JSON over Streamable HTTP (protocol versions 2025-03-26 to 2025-
 
 Every metric has its definition one click away in the admin (the "i" on each chart). The full list is in [src/catalogue.ts](src/catalogue.ts).
 
-| Group | Metrics |
-|---|---|
-| Engagement | Daily, weekly and monthly active installs, new and returning installs, stickiness (DAU/MAU), sessions, sessions per install, session length, playtime per install |
-| Retention | Day 1, 3, 7 and 30 retention, retention curve, cohort heatmap |
-| Progression | Funnel by stage, attempts, completions, fails, win rate |
-| Monetization | Revenue, purchases, paying installs, daily conversion, ARPDAU, ARPPU, revenue per install by day (LTV), best sellers, ads shown, ad revenue |
-| Economy | Currency earned and spent, sources and sinks |
-| Custom events | Count, installs, value sum and average, top events |
-| Quality | Error-free sessions, errors by severity, installs hitting errors, top errors |
-| Audience | Platforms, game versions, countries |
+| Group         | Metrics                                                                                                                                                           |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Engagement    | Daily, weekly and monthly active installs, new and returning installs, stickiness (DAU/MAU), sessions, sessions per install, session length, playtime per install |
+| Retention     | Day 1, 3, 7 and 30 retention, retention curve, cohort heatmap                                                                                                     |
+| Progression   | Funnel by stage, attempts, completions, fails, win rate                                                                                                           |
+| Monetization  | Revenue, purchases, paying installs, daily conversion, ARPDAU, ARPPU, revenue per install by day (LTV), best sellers, ads shown, ad revenue                       |
+| Economy       | Currency earned and spent, sources and sinks                                                                                                                      |
+| Custom events | Count, installs, value sum and average, top events                                                                                                                |
+| Quality       | Error-free sessions, errors by severity, installs hitting errors, top errors                                                                                      |
+| Audience      | Platforms, game versions, countries                                                                                                                               |
 
 Retention is strict: an install counts for day N only if it played exactly N days after its first day. Days are UTC. An install is one copy of the game on one device, so one person on two devices counts twice.
 
 ## How it is built
 
-| File | What it does |
-|---|---|
-| `src/index.ts` | The Worker: routes `/v1/*` (games), `/api/*` (admin), `/mcp`, and serves the admin app |
-| `src/ingest.ts`, `src/validate.ts` | The event endpoint and remote config download; what is accepted and stored |
-| `sdk/wire.ts` | The wire format: names, platforms, statuses, batch size and the one rule for whether an event is acceptable, shared by the SDK and the Worker |
-| `src/db.ts` | The game store: `projectQuery` (the only way event data is read; queries see views already filtered to one game and may not name the real tables), `append` and `eraseProject` |
-| `src/catalogue.ts`, `src/metrics.ts` | The KPI catalogue and the queries behind it, plus summary, findings and the live feed |
-| `src/config.ts` | Remote config versions and A/B tests |
-| `src/api.ts` | Admin JSON API and sign-in |
-| `src/mcp.ts` | The MCP server: an adapter over the same metric engine the admin uses |
-| `src/demo.ts` | The demo game generator |
-| `admin/` | The admin app (Preact, hand-drawn SVG charts, no chart library). `admin/public/_headers` sets its content policy: scripts only from the deployment itself |
-| `sdk/maywind.ts` | The SDK. The build inlines `sdk/wire.ts`, so what ships is one file |
-| `migrations/` | D1 schema. `project_id` is on every row and leads every index |
-| `site/`, `wrangler.site.jsonc` | The maywind.app landing page (`pnpm run deploy:site`) |
-| `vite.config.ts`, `scripts/build.mjs` | The build. Vite bundles the admin app and the landing page's script, `tsc` compiles the SDK, and Wrangler bundles the Worker |
+| File                                  | What it does                                                                                                                                                                   |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/index.ts`                        | The Worker: routes `/v1/*` (games), `/api/*` (admin), `/mcp`, and serves the admin app                                                                                         |
+| `src/ingest.ts`, `src/validate.ts`    | The event endpoint and remote config download; what is accepted and stored                                                                                                     |
+| `sdk/wire.ts`                         | The wire format: names, platforms, statuses, batch size and the one rule for whether an event is acceptable, shared by the SDK and the Worker                                  |
+| `src/db.ts`                           | The game store: `projectQuery` (the only way event data is read; queries see views already filtered to one game and may not name the real tables), `append` and `eraseProject` |
+| `src/catalogue.ts`, `src/metrics.ts`  | The KPI catalogue and the queries behind it, plus summary, findings and the live feed                                                                                          |
+| `src/config.ts`                       | Remote config versions and A/B tests                                                                                                                                           |
+| `src/api.ts`                          | Admin JSON API and sign-in                                                                                                                                                     |
+| `src/mcp.ts`                          | The MCP server: an adapter over the same metric engine the admin uses                                                                                                          |
+| `src/demo.ts`                         | The demo game generator                                                                                                                                                        |
+| `admin/`                              | The admin app (Preact, hand-drawn SVG charts, no chart library). `admin/public/_headers` sets its content policy: scripts only from the deployment itself                      |
+| `sdk/maywind.ts`                      | The SDK. The build inlines `sdk/wire.ts`, so what ships is one file                                                                                                            |
+| `migrations/`                         | D1 schema. `project_id` is on every row and leads every index                                                                                                                  |
+| `site/`, `wrangler.site.jsonc`        | The maywind.app landing page (`pnpm run deploy:site`)                                                                                                                          |
+| `vite.config.ts`, `scripts/build.mjs` | The build. Vite bundles the admin app and the landing page's script, `tsc` compiles the SDK, and Wrangler bundles the Worker                                                   |
 
 ### Tests
 
-`pnpm test` builds, type-checks and runs every file in `test/`. `pnpm run coverage` does the same and fails under 95% of lines, 85% of functions or 85% of branches. Both run on every commit to `main` and every pull request (`.github/workflows/test.yml`).
+Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm run test:unit` and `pnpm run test:e2e` run one.
 
-| File | What it tests |
-|---|---|
-| `validate.test.mjs`, `ingest.test.mjs` | What a batch must look like, and the public endpoints games talk to |
-| `db.test.mjs` | The game store: one game's rows only, appending, erasing |
-| `metrics.test.mjs` | Every metric with every breakdown, and exact headline numbers |
-| `config.test.mjs` | Remote config and A/B tests |
-| `api.test.mjs`, `mcp.test.mjs` | The admin API and sign-in; the MCP server |
-| `sdk.test.mjs` | The built SDK in a pretend browser, sending to the real Worker |
-| `admin-app.test.mjs`, `admin.test.mjs` | The admin app in a DOM against the real Worker: every screen, the charts, its helpers |
-| `site.test.mjs`, `example.test.mjs` | The landing page and the SDK example page |
-| `scripts.test.mjs` | What the build writes and what `create-project` does |
-| `e2e.test.mjs` | The built project under `wrangler dev`: static files and headers, sign-in, events in, numbers out, MCP |
+| Unit tests (`test/unit/`): one module at a time | What it tests                                                       |
+| ----------------------------------------------- | ------------------------------------------------------------------- |
+| `validate.test.mjs`, `ingest.test.mjs`          | What a batch must look like, and the public endpoints games talk to |
+| `db.test.mjs`                                   | The game store: one game's rows only, appending, erasing            |
+| `metrics.test.mjs`                              | Every metric with every breakdown, and exact headline numbers       |
+| `config.test.mjs`                               | Remote config and A/B tests                                         |
+| `api.test.mjs`, `mcp.test.mjs`                  | The admin API and sign-in; the MCP server                           |
+| `sdk.test.mjs`                                  | The built SDK in a pretend browser                                  |
+| `admin.test.mjs`                                | The admin app's helpers and built-in dashboards                     |
+| `site.test.mjs`                                 | The landing page                                                    |
+| `scripts.test.mjs`                              | What the build writes and what `create-project` does                |
+
+| End-to-end tests (`test/e2e/`): the product through its outer surfaces | What it tests                                                                                                     |
+| ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `stack.test.mjs`                                                       | The built project under `wrangler dev`, over HTTP: static files and headers, sign-in, events in, numbers out, MCP |
+| `admin-app.test.mjs`                                                   | The whole admin app in a DOM, driving the real Worker: every screen and the charts                                |
+| `example.test.mjs`                                                     | The SDK example page: its buttons, through the built SDK, into the Worker                                         |
 
 `test/worker.mjs` is the shared setup for the Worker's tests.
 
-### Formatting and lint
+`pnpm run coverage` runs every test and enforces two minimums, on every commit to `main` and every pull request (`.github/workflows/test.yml`):
 
-`pnpm run lint` checks three things and changes nothing; the pipeline runs it before the tests. `pnpm run format` applies the formatting and the safe fixes.
+- Overall: 95% of lines, 85% of functions, 85% of branches.
+- Hot paths, each file on its own: 75% of lines, functions and branches. The hot paths are the code every event and every chart goes through (the wire format, validation, the event endpoint, the game store, the router, the metric engine and the SDK), listed in `hot-paths.c8.json`.
 
-| Tool | What it checks | Settings |
-|---|---|---|
-| Biome | Formatting (tabs, 120 columns), import order, and its recommended lint rules for TypeScript, JSX, CSS and the scripts inside the HTML pages | `biome.jsonc` |
-| oxlint | Correctness rules that need the types: a promise nobody awaits, an object turned into text, a method used without its object | `.oxlintrc.json` |
-| knip | Files, exports and dependencies nothing uses | `knip.jsonc` |
+New behaviour is written test first, and a bug fix comes with a test that failed before the fix.
 
-Each rule that is switched off, and each place a rule is silenced in the code, says why next to it. Markdown and the HTML pages' markup are not formatted.
+### Formatting, lint and type checks
+
+`pnpm run lint` checks the first three rows and changes nothing; `pnpm run format` applies the formatting and the safe fixes. The pipeline runs all of it before the tests.
+
+| Tool                                           | What it checks                                                                                                                    | Settings                                                     |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Biome                                          | Formatting (tabs, 120 columns) of code, styles, Markdown and the HTML pages; import order; its recommended lint rules             | `biome.jsonc`                                                |
+| oxlint                                         | Correctness rules that need the types: a promise nobody awaits, an object turned into text, a method used without its object      | `.oxlintrc.json`                                             |
+| knip                                           | Files, exports and dependencies nothing uses                                                                                      | `knip.jsonc`                                                 |
+| TypeScript (`pnpm run typecheck`)              | The Worker, the admin app, and the tests and scripts (plain JavaScript, checked without strict mode)                              | `tsconfig.json`, `admin/tsconfig.json`, `test/tsconfig.json` |
+| actionlint, zizmor (`pnpm run lint:workflows`) | The pipeline's own files: mistakes and security problems. Runs in the pipeline; locally it needs `brew install actionlint zizmor` | `.github/workflows/test.yml`                                 |
+
+A pre-commit hook (`.githooks/pre-commit`) runs `pnpm run lint` and `pnpm run typecheck` before each commit. `pnpm install` switches it on in a fresh clone; `git commit --no-verify` skips it once.
+
+Each rule that is switched off, and each place a rule is silenced in the code, says why next to it.
 
 ### Dependencies
 
@@ -191,16 +207,16 @@ Installed with pnpm, with these rules in `pnpm-workspace.yaml`: a release is not
 
 ```json
 {
-  "key": "pk_...",
-  "install": "9fb1a80c728f529fbe14c077520877d0",
-  "session": "3c0e9d1f2a7b4c58b6e1d0a9f8e7c6b5",
-  "platform": "web",
-  "version": "1.0.0",
-  "ab": { "level6_difficulty": "easier" },
-  "events": [
-    { "type": "progress", "name": "level-1", "status": "complete", "value": 1200, "ts": 1796255148036 },
-    { "type": "business", "name": "coin_pack", "value": 1.99, "currency": "USD", "ts": 1796255149036 }
-  ]
+	"key": "pk_...",
+	"install": "9fb1a80c728f529fbe14c077520877d0",
+	"session": "3c0e9d1f2a7b4c58b6e1d0a9f8e7c6b5",
+	"platform": "web",
+	"version": "1.0.0",
+	"ab": { "level6_difficulty": "easier" },
+	"events": [
+		{ "type": "progress", "name": "level-1", "status": "complete", "value": 1200, "ts": 1796255148036 },
+		{ "type": "business", "name": "coin_pack", "value": 1.99, "currency": "USD", "ts": 1796255149036 }
+	]
 }
 ```
 

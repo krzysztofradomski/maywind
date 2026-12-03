@@ -3,19 +3,28 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { PLATFORMS, problem, STATUS } from "../sdk/wire.ts";
-import { MAX_EVENTS, validate } from "../src/validate.ts";
-import { batch, now } from "./worker.mjs";
+import { PLATFORMS, problem, STATUS } from "../../sdk/wire.ts";
+import { MAX_EVENTS, validate } from "../../src/validate.ts";
+import { batch, now } from "../worker.mjs";
+
+/**
+ * The stored form of a batch the Worker accepts; the test fails with the reason if it is refused.
+ * @returns {Exclude<ReturnType<typeof validate>, string>}
+ */
+const accepted = (body, at = now) => {
+	const b = validate(body, at);
+	if (typeof b === "string") assert.fail(b);
+	return b;
+};
 
 test("validate accepts a good batch and derives the UTC day", () => {
-	const b = validate(batch({}, { ts: Date.UTC(2026, 11, 2, 23, 59) }), Date.UTC(2026, 11, 3));
-	assert.equal(typeof b, "object");
+	const b = accepted(batch({}, { ts: Date.UTC(2026, 11, 2, 23, 59) }), Date.UTC(2026, 11, 3));
 	assert.equal(b.rows[0].day, "2026-12-02");
 	assert.equal(b.rows[0].status, "complete");
 });
 
 test("validate accepts purchases, economy, ads and experiment assignments", () => {
-	const b = validate(batch({ ab: { level6: "easier" } }, {}), now);
+	const b = accepted(batch({ ab: { level6: "easier" } }, {}));
 	assert.deepEqual(b.ab, [["level6", "easier"]]);
 	const ok = [
 		{ type: "business", name: "coin_pack", value: 1.99, currency: "USD", item: "shop" },
@@ -26,7 +35,7 @@ test("validate accepts purchases, economy, ads and experiment assignments", () =
 	];
 	for (const e of ok)
 		assert.equal(typeof validate(batch({ events: [{ ...e, ts: now }] }), now), "object", JSON.stringify(e));
-	assert.equal(validate(batch({ events: [{ type: "error", name: "boom", ts: now }] }), now).rows[0].status, "error");
+	assert.equal(accepted(batch({ events: [{ type: "error", name: "boom", ts: now }] })).rows[0].status, "error");
 });
 
 test("validate rejects bad payloads", () => {
@@ -63,7 +72,7 @@ test("validate rejects bad payloads", () => {
 });
 
 test("validate keeps only known fields and strips control characters from error text", () => {
-	const b = validate(batch({ ip: "1.2.3.4" }, { type: "design", name: "shop:buy", value: 5, userAgent: "x" }), now);
+	const b = accepted(batch({ ip: "1.2.3.4" }, { type: "design", name: "shop:buy", value: 5, userAgent: "x" }));
 	assert.deepEqual(Object.keys(b.rows[0]).sort(), [
 		"currency",
 		"day",
@@ -78,7 +87,7 @@ test("validate keeps only known fields and strips control characters from error 
 		"value",
 		"version",
 	]);
-	const e = validate(
+	const e = accepted(
 		batch(
 			{},
 			{
@@ -109,7 +118,7 @@ test("the SDK and the Worker judge an event by the same rule", () => {
 		[{ type: "error", name: "boom" }, null],
 		[{ type: "session_end", value: 1200 }, null],
 	];
-	for (const [e, why] of cases) {
+	for (const [e, why] of /** @type {[Record<string, unknown>, string | null][]} */ (cases)) {
 		assert.equal(problem(e), why, JSON.stringify(e));
 		const got = validate(batch({}, { status: undefined, name: undefined, ...e }), now);
 		assert.equal(typeof got === "string" ? got : null, why, `the Worker agrees about ${JSON.stringify(e)}`);
@@ -154,7 +163,7 @@ test("the SDK and the Worker read the wire format from one file, and the built S
 });
 
 test("a performance measurement is a named number, zero or more", () => {
-	const ok = validate(batch({}, { type: "perf", name: "lcp", status: undefined, value: 1840 }), now);
+	const ok = accepted(batch({}, { type: "perf", name: "lcp", status: undefined, value: 1840 }));
 	assert.deepEqual(
 		[ok.rows[0].type, ok.rows[0].name, ok.rows[0].value, ok.rows[0].status],
 		["perf", "lcp", 1840, null],
@@ -164,11 +173,11 @@ test("a performance measurement is a named number, zero or more", () => {
 		"object",
 		"a perfect score of 0 counts",
 	);
-	for (const [e, why] of [
+	for (const [e, why] of /** @type {[Record<string, unknown>, string][]} */ ([
 		[{ type: "perf", name: "lcp" }, "perf needs a value >= 0"],
 		[{ type: "perf", name: "lcp", value: -1 }, "perf needs a value >= 0"],
 		[{ type: "perf", value: 5 }, "bad name"],
-	]) {
+	])) {
 		assert.equal(problem(e), why);
 		assert.equal(validate(batch({}, { status: undefined, name: undefined, ...e }), now), why);
 	}

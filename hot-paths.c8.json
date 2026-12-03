@@ -1,0 +1,17 @@
+{
+	"include": [
+		"sdk/wire.ts",
+		"src/validate.ts",
+		"src/ingest.ts",
+		"src/db.ts",
+		"src/index.ts",
+		"src/metrics.ts",
+		"public/sdk/maywind.js"
+	],
+	"per-file": true,
+	"check-coverage": true,
+	"lines": 75,
+	"statements": 75,
+	"functions": 75,
+	"branches": 75
+}

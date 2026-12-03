@@ -6,9 +6,11 @@
 		"sdk/maywind.ts", // the SDK
 		"site/hero.ts", // the landing page's script
 		"scripts/*.mjs",
-		"test/*.test.mjs"
+		"test/*/*.test.mjs"
 	],
 	"project": ["src/**", "admin/src/**", "sdk/*.ts", "site/*.ts", "scripts/**", "test/**"],
+	// The workflow linters come from Homebrew or the pipeline, not from npm.
+	"ignoreBinaries": ["actionlint", "zizmor"],
 	"ignoreDependencies": [
 		// Fonts: the build copies their files by path and the stylesheet names them in url().
 		"@fontsource-variable/.+"

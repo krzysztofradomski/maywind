@@ -1,184 +1,625 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Maywind: open game analytics you run yourself</title>
-  <meta name="description" content="Maywind is open game analytics for indie developers: players, retention, level funnels, revenue, remote config and A/B tests, running in your own Cloudflare account. No personal data.">
-  <meta property="og:title" content="Maywind: see where players stop">
-  <meta property="og:description" content="Open game analytics for indie developers, with remote config and A/B tests. One click to run it in your own Cloudflare account.">
-  <meta property="og:image" content="https://maywind.app/shots/overview.webp">
-  <link rel="canonical" href="https://maywind.app/">
-  <meta name="theme-color" content="#08111e">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230f2440'/%3E%3Cpath d='M10 24h30a7 7 0 1 0-7-7M10 34h40a7 7 0 1 1-7 7M10 44h20' fill='none' stroke='%23f4b93a' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
-  <style>
-    @font-face { font-family: "Bricolage"; font-weight: 200 800; font-stretch: 75% 100%; font-display: swap; src: url("fonts/bricolage.woff2") format("woff2-variations"); }
-    @font-face { font-family: "Geist"; font-weight: 100 900; font-display: swap; src: url("fonts/geist.woff2") format("woff2-variations"); }
-    @font-face { font-family: "Geist Mono"; font-weight: 100 900; font-display: swap; src: url("fonts/geist-mono.woff2") format("woff2-variations"); }
-    :root {
-      color-scheme: dark;
-      --plane: #08111e; --surface: #101d30; --raised: #17283f; --ink: #e9eff7; --ink-2: #a8b6cb; --ink-3: #7385a0;
-      --line: #1f3049; --line-2: #2d4263; --sun: #f6c453; --sun-ink: #2e2100; --wind: #3987e5; --down: #ff8a80; --up: #3fc46a;
-      --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --grid: #1a2a41;
-      --display: "Bricolage", system-ui, sans-serif; --ui: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif; --mono: "Geist Mono", ui-monospace, Menlo, monospace;
-    }
-    * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
-    body { margin: 0; background: var(--plane); color: var(--ink); font: 17px/1.55 var(--ui); -webkit-font-smoothing: antialiased; }
-    a { color: inherit; }
-    :focus-visible { outline: 2px solid var(--sun); outline-offset: 3px; border-radius: 4px; }
-    ::selection { background: var(--sun); color: var(--sun-ink); }
-    img { max-width: 100%; height: auto; display: block; }
-    .wrap { width: min(1180px, calc(100% - 40px)); margin: 0 auto; }
-    h1, h2, h3, p { margin: 0; }
-    h1, h2 { font-family: var(--display); font-stretch: 80%; font-weight: 660; letter-spacing: -.03em; line-height: .96; text-wrap: balance; }
-    h2 { font-size: clamp(2.2rem, 4.6vw, 3.7rem); }
-    h3 { font: 620 1.3rem/1.2 var(--display); font-stretch: 90%; letter-spacing: -.01em; }
-    p { color: var(--ink-2); max-width: 62ch; }
-    code, pre { font-family: var(--mono); font-size: .86em; }
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width,initial-scale=1">
+		<title>Maywind: open game analytics you run yourself</title>
+		<meta
+			name="description"
+			content="Maywind is open game analytics for indie developers: players, retention, level funnels, revenue, remote config and A/B tests, running in your own Cloudflare account. No personal data."
+		>
+		<meta property="og:title" content="Maywind: see where players stop">
+		<meta
+			property="og:description"
+			content="Open game analytics for indie developers, with remote config and A/B tests. One click to run it in your own Cloudflare account."
+		>
+		<meta property="og:image" content="https://maywind.app/shots/overview.webp">
+		<link rel="canonical" href="https://maywind.app/">
+		<meta name="theme-color" content="#08111e">
+		<link
+			rel="icon"
+			href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230f2440'/%3E%3Cpath d='M10 24h30a7 7 0 1 0-7-7M10 34h40a7 7 0 1 1-7 7M10 44h20' fill='none' stroke='%23f4b93a' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E"
+		>
+		<style>
+		@font-face {
+			font-family: "Bricolage";
+			font-weight: 200 800;
+			font-stretch: 75% 100%;
+			font-display: swap;
+			src: url("fonts/bricolage.woff2") format("woff2-variations");
+		}
+		@font-face {
+			font-family: "Geist";
+			font-weight: 100 900;
+			font-display: swap;
+			src: url("fonts/geist.woff2") format("woff2-variations");
+		}
+		@font-face {
+			font-family: "Geist Mono";
+			font-weight: 100 900;
+			font-display: swap;
+			src: url("fonts/geist-mono.woff2") format("woff2-variations");
+		}
+		:root {
+			color-scheme: dark;
+			--plane: #08111e;
+			--surface: #101d30;
+			--raised: #17283f;
+			--ink: #e9eff7;
+			--ink-2: #a8b6cb;
+			--ink-3: #7385a0;
+			--line: #1f3049;
+			--line-2: #2d4263;
+			--sun: #f6c453;
+			--sun-ink: #2e2100;
+			--wind: #3987e5;
+			--down: #ff8a80;
+			--up: #3fc46a;
+			--s1: #3987e5;
+			--s2: #d95926;
+			--s3: #199e70;
+			--s4: #c98500;
+			--grid: #1a2a41;
+			--display: "Bricolage", system-ui, sans-serif;
+			--ui: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+			--mono: "Geist Mono", ui-monospace, Menlo, monospace;
+		}
+		* {
+			box-sizing: border-box;
+		}
+		html {
+			scroll-behavior: smooth;
+		}
+		body {
+			margin: 0;
+			background: var(--plane);
+			color: var(--ink);
+			font: 17px / 1.55 var(--ui);
+			-webkit-font-smoothing: antialiased;
+		}
+		a {
+			color: inherit;
+		}
+		:focus-visible {
+			outline: 2px solid var(--sun);
+			outline-offset: 3px;
+			border-radius: 4px;
+		}
+		::selection {
+			background: var(--sun);
+			color: var(--sun-ink);
+		}
+		img {
+			max-width: 100%;
+			height: auto;
+			display: block;
+		}
+		.wrap {
+			width: min(1180px, calc(100% - 40px));
+			margin: 0 auto;
+		}
+		h1,
+		h2,
+		h3,
+		p {
+			margin: 0;
+		}
+		h1,
+		h2 {
+			font-family: var(--display);
+			font-stretch: 80%;
+			font-weight: 660;
+			letter-spacing: -0.03em;
+			line-height: 0.96;
+			text-wrap: balance;
+		}
+		h2 {
+			font-size: clamp(2.2rem, 4.6vw, 3.7rem);
+		}
+		h3 {
+			font: 620 1.3rem / 1.2 var(--display);
+			font-stretch: 90%;
+			letter-spacing: -0.01em;
+		}
+		p {
+			color: var(--ink-2);
+			max-width: 62ch;
+		}
+		code,
+		pre {
+			font-family: var(--mono);
+			font-size: 0.86em;
+		}
 
-    header { position: absolute; z-index: 3; top: 0; left: 0; right: 0; }
-    header .wrap { display: flex; align-items: center; gap: 26px; height: 76px; }
-    .brand { display: flex; align-items: center; gap: 10px; font: 640 1.4rem/1 var(--display); font-stretch: 88%; letter-spacing: -.02em; text-decoration: none; margin-right: auto; }
-    .brand svg { width: 28px; height: 28px; }
-    header nav { display: flex; gap: 24px; font-size: .95rem; }
-    header nav a { text-decoration: none; color: var(--ink-2); }
-    header nav a:hover { color: var(--ink); }
-    .btn { display: inline-flex; align-items: center; gap: 9px; padding: 12px 18px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface); font-weight: 560; text-decoration: none; white-space: nowrap; }
-    .btn:hover { border-color: var(--ink-3); }
-    .btn.primary { background: var(--sun); border-color: var(--sun); color: var(--sun-ink); }
-    .btn.primary:hover { filter: brightness(1.06); }
-    .btn.small { padding: 8px 13px; font-size: .92rem; border-radius: 10px; }
+		header {
+			position: absolute;
+			z-index: 3;
+			top: 0;
+			left: 0;
+			right: 0;
+		}
+		header .wrap {
+			display: flex;
+			align-items: center;
+			gap: 26px;
+			height: 76px;
+		}
+		.brand {
+			display: flex;
+			align-items: center;
+			gap: 10px;
+			font: 640 1.4rem / 1 var(--display);
+			font-stretch: 88%;
+			letter-spacing: -0.02em;
+			text-decoration: none;
+			margin-right: auto;
+		}
+		.brand svg {
+			width: 28px;
+			height: 28px;
+		}
+		header nav {
+			display: flex;
+			gap: 24px;
+			font-size: 0.95rem;
+		}
+		header nav a {
+			text-decoration: none;
+			color: var(--ink-2);
+		}
+		header nav a:hover {
+			color: var(--ink);
+		}
+		.btn {
+			display: inline-flex;
+			align-items: center;
+			gap: 9px;
+			padding: 12px 18px;
+			border-radius: 12px;
+			border: 1px solid var(--line-2);
+			background: var(--surface);
+			font-weight: 560;
+			text-decoration: none;
+			white-space: nowrap;
+		}
+		.btn:hover {
+			border-color: var(--ink-3);
+		}
+		.btn.primary {
+			background: var(--sun);
+			border-color: var(--sun);
+			color: var(--sun-ink);
+		}
+		.btn.primary:hover {
+			filter: brightness(1.06);
+		}
+		.btn.small {
+			padding: 8px 13px;
+			font-size: 0.92rem;
+			border-radius: 10px;
+		}
 
-    .hero { position: relative; min-height: min(100svh, 900px); display: grid; align-items: end; overflow: hidden; border-bottom: 1px solid var(--line); }
-    #wind { position: absolute; inset: 0; width: 100%; height: 100%; }
-    #lanes { position: absolute; inset: 0; pointer-events: none; }
-    .lane { position: absolute; left: 0; right: 0; transform: translateY(-50%); display: flex; align-items: center; gap: 12px; padding: 0 20px; font-size: .78rem; color: var(--ink-3); }
-    .lane i { flex: 1; height: 1px; background: var(--grid); }
-    .lane b { font: 500 .78rem var(--ui); color: var(--ink-3); font-variant-numeric: tabular-nums; min-width: 4ch; text-align: right; }
-    .lane span { min-width: 6ch; }
-    .lane b.drop { color: var(--sun); font-weight: 650; }
-    .hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, var(--plane) 0%, color-mix(in oklab, var(--plane) 78%, transparent) 34%, transparent 62%), linear-gradient(0deg, var(--plane) 0%, transparent 30%); pointer-events: none; }
-    .hero .wrap { position: relative; z-index: 2; padding: 150px 0 72px; }
-    .hero h1 { font-size: clamp(3.6rem, 10.5vw, 9.2rem); max-width: 9ch; }
-    .hero .lede { margin: 26px 0 30px; font-size: clamp(1.05rem, 1.6vw, 1.25rem); max-width: 50ch; }
-    .cta { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
-    .hero small { display: block; margin-top: 22px; color: var(--ink-3); font-size: .86rem; max-width: 52ch; }
+		.hero {
+			position: relative;
+			min-height: min(100svh, 900px);
+			display: grid;
+			align-items: end;
+			overflow: hidden;
+			border-bottom: 1px solid var(--line);
+		}
+		#wind {
+			position: absolute;
+			inset: 0;
+			width: 100%;
+			height: 100%;
+		}
+		#lanes {
+			position: absolute;
+			inset: 0;
+			pointer-events: none;
+		}
+		.lane {
+			position: absolute;
+			left: 0;
+			right: 0;
+			transform: translateY(-50%);
+			display: flex;
+			align-items: center;
+			gap: 12px;
+			padding: 0 20px;
+			font-size: 0.78rem;
+			color: var(--ink-3);
+		}
+		.lane i {
+			flex: 1;
+			height: 1px;
+			background: var(--grid);
+		}
+		.lane b {
+			font: 500 0.78rem var(--ui);
+			color: var(--ink-3);
+			font-variant-numeric: tabular-nums;
+			min-width: 4ch;
+			text-align: right;
+		}
+		.lane span {
+			min-width: 6ch;
+		}
+		.lane b.drop {
+			color: var(--sun);
+			font-weight: 650;
+		}
+		.hero::after {
+			content: "";
+			position: absolute;
+			inset: 0;
+			background:
+				linear-gradient(90deg, var(--plane) 0%, color-mix(in oklab, var(--plane) 78%, transparent) 34%, transparent 62%),
+				linear-gradient(0deg, var(--plane) 0%, transparent 30%);
+			pointer-events: none;
+		}
+		.hero .wrap {
+			position: relative;
+			z-index: 2;
+			padding: 150px 0 72px;
+		}
+		.hero h1 {
+			font-size: clamp(3.6rem, 10.5vw, 9.2rem);
+			max-width: 9ch;
+		}
+		.hero .lede {
+			margin: 26px 0 30px;
+			font-size: clamp(1.05rem, 1.6vw, 1.25rem);
+			max-width: 50ch;
+		}
+		.cta {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 12px;
+			align-items: center;
+		}
+		.hero small {
+			display: block;
+			margin-top: 22px;
+			color: var(--ink-3);
+			font-size: 0.86rem;
+			max-width: 52ch;
+		}
 
-    section { padding: clamp(72px, 10vw, 128px) 0; }
-    section + section { border-top: 1px solid var(--line); }
-    .intro { display: grid; gap: 18px; margin-bottom: 44px; }
-    .shot { border: 1px solid var(--line-2); border-radius: 16px; overflow: hidden; background: var(--surface); box-shadow: 0 30px 80px rgba(0, 0, 0, .45); }
-    .trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; margin-top: 26px; }
-    .trio article { display: grid; gap: 12px; align-content: start; }
-    .trio .shot { box-shadow: none; aspect-ratio: 16 / 10; }
-    .trio .shot img { width: 100%; height: 100%; object-fit: cover; object-position: left top; }
-    .split { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: clamp(28px, 5vw, 64px); align-items: center; }
-    .split .stack { display: grid; gap: 18px; }
-    pre { margin: 0; padding: 18px 20px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); overflow-x: auto; line-height: 1.65; color: var(--ink); }
-    pre .c { color: var(--ink-3); }
-    .plans { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
-    .plan { border: 1px solid var(--line-2); border-radius: 18px; padding: 30px; background: var(--surface); display: grid; gap: 16px; align-content: start; }
-    .plan.own { border-color: var(--sun); }
-    .plan .price { font: 660 3rem/1 var(--display); font-stretch: 80%; letter-spacing: -.03em; }
-    footer { border-top: 1px solid var(--line); padding: 34px 0 44px; color: var(--ink-3); font-size: .9rem; }
-    footer .wrap { display: flex; flex-wrap: wrap; gap: 14px 30px; align-items: center; }
-    footer .brand { font-size: 1.15rem; color: var(--ink); }
+		section {
+			padding: clamp(72px, 10vw, 128px) 0;
+		}
+		section + section {
+			border-top: 1px solid var(--line);
+		}
+		.intro {
+			display: grid;
+			gap: 18px;
+			margin-bottom: 44px;
+		}
+		.shot {
+			border: 1px solid var(--line-2);
+			border-radius: 16px;
+			overflow: hidden;
+			background: var(--surface);
+			box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+		}
+		.trio {
+			display: grid;
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+			gap: 22px;
+			margin-top: 26px;
+		}
+		.trio article {
+			display: grid;
+			gap: 12px;
+			align-content: start;
+		}
+		.trio .shot {
+			box-shadow: none;
+			aspect-ratio: 16 / 10;
+		}
+		.trio .shot img {
+			width: 100%;
+			height: 100%;
+			object-fit: cover;
+			object-position: left top;
+		}
+		.split {
+			display: grid;
+			grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+			gap: clamp(28px, 5vw, 64px);
+			align-items: center;
+		}
+		.split .stack {
+			display: grid;
+			gap: 18px;
+		}
+		pre {
+			margin: 0;
+			padding: 18px 20px;
+			border-radius: 14px;
+			background: var(--surface);
+			border: 1px solid var(--line);
+			overflow-x: auto;
+			line-height: 1.65;
+			color: var(--ink);
+		}
+		pre .c {
+			color: var(--ink-3);
+		}
+		.plans {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: 22px;
+		}
+		.plan {
+			border: 1px solid var(--line-2);
+			border-radius: 18px;
+			padding: 30px;
+			background: var(--surface);
+			display: grid;
+			gap: 16px;
+			align-content: start;
+		}
+		.plan.own {
+			border-color: var(--sun);
+		}
+		.plan .price {
+			font: 660 3rem / 1 var(--display);
+			font-stretch: 80%;
+			letter-spacing: -0.03em;
+		}
+		footer {
+			border-top: 1px solid var(--line);
+			padding: 34px 0 44px;
+			color: var(--ink-3);
+			font-size: 0.9rem;
+		}
+		footer .wrap {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 14px 30px;
+			align-items: center;
+		}
+		footer .brand {
+			font-size: 1.15rem;
+			color: var(--ink);
+		}
 
-    @media (max-width: 900px) {
-      header nav { display: none; }
-      .trio, .plans, .split { grid-template-columns: 1fr; }
-      .hero::after { background: linear-gradient(0deg, var(--plane) 0%, color-mix(in oklab, var(--plane) 70%, transparent) 55%, transparent 100%); }
-      .lane span, .lane b { display: none; }
-    }
-    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
-  </style>
-</head>
-<body>
-  <header>
-    <div class="wrap">
-      <a class="brand" href="#top">
-        <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#e9eff7"/><path d="M10 24h30a7 7 0 1 0-7-7M10 34h40a7 7 0 1 1-7 7M10 44h20" fill="none" stroke="#0f2440" stroke-width="5" stroke-linecap="round"/></svg>
-        Maywind
-      </a>
-      <nav aria-label="Sections"><a href="#see">What you see</a><a href="#tune">Tuning</a><a href="#run">Run it</a></nav>
-      <a class="btn small primary" href="https://deploy.workers.cloudflare.com/?url=https://github.com/krzysztofradomski/maywind">Deploy to Cloudflare</a>
-    </div>
-  </header>
+		@media (max-width: 900px) {
+			header nav {
+				display: none;
+			}
+			.trio,
+			.plans,
+			.split {
+				grid-template-columns: 1fr;
+			}
+			.hero::after {
+				background: linear-gradient(
+					0deg,
+					var(--plane) 0%,
+					color-mix(in oklab, var(--plane) 70%, transparent) 55%,
+					transparent 100%
+				);
+			}
+			.lane span,
+			.lane b {
+				display: none;
+			}
+		}
+		@media (prefers-reduced-motion: reduce) {
+			html {
+				scroll-behavior: auto;
+			}
+		}
+		</style>
+	</head>
+	<body>
+		<header>
+			<div class="wrap">
+				<a class="brand" href="#top">
+					<svg viewBox="0 0 64 64" aria-hidden="true">
+						<rect width="64" height="64" rx="16" fill="#e9eff7" />
+						<path
+							d="M10 24h30a7 7 0 1 0-7-7M10 34h40a7 7 0 1 1-7 7M10 44h20"
+							fill="none"
+							stroke="#0f2440"
+							stroke-width="5"
+							stroke-linecap="round"
+						/>
+					</svg>
+					Maywind
+				</a>
+				<nav aria-label="Sections">
+					<a href="#see">What you see</a><a href="#tune">Tuning</a><a href="#run">Run it</a>
+				</nav>
+				<a
+					class="btn small primary"
+					href="https://deploy.workers.cloudflare.com/?url=https://github.com/krzysztofradomski/maywind"
+					>Deploy to Cloudflare</a
+				>
+			</div>
+		</header>
 
-  <main id="top">
-    <div class="hero">
-      <canvas id="wind" role="img" aria-label="Streaks of players flowing through nine levels of a game. Most of them stop at level 6."></canvas>
-      <div id="lanes" aria-hidden="true"></div>
-      <div class="wrap">
-        <h1>See where players stop.</h1>
-        <p class="lede">Maywind is open game analytics for indie developers. Put a 4&nbsp;KB script in your game and watch how many people play, whether they come back, and which level sends them away. It runs in your own Cloudflare account and stores nothing personal.</p>
-        <div class="cta">
-          <a class="btn primary" href="https://deploy.workers.cloudflare.com/?url=https://github.com/krzysztofradomski/maywind">Deploy to Cloudflare</a>
-          <a class="btn" href="#see">See what you get</a>
-        </div>
-        <small>Behind this text: a made-up game where level 6 is too hard. Every streak is a player.</small>
-      </div>
-    </div>
+		<main id="top">
+			<div class="hero">
+				<canvas
+					id="wind"
+					role="img"
+					aria-label="Streaks of players flowing through nine levels of a game. Most of them stop at level 6."
+				></canvas>
+				<div id="lanes" aria-hidden="true"></div>
+				<div class="wrap">
+					<h1>See where players stop.</h1>
+					<p class="lede">
+						Maywind is open game analytics for indie developers. Put a 4&nbsp;KB script in your game and watch how many
+						people play, whether they come back, and which level sends them away. It runs in your own Cloudflare account
+						and stores nothing personal.
+					</p>
+					<div class="cta">
+						<a
+							class="btn primary"
+							href="https://deploy.workers.cloudflare.com/?url=https://github.com/krzysztofradomski/maywind"
+							>Deploy to Cloudflare</a
+						>
+						<a class="btn" href="#see">See what you get</a>
+					</div>
+					<small>Behind this text: a made-up game where level 6 is too hard. Every streak is a player.</small>
+				</div>
+			</div>
 
-    <section id="see">
-      <div class="wrap">
-        <div class="intro">
-          <h2>It reads the numbers for you.</h2>
-          <p>Open Maywind and the first thing you see is a sentence, not a wall of charts: what changed, where players quit, what broke. Behind it are 47 standard game metrics on eight dashboards, and you can build your own.</p>
-        </div>
-        <div class="shot"><img src="shots/overview.webp" width="2880" height="1800" alt="The Maywind overview: a headline saying players are up 71 percent, findings about retention, a hard level and errors, and key numbers with their change against the period before."></div>
-        <div class="trio">
-          <article><div class="shot"><img src="shots/funnel.webp" style="object-position: 55% top" width="2260" height="612" alt="A progression funnel drawn as a stream that narrows sharply after level 6." loading="lazy"></div>
-            <h3>The level that loses them</h3><p>The funnel is a stream that thins out stage by stage, with the biggest drop marked. Win rates and failed attempts sit one hover away.</p></article>
-          <article><div class="shot"><img src="shots/retention.webp" width="2260" height="980" alt="A retention heatmap: one row per first-play day, cells showing the share of players who returned on each later day." loading="lazy"></div>
-            <h3>Who comes back</h3><p>Day 1, 7 and 30 retention by the day players started, and by platform, country or the version they began on.</p></article>
-          <article><div class="shot"><img src="shots/live.webp" width="2264" height="1044" alt="The live view: coloured streaks of players flowing through lanes labelled level 1 to level 12, beside a feed of events." loading="lazy"></div>
-            <h3>Your game, right now</h3><p>Every player is a streak in the wind. They climb a lane when they finish a level and sink when they fail one.</p></article>
-        </div>
-      </div>
-    </section>
+			<section id="see">
+				<div class="wrap">
+					<div class="intro">
+						<h2>It reads the numbers for you.</h2>
+						<p>
+							Open Maywind and the first thing you see is a sentence, not a wall of charts: what changed, where players
+							quit, what broke. Behind it are 47 standard game metrics on eight dashboards, and you can build your own.
+						</p>
+					</div>
+					<div class="shot">
+						<img
+							src="shots/overview.webp"
+							width="2880"
+							height="1800"
+							alt="The Maywind overview: a headline saying players are up 71 percent, findings about retention, a hard level and errors, and key numbers with their change against the period before."
+						>
+					</div>
+					<div class="trio">
+						<article>
+							<div class="shot">
+								<img
+									src="shots/funnel.webp"
+									style="object-position: 55% top;"
+									width="2260"
+									height="612"
+									alt="A progression funnel drawn as a stream that narrows sharply after level 6."
+									loading="lazy"
+								>
+							</div>
+							<h3>The level that loses them</h3>
+							<p>
+								The funnel is a stream that thins out stage by stage, with the biggest drop marked. Win rates and failed
+								attempts sit one hover away.
+							</p>
+						</article>
+						<article>
+							<div class="shot">
+								<img
+									src="shots/retention.webp"
+									width="2260"
+									height="980"
+									alt="A retention heatmap: one row per first-play day, cells showing the share of players who returned on each later day."
+									loading="lazy"
+								>
+							</div>
+							<h3>Who comes back</h3>
+							<p>
+								Day 1, 7 and 30 retention by the day players started, and by platform, country or the version they began
+								on.
+							</p>
+						</article>
+						<article>
+							<div class="shot">
+								<img
+									src="shots/live.webp"
+									width="2264"
+									height="1044"
+									alt="The live view: coloured streaks of players flowing through lanes labelled level 1 to level 12, beside a feed of events."
+									loading="lazy"
+								>
+							</div>
+							<h3>Your game, right now</h3>
+							<p>
+								Every player is a streak in the wind. They climb a lane when they finish a level and sink when they fail
+								one.
+							</p>
+						</article>
+					</div>
+				</div>
+			</section>
 
-    <section id="tune">
-      <div class="wrap split">
-        <div class="stack">
-          <h2>Change the game without shipping a build.</h2>
-          <p>Level 6 too hard? Put its difficulty in remote config, change the number in Maywind, and players get it the next time they launch. No store review. Every version is kept, so a bad change is one click to undo.</p>
-          <p>Not sure which value is right? Run an A/B test and Maywind tells you which group came back more. Or ask your AI agent: an MCP server is built in, so Claude, ChatGPT or Cursor can read the numbers and change the config for you.</p>
-<pre><span class="c">// in the game</span>
+			<section id="tune">
+				<div class="wrap split">
+					<div class="stack">
+						<h2>Change the game without shipping a build.</h2>
+						<p>
+							Level 6 too hard? Put its difficulty in remote config, change the number in Maywind, and players get it
+							the next time they launch. No store review. Every version is kept, so a bad change is one click to undo.
+						</p>
+						<p>
+							Not sure which value is right? Run an A/B test and Maywind tells you which group came back more. Or ask
+							your AI agent: an MCP server is built in, so Claude, ChatGPT or Cursor can read the numbers and change the
+							config for you.
+						</p>
+						<pre><span class="c">// in the game</span>
 const speed = maywind.config("level6_wind_speed", 1);
 
 <span class="c">// which test group? "control" or "easier"</span>
 maywind.variant("level6_difficulty");</pre>
-        </div>
-        <div class="stack">
-          <div class="shot"><img src="shots/tests.webp" width="2264" height="474" alt="An A/B test asking whether level 6 is too hard: the easier group returned the next day more often, marked 99 percent sure." loading="lazy"></div>
-        </div>
-      </div>
-    </section>
+					</div>
+					<div class="stack">
+						<div class="shot">
+							<img
+								src="shots/tests.webp"
+								width="2264"
+								height="474"
+								alt="An A/B test asking whether level 6 is too hard: the easier group returned the next day more often, marked 99 percent sure."
+								loading="lazy"
+							>
+						</div>
+					</div>
+				</div>
+			</section>
 
-    <section id="run">
-      <div class="wrap">
-        <div class="intro"><h2>Run it yourself today.</h2><p>Maywind is one Cloudflare Worker with a database, and one deployment serves every game you make. It stores nothing personal: a random id per install, no IP addresses, and a switch for players to opt out.</p></div>
-        <div class="plans">
-          <div class="plan own">
-            <h3>In your own Cloudflare account</h3>
-            <div class="price">Free</div>
-            <p>Click the button, pick an admin password, and Cloudflare sets up the Worker and its database for you. You pay Cloudflare only for what you use.</p>
-            <a class="btn primary" style="justify-self:start" href="https://deploy.workers.cloudflare.com/?url=https://github.com/krzysztofradomski/maywind">Deploy to Cloudflare</a>
-          </div>
-          <div class="plan">
-            <h3>Hosted by us</h3>
-            <div class="price">Soon</div>
-            <p>The same Maywind, run for you: nothing to deploy, nothing to update. For studios that would rather make games than look after servers.</p>
-            <a class="btn" style="justify-self:start" href="mailto:hello@maywind.app?subject=Hosted%20Maywind">Tell me when it opens</a>
-          </div>
-        </div>
-      </div>
-    </section>
-  </main>
+			<section id="run">
+				<div class="wrap">
+					<div class="intro">
+						<h2>Run it yourself today.</h2>
+						<p>
+							Maywind is one Cloudflare Worker with a database, and one deployment serves every game you make. It stores
+							nothing personal: a random id per install, no IP addresses, and a switch for players to opt out.
+						</p>
+					</div>
+					<div class="plans">
+						<div class="plan own">
+							<h3>In your own Cloudflare account</h3>
+							<div class="price">Free</div>
+							<p>
+								Click the button, pick an admin password, and Cloudflare sets up the Worker and its database for you.
+								You pay Cloudflare only for what you use.
+							</p>
+							<a
+								class="btn primary"
+								style="justify-self: start;"
+								href="https://deploy.workers.cloudflare.com/?url=https://github.com/krzysztofradomski/maywind"
+								>Deploy to Cloudflare</a
+							>
+						</div>
+						<div class="plan">
+							<h3>Hosted by us</h3>
+							<div class="price">Soon</div>
+							<p>
+								The same Maywind, run for you: nothing to deploy, nothing to update. For studios that would rather make
+								games than look after servers.
+							</p>
+							<a class="btn" style="justify-self: start;" href="mailto:hello@maywind.app?subject=Hosted%20Maywind"
+								>Tell me when it opens</a
+							>
+						</div>
+					</div>
+				</div>
+			</section>
+		</main>
 
-  <footer><div class="wrap"><a class="brand" href="#top">Maywind</a><span>Open game analytics for indie developers.</span><a href="https://github.com/krzysztofradomski/maywind">Source on GitHub</a></div></footer>
-  <script defer src="hero.js"></script>
-</body>
+		<footer>
+			<div class="wrap">
+				<a class="brand" href="#top">Maywind</a><span>Open game analytics for indie developers.</span
+				><a href="https://github.com/krzysztofradomski/maywind">Source on GitHub</a>
+			</div>
+		</footer>
+		<script defer src="hero.js"></script>
+	</body>
 </html>

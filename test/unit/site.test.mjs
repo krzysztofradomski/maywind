@@ -85,7 +85,7 @@ test("the hero script labels a lane per level and marks the one where players dr
 			},
 		},
 	);
-	w.HTMLCanvasElement.prototype.getContext = () => ink;
+	w.HTMLCanvasElement.prototype.getContext = /** @type {any} */ (() => ink);
 	const globals = {
 		document: w.document,
 		getComputedStyle: w.getComputedStyle.bind(w),
@@ -122,7 +122,7 @@ test("the hero script labels a lane per level and marks the one where players dr
 		["Level 7"],
 		"the drop after level 6 is marked",
 	);
-	const tops = lanes.map((l) => parseFloat(l.style.top));
+	const tops = lanes.map((l) => parseFloat(/** @type {any} */ (l).style.top));
 	assert.ok(
 		tops.every((t, i) => i === 0 || t < tops[i - 1]),
 		"later levels sit higher",

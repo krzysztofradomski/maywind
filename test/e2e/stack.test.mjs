@@ -17,11 +17,15 @@ let server,
 const freePort = () =>
 	new Promise((done) => {
 		const s = createServer().listen(0, "127.0.0.1", () => {
-			const { port } = s.address();
+			const { port } = /** @type {import("node:net").AddressInfo} */ (s.address());
 			s.close(() => done(port));
 		});
 	});
 const get = (path, init) => fetch(`${base}${path}`, { redirect: "manual", ...init });
+/**
+ * @param {string} path
+ * @param {{ method?: string, body?: unknown }} [init]
+ */
 const admin = async (path, { method = "GET", body } = {}) => {
 	const res = await get(`/api${path}`, {
 		method,
@@ -101,13 +105,13 @@ test("the admin app is served with its content policy, on any path, and its file
 		assert.equal(page.headers.get("x-content-type-options"), "nosniff");
 		assert.equal(page.headers.get("referrer-policy"), "no-referrer");
 	}
-	for (const [path, type] of [
+	for (const [path, type] of /** @type {[string, RegExp][]} */ ([
 		["/assets/main.js", /javascript/],
 		["/assets/main.css", /css/],
 		["/theme.js", /javascript/],
 		["/sdk/maywind.js", /javascript/],
 		["/sdk/maywind.d.ts", /./],
-	]) {
+	])) {
 		const res = await get(path);
 		assert.equal(res.status, 200, path);
 		assert.match(res.headers.get("content-type") ?? "", type, path);

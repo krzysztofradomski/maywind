@@ -14,10 +14,10 @@ Rules that must survive every change:
 - **SDK stays dependency-free** and small, and must work on plain web, Capacitor and Electron.
 - **Charts** follow the rules in `admin/src/charts.tsx`: one axis, thin marks, a legend for two or more series, a tooltip that lists every series, a table view, and colours that follow the entity (a platform keeps its colour everywhere).
 
-Before finishing: `pnpm run lint` (`pnpm run format` fixes formatting), `pnpm test`, and for anything visible `pnpm run dev` and look at it in the browser, in both themes. After changing `wrangler.jsonc`, run `pnpm run types`.
+Before finishing: `pnpm run lint` (`pnpm run format` fixes formatting), `pnpm test`, after touching `.github/` also `pnpm run lint:workflows`, and for anything visible `pnpm run dev` and look at it in the browser, in both themes. After changing `wrangler.jsonc`, run `pnpm run types`.
 
 Ask before deploying, creating Cloudflare resources or buying domains.
 
-Tests live in `test/`, one file per module or surface (the table is in `README.md`). A change to a module comes with a test in that module's file, and a new surface gets a file of its own. `pnpm run coverage` must stay above its minimum; the pipeline in `.github/workflows/test.yml` runs it on every commit to `main`.
+Tests live in `test/unit/` (one module at a time) and `test/e2e/` (the product through its outer surfaces), one file per module or surface (the tables are in `README.md`). Write the failing test first, then the code; a bug fix comes with a test that failed before the fix. A change to a module comes with a test in that module's file, and a new surface gets a file of its own. `pnpm run coverage` must stay above both minimums (overall, and 75% per file on the hot paths in `hot-paths.c8.json`; a new hot-path file is added to that list); the pipeline in `.github/workflows/test.yml` runs it on every commit to `main`.
 
 Dependencies are installed with pnpm under the rules in `pnpm-workspace.yaml`. Don't loosen them, and don't add a package to `allowBuilds` without reading its install script.
