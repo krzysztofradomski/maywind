@@ -12,15 +12,16 @@
 </head>
 <body>
   <h1>Tiny game</h1>
-  <p>Level <b id="level">1</b>. Each button sends an event to the local ingest Worker. Open the <a href="http://localhost:8788/p/demo">dashboard</a> (password <code>dev</code>) to see them.</p>
+  <p>Level <b id="level">1</b>. Each button sends events through the SDK to this Maywind. Open the <a href="/#/g/demo/live">Live page</a> of the demo game to watch them arrive.</p>
   <button id="start">Start level</button><button id="win">Complete level</button><button id="lose">Fail level</button>
-  <br><button id="buy">Buy item (50 coins)</button><button id="crash">Throw error</button>
+  <br><button id="buy">Buy coin pack ($1.99)</button><button id="crash">Throw error</button>
   <br><button id="flush">Send now</button><button id="opt"></button>
   <p id="log"></p>
   <script type="module">
     import * as maywind from "/sdk/maywind.js";
 
-    maywind.init({ key: "pk_demo_local", version: "1.0.0", endpoint: "http://localhost:8787", flushInterval: 3000 });
+    maywind.init({ key: "pk_demo", version: "1.1.1", endpoint: location.origin, flushInterval: 3000 });
+    maywind.onConfig(() => log(`config: daily_reward_coins = ${maywind.config("daily_reward_coins", 100)}, variant = ${maywind.variant("level6_difficulty")}`));
     window.addEventListener("error", (e) => maywind.error(e.message));
 
     let level = 1;
@@ -29,10 +30,11 @@
     const opt = () => ($("opt").textContent = maywind.isOptedOut() ? "Opt back in" : "Opt out");
     opt();
 
-    $("start").onclick = () => { maywind.progress(`level-${level}`, "start"); log(`progress level-${level} start`); };
-    $("win").onclick = () => { maywind.progress(`level-${level}`, "complete"); log(`progress level-${level} complete`); $("level").textContent = ++level; };
-    $("lose").onclick = () => { maywind.progress(`level-${level}`, "fail"); log(`progress level-${level} fail`); };
-    $("buy").onclick = () => { maywind.design("shop:buy", 50); log("design shop:buy 50"); };
+    const stage = () => `level-${String(level).padStart(2, "0")}`;
+    $("start").onclick = () => { maywind.progress(stage(), "start"); log(`progress ${stage()} start`); };
+    $("win").onclick = () => { maywind.progress(stage(), "complete", 1200); maywind.earn("coins", 60, "level_reward"); log(`progress ${stage()} complete, earned 60 coins`); $("level").textContent = ++level; };
+    $("lose").onclick = () => { maywind.progress(stage(), "fail"); log(`progress ${stage()} fail`); };
+    $("buy").onclick = () => { maywind.purchase("coin_pack_small", 1.99, "USD", "shop"); maywind.spend("coins", 200, "powerup"); log("purchase coin_pack_small 1.99 USD, spent 200 coins"); };
     $("crash").onclick = () => { setTimeout(() => { throw new Error("Example crash from the crash button"); }); log("error thrown"); };
     $("flush").onclick = async () => { await maywind.flush(); log("flushed"); };
     $("opt").onclick = () => { maywind.optOut(!maywind.isOptedOut()); opt(); log(maywind.isOptedOut() ? "opted out" : "opted in"); };

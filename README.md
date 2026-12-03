@@ -1,58 +1,49 @@
 # Maywind
 
-Game analytics you run yourself. Built for indie games on the web, itch.io, iOS and Android (Capacitor) and desktop (Electron/Steam).
+Open game analytics you run yourself, with remote config and A/B tests. Built for indie games on the web, itch.io, iOS and Android (Capacitor) and desktop (Electron/Steam).
 
-- **Ingest Worker** takes batched events from games at `POST /v1/e`.
-- **Dashboard Worker** shows daily and monthly active installs, sessions and their length, D1/D7 retention, a progression funnel, top custom events and top errors per project.
-- **MCP server** at `/mcp` on the dashboard Worker, so Claude, ChatGPT, Cursor or any MCP client can answer "how is my game doing?" and add Maywind to a new game.
-- **SDK** is one TypeScript file with no dependencies (about 5 KB, 2 KB gzipped).
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/krzysztofradomski/maywind)
 
-Everything runs on Cloudflare Workers with D1 (SQLite). One deployment serves any number of games.
+- **Admin app.** An overview that says in plain words what changed, eight default dashboards, a live view, and custom dashboards you build from 47 metrics.
+- **Remote config and A/B tests.** Change a number in the admin and players get it on their next launch, with no new build.
+- **MCP server.** Claude, ChatGPT, Cursor and other agents can answer "where do players quit?" and tune the config.
+- **SDK.** One TypeScript file, no dependencies, about 3 KB compressed.
 
-**Privacy.** Each install gets a random id that is not tied to a device or a person. Maywind stores no IP addresses and no user agents, and Workers invocation logs and traces are off for the ingest Worker. Players can opt out from inside your game.
+It is one Cloudflare Worker with a D1 (SQLite) database. One deployment serves every game you make.
+
+**Privacy.** Each install gets a random id that is not tied to a device or a person. Maywind stores no IP addresses and no user agents. It stores a two-letter country code that Cloudflare derives at the edge. Workers invocation logs and traces are off, because they record request metadata. Players can opt out from inside your game.
 
 ## Use the SDK
 
 ```ts
-import * as maywind from "./maywind.js"; // build with `npm run build`, file is sdk/dist/maywind.js
+import * as maywind from "./maywind.js"; // download it from your admin's Setup page
 
 maywind.init({
-  key: "pk_...",                     // your project key (public, it ships in the game)
-  version: "1.0.0",                  // your game version
-  endpoint: "https://in.example.com" // your ingest address; defaults to https://in.maywind.app
-  // platform: "steam",              // web/ios/android are detected; pass "steam" from Electron builds
+  key: "pk_...",                          // the game's key (public, it ships in the game)
+  version: "1.0.0",                       // your game version
+  endpoint: "https://your-maywind.example" // where you deployed Maywind
+  // platform: "steam",                   // web, ios and android are detected; pass "steam" from Electron builds
 });
 
 maywind.progress("level-3", "start");
-maywind.progress("level-3", "complete"); // or "fail"
-maywind.design("shop:buy", 50);         // custom event, optional number
-maywind.error("Boss fight crashed");
-maywind.optOut(true);                   // stops sending and deletes queued events; remembered
+maywind.progress("level-3", "complete", score); // or "fail"
+maywind.design("shop:open");                    // any custom event, optional number
+maywind.purchase("coin_pack", 1.99, "USD");     // real money
+maywind.earn("coins", 50, "level_reward");      // in-game currency in
+maywind.spend("coins", 200, "powerup");         // and out
+maywind.ad("level_end", "show", { network: "admob", revenue: 0.01 });
+maywind.error("Boss fight crashed");            // severity: info | warning | error | critical
+
+const speed = maywind.config("level6_wind_speed", 1); // remote config, with a fallback
+maywind.onConfig(() => applySettings());              // called when fresh values arrive
+maywind.variant("level6_difficulty");                 // "control" | "easier" | null
+
+maywind.optOut(true); // stops sending and deletes queued events; remembered
 ```
 
-Sessions start on `init` and after the game has been in the background for more than 5 minutes. Events are queued in `localStorage`, sent every 10 seconds and when the page is hidden or closed, and kept for retry while offline (up to 500 events).
+Sessions start on `init` and after the game has been in the background for more than 5 minutes. Events are queued in `localStorage`, sent every 10 seconds and when the page is hidden or closed, and kept for retry while offline (up to 500 events). Remote config is cached, so the last known values work offline.
 
-**Choose the ingest address once.** Every shipped build sends to it, so it is permanent. Avoid `analytics`, `telemetry` or `track` in the hostname or path: ad blockers drop requests that contain them.
-
-## Ask your agent
-
-The MCP server has five tools, one per job:
-
-| Tool | The question it answers |
-|---|---|
-| `get_game_report` | How is my game doing? Where do players quit? Did the new version help? (filter by platform or version) |
-| `search_errors` | What's crashing, and is it fixed in the latest version? |
-| `get_event_breakdown` | How often does a custom event happen, per day, version or platform? |
-| `list_games` | Which games are there, and what are their ids? |
-| `set_up_game` | Add Maywind to a new game: creates it and returns the key and the code to paste. Safe to retry with the same `idempotency_key`. |
-
-Connect Claude Code to the local stack:
-
-```bash
-claude mcp add --transport http maywind http://localhost:8788/mcp --header "Authorization: Bearer dev"
-```
-
-For a deployed dashboard, use its address and your `ADMIN_TOKEN`. The server is stateless JSON over Streamable HTTP (protocol versions 2025-03-26 to 2025-11-25) with no dependencies. Tool errors explain how to fix the call, and every tool description says what it is *not* for, so agents pick the right one.
+**Choose the event address once.** Every shipped build sends to it, so it is permanent. Avoid `analytics`, `telemetry` or `track` in the hostname: ad blockers drop requests that contain them.
 
 ## Run it locally
 
@@ -64,54 +55,91 @@ npm test
 npm run dev
 ```
 
-`npm run dev` applies migrations, seeds a `demo` project with three weeks of sample players, and starts:
+`npm run dev` builds the admin, applies migrations, starts the Worker and loads a demo game ("Paper Kites": 90 days of players, purchases, errors and an A/B test).
 
 | | |
 |---|---|
-| Ingest | http://localhost:8787/v1/e |
-| Dashboard | http://localhost:8788 (any username, password `dev` from `.dev.vars`) |
-| SDK example game | http://localhost:8789 |
+| Admin | http://localhost:8787 (token `dev`, from `.dev.vars`) |
+| Events | http://localhost:8787/v1/e |
+| SDK example game | http://localhost:8787/example/ |
 
-Click around the example game, then open the dashboard's `Demo Game` page.
+On the Live page of the demo game, "Send demo players" makes simulated players arrive for 90 seconds.
 
 ## Deploy to your own Cloudflare account
 
-1. Log in: `npx wrangler login`.
-2. Create the database and key store, then paste their ids into **both** `wrangler.ingest.jsonc` and `wrangler.dashboard.jsonc`:
+**One click.** Use the button at the top. Cloudflare copies the repository, creates the D1 database and KV namespace, asks for an `ADMIN_TOKEN` (your admin password) and deploys. Then open the Worker's address, sign in, and either add a game or load the demo game. The button needs this repository to be public.
+
+**By hand.**
+
+1. `npx wrangler login`
+2. Create the database and key store, and paste their ids into `wrangler.jsonc`:
 
    ```bash
    npx wrangler d1 create maywind
-   npx wrangler kv namespace create maywind-keys
    ```
-
-3. Set your hostnames: uncomment `routes` in each config and put in a domain on your Cloudflare account (for example `in.example.com` and `dash.example.com`). Without routes the Workers run on `*.workers.dev`. Set `INGEST_URL` in `wrangler.dashboard.jsonc` to your ingest address; `set_up_game` puts it in the code it hands out.
-4. Apply the schema: `npx wrangler d1 migrations apply maywind --remote -c wrangler.ingest.jsonc`
-5. Deploy both Workers:
 
    ```bash
-   npx wrangler deploy -c wrangler.ingest.jsonc
-   npx wrangler deploy -c wrangler.dashboard.jsonc
+   npx wrangler kv namespace create maywind
    ```
 
-6. Set the dashboard password: `npx wrangler secret put ADMIN_TOKEN -c wrangler.dashboard.jsonc`
-7. Create a project and its key: `npm run create-project -- "My Game" --remote`
-8. Put the key and your ingest address in `maywind.init` and ship.
+3. Set your admin password: `npx wrangler secret put ADMIN_TOKEN`
+4. Deploy (builds, applies migrations, deploys): `npm run deploy`
+5. Optional: uncomment `routes` in `wrangler.jsonc` to use your own hostnames, for example `in.example.com` for events and `maywind.example.com` for the admin. Both can point at the same Worker.
 
-The rate limit is per project key, 1000 requests per 10 seconds (`ratelimits` in `wrangler.ingest.jsonc`).
+The rate limit is per game key, 1000 requests per 10 seconds (`ratelimits` in `wrangler.jsonc`).
+
+## Ask your agent
+
+The MCP server is at `/mcp`, behind the admin token. It has seven tools, one per job:
+
+| Tool | The question it answers |
+|---|---|
+| `get_game_report` | How is my game doing? Where do players quit? Did the new version help? |
+| `search_errors` | What's crashing, and is it fixed in the latest version? |
+| `get_event_breakdown` | How often does a custom event happen, per day, version or platform? |
+| `list_games` | Which games are there? |
+| `get_game_config` | What are the game's live settings? |
+| `update_game_config` | Change a setting without a new build. Needs the version you read, so two editors can't overwrite each other. |
+| `set_up_game` | Add Maywind to a new game. Safe to retry with the same `idempotency_key`. |
+
+```bash
+claude mcp add --transport http maywind http://localhost:8787/mcp --header "Authorization: Bearer dev"
+```
+
+It is stateless JSON over Streamable HTTP (protocol versions 2025-03-26 to 2025-11-25). Error messages and event names come from game clients, so tool results mark them as untrusted text and control characters are stripped when events arrive.
+
+## What it measures
+
+Every metric has its definition one click away in the admin (the "i" on each chart). The full list is in [src/catalogue.ts](src/catalogue.ts).
+
+| Group | Metrics |
+|---|---|
+| Engagement | Daily, weekly and monthly active installs, new and returning installs, stickiness (DAU/MAU), sessions, sessions per install, session length, playtime per install |
+| Retention | Day 1, 3, 7 and 30 retention, retention curve, cohort heatmap |
+| Progression | Funnel by stage, attempts, completions, fails, win rate |
+| Monetization | Revenue, purchases, paying installs, daily conversion, ARPDAU, ARPPU, revenue per install by day (LTV), best sellers, ads shown, ad revenue |
+| Economy | Currency earned and spent, sources and sinks |
+| Custom events | Count, installs, value sum and average, top events |
+| Quality | Error-free sessions, errors by severity, installs hitting errors, top errors |
+| Audience | Platforms, game versions, countries |
+
+Retention is strict: an install counts for day N only if it played exactly N days after its first day. Days are UTC. An install is one copy of the game on one device, so one person on two devices counts twice.
 
 ## How it is built
 
 | File | What it does |
 |---|---|
-| `src/ingest.ts` | Reads at most 64 KB, validates, rate-limits per key, looks the key up in KV, writes rows to D1 |
-| `src/validate.ts` | The event schema: what is accepted and stored |
-| `src/db.ts` | `projectQuery`, the only way the dashboard reads events. Queries see a view already filtered to one project and may not name the real tables |
-| `src/report.ts` | Report queries shared by the dashboard and MCP |
-| `src/dashboard.ts` | Server-rendered report pages (Basic auth) and the `/mcp` route (Bearer auth) |
-| `src/mcp.ts` | The MCP server: tool definitions, argument checks, protocol |
+| `src/index.ts` | The Worker: routes `/v1/*` (games), `/api/*` (admin), `/mcp`, and serves the admin app |
+| `src/ingest.ts`, `src/validate.ts` | The event endpoint and remote config download; what is accepted and stored |
+| `src/db.ts` | `projectQuery`, the only way event data is read. Queries see views already filtered to one game and may not name the real tables |
+| `src/catalogue.ts`, `src/metrics.ts` | The KPI catalogue and the queries behind it, plus summary, findings and the live feed |
+| `src/config.ts` | Remote config versions and A/B tests |
+| `src/api.ts` | Admin JSON API and sign-in |
+| `src/mcp.ts`, `src/report.ts` | The MCP server |
+| `src/demo.ts` | The demo game generator |
+| `admin/` | The admin app (Preact, hand-drawn SVG charts, no chart library) |
 | `sdk/maywind.ts` | The SDK |
 | `migrations/` | D1 schema. `project_id` is on every row and leads every index |
-| `scripts/` | `create-project` and the local `dev` stack |
 | `site/`, `wrangler.site.jsonc` | The maywind.app landing page (`npm run deploy:site`) |
 
 ### Event payload
@@ -123,21 +151,22 @@ The rate limit is per project key, 1000 requests per 10 seconds (`ratelimits` in
   "session": "3c0e9d1f2a7b4c58b6e1d0a9f8e7c6b5",
   "platform": "web",
   "version": "1.0.0",
+  "ab": { "level6_difficulty": "easier" },
   "events": [
-    { "type": "progress", "name": "level-1", "status": "complete", "ts": 1796255148036 },
-    { "type": "design", "name": "shop:buy", "value": 50, "ts": 1796255149036 }
+    { "type": "progress", "name": "level-1", "status": "complete", "value": 1200, "ts": 1796255148036 },
+    { "type": "business", "name": "coin_pack", "value": 1.99, "currency": "USD", "ts": 1796255149036 }
   ]
 }
 ```
 
-Types: `session_start`, `session_end`, `progress` (needs `name` and `status`), `design` (needs `name`), `error` (`name` is the message). Up to 100 events per batch; timestamps up to 30 days old are accepted. Any invalid event rejects the whole batch with `400`, so the SDK checks names before queueing.
+Types: `session_start`, `session_end`, `progress`, `design`, `business`, `resource`, `ad`, `error`. Up to 100 events per batch; timestamps up to 30 days old are accepted. Any invalid event rejects the whole batch with `400`, so the SDK checks names before queueing.
 
 ### Known limits
 
 - A batch that was stored but whose response was lost is stored twice on retry. Add event ids with a unique index if that matters.
-- Retention scans a project's full history to find each install's first day. Add a first-seen table when that gets slow.
-- Days are UTC.
-- MCP access uses the single admin token, which can read every game and create new ones. Per-user tokens or OAuth come with accounts.
+- Revenue is summed per currency and dashboards show your most used one. There is no currency conversion.
+- A/B results use a two-proportion z-test against the first variant and need at least 30 installs per group.
+- One admin token signs in to the admin and the MCP server and can see every game. Per-user accounts are not built yet.
 
 ## Licence
 

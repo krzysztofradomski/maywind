@@ -5,13 +5,13 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 
 export function wrangler(...args) {
-  return execFileSync("npx", ["wrangler", ...args, "-c", "wrangler.ingest.jsonc"], { encoding: "utf8", env: { ...process.env, CI: "1" } });
+  return execFileSync("npx", ["wrangler", ...args], { encoding: "utf8", env: { ...process.env, CI: "1" } });
 }
 
 export function createProject(name, { remote = false, id = "p_" + randomBytes(6).toString("hex"), key = "pk_" + randomBytes(18).toString("base64url") } = {}) {
   const where = remote ? "--remote" : "--local";
   const sql = `INSERT INTO projects (id, name, created_at, public_key) VALUES ('${id}', '${name.replaceAll("'", "''")}', ${Date.now()}, '${key}')`;
-  wrangler("d1", "execute", "maywind", where, "--command", sql);
+  wrangler("d1", "execute", "DB", where, "--command", sql);
   wrangler("kv", "key", "put", key, id, "--binding", "KEYS", where);
   return { id, key };
 }

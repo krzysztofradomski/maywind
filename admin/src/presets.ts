@@ -1,0 +1,62 @@
+// The dashboards every game starts with. They use the same widgets as custom dashboards,
+// so any of them can be duplicated and changed.
+import type { Dashboard } from "./lib.ts";
+
+export const OVERVIEW: Dashboard["layout"] = [
+  { metric: "dau", viz: "area", w: 8, title: "Daily active installs" },
+  { metric: "retention_curve", w: 4 },
+  { metric: "funnel", w: 12 },
+  { metric: "new_installs", dim: "platform", viz: "bar", w: 6, title: "New installs by platform" },
+  { metric: "dau", dim: "version", viz: "line", w: 6, title: "Version adoption" },
+  { metric: "top_events", w: 6 },
+  { metric: "top_errors", w: 6 },
+];
+
+export const PRESETS: (Dashboard & { about: string })[] = [
+  { id: "engagement", name: "Engagement", about: "How many people play, how often and for how long.", layout: [
+    { metric: "dau", viz: "area", w: 6 }, { metric: "new_installs", viz: "bar", w: 6 },
+    { metric: "wau", w: 4 }, { metric: "mau", w: 4 }, { metric: "stickiness", w: 4 },
+    { metric: "sessions", dim: "platform", viz: "bar", w: 6, title: "Sessions by platform" }, { metric: "session_length", w: 6 },
+    { metric: "sessions_per_install", w: 6 }, { metric: "playtime_per_install", w: 6 },
+    { metric: "returning_installs", w: 6 }, { metric: "events_total", viz: "bar", w: 6 },
+  ] },
+  { id: "retention", name: "Retention", about: "Whether new players come back, and which ones do.", layout: [
+    { metric: "retention_cohorts", w: 12 },
+    { metric: "retention_curve", w: 6 }, { metric: "retention_curve", dim: "platform", w: 6, title: "Retention curve by platform" },
+    { metric: "d1", w: 4 }, { metric: "d7", w: 4 }, { metric: "d30", w: 4 },
+    { metric: "d1", dim: "version", w: 6, title: "Day 1 retention by starting version" }, { metric: "retention_curve", dim: "country", w: 6, title: "Retention curve by country" },
+  ] },
+  { id: "progression", name: "Progression", about: "How far players get and where the game is too hard or too easy.", layout: [
+    { metric: "funnel", w: 12 },
+    { metric: "win_rate", w: 6, title: "Win rate, all stages" }, { metric: "stage_fails", dim: "name", viz: "bar", w: 6, title: "Fails by stage" },
+    { metric: "stage_starts", viz: "bar", w: 6 }, { metric: "stage_completes", viz: "bar", w: 6 },
+    { metric: "funnel", viz: "table", w: 12, title: "Stage by stage" },
+  ] },
+  { id: "monetization", name: "Monetization", about: "What the game earns, from whom, and what one player is worth.", layout: [
+    { metric: "revenue", viz: "bar", w: 8 }, { metric: "conversion", w: 4 },
+    { metric: "arpdau", w: 4 }, { metric: "arppu", w: 4 }, { metric: "paying_installs", w: 4 },
+    { metric: "ltv_curve", w: 6 }, { metric: "transactions", dim: "name", viz: "bar", w: 6, title: "Purchases by item" },
+    { metric: "top_items", w: 6 }, { metric: "revenue", dim: "item", viz: "bar", w: 6, title: "Revenue by where it was bought" },
+    { metric: "ad_impressions", dim: "name", viz: "bar", w: 6, title: "Ads shown by placement" }, { metric: "ad_revenue", viz: "bar", w: 6 },
+  ] },
+  { id: "economy", name: "Economy", about: "Where in-game currency comes from and where it goes.", layout: [
+    { metric: "resource_earned", dim: "item", viz: "bar", w: 6, title: "Earned, by source" }, { metric: "resource_spent", dim: "item", viz: "bar", w: 6, title: "Spent, by sink" },
+    { metric: "resource_earned", dim: "name", w: 6, title: "Earned per currency" }, { metric: "resource_spent", dim: "name", w: 6, title: "Spent per currency" },
+    { metric: "economy", w: 12 },
+  ] },
+  { id: "events", name: "Custom events", about: "The events you send with maywind.design().", layout: [
+    { metric: "event_count", dim: "name", viz: "bar", w: 12, title: "Custom events per day" },
+    { metric: "top_events", w: 12 },
+    { metric: "event_installs", dim: "name", w: 6, title: "Installs doing each event" }, { metric: "event_value", dim: "name", viz: "bar", w: 6, title: "Event value per day" },
+  ] },
+  { id: "quality", name: "Quality", about: "Errors your players hit, by version and platform.", layout: [
+    { metric: "error_free_sessions", w: 6 }, { metric: "errors", dim: "status", viz: "bar", w: 6, title: "Errors by severity" },
+    { metric: "errors", dim: "version", viz: "bar", w: 6, title: "Errors by version" }, { metric: "errors", dim: "platform", viz: "bar", w: 6, title: "Errors by platform" },
+    { metric: "top_errors", w: 12 },
+    { metric: "error_installs", w: 12 },
+  ] },
+  { id: "audience", name: "Audience", about: "Who plays: platforms, countries and game versions.", layout: [
+    { metric: "dau", dim: "platform", w: 6, title: "Active installs by platform" }, { metric: "new_installs", dim: "country", viz: "bar", w: 6, title: "New installs by country" },
+    { metric: "countries", w: 12 }, { metric: "platforms", w: 12 }, { metric: "versions", w: 12 },
+  ] },
+];

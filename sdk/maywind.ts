@@ -1,10 +1,19 @@
 // Maywind SDK. No dependencies. Works on plain web, Capacitor (iOS/Android) and Electron.
 //
 //   import * as maywind from "./maywind.js";
-//   maywind.init({ key: "pk_...", version: "1.0.0" });
-//   maywind.progress("level-1", "complete");
-//   maywind.design("shop:buy", 50);
+//   maywind.init({ key: "pk_...", version: "1.0.0", endpoint: "https://your-maywind.example" });
+//
+//   maywind.progress("level-1", "complete", score);
+//   maywind.design("shop:open");                    // any custom event, optional number
+//   maywind.purchase("coin_pack", 1.99, "USD");     // real money
+//   maywind.earn("coins", 50, "level_reward");      // in-game currency in ...
+//   maywind.spend("coins", 200, "powerup");         // ... and out
 //   maywind.error("Boss fight crashed");
+//
+//   const speed = maywind.config("level6_wind_speed", 1);   // remote config: change it in the admin, no new build
+//   maywind.onConfig(() => applySettings());                 // called when fresh values arrive
+//   maywind.variant("level6_difficulty");                    // "control" | "easier" | null
+//
 //   maywind.optOut(true); // stops sending and clears queued events, remembered across launches
 
 // The one default address. Pass `endpoint` to use your own deployment.
@@ -12,7 +21,8 @@ const DEFAULT_ENDPOINT = "https://in.maywind.app";
 const MAX_QUEUE = 500;
 const BATCH = 100;
 const NEW_SESSION_AFTER_MS = 5 * 60 * 1000;
-const Q = "mw_q", ID = "mw_id", OFF = "mw_off";
+const Q = "mw_q", ID = "mw_id", OFF = "mw_off", CFG = "mw_cfg", AB = "mw_ab";
+const NAME = /^[A-Za-z0-9_.:/-]{1,64}$/;
 
 export type Platform = "web" | "ios" | "android" | "steam";
 export type Options = {
@@ -23,7 +33,9 @@ export type Options = {
   flushInterval?: number; // ms, default 10000
 };
 
-type Event = { type: string; name?: string; status?: string; value?: number; ts: number; s: string; v: string };
+type Event = { type: string; name?: string; status?: string; value?: number; item?: string; currency?: string; ts: number; s: string; v: string };
+type Variant = { name: string; weight: number; values: Record<string, unknown> };
+type Remote = { v: number; values: Record<string, unknown>; experiments: { id: string; variants: Variant[] }[] };
 
 let opts: Required<Options> | null = null;
 let queue: Event[] = [];
@@ -31,6 +43,13 @@ let session = "";
 let sessionStart = 0;
 let hiddenAt = 0;
 let sending = false;
+let values: Record<string, unknown> = {};
+let assigned: Record<string, string> = {};
+const listeners = new Set<() => void>();
+let resolveReady: () => void;
+
+/** Resolves once the first remote config download has finished or failed. Never rejects. */
+export const ready: Promise<void> = new Promise((r) => { resolveReady = r; });
 
 const store = {
   get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
@@ -42,18 +61,23 @@ const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b
 const save = () => store.set(Q, JSON.stringify(queue));
 const optedOut = () => store.get(OFF) === "1";
 
+function installId() {
+  let id = store.get(ID);
+  if (!id) { id = randomId(); store.set(ID, id); }
+  return id;
+}
+
 function detectPlatform(): Platform {
   const cap = (globalThis as { Capacitor?: { getPlatform?: () => string } }).Capacitor;
   const p = cap?.getPlatform?.();
   return p === "ios" || p === "android" ? p : "web";
 }
 
-const NAME = /^[A-Za-z0-9_.:/-]{1,64}$/;
-
 function push(e: Omit<Event, "ts" | "s" | "v">) {
   if (!opts || optedOut()) return;
   // The server rejects a whole batch for one bad event, so drop bad ones here.
-  if ((e.type === "progress" || e.type === "design") && !NAME.test(e.name ?? "")) return console.warn("maywind: bad event name", e.name);
+  if (e.name !== undefined && e.type !== "error" && !NAME.test(e.name)) return console.warn("maywind: bad name", e.name);
+  if (e.item !== undefined && !NAME.test(e.item)) return console.warn("maywind: bad item", e.item);
   if (e.value !== undefined && !Number.isFinite(e.value)) return console.warn("maywind: bad value", e.value);
   queue.push({ ...e, ts: Date.now(), s: session, v: opts.version });
   if (queue.length > MAX_QUEUE) queue = queue.slice(-MAX_QUEUE);
@@ -66,20 +90,70 @@ function startSession() {
   push({ type: "session_start" });
 }
 
-// Sends the leading run of events that share a session (the server takes one session per batch).
+// --- remote config and A/B variants
+
+// FNV-1a: a stable hash, so an install always lands in the same variant without the server knowing who it is.
+function hash(s: string) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+function applyRemote(r: Remote) {
+
+  values = { ...r.values };
+  assigned = {};
+  for (const exp of r.experiments ?? []) {
+    const total = exp.variants.reduce((n, v) => n + v.weight, 0);
+    let x = (hash(`${installId()}:${exp.id}`) / 4294967296) * total;
+    const chosen = exp.variants.find((v) => (x -= v.weight) < 0) ?? exp.variants[0];
+    assigned[exp.id] = chosen.name;
+    Object.assign(values, chosen.values);
+  }
+  listeners.forEach((cb) => { try { cb(); } catch (e) { console.error(e); } });
+}
+
+async function loadConfig() {
+  try {
+    const res = await fetch(`${opts!.endpoint}/v1/c?k=${encodeURIComponent(opts!.key)}`);
+    if (res.ok) {
+      const r = (await res.json()) as Remote;
+      store.set(CFG, JSON.stringify(r));
+      applyRemote(r);
+    }
+  } catch { /* offline: keep the cached copy */ }
+  resolveReady();
+}
+
+/** A remote config value, or `fallback` when the key is not set (or nothing has been downloaded yet). */
+export function config<T>(key: string, fallback: T): T {
+  return key in values ? (values[key] as T) : fallback;
+}
+
+/** Runs `cb` whenever config values arrive or change. Returns a function that stops listening. */
+export function onConfig(cb: () => void): () => void {
+  listeners.add(cb);
+  return () => listeners.delete(cb);
+}
+
+/** The A/B variant this install is in, or null when the experiment is not running. */
+export function variant(experiment: string): string | null {
+  return assigned[experiment] ?? null;
+}
+
+// --- sending
+
+// The leading run of events that share a session (the server takes one session per batch).
 function nextBatch() {
   const first = queue[0];
   let n = 0;
   while (n < queue.length && n < BATCH && queue[n].s === first.s && queue[n].v === first.v) n++;
   const events = queue.slice(0, n).map(({ s, v, ...e }) => e);
-  const body = JSON.stringify({ key: opts!.key, install: installId(), session: first.s, platform: opts!.platform, version: first.v, events });
-  return { n, body };
-}
-
-function installId() {
-  let id = store.get(ID);
-  if (!id) { id = randomId(); store.set(ID, id); }
-  return id;
+  // Variants are reported once, and again only if they change.
+  const ab = JSON.stringify(assigned);
+  const reportAb = ab !== "{}" && ab !== store.get(AB);
+  const body = JSON.stringify({ key: opts!.key, install: installId(), session: first.s, platform: opts!.platform, version: first.v, events, ...(reportAb ? { ab: assigned } : {}) });
+  return { n, body, ab: reportAb ? ab : null };
 }
 
 /** Sends queued events. Failed sends stay queued and are retried on the next flush or launch. */
@@ -88,11 +162,12 @@ export async function flush(): Promise<void> {
   sending = true;
   try {
     while (queue.length) {
-      const { n, body } = nextBatch();
+      const { n, body, ab } = nextBatch();
+      const done = queue.slice(0, n);
       const res = await fetch(`${opts.endpoint}/v1/e`, { method: "POST", body, headers: { "content-type": "text/plain" }, keepalive: true });
       if (res.status >= 500 || res.status === 429) break; // retry later
-      const done = queue.slice(0, n);
       queue = queue.filter((e) => !done.includes(e)); // sent, or rejected for good (4xx); flushNow may have run meanwhile
+      if (ab && res.ok) store.set(AB, ab);
       save();
     }
   } catch {
@@ -131,25 +206,48 @@ export function init(o: Options): void {
   opts = { platform: detectPlatform(), endpoint: DEFAULT_ENDPOINT, flushInterval: 10000, ...o };
   opts.endpoint = opts.endpoint.replace(/\/+$/, "");
   try { queue = JSON.parse(store.get(Q) ?? "[]"); } catch { queue = []; }
+  try { const cached = store.get(CFG); if (cached) applyRemote(JSON.parse(cached)); } catch { /* bad cache: wait for a fresh copy */ }
   startSession();
   setInterval(flush, opts.flushInterval);
   addEventListener("pagehide", flushNow);
   document.addEventListener("visibilitychange", onVisibility);
-  void flush();
+  void loadConfig().then(flush);
 }
 
-/** Progress through a stage or level. */
+// --- events
+
+/** Progress through a stage or level. `value` is optional: a score, or seconds taken. */
 export function progress(stage: string, status: "start" | "complete" | "fail", value?: number): void {
   push({ type: "progress", name: stage, status, value });
 }
 
-/** A custom event, e.g. design("shop:buy", 50). Names: letters, digits and _ . : / - up to 64 chars. */
+/** A custom event, e.g. design("shop:open") or design("boss:damage", 120). Names: letters, digits and _ . : / - up to 64 chars. */
 export function design(name: string, value?: number): void {
   push({ type: "design", name, value });
 }
 
-export function error(message: string): void {
-  push({ type: "error", name: String(message).slice(0, 300) });
+/** A real-money purchase. `amount` is in whole currency units (1.99), `currency` an ISO code ("USD"). `where` is optional: "shop", "level_fail". */
+export function purchase(item: string, amount: number, currency: string, where?: string): void {
+  push({ type: "business", name: item, value: amount, currency: currency.toUpperCase(), item: where });
+}
+
+/** In-game currency given to the player, e.g. earn("coins", 50, "level_reward"). */
+export function earn(currency: string, amount: number, from?: string): void {
+  push({ type: "resource", name: currency, status: "source", value: amount, item: from });
+}
+
+/** In-game currency the player spent, e.g. spend("coins", 200, "powerup"). */
+export function spend(currency: string, amount: number, on?: string): void {
+  push({ type: "resource", name: currency, status: "sink", value: amount, item: on });
+}
+
+/** An ad event. `revenue` is optional, in your main currency, if the ad network reports it. */
+export function ad(placement: string, action: "show" | "click" | "reward" | "fail", o: { network?: string; revenue?: number } = {}): void {
+  push({ type: "ad", name: placement, status: action, value: o.revenue, item: o.network });
+}
+
+export function error(message: string, severity: "info" | "warning" | "error" | "critical" = "error"): void {
+  push({ type: "error", name: String(message).slice(0, 300), status: severity });
 }
 
 /** true: stop sending and drop queued events (remembered). false: resume. */

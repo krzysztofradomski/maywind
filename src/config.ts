@@ -1,0 +1,106 @@
+// Remote config and A/B experiments. D1 keeps every published version; KV holds the live copy games download.
+import { NAME } from "./validate.ts";
+
+export type Values = Record<string, string | number | boolean | null | object>;
+export type Variant = { name: string; weight: number; values: Values };
+export type Experiment = {
+  id: string; name: string; status: "draft" | "running" | "stopped"; variants: Variant[]; goal: string | null;
+  created_at: number; started_at: number | null; stopped_at: number | null;
+};
+
+const MAX_CONFIG_BYTES = 32 * 1024;
+const cfgKey = (projectId: string) => `cfg:${projectId}`;
+
+export class ConfigError extends Error {}
+
+export function checkValues(values: unknown): Values {
+  if (!values || typeof values !== "object" || Array.isArray(values)) throw new ConfigError("Config must be an object of key/value pairs.");
+  for (const k of Object.keys(values)) {
+    if (!NAME.test(k)) throw new ConfigError(`Bad config key "${k}". Keys use letters, digits and _ . : / - (up to 64 characters).`);
+  }
+  if (JSON.stringify(values).length > MAX_CONFIG_BYTES) throw new ConfigError("Config is larger than 32 KB.");
+  return values as Values;
+}
+
+export async function getConfig(db: D1Database, projectId: string) {
+  const { results } = await db.prepare("SELECT version, json, note, published_at FROM configs WHERE project_id = ? ORDER BY version DESC LIMIT 20")
+    .bind(projectId).all<{ version: number; json: string; note: string | null; published_at: number }>();
+  const history = results.map((r) => ({ version: r.version, note: r.note, published_at: r.published_at, values: JSON.parse(r.json) as Values }));
+  return { version: history[0]?.version ?? 0, values: history[0]?.values ?? {}, history };
+}
+
+export async function listExperiments(db: D1Database, projectId: string): Promise<Experiment[]> {
+  const { results } = await db.prepare("SELECT id, name, status, variants, goal, created_at, started_at, stopped_at FROM experiments WHERE project_id = ? ORDER BY created_at DESC")
+    .bind(projectId).all<Omit<Experiment, "variants"> & { variants: string }>();
+  return results.map((r) => ({ ...r, variants: JSON.parse(r.variants) as Variant[] }));
+}
+
+// What games download: current values plus the running experiments. The SDK picks variants itself, so this is cacheable.
+async function publishLive(db: D1Database, kv: KVNamespace, projectId: string) {
+  const [config, experiments] = await Promise.all([getConfig(db, projectId), listExperiments(db, projectId)]);
+  const live = {
+    v: config.version,
+    values: config.values,
+    experiments: experiments.filter((e) => e.status === "running").map((e) => ({ id: e.id, variants: e.variants })),
+  };
+  await kv.put(cfgKey(projectId), JSON.stringify(live));
+  return live;
+}
+
+// expectedVersion guards against two people (or agents) overwriting each other.
+export async function publishConfig(db: D1Database, kv: KVNamespace, projectId: string, values: unknown, note: string | null, expectedVersion?: number) {
+  const clean = checkValues(values);
+  const current = await getConfig(db, projectId);
+  if (expectedVersion !== undefined && expectedVersion !== current.version) {
+    throw new ConfigError(`Config is at version ${current.version}, not ${expectedVersion}. Read it again, re-apply your change and publish with expected_version ${current.version}.`);
+  }
+  const res = await db.prepare("INSERT INTO configs (project_id, version, json, note, published_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
+    .bind(projectId, current.version + 1, JSON.stringify(clean), note?.slice(0, 200) ?? null, Date.now()).run();
+  if (res.meta.changes !== 1) throw new ConfigError("Someone else published at the same moment. Read the config again and retry.");
+  await publishLive(db, kv, projectId);
+  return getConfig(db, projectId);
+}
+
+function checkVariants(variants: unknown): Variant[] {
+  if (!Array.isArray(variants) || variants.length < 2 || variants.length > 6) throw new ConfigError("An experiment needs 2 to 6 variants.");
+  const seen = new Set<string>();
+  return variants.map((v) => {
+    const { name, weight, values } = (v ?? {}) as Partial<Variant>;
+    if (typeof name !== "string" || !NAME.test(name)) throw new ConfigError("Variant names use letters, digits and _ . : / - (e.g. control, bigger_reward).");
+    if (seen.has(name)) throw new ConfigError(`Two variants are both named "${name}".`);
+    seen.add(name);
+    if (typeof weight !== "number" || !(weight > 0) || weight > 1000) throw new ConfigError(`Variant "${name}" needs a weight above 0.`);
+    return { name, weight, values: checkValues(values ?? {}) };
+  });
+}
+
+export async function saveExperiment(db: D1Database, kv: KVNamespace, projectId: string, input: Record<string, unknown>) {
+  const id = String(input.id ?? "");
+  if (!NAME.test(id)) throw new ConfigError("Experiment id uses letters, digits and _ . : / - (e.g. level6_difficulty).");
+  const status = String(input.status ?? "draft");
+  if (!["draft", "running", "stopped"].includes(status)) throw new ConfigError("Status must be draft, running or stopped.");
+  const name = String(input.name ?? id).slice(0, 80);
+  const goal = input.goal ? String(input.goal) : null;
+  if (goal && !NAME.test(goal.replace(/\*$/, ""))) throw new ConfigError("Goal must be a custom event name.");
+  const variants = checkVariants(input.variants);
+  const now = Date.now();
+  await db.prepare(
+    `INSERT INTO experiments (project_id, id, name, status, variants, goal, created_at, started_at, stopped_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, CASE WHEN ?4 = 'running' THEN ?7 END, NULL)
+     ON CONFLICT (project_id, id) DO UPDATE SET name = ?3, status = ?4, variants = ?5, goal = ?6,
+       started_at = CASE WHEN ?4 = 'running' THEN COALESCE(started_at, ?7) ELSE started_at END,
+       stopped_at = CASE WHEN ?4 = 'stopped' THEN COALESCE(stopped_at, ?7) ELSE NULL END`,
+  ).bind(projectId, id, name, status, JSON.stringify(variants), goal, now).run();
+  await publishLive(db, kv, projectId);
+  return listExperiments(db, projectId);
+}
+
+export async function deleteExperiment(db: D1Database, kv: KVNamespace, projectId: string, id: string) {
+  await db.batch([
+    db.prepare("DELETE FROM experiments WHERE project_id = ? AND id = ?").bind(projectId, id),
+    db.prepare("DELETE FROM assignments WHERE project_id = ? AND experiment = ?").bind(projectId, id),
+  ]);
+  await publishLive(db, kv, projectId);
+}
+
+export const liveConfig = (kv: KVNamespace, projectId: string) => kv.get(cfgKey(projectId), { cacheTtl: 60 });

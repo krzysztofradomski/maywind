@@ -3,19 +3,43 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -p sdk && tsc --noEmit",
+    "build": "node scripts/build.mjs && tsc --noEmit && tsc --noEmit -p admin",
     "test": "npm run build && node --test test/",
-    "dev": "npm run build && node scripts/dev.mjs",
-    "types": "wrangler types -c wrangler.ingest.jsonc --env-interface IngestEnv --include-main-module=false && wrangler types -c wrangler.dashboard.jsonc --env-interface DashboardEnv --include-runtime=false --include-main-module=false --strict-vars=false dashboard-env.d.ts",
-    "create-project": "node scripts/create-project.mjs",
-    "deploy:site": "wrangler deploy -c wrangler.site.jsonc"
+    "dev": "node scripts/dev.mjs",
+    "deploy": "npm run build && wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "deploy:site": "node scripts/build.mjs && wrangler deploy -c wrangler.site.jsonc",
+    "types": "wrangler types --strict-vars=false",
+    "create-project": "node scripts/create-project.mjs"
   },
   "devDependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^5.3.0",
+    "@fontsource-variable/geist": "^5.3.0",
+    "@fontsource-variable/geist-mono": "^5.3.0",
+    "esbuild": "^0.28.2",
     "typescript": "^7.0.2",
     "wrangler": "^4.170.0"
   },
   "allowScripts": {
     "esbuild@0.28.2": true,
     "workerd@1.20261129.1": true
+  },
+  "dependencies": {
+    "preact": "^11.2.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "ADMIN_TOKEN": {
+        "description": "The password for your Maywind admin and MCP server. Pick a long random string and keep it safe."
+      },
+      "DB": {
+        "description": "Stores your games' events."
+      },
+      "KEYS": {
+        "description": "Stores each game's public key and its live remote config."
+      },
+      "INGEST_URL": {
+        "description": "Leave empty unless games should send events to a different hostname than the admin."
+      }
+    }
   }
 }

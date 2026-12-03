@@ -1,0 +1,361 @@
+// Games, remote config, experiments, setup and sign-in.
+import { useEffect, useRef, useState } from "preact/hooks";
+import { Spark } from "./charts.tsx";
+import { ago, api, copy, fmt, useApi, useApp } from "./lib.ts";
+import { Icon } from "./widgets.tsx";
+import { wind } from "./wind.ts";
+
+export function Code({ text }: { text: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <div class="codeblock">{text}
+      <button class="btn small" onClick={() => { copy(text); setDone(true); setTimeout(() => setDone(false), 1500); }}><Icon name={done ? "check" : "copy"} />{done ? "Copied" : "Copy"}</button>
+    </div>
+  );
+}
+
+export function Login({ onDone }: { onDone: () => void }) {
+  const [token, setToken] = useState("");
+  const [error, setError] = useState("");
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => { if (canvas.current) return wind(canvas.current, 46).stop; }, []);
+  return (
+    <div class="login">
+      <canvas ref={canvas} />
+      <form onSubmit={async (e) => {
+        e.preventDefault();
+        try { await api("/login", { method: "POST", body: { token } }); onDone(); } catch (err) { setError((err as Error).message); }
+      }}>
+        <h1>Maywind</h1>
+        <p class="muted">Sign in with the admin token you chose when you deployed (the ADMIN_TOKEN secret).</p>
+        <label class="field"><span>Admin token</span><input class="input" type="password" autocomplete="current-password" value={token} onInput={(e) => setToken(e.currentTarget.value)} autofocus /></label>
+        {error && <p class="err">{error}</p>}
+        <button class="btn primary" style={{ justifyContent: "center" }}>Sign in</button>
+      </form>
+    </div>
+  );
+}
+
+export function GamesPage() {
+  const { games, reloadGames, go, demoId } = useApp();
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
+  const [demo, setDemo] = useState<number | null>(null);
+  const create = async (e: Event) => {
+    e.preventDefault();
+    try {
+      const g = await api<{ id: string }>("/games", { method: "POST", body: { name } });
+      reloadGames(); go(`#/g/${g.id}/setup`);
+    } catch (err) { setError((err as Error).message); }
+  };
+  const loadDemo = async () => {
+    setError("");
+    try {
+      for (let part = 0; ; part++) {
+        setDemo(part);
+        const r = await api<{ done: boolean; parts: number }>("/demo", { method: "POST", body: { part } });
+        setDemo(part + 1);
+        if (r.done) break;
+      }
+      reloadGames(); go(`#/g/${demoId}/overview`);
+    } catch (err) { setError((err as Error).message); }
+    setDemo(null);
+  };
+  const hasDemo = games.some((g) => g.id === demoId);
+  return (
+    <>
+      <div class="head"><div><h1>Your games</h1><p class="sub">One Maywind serves every game you make. Each game has its own key, dashboards and remote config.</p></div></div>
+      <div class="games">
+        {games.map((g) => (
+          <a class="gamecard" key={g.id} href={`#/g/${g.id}/overview`}>
+            <b>{g.name}</b>
+            <Spark values={g.week} width={220} height={40} />
+            <span class="muted">{fmt(g.week.at(-1) ?? 0, "count")} active today, {fmt(Math.max(...g.week), "count")} at this week’s peak</span>
+          </a>
+        ))}
+      </div>
+      <div class="two" style={{ marginTop: "18px" }}>
+        <form class="panel stack" onSubmit={create}>
+          <div><h2>Add a game</h2><p>You get a key and the code to paste into the game.</p></div>
+          <div class="row"><input class="input grow" placeholder="Game name" value={name} onInput={(e) => setName(e.currentTarget.value)} required maxLength={80} /><button class="btn primary"><Icon name="plus" />Add game</button></div>
+        </form>
+        <div class="panel stack">
+          <div><h2>{hasDemo ? "Reset the demo game" : "Look around with a demo game"}</h2>
+            <p>Loads “Paper Kites”, a made-up game with 90 days of players, purchases, errors and an A/B test, so every dashboard has something to show. It is kept apart from your real games and you can delete it at any time.</p></div>
+          {demo !== null ? <div class="bar"><i style={{ width: `${(demo / 12) * 100}%` }} /></div>
+            : <button class="btn" style={{ justifySelf: "start" }} onClick={loadDemo}><Icon name="bolt" />{hasDemo ? "Reload demo data" : "Load the demo game"}</button>}
+        </div>
+      </div>
+      {error && <p class="note bad" style={{ marginTop: "14px" }}>{error}</p>}
+    </>
+  );
+}
+
+// --- remote config
+
+type Value = string | number | boolean | null | object;
+type ConfigData = { version: number; values: Record<string, Value>; history: { version: number; note: string | null; published_at: number; values: Record<string, Value> }[] };
+type Entry = { key: string; type: "number" | "text" | "switch" | "json"; raw: string };
+
+const toEntry = (key: string, v: Value): Entry =>
+  typeof v === "number" ? { key, type: "number", raw: String(v) } : typeof v === "boolean" ? { key, type: "switch", raw: String(v) }
+    : typeof v === "string" ? { key, type: "text", raw: v } : { key, type: "json", raw: JSON.stringify(v) };
+function fromEntry(e: Entry): Value {
+  if (e.type === "number") { const n = Number(e.raw); if (e.raw.trim() === "" || !Number.isFinite(n)) throw new Error(`“${e.key}” needs a number.`); return n; }
+  if (e.type === "switch") return e.raw === "true";
+  if (e.type === "json") { try { return JSON.parse(e.raw); } catch { throw new Error(`“${e.key}” is not valid JSON.`); } }
+  return e.raw;
+}
+
+export function ConfigPage() {
+  const { game } = useApp();
+  const { data, reload } = useApi<ConfigData>(game && `/games/${game.id}/config`);
+  const [rows, setRows] = useState<Entry[]>([]);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (data) setRows(Object.entries(data.values).map(([k, v]) => toEntry(k, v))); }, [data]);
+  if (!game || !data) return null;
+
+  const live = data.values;
+  const changed = (e: Entry) => { try { return !(e.key in live) || JSON.stringify(fromEntry(e)) !== JSON.stringify(live[e.key]); } catch { return true; } };
+  const removed = Object.keys(live).filter((k) => !rows.some((r) => r.key === k));
+  const dirty = rows.some(changed) || removed.length > 0;
+  const set = (i: number, patch: Partial<Entry>) => setRows(rows.map((r, k) => (k === i ? { ...r, ...patch } : r)));
+  const publish = async () => {
+    setError(""); setBusy(true);
+    try {
+      const values: Record<string, Value> = {};
+      for (const r of rows) { if (!r.key.trim()) throw new Error("Every setting needs a name."); values[r.key.trim()] = fromEntry(r); }
+      await api(`/games/${game.id}/config`, { method: "PUT", body: { values, note: note || null, expected_version: data.version } });
+      setNote(""); reload();
+    } catch (err) { setError((err as Error).message); }
+    setBusy(false);
+  };
+
+  return (
+    <>
+      <div class="head">
+        <div><h1>Remote config</h1><p class="sub">Settings your game downloads when it starts. Change a number here and players get it on their next launch, with no new build and no store review.</p></div>
+        <div class="actions"><span class="pill">{data.version ? `Version ${data.version} is live` : "Nothing published yet"}</span></div>
+      </div>
+      <div class="two">
+        <div class="panel stack">
+          <table class="cfg"><tbody>
+            {rows.map((r, i) => (
+              <tr key={i} class={changed(r) ? "changed" : ""}>
+                <td style={{ width: "36%" }}><input class="input mono" style={{ width: "100%" }} aria-label="Setting name" placeholder="setting_name" value={r.key} onInput={(e) => set(i, { key: e.currentTarget.value })} /></td>
+                <td style={{ width: "104px" }}>
+                  <select class="select" aria-label="Type" value={r.type} onChange={(e) => set(i, { type: e.currentTarget.value as Entry["type"], raw: e.currentTarget.value === "switch" ? "true" : e.currentTarget.value === "json" ? "{}" : e.currentTarget.value === "number" ? "0" : "" })}>
+                    <option value="number">Number</option><option value="text">Text</option><option value="switch">On / off</option><option value="json">JSON</option>
+                  </select>
+                </td>
+                <td>
+                  {r.type === "switch" ? <label class="switch" style={{ padding: "7px 0" }}><input type="checkbox" checked={r.raw === "true"} onChange={(e) => set(i, { raw: String(e.currentTarget.checked) })} /> {r.raw === "true" ? "On" : "Off"}</label>
+                    : r.type === "json" ? <textarea class="textarea" rows={2} aria-label="Value" value={r.raw} onInput={(e) => set(i, { raw: e.currentTarget.value })} />
+                    : <input class="input" style={{ width: "100%" }} aria-label="Value" inputMode={r.type === "number" ? "decimal" : "text"} value={r.raw} onInput={(e) => set(i, { raw: e.currentTarget.value })} />}
+                </td>
+                <td style={{ width: "30px" }}><button class="tool" title="Remove this setting" onClick={() => setRows(rows.filter((_, k) => k !== i))}><Icon name="x" /></button></td>
+              </tr>
+            ))}
+          </tbody></table>
+          {!rows.length && <p class="muted">No settings yet. Add one, for example <code>level6_wind_speed</code> = 1.</p>}
+          <div class="row"><button class="btn" onClick={() => setRows([...rows, { key: "", type: "number", raw: "0" }])}><Icon name="plus" />Add a setting</button></div>
+          {dirty && (
+            <div class="stack" style={{ borderTop: "1px solid var(--line)", paddingTop: "14px" }}>
+              <p class="muted">{rows.filter(changed).length + removed.length} change{rows.filter(changed).length + removed.length === 1 ? "" : "s"} not published yet{removed.length ? ` (removing ${removed.join(", ")})` : ""}.</p>
+              <div class="row"><input class="input grow" placeholder="What changed and why (optional)" value={note} maxLength={200} onInput={(e) => setNote(e.currentTarget.value)} />
+                <button class="btn quiet" onClick={() => setRows(Object.entries(live).map(([k, v]) => toEntry(k, v)))}>Discard</button>
+                <button class="btn primary" disabled={busy} onClick={publish}>Publish version {data.version + 1}</button></div>
+            </div>
+          )}
+          {error && <p class="note bad" style={{ margin: 0 }}>{error}</p>}
+        </div>
+        <div class="stack">
+          <div class="panel stack">
+            <div><h2>Read it in the game</h2><p>Always pass a fallback: it is used offline and before the first download.</p></div>
+            <Code text={`const speed = maywind.config("${rows[0]?.key || "level6_wind_speed"}", 1);\n\n// run again whenever fresh values arrive\nmaywind.onConfig(() => applySettings());`} />
+          </div>
+          <div class="panel stack">
+            <div><h2>Earlier versions</h2><p>Restoring loads a version into the editor. Nothing changes for players until you publish.</p></div>
+            {data.history.map((h) => (
+              <div class="row" key={h.version}>
+                <span class="grow"><b>Version {h.version}</b> <span class="muted">{ago(h.published_at)} ago{h.note ? `: ${h.note}` : ""}</span></span>
+                {h.version !== data.version && <button class="btn small" onClick={() => setRows(Object.entries(h.values).map(([k, v]) => toEntry(k, v)))}>Restore</button>}
+              </div>
+            ))}
+            {!data.history.length && <p class="muted">Published versions appear here.</p>}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+// --- experiments
+
+type Count = { n: number; of: number };
+type Result = { variant: string; installs: number; d1: Count; d7: Count; goal: Count; payers: Count; sessions_per_install: number; revenue_per_install: number; stages_per_install: number };
+type Experiment = { id: string; name: string; status: "draft" | "running" | "stopped"; goal: string | null; started_at: number | null; variants: { name: string; weight: number; values: Record<string, Value> }[]; results: Result[] };
+
+// Two-proportion z-test: how sure can we be that this variant's rate differs from the first variant's?
+function confidence(a: Count, b: Count): number | null {
+  if (a.of < 30 || b.of < 30) return null;
+  const p1 = a.n / a.of, p2 = b.n / b.of, p = (a.n + b.n) / (a.of + b.of);
+  const se = Math.sqrt(p * (1 - p) * (1 / a.of + 1 / b.of));
+  if (!se) return null;
+  const z = Math.abs(p2 - p1) / se;
+  // normal CDF approximation (Abramowitz and Stegun 26.2.17)
+  const t = 1 / (1 + 0.2316419 * z);
+  const tail = 0.3989423 * Math.exp((-z * z) / 2) * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
+  return 1 - 2 * tail;
+}
+
+function Rate({ c, base }: { c: Count; base?: Count }) {
+  const rate = c.of ? (c.n / c.of) * 100 : null;
+  const conf = base && confidence(base, c);
+  const lift = base && base.of && c.of ? rate! - (base.n / base.of) * 100 : null;
+  return (
+    <td>{fmt(rate, "percent")} <span class="muted">({c.n}/{c.of})</span>
+      {lift !== null && <div class="delta" style={{ justifyContent: "flex-end" }}>
+        {conf === null || conf === undefined ? "too few players yet" : conf >= 0.95 ? <><i style={{ color: lift > 0 ? "var(--up)" : "var(--down)" }}>{lift > 0 ? "+" : ""}{lift.toFixed(1)} pts</i><span>{Math.round(conf * 100)}% sure</span></> : "no clear difference yet"}
+      </div>}
+    </td>
+  );
+}
+
+const BLANK = { id: "", name: "", goal: "", variants: '[\n  { "name": "control", "weight": 1, "values": {} },\n  { "name": "variant_b", "weight": 1, "values": { "setting_name": 2 } }\n]' };
+
+export function ExperimentsPage() {
+  const { game } = useApp();
+  const { data, reload } = useApi<{ experiments: Experiment[] }>(game && `/games/${game.id}/experiments`);
+  const [form, setForm] = useState<typeof BLANK | null>(null);
+  const [error, setError] = useState("");
+  if (!game) return null;
+  const put = async (body: Record<string, unknown>) => {
+    setError("");
+    try { await api(`/games/${game.id}/experiments`, { method: "PUT", body }); setForm(null); reload(); } catch (err) { setError((err as Error).message); }
+  };
+  const save = (e: Event) => {
+    e.preventDefault();
+    try { put({ id: form!.id, name: form!.name || form!.id, goal: form!.goal || null, status: "draft", variants: JSON.parse(form!.variants) }); }
+    catch { setError("Variants must be valid JSON."); }
+  };
+  return (
+    <>
+      <div class="head">
+        <div><h1>A/B tests</h1><p class="sub">Give some players different remote config values and see which group plays longer, comes back more or buys more. Players are split inside the game, at random, and stay in their group.</p></div>
+        <div class="actions"><button class="btn primary" onClick={() => setForm(BLANK)}><Icon name="plus" />New test</button></div>
+      </div>
+      {error && <p class="note bad">{error}</p>}
+      {form && (
+        <form class="panel stack" style={{ marginBottom: "18px" }} onSubmit={save}>
+          <h2>New test</h2>
+          <div class="two">
+            <label class="field"><span>Id, used in code: maywind.variant("…")</span><input class="input mono" required pattern="[A-Za-z0-9_.:/-]{1,64}" placeholder="level6_difficulty" value={form.id} onInput={(e) => setForm({ ...form, id: e.currentTarget.value })} /></label>
+            <label class="field"><span>The question you are asking</span><input class="input" placeholder="Is level 6 too hard?" value={form.name} onInput={(e) => setForm({ ...form, name: e.currentTarget.value })} /></label>
+          </div>
+          <label class="field"><span>Goal: a custom event that counts as success (optional)</span>
+            <input class="input" list="mw-goal" placeholder="shop:buy" value={form.goal} onInput={(e) => setForm({ ...form, goal: e.currentTarget.value })} />
+            <datalist id="mw-goal">{game.meta.events.map((n) => <option key={n} value={n} />)}</datalist></label>
+          <label class="field"><span>Variants: each overrides remote config values for its group. Weight 1 and 1 is a 50/50 split.</span>
+            <textarea class="textarea" rows={5} value={form.variants} onInput={(e) => setForm({ ...form, variants: e.currentTarget.value })} /></label>
+          <div class="row"><button class="btn primary">Save as draft</button><button type="button" class="btn quiet" onClick={() => setForm(null)}>Cancel</button></div>
+        </form>
+      )}
+      <div class="stack">
+        {data?.experiments.map((x) => (
+          <div class="panel stack" key={x.id}>
+            <div class="row">
+              <div class="grow"><h2>{x.name}</h2><span class="muted mono">{x.id}</span></div>
+              <span class={`pill${x.status === "running" ? " live" : " off"}`}>{x.status === "running" && <i class="pulse" />}{x.status === "running" ? `Running for ${ago(x.started_at ?? Date.now())}` : x.status === "draft" ? "Draft" : "Stopped"}</span>
+              {x.status !== "running" && <button class="btn small" onClick={() => put({ ...x, status: "running" })}>Start</button>}
+              {x.status === "running" && <button class="btn small" onClick={() => put({ ...x, status: "stopped" })}>Stop</button>}
+              <button class="btn small quiet danger" onClick={async () => { if (confirm(`Delete the test “${x.name}” and its results?`)) { await api(`/games/${game.id}/experiments/${x.id}`, { method: "DELETE" }); reload(); } }}>Delete</button>
+            </div>
+            <div class="tablewrap" style={{ margin: "0 -22px" }}>
+              <table class="data">
+                <thead><tr><th class="text">Group</th><th class="text">Gets</th><th>Players</th><th>Came back next day</th><th>Came back on day 7</th>{x.goal && <th>Did {x.goal}</th>}<th>Bought something</th><th>Sessions each</th><th>Revenue each</th></tr></thead>
+                <tbody>{x.variants.map((v, i) => {
+                  const r = x.results.find((y) => y.variant === v.name);
+                  const base = i > 0 ? x.results.find((y) => y.variant === x.variants[0].name) : undefined;
+                  const none = { n: 0, of: 0 };
+                  return (
+                    <tr key={v.name}>
+                      <td class="text"><b>{v.name}</b></td>
+                      <td class="text mono">{Object.keys(v.values).length ? Object.entries(v.values).map(([k, val]) => `${k} = ${JSON.stringify(val)}`).join(", ") : "the normal settings"}</td>
+                      <td>{fmt(r?.installs ?? 0, "count")}</td>
+                      <Rate c={r?.d1 ?? none} base={base?.d1} /><Rate c={r?.d7 ?? none} base={base?.d7} />
+                      {x.goal && <Rate c={r?.goal ?? none} base={base?.goal} />}
+                      <Rate c={r?.payers ?? none} base={base?.payers} />
+                      <td>{fmt(r?.sessions_per_install ?? 0, "number")}</td><td>{fmt(r?.revenue_per_install ?? 0, "money", game.meta.money[0])}</td>
+                    </tr>
+                  );
+                })}</tbody>
+              </table>
+            </div>
+          </div>
+        ))}
+        {data && !data.experiments.length && !form && <div class="panel"><h2>No tests yet</h2><p>A test needs at least one remote config setting to vary. For example, try two values of a difficulty number and see which group comes back the next day.</p></div>}
+      </div>
+    </>
+  );
+}
+
+// --- setup
+
+export function SetupPage() {
+  const { game, reloadGame, reloadGames, go } = useApp();
+  const [name, setName] = useState(game?.name ?? "");
+  const [sent, setSent] = useState("");
+  const [confirmName, setConfirmName] = useState("");
+  const waiting = !game?.meta.installs;
+  useEffect(() => { setName(game?.name ?? ""); }, [game?.id]);
+  // Until the first event arrives, keep checking so the page can celebrate it.
+  useEffect(() => { if (!waiting) return; const t = setInterval(reloadGame, 4000); return () => clearInterval(t); }, [waiting, game?.id]);
+  if (!game) return null;
+  const origin = game.ingest_url;
+  const sendTest = async () => {
+    const hex = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
+    const res = await fetch(`${origin}/v1/e`, { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify({
+      key: game.public_key, install: `test-${hex()}`, session: `test-${hex()}`, platform: "web", version: "0.0.0",
+      events: [{ type: "session_start", ts: Date.now() }, { type: "design", name: "setup:test_event", ts: Date.now() }] }) });
+    setSent(res.ok ? "Sent. It shows up on the Live page within a few seconds." : `The server answered ${res.status}.`);
+    reloadGame();
+  };
+  return (
+    <>
+      <div class="head"><div><h1>Set up {game.name}</h1><p class="sub">Three steps from here to your first chart.</p></div></div>
+      <div class="two">
+        <div class="panel stack">
+          <ol class="steps">
+            <li class="done"><div class="stack"><b>Copy the SDK into your game</b>
+              <span class="muted">One file, no dependencies, about 3 KB compressed. It works on the web, in Capacitor and in Electron.</span>
+              <div class="row"><a class="btn" href="/sdk/maywind.js" download><Icon name="download" />Download maywind.js</a><a class="btn quiet" href="/sdk/maywind.d.ts" download>TypeScript types</a></div></div></li>
+            <li class="done"><div class="stack"><b>Start it when the game starts</b>
+              <Code text={`import * as maywind from "./maywind.js";\n\nmaywind.init({\n  key: "${game.public_key}",\n  version: "1.0.0", // your game's version\n  endpoint: "${origin}",\n});`} /></div></li>
+            <li class={waiting ? "" : "done"}><div class="stack"><b>Send what matters</b>
+              <Code text={`maywind.progress("level-1", "start");      // then "complete" or "fail"\nmaywind.design("shop:open");               // anything you want to count\nmaywind.purchase("coin_pack", 1.99, "USD");\nmaywind.earn("coins", 50, "level_reward");\nmaywind.spend("coins", 200, "powerup");\nwindow.addEventListener("error", (e) => maywind.error(e.message));`} />
+              <span class={waiting ? "pill live" : "pill"} style={{ justifySelf: "start" }}>{waiting ? <><i class="pulse" />Waiting for the first event…</> : <><Icon name="check" />Receiving events from {fmt(game.meta.installs, "count")} installs</>}</span>
+              <div class="row"><button class="btn" onClick={sendTest}>Send a test event from here</button>{sent && <span class="muted">{sent}</span>}</div></div></li>
+          </ol>
+        </div>
+        <div class="stack">
+          <div class="panel stack">
+            <div><h2>Ask your AI agent</h2><p>Maywind has an MCP server. Connect Claude Code, Cursor or another client and ask “where do players quit?” or “make level 6 easier”.</p></div>
+            <Code text={`claude mcp add --transport http maywind ${location.origin}/mcp \\\n  --header "Authorization: Bearer <your admin token>"`} />
+          </div>
+          <form class="panel stack" onSubmit={async (e) => { e.preventDefault(); await api(`/games/${game.id}`, { method: "PATCH", body: { name } }); reloadGame(); reloadGames(); }}>
+            <h2>Game details</h2>
+            <label class="field"><span>Name</span><div class="row"><input class="input grow" value={name} maxLength={80} onInput={(e) => setName(e.currentTarget.value)} /><button class="btn" disabled={name === game.name || !name.trim()}>Rename</button></div></label>
+            <div class="field"><span>Key (public: it ships inside the game)</span><Code text={game.public_key ?? ""} /></div>
+          </form>
+          <form class="panel stack" onSubmit={async (e) => { e.preventDefault(); await api(`/games/${game.id}`, { method: "DELETE", body: { confirm: confirmName } }); reloadGames(); go("#/"); }}>
+            <div><h2>Delete this game</h2><p>Removes the game, its events, dashboards, remote config and tests. This can’t be undone, and builds already shipped with this key will be turned away.</p></div>
+            <div class="row"><input class="input grow" placeholder={`Type “${game.name}” to confirm`} value={confirmName} onInput={(e) => setConfirmName(e.currentTarget.value)} /><button class="btn danger" disabled={confirmName !== game.name}>Delete game</button></div>
+          </form>
+        </div>
+      </div>
+    </>
+  );
+}

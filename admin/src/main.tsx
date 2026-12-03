@@ -1,0 +1,184 @@
+// The admin app: sign-in gate, sidebar, routing and the command palette.
+import { render } from "preact";
+import { useEffect, useMemo, useState } from "preact/hooks";
+import "./styles.css";
+import { METRICS } from "../../src/catalogue.ts";
+import { api, AppCtx, useApi, type App, type Dashboard, type Filters, type Game, type GameListItem } from "./lib.ts";
+import { ConfigPage, ExperimentsPage, GamesPage, Login, SetupPage } from "./manage.tsx";
+import { DashboardPage, LivePage, newDashboard, Overview } from "./pages.tsx";
+import { PRESETS } from "./presets.ts";
+import { Icon } from "./widgets.tsx";
+
+const Mark = () => (
+  <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="var(--ink)" />
+    <path d="M10 24h30a7 7 0 1 0-7-7M10 34h40a7 7 0 1 1-7 7M10 44h20" fill="none" stroke="var(--sun)" stroke-width="5" stroke-linecap="round" /></svg>
+);
+
+function useHash() {
+  const [hash, setHash] = useState(location.hash || "#/");
+  useEffect(() => {
+    const on = () => setHash(location.hash || "#/");
+    addEventListener("hashchange", on);
+    return () => removeEventListener("hashchange", on);
+  }, []);
+  return hash;
+}
+
+type Command = { label: string; hint: string; run: () => void };
+
+function Palette({ commands, onClose }: { commands: Command[]; onClose: () => void }) {
+  const [q, setQ] = useState("");
+  const [at, setAt] = useState(0);
+  const found = useMemo(() => {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    return commands.filter((c) => words.every((w) => `${c.label} ${c.hint}`.toLowerCase().includes(w))).slice(0, 40);
+  }, [q, commands]);
+  useEffect(() => setAt(0), [q]);
+  const run = (c?: Command) => { if (c) { onClose(); c.run(); } };
+  return (
+    <div class="scrim" onClick={onClose}>
+      <div class="palette" role="dialog" aria-label="Go to anything" onClick={(e) => e.stopPropagation()}>
+        <input placeholder="Go to a dashboard, a game, a metric…" value={q} autofocus onInput={(e) => setQ(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") { e.preventDefault(); setAt((a) => Math.min(found.length - 1, a + 1)); }
+            if (e.key === "ArrowUp") { e.preventDefault(); setAt((a) => Math.max(0, a - 1)); }
+            if (e.key === "Enter") run(found[at]);
+            if (e.key === "Escape") onClose();
+          }} />
+        <ul role="listbox">
+          {found.map((c, i) => <li key={`${c.hint}-${c.label}`} role="option" aria-selected={i === at} onMouseEnter={() => setAt(i)} onClick={() => run(c)}>{c.label}<small>{c.hint}</small></li>)}
+          {!found.length && <li class="muted">Nothing matches.</li>}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+function Shell() {
+  const hash = useHash();
+  const [, gameId, page = "overview", sub] = hash.match(/^#\/g\/([^/]+)(?:\/([^/]+))?(?:\/([^/]+))?/) ?? [];
+  const games = useApi<{ games: GameListItem[] }>("/games");
+  const me = useApi<{ demo_id: string }>("/me");
+  const gameApi = useApi<Game>(gameId ? `/games/${gameId}` : null);
+  const dash = useApi<{ dashboards: Dashboard[] }>(gameId ? `/games/${gameId}/dashboards` : null);
+  const [filters, setF] = useState<Filters>({ days: 30, platform: "", version: "", country: "", compare: false });
+  const [theme, setTheme] = useState(document.documentElement.dataset.theme ?? "light");
+  const [palette, setPalette] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const game = gameApi.data && gameApi.data.id === gameId ? gameApi.data : null;
+  const go = (h: string) => { location.hash = h; };
+
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPalette((p) => !p); } };
+    addEventListener("keydown", on);
+    return () => removeEventListener("keydown", on);
+  }, []);
+  // Filters belong to a game: a version or country from one game means nothing in another.
+  useEffect(() => { setF((f) => ({ ...f, platform: "", version: "", country: "" })); setPicking(false); }, [gameId]);
+  useEffect(() => { document.title = game ? `${game.name} · Maywind` : "Maywind"; }, [game?.name]);
+
+  const toggleTheme = () => {
+    const next = theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem("mw_theme", next);
+    setTheme(next);
+  };
+  const app: App = {
+    games: games.data?.games ?? [], reloadGames: games.reload,
+    game, reloadGame: gameApi.reload,
+    filters, setFilters: (f) => setF((old) => ({ ...old, ...f })),
+    dashboards: dash.data?.dashboards ?? [], reloadDashboards: dash.reload,
+    demoId: me.data?.demo_id ?? "demo", go, theme, toggleTheme,
+  };
+  const g = (p: string) => `#/g/${gameId}/${p}`;
+  const addDashboard = async () => { const id = await newDashboard(gameId, app.dashboards.length); dash.reload(); go(g(`d/${id}`)); };
+  const signOut = async () => { await api("/logout", { method: "POST" }); location.reload(); };
+
+  const commands: Command[] = useMemo(() => [
+    ...(gameId ? [
+      { label: "Overview", hint: "Page", run: () => go(g("overview")) },
+      { label: "Live", hint: "Page", run: () => go(g("live")) },
+      ...PRESETS.map((p) => ({ label: p.name, hint: "Dashboard", run: () => go(g(`d/${p.id}`)) })),
+      ...app.dashboards.map((d) => ({ label: d.name, hint: "Your dashboard", run: () => go(g(`d/${d.id}`)) })),
+      { label: "Remote config", hint: "Tune", run: () => go(g("config")) },
+      { label: "A/B tests", hint: "Tune", run: () => go(g("tests")) },
+      { label: "Set up the SDK", hint: "Game", run: () => go(g("setup")) },
+      { label: "New dashboard", hint: "Action", run: addDashboard },
+      ...METRICS.map((m) => ({ label: m.title, hint: `Metric in ${m.group}`, run: () => go(g(`d/${PRESETS.find((p) => p.layout.some((w) => w.metric === m.id))?.id ?? "engagement"}`)) })),
+    ] : []),
+    ...app.games.map((x) => ({ label: x.name, hint: "Game", run: () => go(`#/g/${x.id}/overview`) })),
+    { label: "All games", hint: "Page", run: () => go("#/") },
+    { label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", hint: "Action", run: toggleTheme },
+    { label: "Sign out", hint: "Action", run: signOut },
+  ], [gameId, app.games, app.dashboards, theme]);
+
+  const Nav = ({ to, icon, children, match }: { to: string; icon: string; children: preact.ComponentChildren; match?: boolean }) => (
+    <a class="nav" href={g(to)} aria-current={match ?? (page === to) ? "page" : undefined}><Icon name={icon} />{children}</a>
+  );
+  const body = !gameId ? <GamesPage />
+    : gameApi.error && !game ? <div class="panel"><h2>No such game</h2><p>{gameApi.error} <a href="#/">See all games</a>.</p></div>
+    : !game ? null
+    : page === "overview" ? <Overview />
+    : page === "live" ? <LivePage />
+    : page === "d" && sub ? <DashboardPage id={sub} />
+    : page === "config" ? <ConfigPage />
+    : page === "tests" ? <ExperimentsPage />
+    : page === "setup" ? <SetupPage />
+    : <div class="panel"><h2>Page not found</h2><p><a href={g("overview")}>Back to the overview</a></p></div>;
+
+  return (
+    <AppCtx.Provider value={app}>
+      <div class="shell">
+        <nav class="side" aria-label="Main">
+          <a class="brand" href="#/"><Mark />Maywind</a>
+          {gameId ? (
+            <>
+              <div style={{ position: "relative" }}>
+                <button class="gamepick" aria-expanded={picking} onClick={() => setPicking(!picking)}><b>{game?.name ?? "…"}</b><Icon name="right" class="icon" /></button>
+                {picking && (
+                  <div class="menu">
+                    {app.games.map((x) => <a key={x.id} class="nav" href={`#/g/${x.id}/overview`} aria-current={x.id === gameId ? "page" : undefined}>{x.name}</a>)}
+                    <a class="nav" href="#/"><Icon name="grid" />All games</a>
+                  </div>
+                )}
+              </div>
+              <div class="navs">
+              <Nav to="overview" icon="home">Overview</Nav>
+              <Nav to="live" icon="wind">Live</Nav>
+              <div class="navgroup">Dashboards</div>
+              {PRESETS.map((p) => <Nav key={p.id} to={`d/${p.id}`} icon="chart" match={page === "d" && sub === p.id}>{p.name}</Nav>)}
+              {app.dashboards.map((d) => <Nav key={d.id} to={`d/${d.id}`} icon="grid" match={page === "d" && sub === d.id}>{d.name}</Nav>)}
+              <button class="nav" onClick={addDashboard}><Icon name="plus" />New dashboard</button>
+              <div class="navgroup">Tune</div>
+              <Nav to="config" icon="sliders">Remote config</Nav>
+              <Nav to="tests" icon="flask">A/B tests</Nav>
+              <div class="navgroup">Game</div>
+              <Nav to="setup" icon="gear">Setup</Nav>
+              </div>
+            </>
+          ) : <a class="nav" href="#/" aria-current="page"><Icon name="grid" />All games</a>}
+          <div class="spacer" />
+          <button class="nav" onClick={() => setPalette(true)}><Icon name="search" />Go to…<span class="count"><span class="kbd">⌘K</span></span></button>
+          <button class="nav" onClick={toggleTheme}><Icon name={theme === "dark" ? "sun" : "moon"} />{theme === "dark" ? "Light theme" : "Dark theme"}</button>
+          <button class="nav" onClick={signOut}><Icon name="out" />Sign out</button>
+        </nav>
+        <main class="main" key={`${gameId}/${page}/${sub}`}>{body}</main>
+      </div>
+      {palette && <Palette commands={commands} onClose={() => setPalette(false)} />}
+    </AppCtx.Provider>
+  );
+}
+
+function Root() {
+  const [state, setState] = useState<"checking" | "in" | "out">("checking");
+  const check = () => api("/me").then(() => setState("in"), () => setState("out"));
+  useEffect(() => {
+    check();
+    const out = () => setState("out");
+    addEventListener("mw-signed-out", out);
+    return () => removeEventListener("mw-signed-out", out);
+  }, []);
+  return state === "checking" ? null : state === "out" ? <Login onDone={check} /> : <Shell />;
+}
+
+render(<Root />, document.getElementById("app")!);

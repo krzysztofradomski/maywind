@@ -1,0 +1,139 @@
+// API client, formatting and the small shared state of the admin app.
+import { createContext } from "preact";
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
+import type { Dim, Unit } from "../../src/catalogue.ts";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) { super(message); this.status = status; }
+}
+
+export async function api<T = unknown>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method: init?.method ?? "GET",
+    headers: init?.body === undefined ? undefined : { "content-type": "application/json" },
+    body: init?.body === undefined ? undefined : JSON.stringify(init.body),
+    credentials: "same-origin",
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401 && path !== "/login") window.dispatchEvent(new Event("mw-signed-out"));
+    throw new ApiError(res.status, (data as { error?: string }).error ?? `Request failed (${res.status})`);
+  }
+  return data as T;
+}
+
+// Fetches `path` and refetches when it changes. Keeps showing the previous data while the next loads.
+export function useApi<T>(path: string | null, refreshMs = 0) {
+  const [state, set] = useState<{ data: T | null; error: string | null; loading: boolean; path: string | null }>({ data: null, error: null, loading: !!path, path: null });
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!path) return;
+    let alive = true;
+    set((s) => ({ ...s, loading: true }));
+    api<T>(path).then(
+      (data) => alive && set({ data, error: null, loading: false, path }),
+      (e: Error) => alive && set((s) => ({ ...s, error: e.message, loading: false })),
+    );
+    const timer = refreshMs ? setInterval(() => setTick((t) => t + 1), refreshMs) : 0;
+    return () => { alive = false; clearInterval(timer); };
+  }, [path, tick]);
+  return { ...state, stale: state.loading && state.data !== null, reload: () => setTick((t) => t + 1) };
+}
+
+export function useSize<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    if (!ref.current) return;
+    const ro = new ResizeObserver(([e]) => setWidth(Math.round(e.contentRect.width)));
+    ro.observe(ref.current);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
+
+// --- formatting
+
+const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+const plain = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+
+export function fmt(v: number | null | undefined, unit: Unit | "text" | undefined, currency = "USD", short = false): string {
+  if (v === null || v === undefined || Number.isNaN(v)) return "–";
+  switch (unit) {
+    case "percent": return `${plain.format(Math.round(v * 10) / 10)}%`;
+    case "seconds": {
+      const s = Math.round(v);
+      return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s` : `${s}s`;
+    }
+    case "money":
+      try { return new Intl.NumberFormat("en-US", { style: "currency", currency, notation: Math.abs(v) >= 10000 ? "compact" : "standard", maximumFractionDigits: Math.abs(v) < 100 ? 2 : 0 }).format(v); }
+      catch { return `${plain.format(v)} ${currency}`; }
+    default: return Math.abs(v) >= 10000 || short && Math.abs(v) >= 1000 ? compact.format(v) : plain.format(v);
+  }
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export const dayLabel = (d: string) => `${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}`;
+export const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+export const addDays = (day: string, n: number) => iso(Date.parse(day) + n * 86400000);
+export const ago = (ms: number) => {
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
+};
+
+// Fixed colours for things that keep their identity across charts.
+export const SERIES = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)", "var(--s6)", "var(--s7)", "var(--s8)"];
+const PLATFORM_COLOR: Record<string, string> = { web: SERIES[0], ios: SERIES[1], android: SERIES[2], steam: SERIES[3] };
+export const platformColor = (p: string) => PLATFORM_COLOR[p] ?? "var(--ink-3)";
+export const seriesName = (key: string, fallback: string) => (key === "all" ? fallback : key);
+
+// --- app state
+
+export type Game = {
+  id: string; name: string; public_key: string | null; ingest_url: string;
+  meta: {
+    platforms: string[]; countries: string[]; events: string[]; stages: string[]; currencies: string[]; money: string[];
+    versions: { version: string; first_day: string; installs: number }[]; first_day: string | null; installs: number;
+  };
+};
+export type GameListItem = { id: string; name: string; created_at: number; week: number[] };
+export type Filters = { days: number; from?: string; to?: string; platform: string; version: string; country: string; compare: boolean };
+export type WidgetSpec = { metric: string; viz?: string; w?: number; dim?: Dim | null; event?: string | null; title?: string };
+export type Dashboard = { id: string; name: string; layout: WidgetSpec[]; position?: number };
+
+export type App = {
+  games: GameListItem[]; reloadGames: () => void;
+  game: Game | null; reloadGame: () => void;
+  filters: Filters; setFilters: (f: Partial<Filters>) => void;
+  dashboards: Dashboard[]; reloadDashboards: () => void;
+  demoId: string;
+  go: (hash: string) => void;
+  theme: string; toggleTheme: () => void;
+};
+export const AppCtx = createContext<App>(null as unknown as App);
+export const useApp = () => useContext(AppCtx);
+
+export function range(f: Filters): { from: string; to: string } {
+  if (f.from && f.to) return { from: f.from, to: f.to };
+  const to = iso(Date.now());
+  return { from: addDays(to, -(f.days - 1)), to };
+}
+
+export function query(f: Filters, extra: Record<string, string | null | undefined> = {}): string {
+  const p = new URLSearchParams(range(f));
+  for (const [k, v] of Object.entries({ platform: f.platform, version: f.version, country: f.country, ...extra })) if (v) p.set(k, v);
+  return p.toString();
+}
+
+export function csv(columns: string[], rows: (string | number | null)[][], name: string) {
+  // Text that a spreadsheet would run as a formula gets a leading apostrophe.
+  const safe = (v: string | number) => (typeof v === "string" && /^[=+\-@\t\r]/.test(v) ? `'${v}` : String(v));
+  const cell = (v: string | number | null) => (v === null ? "" : /[",\n]/.test(safe(v)) ? `"${safe(v).replaceAll('"', '""')}"` : safe(v));
+  const blob = new Blob([[columns, ...rows].map((r) => r.map(cell).join(",")).join("\n")], { type: "text/csv" });
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `${name}.csv` });
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+export const copy = (text: string) => navigator.clipboard.writeText(text);
