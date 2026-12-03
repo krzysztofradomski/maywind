@@ -28,19 +28,27 @@ test("without a binding, each key gets `limit` calls per period, then waits for 
 	assert.equal(await allowed(undefined, "fallback-a", rule, t + 10_000), true, "a new period starts over");
 });
 
-test("without a binding, a flood of new keys can't grow memory: past the cap, new keys share one count", async () => {
+test("without a binding, a flood of new keys can't grow memory or lock anyone out: the oldest count goes", async () => {
 	const rule = { limit: 1, period: 60 };
 	const t = 9_000_000;
 	for (let i = 0; i < CAP; i++) assert.equal(await allowed(undefined, `many-${i}`, rule, t), true);
-	// Full: the next new keys are counted together, so the second one is refused though it is new.
+	// Full: each new key still gets a count of its own, and the oldest counts make room for them.
 	assert.equal(await allowed(undefined, "new-1", rule, t + 1), true);
-	assert.equal(await allowed(undefined, "new-2", rule, t + 2), false);
-	assert.equal(await allowed(undefined, "many-0", rule, t + 3), false, "a known key keeps its own count");
-	// Each limit has its own counts, so a sign-in flood can't crowd out event counts (or the other way round).
-	assert.equal(await allowed(undefined, "new-2", { limit: 1, period: 60 }, t + 4), true);
-	// Once the period is over the finished counts go, and new keys get counts of their own again.
-	assert.equal(await allowed(undefined, "new-3", rule, t + 60_000), true);
-	assert.equal(await allowed(undefined, "new-4", rule, t + 60_001), true);
+	assert.equal(await allowed(undefined, "new-2", rule, t + 2), true);
+	assert.equal(await allowed(undefined, "new-1", rule, t + 3), false, "a new key is counted like any other");
+	assert.equal(await allowed(undefined, "many-0", rule, t + 4), true, "the oldest count was dropped");
+	assert.equal(await allowed(undefined, "many-5000", rule, t + 5), false, "younger counts stay");
+	// Once the period is over every count from it starts over.
+	assert.equal(await allowed(undefined, "many-5000", rule, t + 60_000), true);
+});
+
+test("each limit keeps its own counts, so a flood on one can't push another's counts out", async () => {
+	const signIn = { limit: 1, period: 60 };
+	const events = { limit: 1, period: 60 };
+	const t = 20_000_000;
+	assert.equal(await allowed(undefined, "pk_game", events, t), true);
+	for (let i = 0; i <= CAP; i++) await allowed(undefined, `flood-${i}`, signIn, t);
+	assert.equal(await allowed(undefined, "pk_game", events, t + 1), false, "the game key is still counted");
 });
 
 test("the fallback limits match the ones wrangler.jsonc gives Cloudflare", () => {
@@ -61,4 +69,26 @@ test("the caller's address is Cloudflare's, else the one the nearest proxy added
 	assert.equal(clientAddress(req({ "x-forwarded-for": "10.9.9.9, 198.51.100.2" }), false), "198.51.100.2");
 	assert.equal(clientAddress(req({ "x-forwarded-for": " 198.51.100.3 " }), false), "198.51.100.3");
 	assert.equal(clientAddress(req({}), false), "local");
+});
+
+test("an IPv6 caller is counted by its /64, so one host can't take fresh tries from its spare addresses", () => {
+	const from = (address: string) =>
+		clientAddress(new Request("http://x/", { headers: { "x-forwarded-for": address } }), false);
+	const net = "2001:db8:abcd:12::/64";
+	assert.equal(from("2001:db8:abcd:12:1::5"), net);
+	assert.equal(from("2001:db8:abcd:12:ffff:ffff:ffff:1"), net);
+	assert.equal(from("2001:0DB8:ABCD:0012::1"), net, "written differently, same network");
+	assert.equal(from("2001:db8:abcd:13::1"), "2001:db8:abcd:13::/64");
+	assert.equal(from("2001:db8::1"), "2001:db8:0:0::/64");
+	assert.equal(from("::1"), "0:0:0:0::/64");
+	assert.equal(from("fe80::1%eth0"), "fe80:0:0:0::/64", "the interface name is not part of it");
+	// An IPv4 address, plain or written as IPv6, is counted as itself.
+	assert.equal(from("::ffff:198.51.100.4"), "198.51.100.4");
+	assert.equal(from("198.51.100.4"), "198.51.100.4");
+	// Anything a client makes up still gives a key, never an error.
+	assert.equal(typeof from("1:2:3:4:5:6:7::8:9"), "string");
+	assert.equal(typeof from("::::"), "string");
+	// On Cloudflare too: its binding counts per key, and the key is the network.
+	const cf = new Request("http://x/", { headers: { "cf-connecting-ip": "2001:db8:abcd:12:9::9" } });
+	assert.equal(clientAddress(cf, true), net);
 });
