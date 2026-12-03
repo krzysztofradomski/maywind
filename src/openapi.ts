@@ -1,0 +1,97 @@
+// The route table is also the API reference, so documentation follows access rules and handlers.
+import packageInfo from "../package.json" with { type: "json" };
+import { ROUTES } from "./routes.ts";
+
+export function openapi(origin: string): Record<string, unknown> {
+	const paths: Record<string, Record<string, unknown>> = {};
+	const tags = new Set<string>();
+	for (const route of ROUTES) {
+		const path = `/api${route.path.replace(/:(\w+)/g, "{$1}")}`;
+		const tag = route.path.split("/")[1];
+		tags.add(tag);
+		const parameters = [
+			...Array.from(route.path.matchAll(/:(\w+)/g), ([, name]) => ({
+				name,
+				in: "path",
+				required: true,
+				schema: { type: "string" },
+			})),
+			...Object.entries(route.query ?? {}).map(([name, description]) => ({
+				name,
+				in: "query",
+				required: false,
+				description,
+				schema: { type: "string" },
+			})),
+		];
+		const creates = route.method === "POST" && ["/games", "/users", "/tokens"].includes(route.path);
+		const responses: Record<string, unknown> = {
+			[creates ? "201" : "200"]: {
+				description: "JSON response.",
+				content: { "application/json": { schema: {} } },
+			},
+		};
+		for (const [code, description] of Object.entries({
+			401: "Sign-in required.",
+			403: "Access refused.",
+			404: "Not found.",
+		}))
+			responses[code] = {
+				description,
+				content: {
+					"application/json": {
+						schema: {
+							type: "object",
+							properties: { error: { type: "string" } },
+							required: ["error"],
+						},
+					},
+				},
+			};
+		const words = `${route.method.toLowerCase()} ${route.path}`.match(/[A-Za-z0-9]+/g)!;
+		const operationId = words.map((word, i) => (i ? word[0].toUpperCase() + word.slice(1) : word)).join("");
+		paths[path] ??= {};
+		paths[path][route.method.toLowerCase()] = {
+			summary: route.summary,
+			operationId,
+			tags: [tag],
+			security: route.need === "public" ? [] : [{ bearer: [] }, { cookie: [] }],
+			"x-maywind-role": route.need,
+			...(route.audit ? { "x-maywind-audit": route.audit } : {}),
+			parameters,
+			...(route.body
+				? {
+						requestBody: {
+							content: {
+								"application/json": {
+									schema: {
+										type: "object",
+										properties: Object.fromEntries(
+											Object.entries(route.body).map(([name, description]) => [name, { description }]),
+										),
+									},
+								},
+							},
+						},
+					}
+				: {}),
+			responses,
+		};
+	}
+	return {
+		openapi: "3.1.0",
+		info: {
+			title: "Maywind API",
+			version: "version" in packageInfo && typeof packageInfo.version === "string" ? packageInfo.version : "1",
+		},
+		servers: [{ url: `${origin}/api` }],
+		components: {
+			securitySchemes: {
+				bearer: { type: "http", scheme: "bearer", description: "An API token (mw_…) or the admin token" },
+				cookie: { type: "apiKey", in: "cookie", name: "mw_session" },
+			},
+		},
+		tags: [...tags].map((name) => ({ name })),
+		paths,
+	};
+}

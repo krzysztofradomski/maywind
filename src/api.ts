@@ -299,6 +299,7 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
 	try {
 		const path = url.pathname.slice(4).replace(/\/$/, "");
 		if (isDemoHost(env, url)) {
+			if (req.method === "GET" && path === "/openapi.json") return await dispatch(req, env, url);
 			if (req.method === "GET" && path === "/me") return json({ ok: true, viewer: true, demo_id: DEMO_ID });
 			throw new HttpError(403, "This is the public demo: its data is made up and served from files, not from here.");
 		}

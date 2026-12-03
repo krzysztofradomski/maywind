@@ -254,6 +254,11 @@ test("the public demo's address says it is the demo and serves no data at all, t
 	assert.equal(me.status, 200);
 	assert.deepEqual(await me.json(), { ok: true, viewer: true, demo_id: "demo" });
 
+	const document = await visit("/api/openapi.json");
+	assert.equal(document.status, 200);
+	assert.equal(document.headers.get("cache-control"), "public, max-age=300");
+	assert.equal((await visit("/api/openapi.json", { method: "POST" })).status, 403);
+
 	// No game's data, the demo game's included, with or without the owner's token. The app shows canned files.
 	for (const path of [
 		"/api/games",

@@ -3,6 +3,7 @@ import * as api from "./api.ts";
 import { audit, listAudit } from "./audit.ts";
 import { type Action, authenticate, can, type Principal, seesGame } from "./auth.ts";
 import { getProject, type Project } from "./db.ts";
+import { openapi } from "./openapi.ts";
 import * as team from "./team.ts";
 
 export type PublicCtx = {
@@ -36,10 +37,34 @@ export class HttpError extends Error {
 	}
 }
 
+const metricQuery = {
+	from: "First day, YYYY-MM-DD; defaults to 29 days before to.",
+	to: "Last day, YYYY-MM-DD; defaults to today. The range is at most a year.",
+	platform: "Filter by platform: ios, android, windows, macos, linux, tvos, visionos or other.",
+	runtime: "Filter by runtime: browser or app.",
+	version: "Filter by game version.",
+	country: "Filter by two-letter country code.",
+	dim: "Breakdown: platform, runtime, version, country, name, status or item, where the metric supports it.",
+	event: "Event name, exact or a prefix ending in *; up to 200 characters.",
+};
+
 export const ROUTES: Route[] = [
 	{
 		method: "GET",
+		path: "/openapi.json",
+		need: "public",
+		summary: "Read the OpenAPI document.",
+		handler: async (c) => api.json(openapi(c.url.origin), { headers: { "cache-control": "public, max-age=300" } }),
+	},
+	{
+		method: "GET",
 		path: "/audit",
+		query: {
+			game: "Filter by game id.",
+			actor: "Filter by actor.",
+			before: "Return entries before this positive audit entry id.",
+			limit: "Number of entries, 1 to 200; defaults to 50.",
+		},
 		need: "manage_team",
 		summary: "Read the audit log.",
 		handler: async (c) =>
@@ -56,6 +81,12 @@ export const ROUTES: Route[] = [
 	{
 		method: "POST",
 		path: "/users",
+		body: {
+			email: "Email address of the team member.",
+			name: "Team member name, up to 200 characters.",
+			role: "Access role: owner, admin, editor or viewer.",
+			games: 'Game access: "*" or an array of up to 200 existing game ids.',
+		},
 		need: "manage_team",
 		summary: "Invite a team member.",
 		audit: "member.invite",
@@ -64,6 +95,11 @@ export const ROUTES: Route[] = [
 	{
 		method: "PATCH",
 		path: "/users/:user",
+		body: {
+			role: "New access role: owner, admin, editor or viewer; omitted keeps the current role.",
+			games: 'New game access: "*" or an array of up to 200 existing game ids; omitted keeps current access.',
+			disabled: "Boolean; true disables the member, false enables them.",
+		},
 		need: "manage_team",
 		summary: "Change a team member.",
 		audit: "member.update",
@@ -80,6 +116,10 @@ export const ROUTES: Route[] = [
 	{
 		method: "POST",
 		path: "/invites/:token",
+		body: {
+			password: "New password, at least 12 characters.",
+			name: "Optional team member name, up to 200 characters.",
+		},
 		need: "public",
 		summary: "Set a password and sign in.",
 		handler: team.acceptInvite,
@@ -88,6 +128,13 @@ export const ROUTES: Route[] = [
 	{
 		method: "POST",
 		path: "/tokens",
+		body: {
+			name: "Token name, up to 200 characters.",
+			role: "Access role: owner, admin, editor or viewer; no higher than your own.",
+			games: 'Game access: "*" or an array of up to 200 existing game ids.',
+			write: "Boolean allowing writes within the chosen role.",
+			expires_days: "Optional positive number of days until expiry; omitted means no expiry.",
+		},
 		need: "read",
 		summary: "Create an API token.",
 		audit: "token.create",
@@ -101,13 +148,27 @@ export const ROUTES: Route[] = [
 		audit: "token.revoke",
 		handler: team.revokeToken,
 	},
-	{ method: "POST", path: "/login", need: "public", summary: "Sign in.", handler: (c) => api.login(c) },
+	{
+		method: "POST",
+		path: "/login",
+		body: {
+			token: "Admin token; used when email and password are not both supplied.",
+			email: "Team member email address, supplied with password.",
+			password: "Team member password, supplied with email.",
+		},
+		need: "public",
+		summary: "Sign in.",
+		handler: (c) => api.login(c),
+	},
 	{ method: "POST", path: "/logout", need: "public", summary: "Sign out.", handler: () => api.logout() },
 	{ method: "GET", path: "/me", need: "read", summary: "Read the signed-in account.", handler: (c) => api.me(c) },
 	{ method: "GET", path: "/games", need: "read", summary: "List visible games.", handler: (c) => api.games(c) },
 	{
 		method: "POST",
 		path: "/games",
+		body: {
+			name: "Game name, up to 80 characters.",
+		},
 		need: "manage_games",
 		summary: "Add a game.",
 		audit: "game.create",
@@ -116,6 +177,9 @@ export const ROUTES: Route[] = [
 	{
 		method: "POST",
 		path: "/demo",
+		body: {
+			part: "Demo data part number; defaults to 0.",
+		},
 		need: "manage_games",
 		summary: "Load the demo game.",
 		audit: "demo.load",
@@ -124,6 +188,9 @@ export const ROUTES: Route[] = [
 	{
 		method: "PATCH",
 		path: "/games/:game",
+		body: {
+			name: "Game name, up to 80 characters.",
+		},
 		need: "manage_games",
 		summary: "Rename a game.",
 		audit: "game.rename",
@@ -132,6 +199,9 @@ export const ROUTES: Route[] = [
 	{
 		method: "DELETE",
 		path: "/games/:game",
+		body: {
+			confirm: "Exact game name to confirm deletion.",
+		},
 		need: "manage_games",
 		summary: "Delete a game.",
 		audit: "game.delete",
@@ -140,6 +210,7 @@ export const ROUTES: Route[] = [
 	{
 		method: "GET",
 		path: "/games/:game/summary",
+		query: metricQuery,
 		need: "read",
 		summary: "Read game headlines and findings.",
 		handler: (c) => api.gameSummary(c),
@@ -162,6 +233,11 @@ export const ROUTES: Route[] = [
 	{
 		method: "PUT",
 		path: "/games/:game/dashboards/:dashboard",
+		body: {
+			name: "Dashboard name, truncated to 60 characters; defaults to Untitled.",
+			layout: "Array of up to 40 widgets, each with a known metric; at most 32000 serialized characters.",
+			position: "Numeric sort position; defaults to 0.",
+		},
 		need: "analyse",
 		summary: "Save a custom dashboard.",
 		audit: "dashboard.save",
@@ -178,6 +254,11 @@ export const ROUTES: Route[] = [
 	{
 		method: "PUT",
 		path: "/games/:game/config",
+		body: {
+			values: "Object of config key/value pairs, at most 32 KB.",
+			note: "Optional publication note, truncated to 200 characters.",
+			expected_version: "Optional current version number; refuses publication if it no longer matches.",
+		},
 		need: "tune",
 		summary: "Publish remote config.",
 		audit: "config.publish",
@@ -208,6 +289,7 @@ export const ROUTES: Route[] = [
 	{
 		method: "GET",
 		path: "/games/:game/metrics/:metric",
+		query: metricQuery,
 		need: "read",
 		summary: "Read a metric.",
 		handler: (c) => api.metric(c),
@@ -215,6 +297,9 @@ export const ROUTES: Route[] = [
 	{
 		method: "GET",
 		path: "/games/:game/live",
+		query: {
+			since: "Return events after this timestamp in milliseconds; defaults to 0.",
+		},
 		need: "read",
 		summary: "Read live events.",
 		handler: (c) => api.gameLive(c),
@@ -229,6 +314,14 @@ export const ROUTES: Route[] = [
 	{
 		method: "PUT",
 		path: "/games/:game/experiments",
+		body: {
+			id: "Experiment id, up to 64 characters using letters, digits and _ . : / -.",
+			name: "Experiment name, truncated to 80 characters; defaults to id.",
+			status: "draft, running or stopped; defaults to draft.",
+			goal: "Optional custom event name, or a prefix ending in *.",
+			variants:
+				"Array of 2 to 6 variants, each with a unique name, a weight above 0 and at most 1000, and a values object.",
+		},
 		need: "tune",
 		summary: "Save an experiment.",
 		audit: "experiment.save",
