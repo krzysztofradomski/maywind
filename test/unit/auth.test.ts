@@ -1,7 +1,21 @@
 import assert from "node:assert/strict";
 import { pbkdf2Sync } from "node:crypto";
 import { describe, test } from "node:test";
-import { type Action, can, checkPassword, hashPassword, type Principal, type Role, seesGame } from "../../src/auth.ts";
+import {
+	type Action,
+	authenticate,
+	can,
+	checkPassword,
+	DUMMY_HASH,
+	DUMMY_SALT,
+	hashPassword,
+	type Principal,
+	type Role,
+	seesGame,
+	sessionValue,
+	signIn,
+	userSession,
+} from "../../src/auth.ts";
 import { can as pureCan, seesGame as pureSeesGame } from "../../src/roles.ts";
 import { env, oneRow, useWorker } from "../worker.ts";
 
@@ -154,5 +168,130 @@ describe("account storage", () => {
 				columns,
 			);
 		}
+	});
+});
+
+test("an unknown email still runs one PBKDF2 check against the fixed dummy salt", async (t) => {
+	// Only prepare/bind/first are used here; this fake deliberately has no other D1 or Env bindings.
+	const bindings = { DB: { prepare: () => ({ bind: () => ({ first: async () => null }) }) } } as unknown as Env;
+	const derive = t.mock.method(crypto.subtle, "deriveBits");
+	assert.equal(await signIn(bindings, "missing@example.test", "wrong"), null);
+	assert.equal(derive.mock.callCount(), 1);
+	const algorithm = derive.mock.calls[0].arguments[0] as Pbkdf2Params;
+	assert.equal(algorithm.name, "PBKDF2");
+	assert.equal(algorithm.iterations, 100_000);
+	assert.deepEqual(algorithm.salt, Uint8Array.from(Buffer.from(DUMMY_SALT, "hex")));
+	assert.match(DUMMY_HASH, /^[0-9a-f]{64}$/);
+});
+
+const request = (authorization?: string, cookie?: string) =>
+	new Request("http://x", {
+		headers: { ...(authorization ? { authorization } : {}), ...(cookie ? { cookie: `mw_session=${cookie}` } : {}) },
+	});
+const owner: Principal = {
+	kind: "admin_token",
+	id: null,
+	name: "Admin token",
+	role: "owner",
+	games: "*",
+	write: true,
+};
+
+test("admin credentials retain their principal and invalid headers never fall back to cookies", async () => {
+	// Admin authentication must never need a database or any other binding.
+	const env = { ADMIN_TOKEN: "s3cret" } as Env;
+	const cookie = await sessionValue(env.ADMIN_TOKEN);
+	for (const req of [request("Bearer s3cret"), request(`Basic ${btoa("user:s3cret")}`), request(undefined, cookie)])
+		assert.deepEqual(await authenticate(req, env), owner);
+	for (const req of [
+		request(),
+		request("Basic %%%", cookie),
+		request("Bearer wrong", cookie),
+		request(undefined, "forged"),
+	])
+		assert.equal(await authenticate(req, env), null);
+	assert.equal(
+		await authenticate(
+			request(undefined, await sessionValue(env.ADMIN_TOKEN, String(Date.now() - 31 * 86400000))),
+			env,
+		),
+		null,
+	);
+	assert.equal(await authenticate(request(undefined, cookie), { ...env, ADMIN_TOKEN: "changed" }), null);
+	assert.equal(await authenticate(request("Bearer s3cret"), { ...env, ADMIN_TOKEN: "" }), null);
+});
+
+describe("authentication", () => {
+	useWorker();
+	test("user sessions are signed, expire, and read the user's current role and games", async () => {
+		await env.DB.prepare(
+			"INSERT INTO users (id, email, name, role, games, created_at) VALUES ('session-user', 'session@example.test', 'Editor', 'editor', '[\"A\"]', 0)",
+		).run();
+		const cookie = await userSession(env, "session-user", 0);
+		assert.match(cookie, /^u\.session-user\.0\.\d+\.[0-9a-f]{64}$/);
+		assert.deepEqual(await authenticate(request(undefined, cookie), env), {
+			kind: "user",
+			id: "session-user",
+			name: "Editor",
+			role: "editor",
+			games: ["A"],
+			write: true,
+		});
+		for (const bad of [
+			cookie.replace(".0.", ".1."),
+			`${cookie}x`,
+			"u.missing.0.1.bad",
+			"u.short",
+			await userSession(env, "session-user", 0, String(Date.now() - 30 * 86400000)),
+			await userSession(env, "session-user", 0, String(Date.now() + 86400000)),
+		])
+			assert.equal(await authenticate(request(undefined, bad), env), null);
+		assert.equal(await authenticate(request(undefined, cookie), { ...env, ADMIN_TOKEN: "changed" }), null);
+		await env.DB.prepare("UPDATE users SET games = '*', role = 'viewer' WHERE id = 'session-user'").run();
+		assert.equal((await authenticate(request(undefined, cookie), env))?.games, "*");
+		assert.equal((await authenticate(request(undefined, cookie), env))?.role, "viewer");
+		await env.DB.prepare("DELETE FROM users WHERE id = 'session-user'").run();
+		assert.equal(await authenticate(request(undefined, cookie), env), null);
+	});
+
+	test("API tokens use the whole token hash, reject expired or revoked tokens, and update usage once a day", async () => {
+		const token = "mw_t1_secret";
+		const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))).toString("hex");
+		await env.DB.prepare(
+			"INSERT INTO api_tokens (id, hash, name, role, games, write, created_at) VALUES ('t1', ?, 'Agent', 'editor', '[\"A\"]', 1, 0)",
+		)
+			.bind(hash)
+			.run();
+		const expected: Principal = {
+			kind: "api_token",
+			id: "t1",
+			name: "Agent",
+			role: "editor",
+			games: ["A"],
+			write: true,
+		};
+		assert.deepEqual(await authenticate(request(`Bearer ${token}`), env), expected);
+		assert.equal(
+			(await oneRow<{ last_used_day: string }>("SELECT last_used_day FROM api_tokens WHERE id = 't1'")).last_used_day,
+			new Date().toISOString().slice(0, 10),
+		);
+		// A trigger makes any redundant UPDATE fail, including an UPDATE that writes the same date.
+		await env.DB.prepare(
+			"CREATE TRIGGER no_redundant_usage BEFORE UPDATE ON api_tokens WHEN NEW.last_used_day = OLD.last_used_day BEGIN SELECT RAISE(FAIL, 'redundant update'); END",
+		).run();
+		assert.deepEqual(await authenticate(request(`Bearer ${token}`), env), expected);
+		await env.DB.prepare("DROP TRIGGER no_redundant_usage").run();
+		await env.DB.prepare(
+			"UPDATE api_tokens SET last_used_day = '2000-01-01', games = '*', write = 0 WHERE id = 't1'",
+		).run();
+		assert.deepEqual(await authenticate(request(`Bearer ${token}`), env), { ...expected, games: "*", write: false });
+		for (const bad of ["mw_t1_wrong", "mw_other_secret", "mw_", "mw_t1_"])
+			assert.equal(await authenticate(request(`Bearer ${bad}`, await sessionValue(env.ADMIN_TOKEN)), env), null);
+		await env.DB.prepare("UPDATE api_tokens SET expires_at = ? WHERE id = 't1'")
+			.bind(Date.now() - 1)
+			.run();
+		assert.equal(await authenticate(request(`Bearer ${token}`), env), null);
+		await env.DB.prepare("UPDATE api_tokens SET expires_at = NULL, revoked_at = 0 WHERE id = 't1'").run();
+		assert.equal(await authenticate(request(`Bearer ${token}`), env), null);
 	});
 });

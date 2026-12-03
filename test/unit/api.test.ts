@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Dashboard } from "../../admin/src/lib.ts";
+import { hashPassword, sessionValue, userSession } from "../../src/auth.ts";
 import type { Experiment } from "../../src/config.ts";
 import {
 	api,
@@ -25,17 +26,25 @@ const dashboards = async (game: string) =>
 useWorker({ seed: true });
 
 test("sign-in tries are limited per address", async () => {
-	const guess = () =>
-		api("/login", {
-			method: "POST",
-			token: null,
-			body: { token: "wrong" },
-			headers: { "cf-connecting-ip": "203.0.113.9" },
-		});
-	const statuses: number[] = [];
-	for (let i = 0; i < 12; i++) statuses.push((await guess()).status);
-	assert.deepEqual([...new Set(statuses)], [401, 429]);
-	assert.equal(statuses.filter((s) => s === 401).length, 10);
+	for (const [body, address] of [
+		[{ token: "wrong" }, "203.0.113.9"],
+		[{ email: "missing@example.test", password: "wrong" }, "203.0.113.10"],
+	] as const) {
+		const statuses: number[] = [];
+		for (let i = 0; i < 12; i++)
+			statuses.push(
+				(
+					await api("/login", {
+						method: "POST",
+						token: null,
+						body,
+						headers: { "cf-connecting-ip": address },
+					})
+				).status,
+			);
+		assert.deepEqual([...new Set(statuses)], [401, 429]);
+		assert.equal(statuses.filter((s) => s === 401).length, 10);
+	}
 });
 
 test("the admin API needs the token; signing in sets a cookie that works", async () => {
@@ -295,4 +304,86 @@ test("the public demo's address says it is the demo and serves no data at all, t
 	assert.equal((await handle(new Request("http://x/api/games/demo", { headers: asOwner }), real)).status, 200);
 	// A deployment that names no demo address serves no one without a token.
 	assert.equal((await handle(new Request("http://demo.x/api/me"), env)).status, 401);
+});
+
+async function account(id: string, disabled: number | null = null) {
+	const { hash, salt } = await hashPassword("correct password");
+	await env.DB.prepare(
+		"INSERT INTO users (id, email, name, role, games, pw_hash, pw_salt, created_at, disabled_at) VALUES (?, ?, 'Editor', 'editor', '[\"A\"]', ?, ?, 0, ?)",
+	)
+		.bind(id, `${id}@example.test`, hash, salt, disabled)
+		.run();
+}
+
+test("a user signs in with email and password and gets their own role", async () => {
+	await account("login-user");
+	const login = await api("/login", {
+		method: "POST",
+		token: null,
+		body: { email: "  LOGIN-USER@EXAMPLE.TEST  ", password: "correct password" },
+	});
+	assert.equal(login.status, 200);
+	const cookie = login.headers.get("set-cookie") ?? "";
+	assert.match(cookie, /^mw_session=u\./);
+	assert.match(cookie, /HttpOnly;.*SameSite=Strict; Max-Age=2592000/);
+	const me = await api("/me", { token: null, headers: { cookie: cookie.split(";")[0] } });
+	assert.equal(me.status, 200);
+	assert.deepEqual(me.body, {
+		ok: true,
+		kind: "user",
+		name: "Editor",
+		role: "editor",
+		games: ["A"],
+		ingest_url: "http://x",
+		demo_id: "demo",
+		features: {},
+	});
+});
+
+test("bumping gen ends the user's sessions", async () => {
+	await account("generation-user");
+	const cookie = `mw_session=${await userSession(env, "generation-user", 0)}`;
+	assert.equal((await api("/me", { token: null, headers: { cookie } })).status, 200);
+	await env.DB.prepare("UPDATE users SET gen = gen + 1 WHERE id = 'generation-user'").run();
+	assert.equal((await api("/me", { token: null, headers: { cookie } })).status, 401);
+});
+
+test("a disabled user is refused", async () => {
+	await account("disabled-user", 0);
+	assert.equal(
+		(
+			await api("/login", {
+				method: "POST",
+				token: null,
+				body: { email: "disabled-user@example.test", password: "correct password" },
+			})
+		).status,
+		401,
+	);
+	assert.equal(
+		(await api("/me", { token: null, headers: { cookie: `mw_session=${await userSession(env, "disabled-user", 0)}` } }))
+			.status,
+		401,
+	);
+});
+
+test("the pre-accounts admin cookie still works", async () => {
+	const me = await api<{ role: string; kind: string }>("/me", {
+		token: null,
+		headers: { cookie: `mw_session=${await sessionValue(env.ADMIN_TOKEN)}` },
+	});
+	assert.equal(me.status, 200);
+	assert.equal(me.body.role, "owner");
+	assert.equal(me.body.kind, "admin_token");
+});
+
+test("wrong password and unknown email answer the same", async () => {
+	await account("wrong-password");
+	const login = (email: string) => api("/login", { method: "POST", token: null, body: { email, password: "wrong" } });
+	const wrong = await login("wrong-password@example.test");
+	const unknown = await login("unknown@example.test");
+	assert.equal(wrong.status, 401);
+	assert.equal(unknown.status, 401);
+	assert.deepEqual(unknown.body, wrong.body);
+	assert.equal(unknown.headers.get("set-cookie"), null);
 });

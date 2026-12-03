@@ -1,6 +1,7 @@
 // Admin JSON API under /api, used by the admin app. Everything here needs the admin token.
 
 import { isPlatform, isRuntime, PLATFORMS, RUNTIMES } from "../sdk/wire.ts";
+import { authenticate, COOKIE, type Principal, SESSION_SECONDS, same, sessionValue, signIn } from "./auth.ts";
 import { type Dim, METRIC } from "./catalogue.ts";
 import { ConfigError, deleteExperiment, getConfig, listExperiments, publishConfig, saveExperiment } from "./config.ts";
 import { eraseProject, getProject, listProjects, projectQuery, randomHex, renameProject, setUpGame } from "./db.ts";
@@ -21,57 +22,9 @@ import {
 } from "./metrics.ts";
 import { asText } from "./validate.ts";
 
-const COOKIE = "mw_session";
-const enc = new TextEncoder();
-const hex = (buf: ArrayBuffer) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
-
-// Compares fixed-length digests in constant time.
-async function same(a: string, b: string): Promise<boolean> {
-	const [x, y] = (await Promise.all([a, b].map((s) => crypto.subtle.digest("SHA-256", enc.encode(s))))).map(
-		(d) => new Uint8Array(d),
-	);
-	let diff = 0;
-	for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
-	return diff === 0;
-}
-
-// The browser session cookie is an HMAC made with the admin token, so it reveals nothing and dies when the token changes.
-const SESSION_SECONDS = 30 * 86400;
-
-// The cookie is "<issued ms>.<HMAC of it>", keyed by the admin token: it expires on the server too, not only in the
-// browser, and changing ADMIN_TOKEN signs every session out.
-// ponytail: no per-session revocation list; add a generation counter in KV if single sessions ever need killing.
-async function sessionValue(token: string, issued: string = String(Date.now())): Promise<string> {
-	const key = await crypto.subtle.importKey("raw", enc.encode(token), { name: "HMAC", hash: "SHA-256" }, false, [
-		"sign",
-	]);
-	return `${issued}.${hex(await crypto.subtle.sign("HMAC", key, enc.encode(`maywind-session-v2:${issued}`)))}`;
-}
-
-async function validSession(cookie: string, token: string): Promise<boolean> {
-	const issued = cookie.split(".")[0];
-	const age = Date.now() - Number(issued);
-	return age >= 0 && age < SESSION_SECONDS * 1000 && same(cookie, await sessionValue(token, issued));
-}
-
-// Admin token as a Bearer token (MCP clients, scripts), a Basic-auth password, or the session cookie (the admin app).
+// Kept for the MCP entry point until it consumes the principal in Task 3.
 export async function authorized(req: Request, env: Env): Promise<boolean> {
-	const token = env.ADMIN_TOKEN;
-	if (!token) return false;
-	const header = req.headers.get("authorization") ?? "";
-	if (header.startsWith("Bearer ")) return same(header.slice(7), token);
-	if (header.startsWith("Basic ")) {
-		try {
-			return same(atob(header.slice(6)).split(":").slice(1).join(":"), token);
-		} catch {
-			return false;
-		}
-	}
-	const cookie = (req.headers.get("cookie") ?? "")
-		.split(/;\s*/)
-		.find((c) => c.startsWith(`${COOKIE}=`))
-		?.slice(COOKIE.length + 1);
-	return cookie ? validSession(cookie, token) : false;
+	return (await authenticate(req, env)) !== null;
 }
 
 class HttpError extends Error {
@@ -141,6 +94,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
 	const path = url.pathname.slice(4).replace(/\/$/, "");
 	const method = req.method;
 	const origin = env.INGEST_URL || url.origin;
+	let principal: Principal | null = null;
 
 	if (isDemoHost(env, url)) {
 		if (method === "GET" && path === "/me") return json({ ok: true, viewer: true, demo_id: DEMO_ID });
@@ -151,16 +105,24 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
 		// ponytail: only the sign-in form is limited; Bearer calls rely on ADMIN_TOKEN being long and random.
 		if (!(await allowed(env.LOGIN_LIMITER, clientAddress(req, !!env.LOGIN_LIMITER), SIGN_IN)))
 			throw new HttpError(429, "Too many sign-in tries. Wait a minute and try again.");
-		const { token } = await body(req);
-		if (typeof token !== "string" || !env.ADMIN_TOKEN || !(await same(token, env.ADMIN_TOKEN)))
-			throw new HttpError(401, "That token doesn't match this deployment's ADMIN_TOKEN.");
+		const { token, email, password } = await body(req);
+		let cookie: string;
+		if (typeof email === "string" && typeof password === "string") {
+			const signed = await signIn(env, email, password);
+			if (!signed) throw new HttpError(401, "That email or password doesn't match.");
+			cookie = signed.cookie;
+		} else {
+			if (typeof token !== "string" || !env.ADMIN_TOKEN || !(await same(token, env.ADMIN_TOKEN)))
+				throw new HttpError(401, "That token doesn't match this deployment's ADMIN_TOKEN.");
+			cookie = await sessionValue(env.ADMIN_TOKEN);
+		}
 		// Behind celld's TLS proxy the URL is https only when the node runs with CELLD_TRUST_FORWARDED_HEADERS=true.
 		const secure = url.protocol === "https:" ? " Secure;" : "";
 		return json(
 			{ ok: true },
 			{
 				headers: {
-					"set-cookie": `${COOKIE}=${await sessionValue(env.ADMIN_TOKEN)}; Path=/; HttpOnly;${secure} SameSite=Strict; Max-Age=${SESSION_SECONDS}`,
+					"set-cookie": `${COOKIE}=${cookie}; Path=/; HttpOnly;${secure} SameSite=Strict; Max-Age=${SESSION_SECONDS}`,
 				},
 			},
 		);
@@ -170,14 +132,25 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
 			{ headers: { "set-cookie": `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0` } },
 		);
 	} else {
-		if (!(await authorized(req, env))) throw new HttpError(401, "Sign in with the admin token.");
+		principal = await authenticate(req, env);
+		if (!principal) throw new HttpError(401, "Sign in with the admin token.");
 		// Cookie-authenticated writes must come from this origin.
 		const from = req.headers.get("origin");
 		if (method !== "GET" && from && URL.parse(from)?.host !== url.host)
 			throw new HttpError(403, "Cross-origin request refused.");
 	}
 
-	if (path === "/me") return json({ ok: true, ingest_url: origin, demo_id: DEMO_ID });
+	if (path === "/me")
+		return json({
+			ok: true,
+			kind: principal?.kind,
+			name: principal?.name,
+			role: principal?.role,
+			games: principal?.games,
+			ingest_url: origin,
+			demo_id: DEMO_ID,
+			features: {},
+		});
 
 	if (path === "/games" && method === "GET") {
 		const since = addDays(today(), -6);

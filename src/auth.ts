@@ -1,3 +1,5 @@
+import type { Principal, Role } from "./roles.ts";
+
 export { type Action, can, type Principal, type Role, seesGame } from "./roles.ts";
 
 const enc = new TextEncoder();
@@ -25,4 +27,148 @@ export async function checkPassword(pw: string, hash: string, salt: string): Pro
 	let diff = 0;
 	for (let i = 0; i < derived.length; i++) diff |= derived.charCodeAt(i) ^ expected.charCodeAt(i);
 	return diff === 0;
+}
+
+export const COOKIE = "mw_session";
+export const SESSION_SECONDS = 30 * 86400;
+// Valid fixed storage makes unknown emails pay the same PBKDF2 cost as a wrong password.
+export const DUMMY_SALT = "000102030405060708090a0b0c0d0e0f";
+export const DUMMY_HASH = "0000000000000000000000000000000000000000000000000000000000000000";
+
+// Compares fixed-length digests without stopping at the first mismatch.
+export async function same(a: string, b: string): Promise<boolean> {
+	const [x, y] = (await Promise.all([a, b].map((s) => crypto.subtle.digest("SHA-256", enc.encode(s))))).map(
+		(d) => new Uint8Array(d),
+	);
+	let diff = 0;
+	for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
+	return diff === 0;
+}
+
+async function signature(token: string, value: string): Promise<string> {
+	const key = await crypto.subtle.importKey("raw", enc.encode(token), { name: "HMAC", hash: "SHA-256" }, false, [
+		"sign",
+	]);
+	return hex(new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(value))));
+}
+
+// Preserve the pre-accounts cookie and HMAC domain so existing browsers stay signed in.
+export async function sessionValue(token: string, issued: string = String(Date.now())): Promise<string> {
+	return `${issued}.${await signature(token, `maywind-session-v2:${issued}`)}`;
+}
+
+export async function userSession(
+	env: Env,
+	userId: string,
+	gen: number,
+	issued: string = String(Date.now()),
+): Promise<string> {
+	const value = `u.${userId}.${gen}.${issued}`;
+	return `${value}.${await signature(env.ADMIN_TOKEN, `maywind-user-session-v1:${value}`)}`;
+}
+
+function fresh(issued: string): boolean {
+	const age = Date.now() - Number(issued);
+	return /^\d+$/.test(issued) && age >= 0 && age < SESSION_SECONDS * 1000;
+}
+
+type User = {
+	id: string;
+	name: string;
+	role: Role;
+	games: string;
+	gen: number;
+	disabled_at: number | null;
+	pw_hash: string | null;
+	pw_salt: string | null;
+};
+type ApiToken = {
+	id: string;
+	name: string;
+	role: Role;
+	games: string;
+	write: number;
+	last_used_day: string | null;
+	expires_at: number | null;
+	revoked_at: number | null;
+};
+
+function games(value: string): Principal["games"] {
+	return value === "*" ? "*" : JSON.parse(value);
+}
+
+export async function signIn(env: Env, email: string, password: string): Promise<{ cookie: string } | null> {
+	const user = await env.DB.prepare("SELECT * FROM users WHERE lower(trim(email)) = ?")
+		.bind(email.trim().toLowerCase())
+		.first<User>();
+	const matches = await checkPassword(password, user?.pw_hash ?? DUMMY_HASH, user?.pw_salt ?? DUMMY_SALT);
+	if (!user || !matches || !user.pw_hash || !user.pw_salt || user.disabled_at !== null || !env.ADMIN_TOKEN) return null;
+	return { cookie: await userSession(env, user.id, user.gen) };
+}
+
+export async function authenticate(req: Request, env: Env): Promise<Principal | null> {
+	const header = req.headers.get("authorization") ?? "";
+	if (header.startsWith("Bearer mw_")) {
+		const value = header.slice(7);
+		const hash = hex(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(value))));
+		const row = await env.DB.prepare("SELECT * FROM api_tokens WHERE hash = ?").bind(hash).first<ApiToken>();
+		if (
+			!row ||
+			!value.startsWith(`mw_${row.id}_`) ||
+			value.length <= `mw_${row.id}_`.length ||
+			row.revoked_at !== null ||
+			(row.expires_at !== null && row.expires_at <= Date.now())
+		)
+			return null;
+		const day = new Date().toISOString().slice(0, 10);
+		if (row.last_used_day !== day)
+			await env.DB.prepare(
+				"UPDATE api_tokens SET last_used_day = ? WHERE id = ? AND (last_used_day IS NULL OR last_used_day <> ?)",
+			)
+				.bind(day, row.id, day)
+				.run();
+		return {
+			kind: "api_token",
+			id: row.id,
+			name: row.name,
+			role: row.role,
+			games: games(row.games),
+			write: row.write === 1,
+		};
+	}
+	const token = env.ADMIN_TOKEN;
+	if (!token) return null;
+	const admin: Principal = {
+		kind: "admin_token",
+		id: null,
+		name: "Admin token",
+		role: "owner",
+		games: "*",
+		write: true,
+	};
+	if (header.startsWith("Bearer ")) return (await same(header.slice(7), token)) ? admin : null;
+	if (header.startsWith("Basic ")) {
+		try {
+			return (await same(atob(header.slice(6)).split(":").slice(1).join(":"), token)) ? admin : null;
+		} catch {
+			return null;
+		}
+	}
+	const cookie = (req.headers.get("cookie") ?? "")
+		.split(/;\s*/)
+		.find((c) => c.startsWith(`${COOKIE}=`))
+		?.slice(COOKIE.length + 1);
+	if (!cookie) return null;
+	if (cookie.startsWith("u.")) {
+		const parts = cookie.split(".");
+		if (parts.length !== 5) return null;
+		const [, id, gen, issued] = parts;
+		if (!/^\d+$/.test(gen) || !fresh(issued) || !(await same(cookie, await userSession(env, id, Number(gen), issued))))
+			return null;
+		const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(id).first<User>();
+		if (!user || user.disabled_at !== null || user.gen !== Number(gen)) return null;
+		return { kind: "user", id: user.id, name: user.name, role: user.role, games: games(user.games), write: true };
+	}
+	const issued = cookie.split(".")[0];
+	return fresh(issued) && (await same(cookie, await sessionValue(token, issued))) ? admin : null;
 }
