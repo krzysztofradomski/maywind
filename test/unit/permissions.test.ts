@@ -10,7 +10,7 @@ import { api, env, useWorker } from "../worker.ts";
 useWorker();
 let nextUser = 0;
 async function callAs(
-	role: Role | "read-only token",
+	role: Role | "read-only token" | "writable token",
 	games: "*" | string[],
 	route: Route,
 	game: string,
@@ -18,13 +18,13 @@ async function callAs(
 ) {
 	const id = `matrix-${++nextUser}`;
 	const email = `${id}@example.test`;
-	if (role === "read-only token") {
+	if (role === "read-only token" || role === "writable token") {
 		const token = `mw_${id}_secret`;
 		const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))).toString("hex");
 		await env.DB.prepare(
-			"INSERT INTO api_tokens (id, hash, name, role, games, write, created_at) VALUES (?, ?, ?, 'admin', ?, 0, 0)",
+			"INSERT INTO api_tokens (id, hash, name, role, games, write, created_at) VALUES (?, ?, ?, 'admin', ?, ?, 0)",
 		)
-			.bind(id, hash, id, JSON.stringify(games))
+			.bind(id, hash, id, JSON.stringify(games), role === "writable token" ? 1 : 0)
 			.run();
 		return callRoute(route, game, { token }, body);
 	}
@@ -67,15 +67,15 @@ function callRoute(
 for (const route of ROUTES) {
 	if (route.need === "public") continue;
 	const need = route.need;
-	for (const role of ["owner", "admin", "editor", "viewer", "read-only token"] as const) {
+	for (const role of ["owner", "admin", "editor", "viewer", "read-only token", "writable token"] as const) {
 		test(`${role} ${route.method} ${route.path}`, async () => {
 			const onA = await callAs(role, ["A"], route, "A");
 			const onB = await callAs(role, ["A"], route, "B");
 			const principal: Principal = {
-				kind: role === "read-only token" ? "api_token" : "user",
+				kind: role.endsWith("token") ? "api_token" : "user",
 				id: "u",
 				name: "u",
-				role: role === "read-only token" ? "admin" : role,
+				role: role === "read-only token" || role === "writable token" ? "admin" : role,
 				games: ["A"],
 				write: role !== "read-only token",
 			};
@@ -84,9 +84,16 @@ for (const route of ROUTES) {
 				assert.equal(onB.body.error, "No such game.");
 			}
 			// These routes have no :game: creation needs all games, and demo writes target DEMO_ID.
-			const allowed =
-				role === "read-only token"
-					? need === "read" && !(route.method === "POST" && route.path === "/tokens")
+			const tokenRefused =
+				principal.kind === "api_token" &&
+				((route.method !== "GET" && route.path.startsWith("/users")) ||
+					(route.method === "POST" && route.path === "/tokens"));
+			if (tokenRefused && route.path.startsWith("/users"))
+				assert.equal(onA.body.error, "Manage members while signed in.");
+			const allowed = tokenRefused
+				? false
+				: role === "read-only token"
+					? need === "read"
 					: route.method === "POST" && route.path === "/games"
 						? canAddGames(principal)
 						: can(principal, need, route.path === "/demo" ? DEMO_ID : "A");

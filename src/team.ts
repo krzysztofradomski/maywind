@@ -135,7 +135,6 @@ export async function updateUser(c: RouteCtx) {
 	return json({ ok: true });
 }
 export async function resetUser(c: RouteCtx) {
-	if (c.p.kind === "api_token") throw new HttpError(403, "Reset links are issued while signed in.");
 	const current = await user(c);
 	currentAccess(c, current);
 	return json({ link: await link(c, current.id, "reset") });
@@ -162,6 +161,7 @@ export async function acceptInvite(c: PublicCtx) {
 		if (
 			!issuer ||
 			issuer.disabled_at !== null ||
+			(issuer.role !== "owner" && issuer.role !== "admin") ||
 			(issuer.role !== "owner" && scope === null) ||
 			!contained(
 				{ p: { kind: "user", id: issuer.id, name: "", role: issuer.role, games: scope ?? [], write: true } },

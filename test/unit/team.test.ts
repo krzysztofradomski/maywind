@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { hashPassword, type Role, userSession } from "../../src/auth.ts";
-import { api, env, handle, oneRow, useWorker } from "../worker.ts";
+import { HttpError } from "../../src/routes.ts";
+import { updateUser } from "../../src/team.ts";
+import { api, env, oneRow, useWorker } from "../worker.ts";
 
 useWorker();
 type Invitation = { id: string; link: string };
@@ -351,7 +353,7 @@ test("a member's own API token cannot change its owner's role or games", async (
 	for (const body of [{ role: "viewer" }, { games: "*" }, { games: ["A"] }]) {
 		const response = await api(`/users/${admin.id}`, { token: minted.body.token, method: "PATCH", body });
 		assert.equal(response.status, 403);
-		assert.deepEqual(response.body, { error: "You can't change your own access." });
+		assert.deepEqual(response.body, { error: "Manage members while signed in." });
 		assert.deepEqual(await oneRow("SELECT role, games, gen FROM users WHERE id = ?", admin.id), before);
 	}
 });
@@ -538,11 +540,6 @@ test("disabling a member permanently revokes its reset link", async () => {
 
 test("without an admin token the last enabled owner cannot be disabled or demoted", async () => {
 	const owner = await member("owner");
-	const minted = await api<Minted>("/tokens", {
-		// An unowned owner token exercises the last-owner guard independently of self-access checks.
-		method: "POST",
-		body: { name: "Owner", role: "owner", games: "*", write: true },
-	});
 	const { results: others } = await env.DB.prepare(
 		"SELECT id FROM users WHERE role = 'owner' AND disabled_at IS NULL AND id <> ?",
 	)
@@ -551,16 +548,19 @@ test("without an admin token the last enabled owner cannot be disabled or demote
 	await env.DB.prepare("UPDATE users SET disabled_at = 1 WHERE role = 'owner' AND id <> ?").bind(owner.id).run();
 	try {
 		for (const body of [{ disabled: true }, { role: "viewer" }]) {
-			const response = await handle(
-				new Request(`http://x/api/users/${owner.id}`, {
-					method: "PATCH",
-					headers: { authorization: `Bearer ${minted.body.token}` },
-					body: JSON.stringify(body),
+			// R16 blocks API tokens at the route. Exercise the last-owner storage guard directly.
+			await assert.rejects(
+				updateUser({
+					req: new Request(`http://x/api/users/${owner.id}`, { method: "PATCH", body: JSON.stringify(body) }),
+					env: { ...env, ADMIN_TOKEN: "" },
+					url: new URL(`http://x/api/users/${owner.id}`),
+					params: { user: owner.id },
+					p: { kind: "user", id: "other-owner", name: "Owner", role: "owner", games: "*", write: true },
+					game: null,
 				}),
-				{ ...env, ADMIN_TOKEN: "" },
+				(error: unknown) =>
+					error instanceof HttpError && error.status === 409 && error.message === "Keep at least one enabled owner.",
 			);
-			assert.equal(response.status, 409);
-			assert.deepEqual(await response.json(), { error: "Keep at least one enabled owner." });
 		}
 		assert.deepEqual(await oneRow("SELECT role, disabled_at FROM users WHERE id = ?", owner.id), {
 			role: "owner",
@@ -687,25 +687,100 @@ test("admin-token links survive unrelated changes and owner issuers contain ever
 	);
 });
 
-test("API tokens cannot issue password reset links", async () => {
+test("API tokens cannot manage members, whether unowned owner or owned admin", async () => {
+	const admin = await member("admin", ["A"]);
 	const target = await member("viewer", ["A"]);
-	const minted = await api<Minted>("/tokens", {
+	for (const caller of [
+		{ auth: {}, role: "owner" },
+		{ auth: admin, role: "admin" },
+	]) {
+		const minted = await api<Minted>("/tokens", {
+			...caller.auth,
+			method: "POST",
+			body: { name: "Agent", role: caller.role, games: ["A"], write: true },
+		});
+		assert.equal(minted.status, 201);
+		const before = await oneRow("SELECT role, games, gen, disabled_at FROM users WHERE id = ?", target.id);
+		const email = `${crypto.randomUUID()}@example.test`;
+		for (const [path, method, body] of [
+			["/users", "POST", { email, name: "Refused", role: "viewer", games: ["A"] }],
+			[`/users/${target.id}`, "PATCH", { disabled: true }],
+			[`/users/${target.id}/reset`, "POST", {}],
+		] as const) {
+			const response = await api(path, { token: minted.body.token, method, body });
+			assert.equal(response.status, 403);
+			assert.deepEqual(response.body, { error: "Manage members while signed in." });
+		}
+		assert.deepEqual(await oneRow("SELECT role, games, gen, disabled_at FROM users WHERE id = ?", target.id), before);
+		assert.equal((await oneRow<{ n: number }>("SELECT count(*) AS n FROM users WHERE email = ?", email)).n, 0);
+		assert.equal(
+			(
+				await oneRow<{ n: number }>(
+					"SELECT count(*) AS n FROM invites WHERE user_id = ? AND purpose = 'reset'",
+					target.id,
+				)
+			).n,
+			0,
+		);
+		assert.equal((await api("/users", { token: minted.body.token })).status, 200);
+		const listed = await api<{ tokens: { id: string }[] }>("/tokens", { token: minted.body.token });
+		assert.equal(listed.status, 200);
+		assert.ok(listed.body.tokens.some((t) => t.id === minted.body.id));
+		assert.equal((await api(`/tokens/${minted.body.id}`, { token: minted.body.token, method: "DELETE" })).status, 200);
+	}
+});
+
+test("a demoted issuer cannot redeem a link even when it still contains the viewer", async () => {
+	const issuer = await member("admin", ["A"]);
+	const target = await member("viewer", ["A"]);
+	const reset = await api<{ link: string }>(`/users/${target.id}/reset`, { ...issuer, method: "POST" });
+	assert.equal(reset.status, 200);
+	// Bypass PATCH revocation; viewer still contains viewer, but cannot manage the team.
+	await env.DB.prepare("UPDATE users SET role = 'viewer' WHERE id = ?").bind(issuer.id).run();
+	const before = await oneRow("SELECT pw_hash, pw_salt, gen FROM users WHERE id = ?", target.id);
+	const response = await api(invitePath(reset.body.link), {
 		method: "POST",
-		body: { name: "Agent", role: "admin", games: ["A"], write: true },
+		token: null,
+		body: { password: "replacement password" },
 	});
-	assert.equal(minted.status, 201);
-	const response = await api(`/users/${target.id}/reset`, { token: minted.body.token, method: "POST" });
-	assert.equal(response.status, 403);
-	assert.deepEqual(response.body, { error: "Reset links are issued while signed in." });
-	assert.equal(
+	assert.equal(response.status, 410);
+	assert.deepEqual(response.body, { error: "This link has expired. Ask for a new one." });
+	assert.deepEqual(await oneRow("SELECT pw_hash, pw_salt, gen FROM users WHERE id = ?", target.id), before);
+	assert.notEqual(
 		(
-			await oneRow<{ n: number }>(
-				"SELECT count(*) AS n FROM invites WHERE user_id = ? AND purpose = 'reset'",
+			await oneRow<{ used_at: number | null }>(
+				"SELECT used_at FROM invites WHERE user_id = ? AND purpose = 'reset'",
 				target.id,
 			)
-		).n,
-		0,
+		).used_at,
+		null,
 	);
+});
+
+test("acceptance refuses a directly disabled member without changing its password", async () => {
+	const target = await member("viewer", ["A"]);
+	const reset = await api<{ link: string }>(`/users/${target.id}/reset`, { method: "POST" });
+	assert.equal(reset.status, 200);
+	const before = await oneRow("SELECT pw_hash, pw_salt, gen FROM users WHERE id = ?", target.id);
+	// Leave the link unused to exercise the disabled_at acceptance guard.
+	await env.DB.prepare("UPDATE users SET disabled_at = 1 WHERE id = ?").bind(target.id).run();
+	assert.equal(
+		(
+			await oneRow<{ used_at: number | null }>(
+				"SELECT used_at FROM invites WHERE user_id = ? AND purpose = 'reset'",
+				target.id,
+			)
+		).used_at,
+		null,
+	);
+	const response = await api(invitePath(reset.body.link), {
+		method: "POST",
+		token: null,
+		body: { password: "replacement password" },
+	});
+	assert.equal(response.status, 410);
+	assert.deepEqual(response.body, { error: "This link has expired. Ask for a new one." });
+	assert.deepEqual(await oneRow("SELECT pw_hash, pw_salt, gen FROM users WHERE id = ?", target.id), before);
 });
 
 test("owners and the admin token can repair malformed stored member scopes", async () => {
