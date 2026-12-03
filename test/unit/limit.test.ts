@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { experimental_readRawConfig } from "wrangler";
-import { allowed, clientAddress, EVENTS, SIGN_IN } from "../../src/limit.ts";
+import { allowed, CAP, clientAddress, EVENTS, SIGN_IN } from "../../src/limit.ts";
 
 test("a rate limit binding decides when there is one", async () => {
 	const keys: string[] = [];
@@ -28,14 +28,19 @@ test("without a binding, each key gets `limit` calls per period, then waits for 
 	assert.equal(await allowed(undefined, "fallback-a", rule, t + 10_000), true, "a new period starts over");
 });
 
-test("without a binding, counts of finished periods are dropped once there are many keys", async () => {
-	const rule = { limit: 1, period: 1 };
+test("without a binding, a flood of new keys can't grow memory: past the cap, new keys share one count", async () => {
+	const rule = { limit: 1, period: 60 };
 	const t = 9_000_000;
-	for (let i = 0; i < 10_001; i++) await allowed(undefined, `many-${i}`, rule, t);
-	assert.equal(await allowed(undefined, "many-0", rule, t), false, "a key is still counted inside its period");
-	// The next call clears the finished counts (memory only, nothing to see) and counting goes on as before.
-	assert.equal(await allowed(undefined, "late", rule, t + 1_000), true);
-	assert.equal(await allowed(undefined, "many-0", rule, t + 1_000), true);
+	for (let i = 0; i < CAP; i++) assert.equal(await allowed(undefined, `many-${i}`, rule, t), true);
+	// Full: the next new keys are counted together, so the second one is refused though it is new.
+	assert.equal(await allowed(undefined, "new-1", rule, t + 1), true);
+	assert.equal(await allowed(undefined, "new-2", rule, t + 2), false);
+	assert.equal(await allowed(undefined, "many-0", rule, t + 3), false, "a known key keeps its own count");
+	// Each limit has its own counts, so a sign-in flood can't crowd out event counts (or the other way round).
+	assert.equal(await allowed(undefined, "new-2", { limit: 1, period: 60 }, t + 4), true);
+	// Once the period is over the finished counts go, and new keys get counts of their own again.
+	assert.equal(await allowed(undefined, "new-3", rule, t + 60_000), true);
+	assert.equal(await allowed(undefined, "new-4", rule, t + 60_001), true);
 });
 
 test("the fallback limits match the ones wrangler.jsonc gives Cloudflare", () => {

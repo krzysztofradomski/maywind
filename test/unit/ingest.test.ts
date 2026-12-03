@@ -104,6 +104,26 @@ test("off Cloudflare, country comes from the proxy's x-client-country header; Cl
 	);
 });
 
+test("only real game keys are counted by the rate limit: a made-up key is refused before it is counted", async () => {
+	const counted: string[] = [];
+	const watched = {
+		...env,
+		LIMITER: {
+			limit: async ({ key }: { key: string }) => {
+				counted.push(key);
+				return { success: true };
+			},
+		},
+	};
+	const req = (b: unknown) => new Request("http://x/v1/e", { method: "POST", body: JSON.stringify(b) });
+	assert.equal((await handle(req(batch({ key: "pk_made_up" })), watched)).status, 403);
+	assert.equal((await handle(new Request("http://x/v1/c?k=pk_made_up"), watched)).status, 403);
+	assert.deepEqual(counted, []);
+	assert.equal((await handle(req(batch()), watched)).status, 204);
+	assert.equal((await handle(new Request("http://x/v1/c?k=pk_a"), watched)).status, 200);
+	assert.deepEqual(counted, ["pk_a", "pk_a"]);
+});
+
 test("a rate-limited key gets 429 and writes nothing; country is kept only when it is a real code", async () => {
 	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Edges" } })).body;
 	const limited = { ...env, LIMITER: { limit: async () => ({ success: false }) } };

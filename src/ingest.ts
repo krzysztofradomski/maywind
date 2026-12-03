@@ -49,8 +49,11 @@ const reply = (status: number, error?: string) =>
 	});
 
 async function project(env: Env, key: string): Promise<string | Response> {
+	const projectId = await env.KEYS.get(key, { cacheTtl: 300 });
+	if (!projectId) return reply(403, "unknown key");
+	// Counted only once the key is known to be a game's: made-up keys never reach the limiter's counts.
 	if (!(await allowed(env.LIMITER, key, EVENTS))) return reply(429, "rate limited");
-	return (await env.KEYS.get(key, { cacheTtl: 300 })) ?? reply(403, "unknown key");
+	return projectId;
 }
 
 async function events(req: Request, env: Env): Promise<Response> {
