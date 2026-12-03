@@ -388,7 +388,8 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
       `SELECT name AS message, MAX(status) AS severity, COUNT(*) AS count, COUNT(DISTINCT install_id) AS installs,
          REPLACE(GROUP_CONCAT(DISTINCT version), ',', ', ') AS versions, REPLACE(GROUP_CONCAT(DISTINCT platform), ',', ', ') AS platforms,
          MIN(day) AS first_seen, MAX(day) AS last_seen
-       FROM f WHERE type = 'error' AND day BETWEEN ?5 AND ?6 GROUP BY name ORDER BY count DESC LIMIT 40`),
+       FROM f WHERE type = 'error' AND day BETWEEN ?5 AND ?6 AND (?7 IS NULL OR instr(lower(name), lower(?7)) > 0)
+       GROUP BY name ORDER BY count DESC LIMIT 40`, c.event ?? null),
   }),
 
   platforms: (c) => segments(c, "platform"),

@@ -14,7 +14,7 @@ export type MetricDef = {
   kind: Kind;
   about: string;          // what it is and how it is calculated, for people who don't know the jargon
   dims?: Dim[];           // breakdowns it supports
-  event?: "custom" | "currency"; // needs (custom) or accepts (currency) a name to narrow it
+  event?: "custom" | "currency" | "text"; // needs (custom) or accepts (currency) a name to narrow it; "text" searches messages
   good?: "up" | "down";   // which direction is good news
   additive?: boolean;     // daily values can be summed across days and across breakdown groups
 };
@@ -121,7 +121,7 @@ export const METRICS: MetricDef[] = [
     about: "Errors reported by the game that day. Break down by status for severity." },
   { id: "error_installs", title: "Installs hitting errors", group: "Quality", unit: "count", kind: "series", dims: SEG, good: "down",
     about: "Installs that reported at least one error that day." },
-  { id: "top_errors", title: "Top errors", group: "Quality", unit: "count", kind: "table",
+  { id: "top_errors", title: "Top errors", group: "Quality", unit: "count", kind: "table", event: "text",
     about: "Error messages ranked by how often they happen, with the versions and platforms they appear on." },
 
   // --- Audience

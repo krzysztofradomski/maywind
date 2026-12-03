@@ -133,9 +133,9 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
         <div class="body">
           <p class="about" style={{ margin: 0 }}>{def.about}</p>
           {def.event && (
-            <label class="field"><span>{def.event === "custom" ? "Which event? Leave empty for all, or use a prefix like shop:*" : "Only this currency (optional)"}</span>
-              <input class="input" list="mw-names" value={spec.event ?? ""} onInput={(e) => setSpec({ ...spec, event: e.currentTarget.value || null })} placeholder={def.event === "custom" ? "shop:buy" : "coins"} />
-              <datalist id="mw-names">{(def.event === "custom" ? game?.meta.events : def.unit === "money" ? game?.meta.money : game?.meta.currencies)?.map((n) => <option key={n} value={n} />)}</datalist>
+            <label class="field"><span>{def.event === "custom" ? "Which event? Leave empty for all, or use a prefix like shop:*" : def.event === "text" ? "Only messages containing (optional)" : "Only this currency (optional)"}</span>
+              <input class="input" list="mw-names" value={spec.event ?? ""} onInput={(e) => setSpec({ ...spec, event: e.currentTarget.value || null })} placeholder={def.event === "custom" ? "shop:buy" : def.event === "text" ? "WebGL" : "coins"} />
+              <datalist id="mw-names">{(def.event === "custom" ? game?.meta.events : def.event === "text" ? [] : def.unit === "money" ? game?.meta.money : game?.meta.currencies)?.map((n) => <option key={n} value={n} />)}</datalist>
             </label>
           )}
           {def.dims && (

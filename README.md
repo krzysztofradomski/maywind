@@ -96,7 +96,7 @@ The MCP server is at `/mcp`, behind the admin token. It has seven tools, one per
 |---|---|
 | `get_game_report` | How is my game doing? Where do players quit? Did the new version help? |
 | `search_errors` | What's crashing, and is it fixed in the latest version? |
-| `get_event_breakdown` | How often does a custom event happen, per day, version or platform? |
+| `get_metric` | How is one number changing? Any of the 47 metrics, day by day, split by platform, version or country |
 | `list_games` | Which games are there? |
 | `get_game_config` | What are the game's live settings? |
 | `update_game_config` | Change a setting without a new build. Needs the version you read, so two editors can't overwrite each other. |
@@ -135,7 +135,7 @@ Retention is strict: an install counts for day N only if it played exactly N day
 | `src/catalogue.ts`, `src/metrics.ts` | The KPI catalogue and the queries behind it, plus summary, findings and the live feed |
 | `src/config.ts` | Remote config versions and A/B tests |
 | `src/api.ts` | Admin JSON API and sign-in |
-| `src/mcp.ts`, `src/report.ts` | The MCP server |
+| `src/mcp.ts` | The MCP server: an adapter over the same metric engine the admin uses |
 | `src/demo.ts` | The demo game generator |
 | `admin/` | The admin app (Preact, hand-drawn SVG charts, no chart library) |
 | `sdk/maywind.ts` | The SDK |

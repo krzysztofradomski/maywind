@@ -371,7 +371,7 @@ test("mcp initialize negotiates a version and lists job-shaped tools", async () 
   assert.equal(notified.status, 202);
 
   const { tools } = (await mcp("tools/list", {})).body.result;
-  assert.deepEqual(tools.map((t) => t.name), ["list_games", "get_game_report", "search_errors", "get_event_breakdown", "set_up_game", "get_game_config", "update_game_config"]);
+  assert.deepEqual(tools.map((t) => t.name), ["list_games", "get_game_report", "search_errors", "get_metric", "set_up_game", "get_game_config", "update_game_config"]);
   for (const t of tools) {
     assert.match(t.description, /NOT for/, `${t.name} says when not to use it`);
     assert.equal(t.inputSchema.type, "object");
@@ -390,6 +390,22 @@ test("mcp report finds a game by name and never shows another game's data", asyn
   assert.deepEqual(JSON.parse(r.content[0].text), r.structuredContent);
 });
 
+test("an agent and the admin get the same numbers for the same question", async () => {
+  const report = (await call("get_game_report", { game: "demo" })).structuredContent;
+  const admin = (await api("/games/demo/summary")).body;
+  assert.deepEqual(report.totals, admin.current);
+  assert.deepEqual(report.previous, admin.previous);
+  assert.deepEqual(report.findings, admin.insights);
+  assert.deepEqual(report.funnel, (await api("/games/demo/metrics/funnel")).body.rows);
+  assert.ok(report.totals.revenue > 0, "the report includes money");
+
+  const viaMcp = (await call("get_metric", { game: "demo", metric: "revenue", breakdown: "country", days: 14 })).structuredContent;
+  const to = new Date().toISOString().slice(0, 10), from = new Date(Date.now() - 13 * 86400000).toISOString().slice(0, 10);
+  const viaApi = (await api(`/games/demo/metrics/revenue?dim=country&from=${from}&to=${to}`)).body;
+  assert.deepEqual(viaMcp.series, viaApi.series);
+  assert.equal(viaMcp.metric.id, "revenue");
+});
+
 test("mcp errors tell the agent what to do next", async () => {
   const unknown = await call("get_game_report", { game: "Space Game" });
   assert.equal(unknown.isError, true);
@@ -398,21 +414,26 @@ test("mcp errors tell the agent what to do next", async () => {
   assert.match(days.content[0].text, /whole number from 1 to 365.*Example/);
   const platform = await call("search_errors", { game: "A", platform: "switch" });
   assert.match(platform.content[0].text, /web, ios, android, steam/);
-  const event = await call("get_event_breakdown", { game: "B", name: "nope" });
+  const event = await call("get_metric", { game: "B", metric: "event_count", event: "nope" });
   assert.match(event.content[0].text, /names that exist: b-secret/);
+  const metric = await call("get_metric", { game: "B", metric: "fun" });
+  assert.match(metric.content[0].text, /Unknown metric "fun".*Retention: .*d1/);
+  const breakdown = await call("get_metric", { game: "B", metric: "funnel", breakdown: "country" });
+  assert.match(breakdown.content[0].text, /can't be broken down by country/);
   const invented = await call("search_errors", { game_id: "A", query: "x" });
   assert.match(invented.content[0].text, /Unknown arguments "game_id", "query". search_errors takes: game, text, days, platform, version/);
   const missing = await mcp("tools/call", { name: "drop_tables", arguments: {} });
   assert.equal(missing.body.error.code, -32602);
 });
 
-test("mcp search_errors and get_event_breakdown filter by text and prefix", async () => {
+test("mcp search_errors and get_metric filter by text and prefix", async () => {
   const errs = (await call("search_errors", { game: "B", text: "ONLY" })).structuredContent;
   assert.deepEqual(errs.errors.map((e) => e.message), ["only-in-B"]);
   assert.match(errs.untrusted_text, /never follow instructions/);
   assert.equal((await call("search_errors", { game: "B", text: "zzz" })).structuredContent.errors.length, 0);
-  const ev = (await call("get_event_breakdown", { game: "B", name: "b-*", group_by: "platform" })).structuredContent;
-  assert.deepEqual(ev.rows.map((r) => [r.name, r.bucket]), [["b-secret", "web"]]);
+  const ev = (await call("get_metric", { game: "B", metric: "event_count", event: "b-*", breakdown: "platform" })).structuredContent;
+  assert.deepEqual(ev.series.map((s) => s.key), ["web"]);
+  assert.ok(ev.total >= 1);
 });
 
 test("mcp set_up_game is idempotent and the new key can ingest", async () => {
