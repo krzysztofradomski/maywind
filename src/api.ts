@@ -1,7 +1,7 @@
 // Admin JSON API under /api, used by the admin app. Everything here needs the admin token.
 import { METRIC, type Dim } from "./catalogue.ts";
 import { ConfigError, deleteExperiment, getConfig, listExperiments, publishConfig, saveExperiment } from "./config.ts";
-import { listProjects, projectQuery, randomHex, setUpGame } from "./db.ts";
+import { eraseProject, getProject, listProjects, projectQuery, randomHex, renameProject, setUpGame } from "./db.ts";
 import { DEMO_ID, DEMO_PARTS, seedDemo, simulateLive } from "./demo.ts";
 import { addDays, experimentResults, insights, live, meta, MetricError, runMetric, summary, today, type Ctx, type Filters } from "./metrics.ts";
 import { PLATFORMS } from "./validate.ts";
@@ -87,8 +87,7 @@ function checkLayout(layout: unknown): string {
 }
 
 async function game(env: Env, id: string) {
-  const row = await env.DB.prepare("SELECT id, name, public_key, created_at FROM projects WHERE id = ?").bind(id)
-    .first<{ id: string; name: string; public_key: string | null; created_at: number }>();
+  const row = await getProject(env.DB, id);
   if (!row) throw new HttpError(404, "No such game.");
   return row;
 }
@@ -151,15 +150,12 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (rest === "" && method === "PATCH") {
     const name = String((await body(req)).name ?? "").trim();
     if (!name || name.length > 80) throw new HttpError(400, "Give the game a name (up to 80 characters).");
-    await env.DB.prepare("UPDATE projects SET name = ? WHERE id = ?").bind(name, id).run();
+    await renameProject(env.DB, id, name);
     return json({ ...g, name });
   }
   if (rest === "" && method === "DELETE") {
     if ((await body(req)).confirm !== g.name) throw new HttpError(400, "Type the game's name to confirm.");
-    await env.DB.batch(["events", "install_log", "assignments", "experiments", "configs", "dashboards"].map((t) =>
-      env.DB.prepare(`DELETE FROM ${t} WHERE project_id = ?`).bind(id)).concat(env.DB.prepare("DELETE FROM projects WHERE id = ?").bind(id)));
-    if (g.public_key) await env.KEYS.delete(g.public_key);
-    await env.KEYS.delete(`cfg:${id}`);
+    await eraseProject(env.DB, env.KEYS, id);
     return json({ ok: true });
   }
 

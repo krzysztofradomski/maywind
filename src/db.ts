@@ -1,4 +1,8 @@
-// The only way event data is read. Each query sees pre-filtered views of ONE project:
+// The project store: the one module that names the per-project tables.
+//   projectQuery   reads one project's rows         append        writes events for one project
+//   eraseProject   removes a project everywhere     setUpGame     creates one
+//
+// Reading. Each query sees pre-filtered views of ONE project:
 //   ev      = its events          inst    = its installs (first-seen day, platform, version, country)
 //   asg     = its A/B assignments project = its row
 // and may not name the real tables, so a query cannot read another tenant's rows even if it forgets a WHERE.
@@ -10,7 +14,9 @@ const SCOPE = [
   "asg AS (SELECT * FROM assignments WHERE project_id = ?1)",
   "project AS (SELECT * FROM projects WHERE id = ?1)",
 ].join(", ");
-const FORBIDDEN = /\b(events|install_log|assignments|projects|experiments|configs|dashboards|sqlite_\w*|attach|pragma)\b|;/i;
+// Every table keyed by project_id. The read guard and eraseProject both come from this list: add a new table here.
+const PROJECT_TABLES = ["events", "install_log", "assignments", "experiments", "configs", "dashboards"] as const;
+const FORBIDDEN = new RegExp(`\\b(${PROJECT_TABLES.join("|")}|projects|sqlite_\\w*|attach|pragma)\\b|;`, "i");
 
 export async function projectQuery<T = Record<string, unknown>>(
   db: D1Database, projectId: string, sql: string, ...params: unknown[]
@@ -29,6 +35,76 @@ export type Project = { id: string; name: string; public_key: string | null; cre
 export async function listProjects(db: D1Database) {
   const { results } = await db.prepare("SELECT id, name, public_key, created_at FROM projects ORDER BY created_at").all<Project>();
   return results;
+}
+
+export const getProject = (db: D1Database, id: string) =>
+  db.prepare("SELECT id, name, public_key, created_at FROM projects WHERE id = ?").bind(id).first<Project>();
+
+export const renameProject = (db: D1Database, id: string, name: string) =>
+  db.prepare("UPDATE projects SET name = ? WHERE id = ?").bind(name, id).run();
+
+// Where a project's live config sits in KV (written by config.ts, read by the event endpoint).
+export const liveConfigKey = (projectId: string) => `cfg:${projectId}`;
+
+// Removes a project and everything stored for it, in D1 and KV. Its key stops working at once.
+export async function eraseProject(db: D1Database, keys: KVNamespace, id: string) {
+  const row = await getProject(db, id);
+  await db.batch([
+    ...PROJECT_TABLES.map((t) => db.prepare(`DELETE FROM ${t} WHERE project_id = ?`).bind(id)),
+    db.prepare("DELETE FROM projects WHERE id = ?").bind(id),
+  ]);
+  if (row?.public_key) await keys.delete(row.public_key);
+  await keys.delete(liveConfigKey(id));
+}
+
+// --- writing
+
+export type EventRow = {
+  install_id: string; session_id: string; platform: string; version: string;
+  type: string; name: string | null; status: string | null; value: number | null;
+  item: string | null; currency: string | null; country: string | null; ts: number; day: string;
+};
+export type Assignment = { experiment: string; install_id: string; variant: string; day: string };
+
+type Value = string | number | null;
+const lit = (v: Value) => (v === null ? "NULL" : typeof v === "number" ? String(v) : `'${v.replaceAll("'", "''")}'`);
+
+// Multi-row INSERTs. Bound: as many rows as fit in D1's 100 parameters per statement. Inline: 400 rows per statement,
+// values written into the SQL text.
+function inserts(db: D1Database, head: string, tail: string, rows: Value[][], inline: boolean): D1PreparedStatement[] {
+  if (!rows.length) return [];
+  const per = inline ? 400 : Math.floor(100 / rows[0].length);
+  const out: D1PreparedStatement[] = [];
+  for (let i = 0; i < rows.length; i += per) {
+    const chunk = rows.slice(i, i + per);
+    out.push(inline
+      ? db.prepare(`${head} ${chunk.map((r) => `(${r.map(lit).join(",")})`).join(",")} ${tail}`)
+      : db.prepare(`${head} ${chunk.map((r) => `(${r.map(() => "?").join(",")})`).join(",")} ${tail}`).bind(...chunk.flat()));
+  }
+  return out;
+}
+
+// Appends events for one project, in one transaction, and keeps what follows from them in step: each install's first
+// day (and the platform, version and country it started on) and its A/B assignments.
+// `inline` is for rows this Worker generated itself (the demo game), where thousands must fit in a few statements.
+// Never set it for anything a client sent: those values stay bound parameters.
+export async function append(db: D1Database, projectId: string, events: EventRow[], assignments: Assignment[] = [], { inline = false } = {}) {
+  if (!projectId) throw new Error("append: projectId is required");
+  const firsts = new Map<string, EventRow>();
+  for (const e of events) {
+    const f = firsts.get(e.install_id);
+    if (!f || e.ts < f.ts) firsts.set(e.install_id, e);
+  }
+  // ponytail: no event ids, so a retried batch whose response was lost is stored twice. Add an id + unique index if that skews numbers.
+  await db.batch([
+    ...inserts(db, "INSERT INTO events (project_id, install_id, session_id, platform, version, type, name, status, value, item, currency, country, ts, day) VALUES", "",
+      events.map((e) => [projectId, e.install_id, e.session_id, e.platform, e.version, e.type, e.name, e.status, e.value, e.item, e.currency, e.country, e.ts, e.day]), inline),
+    ...inserts(db, "INSERT INTO install_log (project_id, install_id, first_day, platform, version, country) VALUES",
+      "ON CONFLICT DO UPDATE SET first_day = MIN(first_day, excluded.first_day), country = COALESCE(country, excluded.country)",
+      [...firsts.values()].map((e) => [projectId, e.install_id, e.day, e.platform, e.version, e.country]), inline),
+    ...inserts(db, "INSERT INTO assignments (project_id, experiment, install_id, variant, day) VALUES", "ON CONFLICT DO NOTHING",
+      assignments.map((a) => [projectId, a.experiment, a.install_id, a.variant, a.day]), inline),
+  ]);
 }
 
 export const randomHex = (bytes: number) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");

@@ -2,7 +2,7 @@
 // The story it tells: version 1.1.0 (20 days ago) made level 6 easier and brought a launch spike, but shipped an iOS
 // crash that 1.1.1 fixed; an A/B test on level 6 difficulty has been running for two weeks.
 import { publishConfig, saveExperiment } from "./config.ts";
-import { setUpGame } from "./db.ts";
+import { append, eraseProject, setUpGame, type Assignment, type EventRow } from "./db.ts";
 
 export const DEMO_ID = "demo";
 export const DEMO_KEY = "pk_demo";
@@ -34,19 +34,17 @@ const daysAgo = (d: number) => DAYS - 1 - d;
 const versionOn = (d: number) => (daysAgo(d) > 38 ? "1.0.0" : daysAgo(d) > 20 ? "1.0.1" : daysAgo(d) > 12 ? "1.1.0" : "1.1.1");
 const firstDayWeight = (d: number) => (1 + d / 110) * (daysAgo(d) <= 20 && daysAgo(d) >= 15 ? 2.6 : 1) * ([0, 6].includes((d + 3) % 7) ? 1.25 : 1);
 
-type Row = (string | number | null)[];
 type Player = { id: string; platform: string; country: string; level: number; coins: number; payer: boolean; variant: string | null; mood: number; quit?: boolean };
-const lit = (v: string | number | null) => (v === null ? "NULL" : typeof v === "number" ? String(v) : `'${v.replaceAll("'", "''")}'`);
 
 // One play session. `pace` is the gap between events in ms; `end` caps timestamps (nothing lands in the future unless asked).
-function session(r: () => number, p: Player, version: string, t0: number, end: number, first: boolean, pace: [number, number], out: Row[]) {
+function session(r: () => number, p: Player, version: string, t0: number, end: number, first: boolean, pace: [number, number], out: EventRow[]) {
   const sid = `${p.id}-${Math.floor(r() * 1e9).toString(36)}`.padEnd(8, "0");
   let t = t0;
   const day = () => new Date(t).toISOString().slice(0, 10);
   const ev = (type: string, name: string | null = null, status: string | null = null, value: number | null = null, item: string | null = null, currency: string | null = null) => {
     t += pace[0] + Math.floor(r() * pace[1]);
     if (t > end) t = end;
-    out.push([DEMO_ID, p.id, sid, p.platform, version, type, name, status, value, item, currency, p.country, t, day()]);
+    out.push({ install_id: p.id, session_id: sid, platform: p.platform, version, type, name, status, value, item, currency, country: p.country, ts: t, day: day() });
   };
   ev("session_start");
   if (first) ev("design", r() < 0.35 ? "tutorial:skip" : "tutorial:complete");
@@ -98,24 +96,17 @@ function session(r: () => number, p: Player, version: string, t0: number, end: n
   return t;
 }
 
-function insertEvents(db: D1Database, rows: Row[]) {
-  const head = "INSERT INTO events (project_id, install_id, session_id, platform, version, type, name, status, value, item, currency, country, ts, day) VALUES ";
-  const stmts: D1PreparedStatement[] = [];
-  for (let i = 0; i < rows.length; i += 400) stmts.push(db.prepare(head + rows.slice(i, i + 400).map((r) => `(${r.map(lit).join(",")})`).join(",")));
-  return stmts;
-}
-
 export async function seedDemo(env: Env, part: number) {
   const db = env.DB;
   if (part === 0) {
-    await db.batch(["events", "install_log", "assignments", "experiments", "configs"].map((t) => db.prepare(`DELETE FROM ${t} WHERE project_id = ?`).bind(DEMO_ID)));
+    await eraseProject(db, env.KEYS, DEMO_ID);
     await setUpGame(db, env.KEYS, "Paper Kites (demo)", "demo", { id: DEMO_ID, key: DEMO_KEY });
   }
   const r = rng(1000 + part);
   const now = Date.now();
   const start = Math.floor(now / DAY) * DAY - (DAYS - 1) * DAY; // midnight UTC, DAYS-1 days ago
   const weights: [number, number][] = Array.from({ length: DAYS }, (_, d) => [d, firstDayWeight(d)]);
-  const rows: Row[] = [], installs: Row[] = [], assigned: Row[] = [];
+  const rows: EventRow[] = [], assigned: Assignment[] = [];
 
   for (let j = 0; j < PER_PART; j++) {
     const firstDay = pick(r, weights);
@@ -125,8 +116,7 @@ export async function seedDemo(env: Env, part: number) {
       payer: r() < 0.1, variant: daysAgo(firstDay) <= 14 ? (r() < 0.5 ? "control" : "easier") : null, mood: 1,
     };
     const day0 = new Date(start + firstDay * DAY).toISOString().slice(0, 10);
-    installs.push([DEMO_ID, p.id, day0, p.platform, versionOn(firstDay), p.country]);
-    if (p.variant) assigned.push([DEMO_ID, "level6_difficulty", p.id, p.variant, day0]);
+    if (p.variant) assigned.push({ experiment: "level6_difficulty", install_id: p.id, variant: p.variant, day: day0 });
     for (let d = firstDay; d < DAYS; d++) {
       const n = d - firstDay;
       const version = versionOn(d);
@@ -145,11 +135,7 @@ export async function seedDemo(env: Env, part: number) {
       });
     }
   }
-  await db.batch([
-    db.prepare("INSERT INTO install_log (project_id, install_id, first_day, platform, version, country) VALUES " + installs.map((x) => `(${x.map(lit).join(",")})`).join(",")),
-    ...(assigned.length ? [db.prepare("INSERT INTO assignments (project_id, experiment, install_id, variant, day) VALUES " + assigned.map((x) => `(${x.map(lit).join(",")})`).join(","))] : []),
-    ...insertEvents(db, rows),
-  ]);
+  await append(db, DEMO_ID, rows, assigned, { inline: true });
 
   if (part === DEMO_PARTS - 1) {
     await publishConfig(db, env.KEYS, DEMO_ID, { level6_wind_speed: 1, daily_reward_coins: 100, shop_discount_percent: 0, show_revive_ad: true, welcome_message: "Good flying weather today" }, "Launch settings");
@@ -168,21 +154,19 @@ export async function seedDemo(env: Env, part: number) {
 export async function simulateLive(env: Env) {
   const now = Date.now();
   const r = rng(now % 2147483647);
-  const rows: Row[] = [], installs: Row[] = [];
-  const day = new Date(now - 45 * DAY).toISOString().slice(0, 10); // returning players, so they don't distort new-install cohorts
+  const rows: EventRow[] = [];
+  const then = now - 45 * DAY; // returning players: a first visit long ago, so they don't distort new-install cohorts
   for (let j = 0; j < 22; j++) {
     const p: Player = {
       id: `live${now.toString(36)}${String(j).padStart(2, "0")}`, platform: pick(r, PLATFORMS), country: pick(r, COUNTRIES),
       level: 1 + Math.floor(r() * r() * 9), coins: Math.floor(r() * 600), payer: r() < 0.15, variant: null, mood: 1,
     };
-    installs.push([DEMO_ID, p.id, day, p.platform, "1.1.1", p.country]);
+    rows.push({ install_id: p.id, session_id: `${p.id}-first`, platform: p.platform, version: "1.0.1", type: "session_start", name: null, status: null,
+      value: null, item: null, currency: null, country: p.country, ts: then, day: new Date(then).toISOString().slice(0, 10) });
     for (let s = 0, t0 = now + Math.floor(r() * 30000); s < 2 && t0 < now + 85000; s++, t0 += 25000 + Math.floor(r() * 20000)) {
       session(r, p, "1.1.1", t0, now + 90000, false, [1500, 5000], rows);
     }
   }
-  await env.DB.batch([
-    env.DB.prepare("INSERT INTO install_log (project_id, install_id, first_day, platform, version, country) VALUES " + installs.map((x) => `(${x.map(lit).join(",")})`).join(",")),
-    ...insertEvents(env.DB, rows),
-  ]);
+  await append(env.DB, DEMO_ID, rows, [], { inline: true });
   return rows.length;
 }

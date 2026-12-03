@@ -3,6 +3,7 @@
 //   GET  /v1/c?k=<key>  the game's remote config and running experiments
 // IP addresses and user agents are never read. Country is Cloudflare's two-letter edge lookup.
 import { liveConfig } from "./config.ts";
+import { append } from "./db.ts";
 import { MAX_BODY_BYTES, validate } from "./validate.ts";
 
 // Reads at most `limit` bytes so an oversized or endless body can't exhaust memory.
@@ -57,24 +58,9 @@ async function events(req: Request, env: Env): Promise<Response> {
 
   const cc: unknown = (req as Request<unknown, IncomingRequestCfProperties>).cf?.country;
   const country = typeof cc === "string" && /^[A-Z]{2}$/.test(cc) && cc !== "XX" && cc !== "T1" ? cc : null;
-  const first = batch.rows[0];
-  const firstDay = batch.rows.reduce((d, r) => (r.day < d ? r.day : d), first.day);
-
-  const insert = env.DB.prepare(
-    "INSERT INTO events (project_id, install_id, session_id, platform, version, type, name, status, value, item, currency, country, ts, day) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-  );
-  // ponytail: no event ids, so a retried batch whose response was lost is stored twice. Add an id + unique index if that skews numbers.
-  await env.DB.batch([
-    ...batch.rows.map((r) =>
-      insert.bind(projectId, r.install_id, r.session_id, r.platform, r.version, r.type, r.name, r.status, r.value, r.item, r.currency, country, r.ts, r.day)),
-    env.DB.prepare(
-      `INSERT INTO install_log (project_id, install_id, first_day, platform, version, country) VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT DO UPDATE SET first_day = MIN(first_day, excluded.first_day), country = COALESCE(country, excluded.country)`,
-    ).bind(projectId, first.install_id, firstDay, first.platform, first.version, country),
-    ...batch.ab.map(([experiment, variant]) =>
-      env.DB.prepare("INSERT INTO assignments (project_id, experiment, install_id, variant, day) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
-        .bind(projectId, experiment, first.install_id, variant, firstDay)),
-  ]);
+  const firstDay = batch.rows.reduce((d, r) => (r.day < d ? r.day : d), batch.rows[0].day);
+  await append(env.DB, projectId, batch.rows.map((r) => ({ ...r, country })),
+    batch.ab.map(([experiment, variant]) => ({ experiment, variant, install_id: batch.rows[0].install_id, day: firstDay })));
   return reply(204);
 }
 

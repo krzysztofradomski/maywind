@@ -246,6 +246,27 @@ test("games can be created, renamed and deleted, and a new key ingests", async (
   assert.ok(await count("A") > 0, "other games are untouched");
 });
 
+test("deleting a game erases it from every table and key that holds its data", async () => {
+  const { id, key } = (await api("/games", { method: "POST", body: { name: "Doomed" } })).body;
+  await post(batch({ key, install: "install-doomed", ab: { any_test: "a" } }));
+  await api(`/games/${id}/dashboards/d1`, { method: "PUT", body: { name: "D", layout: [{ metric: "dau" }] } });
+  await api(`/games/${id}/config`, { method: "PUT", body: { values: { x: 1 } } });
+  await api(`/games/${id}/experiments`, { method: "PUT", body: { id: "any_test", status: "running", variants: [{ name: "a", weight: 1, values: {} }, { name: "b", weight: 1, values: {} }] } });
+
+  // Found from the schema, so a table added later fails here until deleting a game covers it.
+  const tables = (await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE '%project_id%'").all()).results.map((r) => r.name);
+  const rows = (t) => env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE project_id = ?`).bind(id).first().then((r) => r.n);
+  assert.ok(tables.length >= 6, tables.join());
+  for (const t of tables) assert.ok(await rows(t) > 0, `the test puts a row in ${t}`);
+  assert.ok(await env.KEYS.get(`cfg:${id}`));
+
+  assert.equal((await api(`/games/${id}`, { method: "DELETE", body: { confirm: "Doomed" } })).status, 200);
+  for (const t of tables) assert.equal(await rows(t), 0, `${t} is empty`);
+  assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM projects WHERE id = ?").bind(id).first()).n, 0);
+  assert.equal(await env.KEYS.get(key), null);
+  assert.equal(await env.KEYS.get(`cfg:${id}`), null);
+});
+
 test("custom dashboards are saved per game", async () => {
   const layout = [{ metric: "dau", viz: "line", w: 6 }, { metric: "event_count", viz: "bar", w: 6, event: "shop:*" }];
   assert.equal((await api("/games/A/dashboards/mine", { method: "PUT", body: { name: "Mine", layout } })).status, 200);

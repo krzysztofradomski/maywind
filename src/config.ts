@@ -1,4 +1,5 @@
 // Remote config and A/B experiments. D1 keeps every published version; KV holds the live copy games download.
+import { liveConfigKey } from "./db.ts";
 import { NAME } from "./validate.ts";
 
 export type Values = Record<string, string | number | boolean | null | object>;
@@ -9,7 +10,6 @@ export type Experiment = {
 };
 
 const MAX_CONFIG_BYTES = 32 * 1024;
-const cfgKey = (projectId: string) => `cfg:${projectId}`;
 
 export class ConfigError extends Error {}
 
@@ -43,7 +43,7 @@ async function publishLive(db: D1Database, kv: KVNamespace, projectId: string) {
     values: config.values,
     experiments: experiments.filter((e) => e.status === "running").map((e) => ({ id: e.id, variants: e.variants })),
   };
-  await kv.put(cfgKey(projectId), JSON.stringify(live));
+  await kv.put(liveConfigKey(projectId), JSON.stringify(live));
   return live;
 }
 
@@ -103,4 +103,4 @@ export async function deleteExperiment(db: D1Database, kv: KVNamespace, projectI
   await publishLive(db, kv, projectId);
 }
 
-export const liveConfig = (kv: KVNamespace, projectId: string) => kv.get(cfgKey(projectId), { cacheTtl: 60 });
+export const liveConfig = (kv: KVNamespace, projectId: string) => kv.get(liveConfigKey(projectId), { cacheTtl: 60 });
