@@ -245,6 +245,7 @@ Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm r
 | `scripts.test.ts`                               | What the build writes and what `create-project` does                                                                              |
 | `limit.test.ts`                                 | Rate limits where there is no Cloudflare binding, and the caller's address they count by                                          |
 | `celld.test.ts`, `celld-dev.test.ts`            | The config and deploy steps for celld, and the local celld entry that applies migrations                                          |
+| `demo.test.ts`                                  | The demo game generator: live players start from the moment given and end inside the Live page's loop                             |
 | `demo-data.test.ts`                             | The public demo's canned data and mock adapter: an answer for every chart, dates that follow today, a Live recording that repeats |
 
 | End-to-end tests (`test/e2e/`): the product through its outer surfaces | What it tests                                                                                                                                                                   |

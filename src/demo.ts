@@ -327,8 +327,9 @@ export async function seedDemo(env: Env, part: number) {
 
 // Players "arriving" over the next 90 seconds, so the live view has something to show on a deployment with no traffic.
 // The live query only returns events whose time has come, so these appear one by one.
-export async function simulateLive(env: Env) {
-	const now = Date.now();
+// `now` is where the 90 seconds start. The build passes the moment it records from, so a clock that moves on in
+// between (a busy machine) can't push the last events past the end of the Live page's loop.
+export async function simulateLive(env: Env, now = Date.now()) {
 	const r = rng(now % 2147483647);
 	const rows: EventRow[] = [];
 	// Returning players: installs the demo already has, so nothing is added to its history or its new-install cohorts.

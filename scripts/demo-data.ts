@@ -132,7 +132,7 @@ export async function buildDemoData(out: string) {
 		game: (await ask(game)) as { id: string },
 	};
 	const start = Date.now();
-	await simulateLive(env);
+	await simulateLive(env, start);
 	const reel = sqlite
 		.prepare(
 			"SELECT ts - ?1 AS dt, type, name, status, value, platform, country, version, substr(session_id, -6) AS session FROM events WHERE project_id = ?2 AND ts > ?1 AND type != 'perf' ORDER BY ts",
