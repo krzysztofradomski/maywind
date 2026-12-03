@@ -1,54 +1,91 @@
 // The project's scripts: what the build writes, and what create-project asks wrangler to do.
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { test } from "node:test";
 
 test("the build writes everything the Worker serves", () => {
-  // `pnpm test` runs the build first; these are its outputs.
-  for (const f of ["public/index.html", "public/theme.js", "public/_headers", "public/assets/main.js", "public/assets/main.css",
-    "public/sdk/maywind.js", "public/sdk/maywind.d.ts", "public/example/index.html", "site/hero.js", "site/fonts/geist.woff2"]) {
-    assert.ok(existsSync(f) && statSync(f).size > 0, `${f} was not built`);
-  }
-  assert.match(readFileSync("public/index.html", "utf8"), /<script type="module" src="\/assets\/main\.js">/);
-  assert.doesNotMatch(readFileSync("site/hero.js", "utf8"), /^\s*(import|export)\s/m, "the landing script is a classic script, so the page opens from disk");
-  const types = readFileSync("public/sdk/maywind.d.ts", "utf8");
-  for (const name of ["init", "progress", "design", "purchase", "earn", "spend", "ad", "error", "config", "onConfig", "variant", "optOut", "isOptedOut", "flush", "ready"]) {
-    assert.match(types, new RegExp(`export (declare )?(function|const) ${name}\\b`), `the SDK's types declare ${name}`);
-  }
-  assert.ok(statSync("public/sdk/maywind.js").size < 14000, "the SDK stays small");
+	// `pnpm test` runs the build first; these are its outputs.
+	for (const f of [
+		"public/index.html",
+		"public/theme.js",
+		"public/_headers",
+		"public/assets/main.js",
+		"public/assets/main.css",
+		"public/sdk/maywind.js",
+		"public/sdk/maywind.d.ts",
+		"public/example/index.html",
+		"site/hero.js",
+		"site/fonts/geist.woff2",
+	]) {
+		assert.ok(existsSync(f) && statSync(f).size > 0, `${f} was not built`);
+	}
+	assert.match(readFileSync("public/index.html", "utf8"), /<script type="module" src="\/assets\/main\.js">/);
+	assert.doesNotMatch(
+		readFileSync("site/hero.js", "utf8"),
+		/^\s*(import|export)\s/m,
+		"the landing script is a classic script, so the page opens from disk",
+	);
+	const types = readFileSync("public/sdk/maywind.d.ts", "utf8");
+	for (const name of [
+		"init",
+		"progress",
+		"design",
+		"purchase",
+		"earn",
+		"spend",
+		"ad",
+		"error",
+		"config",
+		"onConfig",
+		"variant",
+		"optOut",
+		"isOptedOut",
+		"flush",
+		"ready",
+	]) {
+		assert.match(types, new RegExp(`export (declare )?(function|const) ${name}\\b`), `the SDK's types declare ${name}`);
+	}
+	assert.ok(statSync("public/sdk/maywind.js").size < 14000, "the SDK stays small");
 });
 
 // A stand-in for pnpm that writes down how it was called, so the script runs without touching any database.
 function fakePnpm() {
-  const dir = mkdtempSync(join(tmpdir(), "maywind-scripts-"));
-  const log = join(dir, "calls.log");
-  writeFileSync(join(dir, "pnpm"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\n`);
-  chmodSync(join(dir, "pnpm"), 0o755);
-  return { env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, calls: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []) };
+	const dir = mkdtempSync(join(tmpdir(), "maywind-scripts-"));
+	const log = join(dir, "calls.log");
+	writeFileSync(join(dir, "pnpm"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\n`);
+	chmodSync(join(dir, "pnpm"), 0o755);
+	return {
+		env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+		calls: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []),
+	};
 }
 
 test("create-project adds the game to D1 and its key to KV, locally unless told otherwise", () => {
-  const local = fakePnpm();
-  const out = execFileSync("node", ["scripts/create-project.mjs", "Kite's Edge"], { env: local.env, encoding: "utf8" });
-  const [, id, key] = out.match(/project_id: (p_[0-9a-f]{12})\nkey:\s+(pk_[\w-]{24})/) ?? [];
-  assert.ok(id && key, out);
-  const [insert, put] = local.calls();
-  assert.match(insert, /^exec wrangler d1 execute DB --local --command INSERT INTO projects/);
-  assert.ok(insert.includes(`'${id}', 'Kite''s Edge', `) && insert.includes(`'${key}')`), "the name's quote is doubled, so it cannot end the SQL string");
-  assert.equal(put, `exec wrangler kv key put ${key} ${id} --binding KEYS --local`);
+	const local = fakePnpm();
+	const out = execFileSync("node", ["scripts/create-project.mjs", "Kite's Edge"], { env: local.env, encoding: "utf8" });
+	const [, id, key] = out.match(/project_id: (p_[0-9a-f]{12})\nkey:\s+(pk_[\w-]{24})/) ?? [];
+	assert.ok(id && key, out);
+	const [insert, put] = local.calls();
+	assert.match(insert, /^exec wrangler d1 execute DB --local --command INSERT INTO projects/);
+	assert.ok(
+		insert.includes(`'${id}', 'Kite''s Edge', `) && insert.includes(`'${key}')`),
+		"the name's quote is doubled, so it cannot end the SQL string",
+	);
+	assert.equal(put, `exec wrangler kv key put ${key} ${id} --binding KEYS --local`);
 
-  const remote = fakePnpm();
-  execFileSync("node", ["scripts/create-project.mjs", "Far Away", "--remote"], { env: remote.env, encoding: "utf8" });
-  assert.ok(remote.calls().every((c) => c.includes("--remote") && !c.includes("--local")));
+	const remote = fakePnpm();
+	execFileSync("node", ["scripts/create-project.mjs", "Far Away", "--remote"], { env: remote.env, encoding: "utf8" });
+	assert.ok(remote.calls().every((c) => c.includes("--remote") && !c.includes("--local")));
 });
 
 test("create-project without a name explains itself and changes nothing", () => {
-  const fake = fakePnpm();
-  const run = spawnSync("node", ["scripts/create-project.mjs"], { env: fake.env, encoding: "utf8" });
-  assert.equal(run.status, 1);
-  assert.match(run.stderr, /usage: pnpm create-project "Game name"/);
-  assert.deepEqual(fake.calls(), []);
+	const fake = fakePnpm();
+	const run = spawnSync("node", ["scripts/create-project.mjs"], { env: fake.env, encoding: "utf8" });
+	assert.equal(run.status, 1);
+	assert.match(run.stderr, /usage: pnpm create-project "Game name"/);
+	assert.deepEqual(fake.calls(), []);
 });

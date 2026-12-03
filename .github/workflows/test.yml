@@ -1,4 +1,5 @@
-# Runs on every commit to main and on every pull request: build, type checks, every test, and the coverage minimum.
+# Runs on every commit to main and on every pull request: formatting and lint, build, type checks, every test,
+# and the coverage minimum.
 name: Test
 
 on:
@@ -30,6 +31,8 @@ jobs:
           cache: true
       - name: Known vulnerabilities in what ships
         run: pnpm audit --prod
+      - name: Formatting, lint and unused code
+        run: pnpm run lint
       - name: Build, type checks, tests and coverage minimum
         run: pnpm run coverage
 

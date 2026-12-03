@@ -1,94 +1,194 @@
 // The game store (src/db.ts): one game's rows only, appending events, and erasing a game.
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import { append, projectQuery } from "../src/db.ts";
 import { api, batch, count, env, now, post, today, useWorker } from "./worker.mjs";
 
 useWorker({ seed: true });
 
 test("projectQuery only sees the given project's rows", async () => {
-  await post(batch({ key: "pk_b", install: "install-000b" }, { type: "design", name: "b-secret" }));
-  const [a] = await projectQuery(env.DB, "A", "SELECT COUNT(*) AS n FROM ev");
-  assert.equal(a.n, await count("A"));
-  // even asking for the other project explicitly returns nothing
-  const [leak] = await projectQuery(env.DB, "A", "SELECT COUNT(*) AS n FROM ev WHERE project_id = :other", { other: "B" });
-  assert.equal(leak.n, 0);
-  const viaCte = await projectQuery(env.DB, "A", "WITH x AS (SELECT name FROM ev) SELECT name FROM x WHERE name = 'b-secret'");
-  assert.equal(viaCte.length, 0);
-  assert.equal((await projectQuery(env.DB, "A", "SELECT COUNT(*) AS n FROM inst WHERE install_id = 'install-000b'"))[0].n, 0);
-  assert.equal((await projectQuery(env.DB, "B", "SELECT COUNT(*) AS n FROM asg"))[0].n, 0);
-  const [p] = await projectQuery(env.DB, "A", "SELECT id FROM project");
-  assert.equal(p.id, "A");
+	await post(batch({ key: "pk_b", install: "install-000b" }, { type: "design", name: "b-secret" }));
+	const [a] = await projectQuery(env.DB, "A", "SELECT COUNT(*) AS n FROM ev");
+	assert.equal(a.n, await count("A"));
+	// even asking for the other project explicitly returns nothing
+	const [leak] = await projectQuery(env.DB, "A", "SELECT COUNT(*) AS n FROM ev WHERE project_id = :other", {
+		other: "B",
+	});
+	assert.equal(leak.n, 0);
+	const viaCte = await projectQuery(
+		env.DB,
+		"A",
+		"WITH x AS (SELECT name FROM ev) SELECT name FROM x WHERE name = 'b-secret'",
+	);
+	assert.equal(viaCte.length, 0);
+	assert.equal(
+		(await projectQuery(env.DB, "A", "SELECT COUNT(*) AS n FROM inst WHERE install_id = 'install-000b'"))[0].n,
+		0,
+	);
+	assert.equal((await projectQuery(env.DB, "B", "SELECT COUNT(*) AS n FROM asg"))[0].n, 0);
+	const [p] = await projectQuery(env.DB, "A", "SELECT id FROM project");
+	assert.equal(p.id, "A");
 });
 
 test("projectQuery refuses to name real tables", async () => {
-  for (const sql of [
-    "SELECT * FROM events",
-    "SELECT * FROM main.\"events\"",
-    "SELECT * FROM install_log",
-    "SELECT * FROM assignments",
-    "SELECT * FROM projects",
-    "SELECT * FROM configs",
-    "SELECT * FROM sqlite_master",
-    "SELECT 1; DELETE FROM ev",
-    "PRAGMA table_info(ev)",
-  ]) await assert.rejects(projectQuery(env.DB, "A", sql), /views, not tables/, sql);
-  await assert.rejects(projectQuery(env.DB, "", "SELECT 1"), /projectId is required/);
+	for (const sql of [
+		"SELECT * FROM events",
+		'SELECT * FROM main."events"',
+		"SELECT * FROM install_log",
+		"SELECT * FROM assignments",
+		"SELECT * FROM projects",
+		"SELECT * FROM configs",
+		"SELECT * FROM sqlite_master",
+		"SELECT 1; DELETE FROM ev",
+		"PRAGMA table_info(ev)",
+	])
+		await assert.rejects(projectQuery(env.DB, "A", sql), /views, not tables/, sql);
+	await assert.rejects(projectQuery(env.DB, "", "SELECT 1"), /projectId is required/);
 });
 
 test("projectQuery takes values by name and numbers the slots itself", async () => {
-  const [row] = await projectQuery(env.DB, "A", "SELECT :b AS b, :a AS a, :b AS again, 'x:y' AS text, :unset AS n", { a: 1, b: "two", unset: undefined, unused: 9 });
-  assert.deepEqual(row, { b: "two", a: 1, again: "two", text: "x:y", n: null });
-  await assert.rejects(projectQuery(env.DB, "A", "SELECT :missing AS m", { a: 1 }), /no value for :missing/);
-  await assert.rejects(projectQuery(env.DB, "A", "SELECT ?2 AS m", { a: 1 }), /by name/);
-  // A colon inside a string or a comment is text, not a value.
-  const [text] = await projectQuery(env.DB, "A", "SELECT 'at :noon, it''s :b' AS s, :b AS b -- not :this\n", { b: 2 });
-  assert.deepEqual(text, { s: "at :noon, it's :b", b: 2 });
+	const [row] = await projectQuery(env.DB, "A", "SELECT :b AS b, :a AS a, :b AS again, 'x:y' AS text, :unset AS n", {
+		a: 1,
+		b: "two",
+		unset: undefined,
+		unused: 9,
+	});
+	assert.deepEqual(row, { b: "two", a: 1, again: "two", text: "x:y", n: null });
+	await assert.rejects(projectQuery(env.DB, "A", "SELECT :missing AS m", { a: 1 }), /no value for :missing/);
+	await assert.rejects(projectQuery(env.DB, "A", "SELECT ?2 AS m", { a: 1 }), /by name/);
+	// A colon inside a string or a comment is text, not a value.
+	const [text] = await projectQuery(env.DB, "A", "SELECT 'at :noon, it''s :b' AS s, :b AS b -- not :this\n", { b: 2 });
+	assert.deepEqual(text, { s: "at :noon, it's :b", b: 2 });
 });
 
 test("append derives each install's first day and starting platform from its earliest event", async () => {
-  const ev = (install_id, ts, platform, version) => ({ install_id, session_id: `${install_id}-s`, platform, version, type: "session_start", name: null, status: null,
-    value: null, item: null, currency: null, country: "PL", ts, day: new Date(ts).toISOString().slice(0, 10) });
-  const d = 86400000;
-  await append(env.DB, "B", [ev("derive-0001", now, "ios", "2.0"), ev("derive-0001", now - 3 * d, "web", "1.0"), ev("derive-0002", now - d, "steam", "1.5")],
-    [{ experiment: "x", install_id: "derive-0002", variant: "a", day: today }]);
-  const rows = await projectQuery(env.DB, "B", "SELECT install_id, first_day, platform, version FROM inst WHERE install_id LIKE 'derive-%' ORDER BY install_id");
-  assert.deepEqual(rows, [
-    { install_id: "derive-0001", first_day: new Date(now - 3 * d).toISOString().slice(0, 10), platform: "web", version: "1.0" },
-    { install_id: "derive-0002", first_day: new Date(now - d).toISOString().slice(0, 10), platform: "steam", version: "1.5" },
-  ]);
-  assert.equal((await projectQuery(env.DB, "B", "SELECT COUNT(*) AS n FROM asg WHERE install_id = 'derive-0002'"))[0].n, 1);
-  assert.equal((await projectQuery(env.DB, "A", "SELECT COUNT(*) AS n FROM inst WHERE install_id LIKE 'derive-%'"))[0].n, 0);
-  await assert.rejects(append(env.DB, "B", [{ ...ev("derive-0003", now, "web", "1.0"), value: Infinity }], [], { generated: true }), /finite/);
+	const ev = (install_id, ts, platform, version) => ({
+		install_id,
+		session_id: `${install_id}-s`,
+		platform,
+		version,
+		type: "session_start",
+		name: null,
+		status: null,
+		value: null,
+		item: null,
+		currency: null,
+		country: "PL",
+		ts,
+		day: new Date(ts).toISOString().slice(0, 10),
+	});
+	const d = 86400000;
+	await append(
+		env.DB,
+		"B",
+		[
+			ev("derive-0001", now, "ios", "2.0"),
+			ev("derive-0001", now - 3 * d, "web", "1.0"),
+			ev("derive-0002", now - d, "steam", "1.5"),
+		],
+		[{ experiment: "x", install_id: "derive-0002", variant: "a", day: today }],
+	);
+	const rows = await projectQuery(
+		env.DB,
+		"B",
+		"SELECT install_id, first_day, platform, version FROM inst WHERE install_id LIKE 'derive-%' ORDER BY install_id",
+	);
+	assert.deepEqual(rows, [
+		{
+			install_id: "derive-0001",
+			first_day: new Date(now - 3 * d).toISOString().slice(0, 10),
+			platform: "web",
+			version: "1.0",
+		},
+		{
+			install_id: "derive-0002",
+			first_day: new Date(now - d).toISOString().slice(0, 10),
+			platform: "steam",
+			version: "1.5",
+		},
+	]);
+	assert.equal(
+		(await projectQuery(env.DB, "B", "SELECT COUNT(*) AS n FROM asg WHERE install_id = 'derive-0002'"))[0].n,
+		1,
+	);
+	assert.equal(
+		(await projectQuery(env.DB, "A", "SELECT COUNT(*) AS n FROM inst WHERE install_id LIKE 'derive-%'"))[0].n,
+		0,
+	);
+	await assert.rejects(
+		append(env.DB, "B", [{ ...ev("derive-0003", now, "web", "1.0"), value: Infinity }], [], { generated: true }),
+		/finite/,
+	);
 });
 
 test("append writes nothing for a game that does not exist, so late events cannot outlive a deleted game", async () => {
-  const row = { install_id: "install-late", session_id: "session-late", platform: "web", version: "1.0.0", type: "design", name: "late", status: null, value: null, item: null, currency: null, country: null, ts: now, day: today };
-  for (const generated of [false, true]) {
-    await append(env.DB, "p_deleted", [row], [{ experiment: "x", install_id: "install-late", variant: "a", day: today }], { generated });
-    for (const table of ["events", "install_log", "assignments"]) {
-      assert.equal((await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE project_id = 'p_deleted'`).first()).n, 0, `${table}, generated ${generated}`);
-    }
-  }
+	const row = {
+		install_id: "install-late",
+		session_id: "session-late",
+		platform: "web",
+		version: "1.0.0",
+		type: "design",
+		name: "late",
+		status: null,
+		value: null,
+		item: null,
+		currency: null,
+		country: null,
+		ts: now,
+		day: today,
+	};
+	for (const generated of [false, true]) {
+		await append(
+			env.DB,
+			"p_deleted",
+			[row],
+			[{ experiment: "x", install_id: "install-late", variant: "a", day: today }],
+			{ generated },
+		);
+		for (const table of ["events", "install_log", "assignments"]) {
+			assert.equal(
+				(await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE project_id = 'p_deleted'`).first()).n,
+				0,
+				`${table}, generated ${generated}`,
+			);
+		}
+	}
 });
 
 test("deleting a game erases it from every table and key that holds its data", async () => {
-  const { id, key } = (await api("/games", { method: "POST", body: { name: "Doomed" } })).body;
-  await post(batch({ key, install: "install-doomed", ab: { any_test: "a" } }));
-  await api(`/games/${id}/dashboards/d1`, { method: "PUT", body: { name: "D", layout: [{ metric: "dau" }] } });
-  await api(`/games/${id}/config`, { method: "PUT", body: { values: { x: 1 } } });
-  await api(`/games/${id}/experiments`, { method: "PUT", body: { id: "any_test", status: "running", variants: [{ name: "a", weight: 1, values: {} }, { name: "b", weight: 1, values: {} }] } });
+	const { id, key } = (await api("/games", { method: "POST", body: { name: "Doomed" } })).body;
+	await post(batch({ key, install: "install-doomed", ab: { any_test: "a" } }));
+	await api(`/games/${id}/dashboards/d1`, { method: "PUT", body: { name: "D", layout: [{ metric: "dau" }] } });
+	await api(`/games/${id}/config`, { method: "PUT", body: { values: { x: 1 } } });
+	await api(`/games/${id}/experiments`, {
+		method: "PUT",
+		body: {
+			id: "any_test",
+			status: "running",
+			variants: [
+				{ name: "a", weight: 1, values: {} },
+				{ name: "b", weight: 1, values: {} },
+			],
+		},
+	});
 
-  // Found from the schema, so a table added later fails here until deleting a game covers it.
-  const tables = (await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE '%project_id%'").all()).results.map((r) => r.name);
-  const rows = (t) => env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE project_id = ?`).bind(id).first().then((r) => r.n);
-  assert.ok(tables.length >= 6, tables.join());
-  for (const t of tables) assert.ok(await rows(t) > 0, `the test puts a row in ${t}`);
-  assert.ok(await env.KEYS.get(`cfg:${id}`));
+	// Found from the schema, so a table added later fails here until deleting a game covers it.
+	const tables = (
+		await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE '%project_id%'").all()
+	).results.map((r) => r.name);
+	const rows = (t) =>
+		env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE project_id = ?`)
+			.bind(id)
+			.first()
+			.then((r) => r.n);
+	assert.ok(tables.length >= 6, tables.join());
+	for (const t of tables) assert.ok((await rows(t)) > 0, `the test puts a row in ${t}`);
+	assert.ok(await env.KEYS.get(`cfg:${id}`));
 
-  assert.equal((await api(`/games/${id}`, { method: "DELETE", body: { confirm: "Doomed" } })).status, 200);
-  for (const t of tables) assert.equal(await rows(t), 0, `${t} is empty`);
-  assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM projects WHERE id = ?").bind(id).first()).n, 0);
-  assert.equal(await env.KEYS.get(key), null);
-  assert.equal(await env.KEYS.get(`cfg:${id}`), null);
+	assert.equal((await api(`/games/${id}`, { method: "DELETE", body: { confirm: "Doomed" } })).status, 200);
+	for (const t of tables) assert.equal(await rows(t), 0, `${t} is empty`);
+	assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM projects WHERE id = ?").bind(id).first()).n, 0);
+	assert.equal(await env.KEYS.get(key), null);
+	assert.equal(await env.KEYS.get(`cfg:${id}`), null);
 });

@@ -18,11 +18,21 @@ wrangler("d1", "migrations", "apply", "DB", "--local");
 run("pnpm", ["exec", "wrangler", "dev", "--port", PORT]);
 run("pnpm", ["exec", "wrangler", "dev", "-c", "wrangler.site.jsonc", "--port", PORT + 1, "--inspector-port", 9230]);
 
-const api = (path, init) => fetch(`http://localhost:${PORT}/api${path}`, { ...init, headers: { authorization: `Bearer ${token}` } });
-while (!(await api("/me").then((r) => r.ok, () => false))) await new Promise((r) => setTimeout(r, 300));
+const api = (path, init) =>
+	fetch(`http://localhost:${PORT}/api${path}`, { ...init, headers: { authorization: `Bearer ${token}` } });
+while (
+	!(await api("/me").then(
+		(r) => r.ok,
+		() => false,
+	))
+)
+	await new Promise((r) => setTimeout(r, 300));
 const { games } = await (await api("/games")).json();
 if (!games.some((g) => g.id === "demo")) {
-  for (let part = 0, done = false; !done; part++) ({ done } = await (await api("/demo", { method: "POST", body: JSON.stringify({ part }) })).json());
-  console.log("\nLoaded the demo game “Paper Kites” (key pk_demo).");
+	for (let part = 0, done = false; !done; part++)
+		({ done } = await (await api("/demo", { method: "POST", body: JSON.stringify({ part }) })).json());
+	console.log("\nLoaded the demo game “Paper Kites” (key pk_demo).");
 }
-console.log(`\nadmin    http://localhost:${PORT}   (token: ${token})\nexample  http://localhost:${PORT}/example/\nlanding  http://localhost:${PORT + 1}\n`);
+console.log(
+	`\nadmin    http://localhost:${PORT}   (token: ${token})\nexample  http://localhost:${PORT}/example/\nlanding  http://localhost:${PORT + 1}\n`,
+);

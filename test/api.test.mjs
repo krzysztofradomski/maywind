@@ -1,103 +1,201 @@
 // The admin JSON API and sign-in (src/api.ts), and the headers the admin page ships with.
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { test } from "node:test";
 import worker from "../src/index.ts";
-import { api, batch, call, count, env, mcp, post, proxy, send, useWorker } from "./worker.mjs";
+import { api, batch, count, env, post, proxy, send, useWorker } from "./worker.mjs";
 
 useWorker({ seed: true });
 
 test("sign-in tries are limited per address", async () => {
-  const guess = () => api("/login", { method: "POST", token: null, body: { token: "wrong" }, headers: { "cf-connecting-ip": "203.0.113.9" } });
-  const statuses = [];
-  for (let i = 0; i < 12; i++) statuses.push((await guess()).status);
-  assert.deepEqual([...new Set(statuses)], [401, 429]);
-  assert.equal(statuses.filter((s) => s === 401).length, 10);
+	const guess = () =>
+		api("/login", {
+			method: "POST",
+			token: null,
+			body: { token: "wrong" },
+			headers: { "cf-connecting-ip": "203.0.113.9" },
+		});
+	const statuses = [];
+	for (let i = 0; i < 12; i++) statuses.push((await guess()).status);
+	assert.deepEqual([...new Set(statuses)], [401, 429]);
+	assert.equal(statuses.filter((s) => s === 401).length, 10);
 });
 
 test("the admin API needs the token; signing in sets a cookie that works", async () => {
-  assert.equal((await api("/games", { token: null })).status, 401);
-  assert.equal((await api("/games", { token: "wrong" })).status, 401);
-  assert.equal((await api("/login", { method: "POST", token: null, body: { token: "wrong" } })).status, 401);
-  const login = await api("/login", { method: "POST", token: null, body: { token: "s3cret" } });
-  assert.equal(login.status, 200);
-  const cookie = login.headers.get("set-cookie");
-  assert.match(cookie, /HttpOnly/);
-  assert.match(cookie, /SameSite=Strict/);
-  assert.doesNotMatch(cookie, /s3cret/);
-  const withCookie = { token: null, headers: { cookie: cookie.split(";")[0] } };
-  assert.equal((await api("/games", withCookie)).status, 200);
-  assert.equal((await api("/games", { token: null, headers: { cookie: "mw_session=forged" } })).status, 401);
-  // a cookie older than 30 days is refused even if the browser kept it
-  const old = String(Date.now() - 31 * 86400000);
-  assert.equal((await api("/games", { token: null, headers: { cookie: `mw_session=${old}.${cookie.split(";")[0].split(".")[1]}` } })).status, 401);
-  // a write from another site is refused even with the cookie
-  const cross = await api("/games", { ...withCookie, method: "POST", body: { name: "X" }, headers: { ...withCookie.headers, origin: "https://evil.example" } });
-  assert.equal(cross.status, 403);
+	assert.equal((await api("/games", { token: null })).status, 401);
+	assert.equal((await api("/games", { token: "wrong" })).status, 401);
+	assert.equal((await api("/login", { method: "POST", token: null, body: { token: "wrong" } })).status, 401);
+	const login = await api("/login", { method: "POST", token: null, body: { token: "s3cret" } });
+	assert.equal(login.status, 200);
+	const cookie = login.headers.get("set-cookie");
+	assert.match(cookie, /HttpOnly/);
+	assert.match(cookie, /SameSite=Strict/);
+	assert.doesNotMatch(cookie, /s3cret/);
+	const withCookie = { token: null, headers: { cookie: cookie.split(";")[0] } };
+	assert.equal((await api("/games", withCookie)).status, 200);
+	assert.equal((await api("/games", { token: null, headers: { cookie: "mw_session=forged" } })).status, 401);
+	// a cookie older than 30 days is refused even if the browser kept it
+	const old = String(Date.now() - 31 * 86400000);
+	assert.equal(
+		(
+			await api("/games", {
+				token: null,
+				headers: { cookie: `mw_session=${old}.${cookie.split(";")[0].split(".")[1]}` },
+			})
+		).status,
+		401,
+	);
+	// a write from another site is refused even with the cookie
+	const cross = await api("/games", {
+		...withCookie,
+		method: "POST",
+		body: { name: "X" },
+		headers: { ...withCookie.headers, origin: "https://evil.example" },
+	});
+	assert.equal(cross.status, 403);
 });
 
 test("games can be created, renamed and deleted, and a new key ingests", async () => {
-  const made = await api("/games", { method: "POST", body: { name: "Kite Runner" } });
-  assert.equal(made.status, 201);
-  assert.match(made.body.key, /^pk_[0-9a-f]{36}$/);
-  assert.equal((await post(batch({ key: made.body.key, install: "install-kite" }))).status, 204);
-  assert.equal(await count(made.body.id), 1);
-  assert.equal((await api(`/games/${made.body.id}`, { method: "PATCH", body: { name: "Kite Runner 2" } })).body.name, "Kite Runner 2");
-  assert.equal((await api(`/games/${made.body.id}`, { method: "DELETE", body: { confirm: "wrong" } })).status, 400);
-  assert.equal((await api(`/games/${made.body.id}`, { method: "DELETE", body: { confirm: "Kite Runner 2" } })).status, 200);
-  assert.equal(await count(made.body.id), 0);
-  assert.equal((await post(batch({ key: made.body.key }))).status, 403);
-  assert.ok(await count("A") > 0, "other games are untouched");
+	const made = await api("/games", { method: "POST", body: { name: "Kite Runner" } });
+	assert.equal(made.status, 201);
+	assert.match(made.body.key, /^pk_[0-9a-f]{36}$/);
+	assert.equal((await post(batch({ key: made.body.key, install: "install-kite" }))).status, 204);
+	assert.equal(await count(made.body.id), 1);
+	assert.equal(
+		(await api(`/games/${made.body.id}`, { method: "PATCH", body: { name: "Kite Runner 2" } })).body.name,
+		"Kite Runner 2",
+	);
+	assert.equal((await api(`/games/${made.body.id}`, { method: "DELETE", body: { confirm: "wrong" } })).status, 400);
+	assert.equal(
+		(await api(`/games/${made.body.id}`, { method: "DELETE", body: { confirm: "Kite Runner 2" } })).status,
+		200,
+	);
+	assert.equal(await count(made.body.id), 0);
+	assert.equal((await post(batch({ key: made.body.key }))).status, 403);
+	assert.ok((await count("A")) > 0, "other games are untouched");
 });
 
 test("custom dashboards are saved per game", async () => {
-  const layout = [{ metric: "dau", viz: "line", w: 6 }, { metric: "event_count", viz: "bar", w: 6, event: "shop:*" }];
-  assert.equal((await api("/games/A/dashboards/mine", { method: "PUT", body: { name: "Mine", layout } })).status, 200);
-  assert.equal((await api("/games/A/dashboards/bad", { method: "PUT", body: { name: "Bad", layout: [{ metric: "nope" }] } })).status, 400);
-  assert.deepEqual((await api("/games/A/dashboards")).body.dashboards.map((d) => [d.id, d.name, d.layout.length]), [["mine", "Mine", 2]]);
-  assert.deepEqual((await api("/games/B/dashboards")).body.dashboards, []);
-  await api("/games/A/dashboards/mine", { method: "DELETE" });
-  assert.deepEqual((await api("/games/A/dashboards")).body.dashboards, []);
+	const layout = [
+		{ metric: "dau", viz: "line", w: 6 },
+		{ metric: "event_count", viz: "bar", w: 6, event: "shop:*" },
+	];
+	assert.equal((await api("/games/A/dashboards/mine", { method: "PUT", body: { name: "Mine", layout } })).status, 200);
+	assert.equal(
+		(await api("/games/A/dashboards/bad", { method: "PUT", body: { name: "Bad", layout: [{ metric: "nope" }] } }))
+			.status,
+		400,
+	);
+	assert.deepEqual(
+		(await api("/games/A/dashboards")).body.dashboards.map((d) => [d.id, d.name, d.layout.length]),
+		[["mine", "Mine", 2]],
+	);
+	assert.deepEqual((await api("/games/B/dashboards")).body.dashboards, []);
+	await api("/games/A/dashboards/mine", { method: "DELETE" });
+	assert.deepEqual((await api("/games/A/dashboards")).body.dashboards, []);
 });
 
 test("signing out clears the cookie, Basic auth carries the token, and a body that is not JSON is refused", async () => {
-  const out = await api("/logout", { method: "POST", token: null });
-  assert.match(out.headers.get("set-cookie"), /mw_session=;.*Max-Age=0/);
-  const basic = (password) => send("/api/me", { headers: { authorization: `Basic ${btoa(`anyone:${password}`)}` } });
-  assert.equal((await basic("s3cret")).status, 200);
-  assert.equal((await basic("wrong")).status, 401);
-  assert.equal((await send("/api/me", { headers: { authorization: "Basic %%%" } })).status, 401);
-  const notJson = await send("/api/games", { method: "POST", body: "name=x", headers: { authorization: "Bearer s3cret" } });
-  assert.equal(notJson.status, 400);
-  assert.match((await notJson.json()).error, /JSON object/);
-  assert.equal((await api("/games", { method: "POST", body: ["x"] })).status, 400);
-  assert.equal((await api("/nowhere")).status, 404);
+	const out = await api("/logout", { method: "POST", token: null });
+	assert.match(out.headers.get("set-cookie"), /mw_session=;.*Max-Age=0/);
+	const basic = (password) => send("/api/me", { headers: { authorization: `Basic ${btoa(`anyone:${password}`)}` } });
+	assert.equal((await basic("s3cret")).status, 200);
+	assert.equal((await basic("wrong")).status, 401);
+	assert.equal((await send("/api/me", { headers: { authorization: "Basic %%%" } })).status, 401);
+	const notJson = await send("/api/games", {
+		method: "POST",
+		body: "name=x",
+		headers: { authorization: "Bearer s3cret" },
+	});
+	assert.equal(notJson.status, 400);
+	assert.match((await notJson.json()).error, /JSON object/);
+	assert.equal((await api("/games", { method: "POST", body: ["x"] })).status, 400);
+	assert.equal((await api("/nowhere")).status, 404);
 });
 
 test("an unexpected failure answers plainly and leaks nothing, to the admin and to an agent", async () => {
-  const broken = { ...env, DB: { prepare() { throw new Error("SECRET internals: table events at 10.0.0.7"); } } };
-  const realError = console.error; console.error = () => {};
-  try {
-    const res = await worker.fetch(new Request("http://x/api/games", { headers: { authorization: "Bearer s3cret" } }), broken, proxy.ctx);
-    assert.equal(res.status, 500);
-    assert.doesNotMatch(await res.text(), /SECRET|10\.0\.0\.7/);
-    const rpc = await worker.fetch(new Request("http://x/mcp", { method: "POST", headers: { authorization: "Bearer s3cret" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "list_games", arguments: {} } }) }), broken, proxy.ctx);
-    const reply = await rpc.json();
-    assert.equal(reply.id, 7);
-    assert.equal(reply.error.code, -32603);
-    assert.doesNotMatch(JSON.stringify(reply), /SECRET|10\.0\.0\.7/);
-  } finally { console.error = realError; }
+	const broken = {
+		...env,
+		DB: {
+			prepare() {
+				throw new Error("SECRET internals: table events at 10.0.0.7");
+			},
+		},
+	};
+	const realError = console.error;
+	console.error = () => {};
+	try {
+		const res = await worker.fetch(
+			new Request("http://x/api/games", { headers: { authorization: "Bearer s3cret" } }),
+			broken,
+			proxy.ctx,
+		);
+		assert.equal(res.status, 500);
+		assert.doesNotMatch(await res.text(), /SECRET|10\.0\.0\.7/);
+		const rpc = await worker.fetch(
+			new Request("http://x/mcp", {
+				method: "POST",
+				headers: { authorization: "Bearer s3cret" },
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: 7,
+					method: "tools/call",
+					params: { name: "list_games", arguments: {} },
+				}),
+			}),
+			broken,
+			proxy.ctx,
+		);
+		const reply = await rpc.json();
+		assert.equal(reply.id, 7);
+		assert.equal(reply.error.code, -32603);
+		assert.doesNotMatch(JSON.stringify(reply), /SECRET|10\.0\.0\.7/);
+	} finally {
+		console.error = realError;
+	}
 });
 
 test("the admin page carries no inline script, and ships a content policy that would refuse one", () => {
-  const html = readFileSync("public/index.html", "utf8");
-  assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/, "every script has a src");
-  assert.doesNotMatch(html, /\son[a-z]+=|style=/, "no inline handlers or styles");
-  const headers = readFileSync("public/_headers", "utf8");
-  const csp = headers.match(/^\/\*\n(?:  .*\n)*?  Content-Security-Policy: (.*)$/m)?.[1] ?? "";
-  for (const part of ["default-src 'self'", "script-src 'self'", "frame-ancestors 'none'", "base-uri 'none'"]) assert.ok(csp.includes(part), `${part} in "${csp}"`);
-  assert.doesNotMatch(csp.replace(/style-src[^;]*/, ""), /unsafe-inline|unsafe-eval|\*/, "scripts are never allowed inline");
-  assert.match(headers, /X-Content-Type-Options: nosniff/);
-  assert.match(headers, /Referrer-Policy: no-referrer/);
+	const html = readFileSync("public/index.html", "utf8");
+	assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/, "every script has a src");
+	assert.doesNotMatch(html, /\son[a-z]+=|style=/, "no inline handlers or styles");
+	const headers = readFileSync("public/_headers", "utf8");
+	const csp = headers.match(/^\/\*\n(?: {2}.*\n)*? {2}Content-Security-Policy: (.*)$/m)?.[1] ?? "";
+	for (const part of ["default-src 'self'", "script-src 'self'", "frame-ancestors 'none'", "base-uri 'none'"])
+		assert.ok(csp.includes(part), `${part} in "${csp}"`);
+	assert.doesNotMatch(
+		csp.replace(/style-src[^;]*/, ""),
+		/unsafe-inline|unsafe-eval|\*/,
+		"scripts are never allowed inline",
+	);
+	assert.match(headers, /X-Content-Type-Options: nosniff/);
+	assert.match(headers, /Referrer-Policy: no-referrer/);
+});
+
+test("a name that is not text is refused, never stored as [object Object]", async () => {
+	for (const name of [{}, ["Kite"], true, null]) {
+		const made = await api("/games", { method: "POST", body: { name } });
+		assert.equal(made.status, 400, `a name of ${JSON.stringify(name)}`);
+		assert.match(made.body.error, /Give the game a name/);
+	}
+	assert.equal((await api("/games/A", { method: "PATCH", body: { name: { toString: 1 } } })).status, 400);
+	const board = await api("/games/A/dashboards/odd", { method: "PUT", body: { name: {}, layout: [] } });
+	assert.equal(board.status, 200);
+	const saved = (await api("/games/A/dashboards")).body.dashboards.find((d) => d.id === "odd");
+	assert.equal(saved.name, "Untitled");
+	const exp = {
+		id: "odd_goal",
+		variants: [
+			{ name: "a", weight: 1 },
+			{ name: "b", weight: 1 },
+		],
+	};
+	const bad = await api("/games/A/experiments", { method: "PUT", body: { ...exp, name: {}, goal: {} } });
+	assert.equal(bad.status, 400);
+	assert.match(bad.body.error, /Goal must be a custom event name/);
+	const ok = await api("/games/A/experiments", { method: "PUT", body: { ...exp, name: {} } });
+	assert.equal(ok.status, 200);
+	const stored = (await api("/games/A/experiments")).body.experiments.find((e) => e.id === "odd_goal");
+	assert.equal(stored.name, "odd_goal", "a name that is not text falls back to the id");
 });

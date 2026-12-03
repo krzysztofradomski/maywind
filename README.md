@@ -170,6 +170,18 @@ Retention is strict: an install counts for day N only if it played exactly N day
 
 `test/worker.mjs` is the shared setup for the Worker's tests.
 
+### Formatting and lint
+
+`pnpm run lint` checks three things and changes nothing; the pipeline runs it before the tests. `pnpm run format` applies the formatting and the safe fixes.
+
+| Tool | What it checks | Settings |
+|---|---|---|
+| Biome | Formatting (tabs, 120 columns), import order, and its recommended lint rules for TypeScript, JSX, CSS and the scripts inside the HTML pages | `biome.jsonc` |
+| oxlint | Correctness rules that need the types: a promise nobody awaits, an object turned into text, a method used without its object | `.oxlintrc.json` |
+| knip | Files, exports and dependencies nothing uses | `knip.jsonc` |
+
+Each rule that is switched off, and each place a rule is silenced in the code, says why next to it. Markdown and the HTML pages' markup are not formatted.
+
 ### Dependencies
 
 Installed with pnpm, with these rules in `pnpm-workspace.yaml`: a release is not used until it is a day old, a version with weaker publisher verification than an earlier one is refused, dependencies of dependencies must come from the registry, and only `esbuild` and `workerd` may run install scripts.

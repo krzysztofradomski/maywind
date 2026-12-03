@@ -1,384 +1,795 @@
 // Overview, dashboards (default and custom) and the live view.
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { DIM_LABEL, GROUPS, METRIC, METRICS, type Dim, type Unit } from "../../src/catalogue.ts";
+import { DIM_LABEL, type Dim, GROUPS, METRIC, METRICS, type Unit } from "../../src/catalogue.ts";
 import { Spark } from "./charts.tsx";
-import { ago, api, fmt, platformColor, query, useApi, useApp, type Dashboard, type WidgetSpec } from "./lib.ts";
+import {
+	ago,
+	api,
+	type Dashboard,
+	fmt,
+	focusNow,
+	platformColor,
+	query,
+	useApi,
+	useApp,
+	type WidgetSpec,
+} from "./lib.ts";
 import { OVERVIEW, PRESETS } from "./presets.ts";
-import { defaultViz, Delta, Icon, Sheet, VIZ_OPTIONS, Widget, widgetTitle } from "./widgets.tsx";
+import { Delta, defaultViz, Icon, Sheet, VIZ_OPTIONS, Widget, widgetTitle } from "./widgets.tsx";
 import { wind } from "./wind.ts";
 
-export function FilterBar() {
-  const { filters, setFilters, game } = useApp();
-  const custom = !!(filters.from && filters.to);
-  const select = (key: "platform" | "version" | "country", label: string, options: string[]) => options.length > 1 && (
-    <select class={`select${filters[key] ? " on" : ""}`} aria-label={label} value={filters[key]} onChange={(e) => setFilters({ [key]: e.currentTarget.value })}>
-      <option value="">{label}: all</option>
-      {options.map((o) => <option key={o} value={o}>{o}</option>)}
-    </select>
-  );
-  return (
-    <div class="filters">
-      <div class="seg" role="group" aria-label="Period">
-        {[7, 14, 30, 90].map((d) => <button key={d} aria-pressed={!custom && filters.days === d} onClick={() => setFilters({ days: d, from: undefined, to: undefined })}>{d} days</button>)}
-      </div>
-      <input class="input" type="date" aria-label="From" value={filters.from ?? ""} max={filters.to} onChange={(e) => setFilters({ from: e.currentTarget.value || undefined, to: filters.to ?? new Date().toISOString().slice(0, 10) })} />
-      <input class="input" type="date" aria-label="To" value={filters.to ?? ""} min={filters.from} onChange={(e) => setFilters({ to: e.currentTarget.value || undefined })} />
-      {game && select("platform", "Platform", game.meta.platforms)}
-      {game && select("version", "Version", game.meta.versions.map((v) => v.version).reverse())}
-      {game && select("country", "Country", game.meta.countries)}
-      <label class="switch"><input type="checkbox" checked={filters.compare} onChange={(e) => setFilters({ compare: e.currentTarget.checked })} /> Compare with the period before</label>
-    </div>
-  );
+function FilterBar() {
+	const { filters, setFilters, game } = useApp();
+	const custom = !!(filters.from && filters.to);
+	const select = (key: "platform" | "version" | "country", label: string, options: string[]) =>
+		options.length > 1 && (
+			<select
+				class={`select${filters[key] ? " on" : ""}`}
+				aria-label={label}
+				value={filters[key]}
+				onChange={(e) => setFilters({ [key]: e.currentTarget.value })}
+			>
+				<option value="">{label}: all</option>
+				{options.map((o) => (
+					<option key={o} value={o}>
+						{o}
+					</option>
+				))}
+			</select>
+		);
+	return (
+		<div class="filters">
+			{/* biome-ignore lint/a11y/useSemanticElements: a fieldset brings a border and legend this one-line control does not want */}
+			<div class="seg" role="group" aria-label="Period">
+				{[7, 14, 30, 90].map((d) => (
+					<button
+						type="button"
+						key={d}
+						aria-pressed={!custom && filters.days === d}
+						onClick={() => setFilters({ days: d, from: undefined, to: undefined })}
+					>
+						{d} days
+					</button>
+				))}
+			</div>
+			<input
+				class="input"
+				type="date"
+				aria-label="From"
+				value={filters.from ?? ""}
+				max={filters.to}
+				onChange={(e) =>
+					setFilters({
+						from: e.currentTarget.value || undefined,
+						to: filters.to ?? new Date().toISOString().slice(0, 10),
+					})
+				}
+			/>
+			<input
+				class="input"
+				type="date"
+				aria-label="To"
+				value={filters.to ?? ""}
+				min={filters.from}
+				onChange={(e) => setFilters({ to: e.currentTarget.value || undefined })}
+			/>
+			{game && select("platform", "Platform", game.meta.platforms)}
+			{game && select("version", "Version", game.meta.versions.map((v) => v.version).reverse())}
+			{game && select("country", "Country", game.meta.countries)}
+			<label class="switch">
+				<input
+					type="checkbox"
+					checked={filters.compare}
+					onChange={(e) => setFilters({ compare: e.currentTarget.checked })}
+				/>{" "}
+				Compare with the period before
+			</label>
+		</div>
+	);
 }
 
 type Summary = {
-  currency: string; dau_by_day: number[];
-  current: Record<string, number | null>; previous: Record<string, number | null>;
-  insights: { tone: "good" | "bad" | "neutral"; title: string; detail: string; dashboard: string }[];
+	currency: string;
+	dau_by_day: number[];
+	current: Record<string, number | null>;
+	previous: Record<string, number | null>;
+	insights: { tone: "good" | "bad" | "neutral"; title: string; detail: string; dashboard: string }[];
 };
 
 const KPIS: [key: string, label: string, unit: Unit, to: string, good?: "down"][] = [
-  ["active_installs", "Active installs", "count", "engagement"],
-  ["new_installs", "New installs", "count", "engagement"],
-  ["d1", "Day 1 retention", "percent", "retention"],
-  ["d7", "Day 7 retention", "percent", "retention"],
-  ["stickiness", "Stickiness", "percent", "engagement"],
-  ["session_length", "Average session", "seconds", "engagement"],
-  ["revenue", "Revenue", "money", "monetization"],
-  ["error_free_sessions", "Error-free sessions", "percent", "quality"],
+	["active_installs", "Active installs", "count", "engagement"],
+	["new_installs", "New installs", "count", "engagement"],
+	["d1", "Day 1 retention", "percent", "retention"],
+	["d7", "Day 7 retention", "percent", "retention"],
+	["stickiness", "Stickiness", "percent", "engagement"],
+	["session_length", "Average session", "seconds", "engagement"],
+	["revenue", "Revenue", "money", "monetization"],
+	["error_free_sessions", "Error-free sessions", "percent", "quality"],
 ];
 
 export function Overview() {
-  const { game, filters, go } = useApp();
-  const { data, stale } = useApi<Summary>(game && `/games/${game.id}/summary?${query(filters)}`);
-  const live = useApi<{ active_installs: number }>(game && `/games/${game.id}/live`, 15000);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const playing = live.data?.active_installs ?? 0;
-  useEffect(() => {
-    if (!canvas.current) return;
-    const w = wind(canvas.current, 26);
-    return w.stop;
-  }, []);
-  if (!game) return null;
-  const link = (dash: string) => `#/g/${game.id}/d/${dash}`;
-  const first = data?.insights[0];
-  const empty = data && !data.current.events;
+	const { game, filters, go } = useApp();
+	const { data, stale } = useApi<Summary>(game && `/games/${game.id}/summary?${query(filters)}`);
+	const live = useApi<{ active_installs: number }>(game && `/games/${game.id}/live`, 15000);
+	const canvas = useRef<HTMLCanvasElement>(null);
+	const playing = live.data?.active_installs ?? 0;
+	useEffect(() => {
+		if (!canvas.current) return;
+		const w = wind(canvas.current, 26);
+		return () => w.stop();
+	}, []);
+	if (!game) return null;
+	const link = (dash: string) => `#/g/${game.id}/d/${dash}`;
+	const first = data?.insights[0];
+	const empty = data && !data.current.events;
 
-  return (
-    <>
-      <div class="hero">
-        <canvas ref={canvas} />
-        <div class="lead">
-          <a class={`pill now${playing ? " live" : ""}`} href={`#/g/${game.id}/live`} style={{ textDecoration: "none" }}>
-            {playing ? <i class="pulse" /> : null}{playing ? `${playing} playing now` : "Nobody playing right now"}
-          </a>
-          <h2>{empty ? "Waiting for the first player" : first?.title ?? game.name}</h2>
-          <p>{empty ? "No events have arrived for this period. Set up the SDK, or widen the period." : first?.detail ?? ""}</p>
-          {empty && <a class="btn primary" style={{ alignSelf: "flex-start" }} href={`#/g/${game.id}/setup`}>Set up the SDK</a>}
-        </div>
-        <ul class="findings">
-          {data?.insights.slice(1).map((f) => (
-            <li key={f.title}><a href={link(f.dashboard)}>
-              <Icon name={f.tone === "good" ? "up" : f.tone === "bad" ? "down" : "flat"} class={`tone ${f.tone}`} /><b>{f.title}</b><span>{f.detail}</span>
-            </a></li>
-          ))}
-        </ul>
-      </div>
-      <FilterBar />
-      <div class="kpis wide" style={{ opacity: stale ? 0.5 : 1 }}>
-        {KPIS.map(([key, label, unit, to, good]) => (
-          <a class="kpi" key={key} href={link(to)} onClick={(e) => { e.preventDefault(); go(link(to)); }}>
-            <span>{label}</span>
-            <b>{data ? fmt(data.current[key], unit, data.currency, true) : "–"}</b>
-            {data && <Delta now={data.current[key]} before={data.previous[key]} good={good ?? "up"} unit={unit} />}
-          </a>
-        ))}
-      </div>
-      <Sheet layout={OVERVIEW} />
-    </>
-  );
+	return (
+		<>
+			<div class="hero">
+				<canvas ref={canvas} />
+				<div class="lead">
+					<a
+						class={`pill now${playing ? " live" : ""}`}
+						href={`#/g/${game.id}/live`}
+						style={{ textDecoration: "none" }}
+					>
+						{playing ? <i class="pulse" /> : null}
+						{playing ? `${playing} playing now` : "Nobody playing right now"}
+					</a>
+					<h2>{empty ? "Waiting for the first player" : (first?.title ?? game.name)}</h2>
+					<p>
+						{empty
+							? "No events have arrived for this period. Set up the SDK, or widen the period."
+							: (first?.detail ?? "")}
+					</p>
+					{empty && (
+						<a class="btn primary" style={{ alignSelf: "flex-start" }} href={`#/g/${game.id}/setup`}>
+							Set up the SDK
+						</a>
+					)}
+				</div>
+				<ul class="findings">
+					{data?.insights.slice(1).map((f) => (
+						<li key={f.title}>
+							<a href={link(f.dashboard)}>
+								<Icon name={f.tone === "good" ? "up" : f.tone === "bad" ? "down" : "flat"} class={`tone ${f.tone}`} />
+								<b>{f.title}</b>
+								<span>{f.detail}</span>
+							</a>
+						</li>
+					))}
+				</ul>
+			</div>
+			<FilterBar />
+			<div class="kpis wide" style={{ opacity: stale ? 0.5 : 1 }}>
+				{KPIS.map(([key, label, unit, to, good]) => (
+					<a
+						class="kpi"
+						key={key}
+						href={link(to)}
+						onClick={(e) => {
+							e.preventDefault();
+							go(link(to));
+						}}
+					>
+						<span>{label}</span>
+						<b>{data ? fmt(data.current[key], unit, data.currency, true) : "–"}</b>
+						{data && <Delta now={data.current[key]} before={data.previous[key]} good={good ?? "up"} unit={unit} />}
+					</a>
+				))}
+			</div>
+			<Sheet layout={OVERVIEW} />
+		</>
+	);
 }
 
 // --- dashboards
 
 function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose: () => void }) {
-  const { game } = useApp();
-  const [search, setSearch] = useState("");
-  const [spec, setSpec] = useState<WidgetSpec | null>(null);
-  const def = spec ? METRIC[spec.metric] : null;
-  const found = METRICS.filter((m) => `${m.title} ${m.group} ${m.about}`.toLowerCase().includes(search.toLowerCase()));
-  return (
-    <div class="drawer" role="dialog" aria-label="Add a chart">
-      <header>
-        {spec && <button class="tool" title="Back" onClick={() => setSpec(null)}><Icon name="left" /></button>}
-        <h2>{def ? def.title : "Add a chart"}</h2>
-        <button class="tool" title="Close" onClick={onClose}><Icon name="x" /></button>
-      </header>
-      {!spec || !def ? (
-        <div class="body">
-          <input class="input" placeholder="Search metrics, e.g. retention, revenue, level" value={search} onInput={(e) => setSearch(e.currentTarget.value)} autofocus />
-          {GROUPS.map((g) => found.some((m) => m.group === g) && (
-            <div key={g}>
-              <div class="navgroup" style={{ margin: "6px 10px" }}>{g}</div>
-              <div class="metricpick">
-                {found.filter((m) => m.group === g).map((m) => (
-                  <button key={m.id} onClick={() => setSpec({ metric: m.id, w: m.kind === "series" || m.kind === "curve" ? 6 : 12 })}><b>{m.title}</b><small>{m.about}</small></button>
-                ))}
-              </div>
-            </div>
-          ))}
-          {!found.length && <p class="muted">No metric matches “{search}”.</p>}
-        </div>
-      ) : (
-        <div class="body">
-          <p class="about" style={{ margin: 0 }}>{def.about}</p>
-          {def.event && (
-            <label class="field"><span>{def.event === "custom" ? "Which event? Leave empty for all, or use a prefix like shop:*" : def.event === "text" ? "Only messages containing (optional)" : "Only this currency (optional)"}</span>
-              <input class="input" list="mw-names" value={spec.event ?? ""} onInput={(e) => setSpec({ ...spec, event: e.currentTarget.value || null })} placeholder={def.event === "custom" ? "shop:buy" : def.event === "text" ? "WebGL" : "coins"} />
-              <datalist id="mw-names">{(def.event === "custom" ? game?.meta.events : def.event === "text" ? [] : def.unit === "money" ? game?.meta.money : game?.meta.currencies)?.map((n) => <option key={n} value={n} />)}</datalist>
-            </label>
-          )}
-          {def.dims && (
-            <label class="field"><span>Split by</span>
-              <select class="select" value={spec.dim ?? ""} onChange={(e) => setSpec({ ...spec, dim: (e.currentTarget.value || null) as Dim | null })}>
-                <option value="">Don’t split</option>
-                {def.dims.map((d) => <option key={d} value={d}>{DIM_LABEL[d]}</option>)}
-              </select>
-            </label>
-          )}
-          {VIZ_OPTIONS(def).length > 1 && (
-            <div class="field"><span>Show as</span>
-              <div class="seg" style={{ justifySelf: "start" }}>{VIZ_OPTIONS(def).map(([v, label]) => (
-                <button key={v} aria-pressed={(spec.viz ?? defaultViz(def, spec)) === v} onClick={() => setSpec({ ...spec, viz: v })}>{label}</button>
-              ))}</div>
-            </div>
-          )}
-          <label class="field"><span>Title (optional)</span>
-            <input class="input" value={spec.title ?? ""} placeholder={widgetTitle({ ...spec, title: undefined }, def)} onInput={(e) => setSpec({ ...spec, title: e.currentTarget.value || undefined })} />
-          </label>
-          <div class="sheet"><Widget spec={{ ...spec, w: 12 }} /></div>
-          <button class="btn primary" onClick={() => { onAdd(spec); setSpec(null); }}><Icon name="plus" />Add to dashboard</button>
-        </div>
-      )}
-    </div>
-  );
+	const { game } = useApp();
+	const [search, setSearch] = useState("");
+	const [spec, setSpec] = useState<WidgetSpec | null>(null);
+	const def = spec ? METRIC[spec.metric] : null;
+	const found = METRICS.filter((m) => `${m.title} ${m.group} ${m.about}`.toLowerCase().includes(search.toLowerCase()));
+	return (
+		<div class="drawer" role="dialog" aria-label="Add a chart">
+			<header>
+				{spec && (
+					<button type="button" class="tool" title="Back" onClick={() => setSpec(null)}>
+						<Icon name="left" />
+					</button>
+				)}
+				<h2>{def ? def.title : "Add a chart"}</h2>
+				<button type="button" class="tool" title="Close" onClick={onClose}>
+					<Icon name="x" />
+				</button>
+			</header>
+			{!spec || !def ? (
+				<div class="body">
+					<input
+						class="input"
+						placeholder="Search metrics, e.g. retention, revenue, level"
+						value={search}
+						onInput={(e) => setSearch(e.currentTarget.value)}
+						ref={focusNow}
+					/>
+					{GROUPS.map(
+						(g) =>
+							found.some((m) => m.group === g) && (
+								<div key={g}>
+									<div class="navgroup" style={{ margin: "6px 10px" }}>
+										{g}
+									</div>
+									<div class="metricpick">
+										{found
+											.filter((m) => m.group === g)
+											.map((m) => (
+												<button
+													type="button"
+													key={m.id}
+													onClick={() =>
+														setSpec({ metric: m.id, w: m.kind === "series" || m.kind === "curve" ? 6 : 12 })
+													}
+												>
+													<b>{m.title}</b>
+													<small>{m.about}</small>
+												</button>
+											))}
+									</div>
+								</div>
+							),
+					)}
+					{!found.length && <p class="muted">No metric matches “{search}”.</p>}
+				</div>
+			) : (
+				<div class="body">
+					<p class="about" style={{ margin: 0 }}>
+						{def.about}
+					</p>
+					{def.event && (
+						<label class="field">
+							<span>
+								{def.event === "custom"
+									? "Which event? Leave empty for all, or use a prefix like shop:*"
+									: def.event === "text"
+										? "Only messages containing (optional)"
+										: "Only this currency (optional)"}
+							</span>
+							<input
+								class="input"
+								list="mw-names"
+								value={spec.event ?? ""}
+								onInput={(e) => setSpec({ ...spec, event: e.currentTarget.value || null })}
+								placeholder={def.event === "custom" ? "shop:buy" : def.event === "text" ? "WebGL" : "coins"}
+							/>
+							<datalist id="mw-names">
+								{(def.event === "custom"
+									? game?.meta.events
+									: def.event === "text"
+										? []
+										: def.unit === "money"
+											? game?.meta.money
+											: game?.meta.currencies
+								)?.map((n) => (
+									<option key={n} value={n} />
+								))}
+							</datalist>
+						</label>
+					)}
+					{def.dims && (
+						<label class="field">
+							<span>Split by</span>
+							<select
+								class="select"
+								value={spec.dim ?? ""}
+								onChange={(e) => setSpec({ ...spec, dim: (e.currentTarget.value || null) as Dim | null })}
+							>
+								<option value="">Don’t split</option>
+								{def.dims.map((d) => (
+									<option key={d} value={d}>
+										{DIM_LABEL[d]}
+									</option>
+								))}
+							</select>
+						</label>
+					)}
+					{VIZ_OPTIONS(def).length > 1 && (
+						<div class="field">
+							<span>Show as</span>
+							<div class="seg" style={{ justifySelf: "start" }}>
+								{VIZ_OPTIONS(def).map(([v, label]) => (
+									<button
+										type="button"
+										key={v}
+										aria-pressed={(spec.viz ?? defaultViz(def, spec)) === v}
+										onClick={() => setSpec({ ...spec, viz: v })}
+									>
+										{label}
+									</button>
+								))}
+							</div>
+						</div>
+					)}
+					<label class="field">
+						<span>Title (optional)</span>
+						<input
+							class="input"
+							value={spec.title ?? ""}
+							placeholder={widgetTitle({ ...spec, title: undefined }, def)}
+							onInput={(e) => setSpec({ ...spec, title: e.currentTarget.value || undefined })}
+						/>
+					</label>
+					<div class="sheet">
+						<Widget spec={{ ...spec, w: 12 }} />
+					</div>
+					<button
+						type="button"
+						class="btn primary"
+						onClick={() => {
+							onAdd(spec);
+							setSpec(null);
+						}}
+					>
+						<Icon name="plus" />
+						Add to dashboard
+					</button>
+				</div>
+			)}
+		</div>
+	);
 }
 
 const slug = () => `d${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
 
 export function DashboardPage({ id }: { id: string }) {
-  const { game, dashboards, reloadDashboards, go } = useApp();
-  const preset = PRESETS.find((p) => p.id === id);
-  const saved = dashboards.find((d) => d.id === id);
-  const [draft, setDraft] = useState<Dashboard | null>(null);
-  const [adding, setAdding] = useState(false);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => { setDraft(null); setAdding(false); }, [id]);
-  // A brand-new custom dashboard opens straight into editing.
-  useEffect(() => { if (saved && !saved.layout.length && !draft) { setDraft(saved); setAdding(true); } }, [saved?.id]);
-  if (!game) return null;
-  if (!preset && !saved) return <div class="panel"><h2>That dashboard is gone</h2><p>It may have been deleted. Pick another from the left.</p></div>;
+	const { game, dashboards, reloadDashboards, go } = useApp();
+	const preset = PRESETS.find((p) => p.id === id);
+	const saved = dashboards.find((d) => d.id === id);
+	const [draft, setDraft] = useState<Dashboard | null>(null);
+	const [adding, setAdding] = useState(false);
+	const [busy, setBusy] = useState(false);
+	useEffect(() => {
+		setDraft(null);
+		setAdding(false);
+	}, [id]);
+	// A brand-new custom dashboard opens straight into editing.
+	useEffect(() => {
+		if (saved && !saved.layout.length && !draft) {
+			setDraft(saved);
+			setAdding(true);
+		}
+	}, [saved?.id]);
+	if (!game) return null;
+	if (!preset && !saved)
+		return (
+			<div class="panel">
+				<h2>That dashboard is gone</h2>
+				<p>It may have been deleted. Pick another from the left.</p>
+			</div>
+		);
 
-  const base = `/games/${game.id}/dashboards`;
-  const save = async () => {
-    if (!draft) return;
-    setBusy(true);
-    try { await api(`${base}/${draft.id}`, { method: "PUT", body: draft }); reloadDashboards(); setDraft(null); setAdding(false); } finally { setBusy(false); }
-  };
-  const duplicate = async () => {
-    const copy: Dashboard = { id: slug(), name: `${(preset ?? saved)!.name} (mine)`, layout: (preset ?? saved)!.layout, position: dashboards.length };
-    await api(`${base}/${copy.id}`, { method: "PUT", body: copy });
-    reloadDashboards();
-    go(`#/g/${game.id}/d/${copy.id}`);
-  };
-  const remove = async () => {
-    if (!saved || !confirm(`Delete the dashboard “${saved.name}”?`)) return;
-    await api(`${base}/${saved.id}`, { method: "DELETE" });
-    reloadDashboards();
-    go(`#/g/${game.id}/overview`);
-  };
-  const cur = draft ?? saved ?? preset!;
-  const edit = (i: number) => draft ? {
-    change: (s: WidgetSpec) => setDraft({ ...draft, layout: draft.layout.map((w, k) => (k === i ? s : w)) }),
-    remove: () => setDraft({ ...draft, layout: draft.layout.filter((_, k) => k !== i) }),
-    move: (by: number) => {
-      const to = i + by;
-      if (to < 0 || to >= draft.layout.length) return;
-      const l = [...draft.layout]; [l[i], l[to]] = [l[to], l[i]];
-      setDraft({ ...draft, layout: l });
-    },
-    drop: (from: number) => {
-      if (!Number.isInteger(from) || from === i) return;
-      const l = [...draft.layout]; const [w] = l.splice(from, 1); l.splice(i, 0, w);
-      setDraft({ ...draft, layout: l });
-    },
-  } : undefined;
+	const base = `/games/${game.id}/dashboards`;
+	const save = async () => {
+		if (!draft) return;
+		setBusy(true);
+		try {
+			await api(`${base}/${draft.id}`, { method: "PUT", body: draft });
+			reloadDashboards();
+			setDraft(null);
+			setAdding(false);
+		} finally {
+			setBusy(false);
+		}
+	};
+	const duplicate = async () => {
+		const copy: Dashboard = {
+			id: slug(),
+			name: `${(preset ?? saved)!.name} (mine)`,
+			layout: (preset ?? saved)!.layout,
+			position: dashboards.length,
+		};
+		await api(`${base}/${copy.id}`, { method: "PUT", body: copy });
+		reloadDashboards();
+		go(`#/g/${game.id}/d/${copy.id}`);
+	};
+	const remove = async () => {
+		if (!saved || !confirm(`Delete the dashboard “${saved.name}”?`)) return;
+		await api(`${base}/${saved.id}`, { method: "DELETE" });
+		reloadDashboards();
+		go(`#/g/${game.id}/overview`);
+	};
+	const cur = draft ?? saved ?? preset!;
+	const edit = (i: number) =>
+		draft
+			? {
+					change: (s: WidgetSpec) => setDraft({ ...draft, layout: draft.layout.map((w, k) => (k === i ? s : w)) }),
+					remove: () => setDraft({ ...draft, layout: draft.layout.filter((_, k) => k !== i) }),
+					move: (by: number) => {
+						const to = i + by;
+						if (to < 0 || to >= draft.layout.length) return;
+						const l = [...draft.layout];
+						[l[i], l[to]] = [l[to], l[i]];
+						setDraft({ ...draft, layout: l });
+					},
+					drop: (from: number) => {
+						if (!Number.isInteger(from) || from === i) return;
+						const l = [...draft.layout];
+						const [w] = l.splice(from, 1);
+						l.splice(i, 0, w);
+						setDraft({ ...draft, layout: l });
+					},
+				}
+			: undefined;
 
-  return (
-    <>
-      <div class="head">
-        <div>
-          {draft ? <input class="input" style={{ font: "640 26px var(--display)", width: "min(420px, 80vw)" }} value={draft.name} aria-label="Dashboard name" onInput={(e) => setDraft({ ...draft, name: e.currentTarget.value })} />
-            : <h1>{cur.name}</h1>}
-          <p class="sub">{preset ? preset.about : draft ? "Drag charts to reorder them. Use the arrows on a chart to move, resize or remove it." : "Your own dashboard."}</p>
-        </div>
-        <div class="actions">
-          {draft ? (
-            <>
-              <button class="btn" onClick={() => setAdding(true)}><Icon name="plus" />Add a chart</button>
-              <button class="btn quiet" onClick={() => { setDraft(null); setAdding(false); }}>Cancel</button>
-              <button class="btn primary" disabled={busy} onClick={save}>Save dashboard</button>
-            </>
-          ) : saved ? (
-            <>
-              <button class="btn" onClick={() => setDraft(saved)}><Icon name="edit" />Edit</button>
-              <button class="btn quiet" onClick={duplicate}>Duplicate</button>
-              <button class="btn quiet danger" onClick={remove}>Delete</button>
-            </>
-          ) : <button class="btn" onClick={duplicate}><Icon name="copy" />Duplicate to customise</button>}
-        </div>
-      </div>
-      <FilterBar />
-      {cur.layout.length ? (
-        <div class={`sheet${draft ? " editing" : ""}`}>
-          {cur.layout.map((spec, i) => <Widget key={`${i}-${spec.metric}-${spec.dim ?? ""}-${spec.viz ?? ""}-${spec.event ?? ""}`} spec={spec} index={i} edit={edit(i)} />)}
-        </div>
-      ) : <div class="panel"><h2>An empty dashboard</h2><p>Add your first chart: pick any metric, split it by platform, version or country, and choose how to draw it.</p>
-        <button class="btn primary" style={{ marginTop: "12px" }} onClick={() => { setDraft(draft ?? saved!); setAdding(true); }}><Icon name="plus" />Add a chart</button></div>}
-      {adding && draft && <AddChart onClose={() => setAdding(false)} onAdd={(s) => setDraft({ ...draft, layout: [...draft.layout, s] })} />}
-    </>
-  );
+	return (
+		<>
+			<div class="head">
+				<div>
+					{draft ? (
+						<input
+							class="input"
+							style={{ font: "640 26px var(--display)", width: "min(420px, 80vw)" }}
+							value={draft.name}
+							aria-label="Dashboard name"
+							onInput={(e) => setDraft({ ...draft, name: e.currentTarget.value })}
+						/>
+					) : (
+						<h1>{cur.name}</h1>
+					)}
+					<p class="sub">
+						{preset
+							? preset.about
+							: draft
+								? "Drag charts to reorder them. Use the arrows on a chart to move, resize or remove it."
+								: "Your own dashboard."}
+					</p>
+				</div>
+				<div class="actions">
+					{draft ? (
+						<>
+							<button type="button" class="btn" onClick={() => setAdding(true)}>
+								<Icon name="plus" />
+								Add a chart
+							</button>
+							<button
+								type="button"
+								class="btn quiet"
+								onClick={() => {
+									setDraft(null);
+									setAdding(false);
+								}}
+							>
+								Cancel
+							</button>
+							<button type="button" class="btn primary" disabled={busy} onClick={save}>
+								Save dashboard
+							</button>
+						</>
+					) : saved ? (
+						<>
+							<button type="button" class="btn" onClick={() => setDraft(saved)}>
+								<Icon name="edit" />
+								Edit
+							</button>
+							<button type="button" class="btn quiet" onClick={duplicate}>
+								Duplicate
+							</button>
+							<button type="button" class="btn quiet danger" onClick={remove}>
+								Delete
+							</button>
+						</>
+					) : (
+						<button type="button" class="btn" onClick={duplicate}>
+							<Icon name="copy" />
+							Duplicate to customise
+						</button>
+					)}
+				</div>
+			</div>
+			<FilterBar />
+			{cur.layout.length ? (
+				<div class={`sheet${draft ? " editing" : ""}`}>
+					{cur.layout.map((spec, i) => (
+						<Widget
+							key={`${i}-${spec.metric}-${spec.dim ?? ""}-${spec.viz ?? ""}-${spec.event ?? ""}`}
+							spec={spec}
+							index={i}
+							edit={edit(i)}
+						/>
+					))}
+				</div>
+			) : (
+				<div class="panel">
+					<h2>An empty dashboard</h2>
+					<p>
+						Add your first chart: pick any metric, split it by platform, version or country, and choose how to draw it.
+					</p>
+					<button
+						type="button"
+						class="btn primary"
+						style={{ marginTop: "12px" }}
+						onClick={() => {
+							setDraft(draft ?? saved!);
+							setAdding(true);
+						}}
+					>
+						<Icon name="plus" />
+						Add a chart
+					</button>
+				</div>
+			)}
+			{adding && draft && (
+				<AddChart
+					onClose={() => setAdding(false)}
+					onAdd={(s) => setDraft({ ...draft, layout: [...draft.layout, s] })}
+				/>
+			)}
+		</>
+	);
 }
 
 export async function newDashboard(gameId: string, position: number): Promise<string> {
-  const id = slug();
-  await api(`/games/${gameId}/dashboards/${id}`, { method: "PUT", body: { name: "New dashboard", layout: [], position } });
-  return id;
+	const id = slug();
+	await api(`/games/${gameId}/dashboards/${id}`, {
+		method: "PUT",
+		body: { name: "New dashboard", layout: [], position },
+	});
+	return id;
 }
 
 // --- live
 
-type LiveEvent = { type: string; name: string | null; status: string | null; value: number | null; platform: string; country: string | null; version: string; ts: number; session: string };
-type LiveData = { now: number; active_installs: number; active_sessions: number; events: LiveEvent[]; per_minute: { t: number; events: number; installs: number }[]; stages: { name: string; n: number }[] };
+type LiveEvent = {
+	type: string;
+	name: string | null;
+	status: string | null;
+	value: number | null;
+	platform: string;
+	country: string | null;
+	version: string;
+	ts: number;
+	session: string;
+};
+type LiveData = {
+	now: number;
+	active_installs: number;
+	active_sessions: number;
+	events: LiveEvent[];
+	per_minute: { t: number; events: number; installs: number }[];
+	stages: { name: string; n: number }[];
+};
 
 const describe = (e: LiveEvent) => {
-  switch (e.type) {
-    case "session_start": return "started playing";
-    case "session_end": return "stopped playing";
-    case "progress": return `${e.status === "start" ? "started" : e.status === "complete" ? "completed" : "failed"} ${e.name}`;
-    case "business": return `bought ${e.name}`;
-    case "resource": return `${e.status === "source" ? "earned" : "spent"} ${fmt(e.value, "number")} ${e.name}`;
-    case "ad": return `ad ${e.status} at ${e.name}`;
-    case "error": return `error: ${e.name}`;
-    default: return e.name ?? e.type;
-  }
+	switch (e.type) {
+		case "session_start":
+			return "started playing";
+		case "session_end":
+			return "stopped playing";
+		case "progress":
+			return `${e.status === "start" ? "started" : e.status === "complete" ? "completed" : "failed"} ${e.name}`;
+		case "business":
+			return `bought ${e.name}`;
+		case "resource":
+			return `${e.status === "source" ? "earned" : "spent"} ${fmt(e.value, "number")} ${e.name}`;
+		case "ad":
+			return `ad ${e.status} at ${e.name}`;
+		case "error":
+			return `error: ${e.name}`;
+		default:
+			return e.name ?? e.type;
+	}
 };
 
 export function LivePage() {
-  const { game, demoId } = useApp();
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const field = useRef<ReturnType<typeof wind> | null>(null);
-  const [data, setData] = useState<LiveData | null>(null);
-  const [feed, setFeed] = useState<LiveEvent[]>([]);
-  const [busy, setBusy] = useState(false);
-  const funnel = useApi<{ rows: { stage: string }[] }>(game && `/games/${game.id}/metrics/funnel?${query({ days: 30, platform: "", version: "", country: "", compare: false })}`);
-  const stages = useMemo(() => (funnel.data?.rows.map((r) => r.stage) ?? []).slice(0, 14), [funnel.data]);
-  const lanes = useRef<string[]>([]);
-  lanes.current = stages;
-  // Altitude: the first stage flies lowest, later stages higher. The bottom lane is everything that isn't progress.
-  const laneY = (i: number, n: number) => 0.9 - ((i + 1) / (n + 1)) * 0.8;
+	const { game, demoId } = useApp();
+	const canvas = useRef<HTMLCanvasElement>(null);
+	const field = useRef<ReturnType<typeof wind> | null>(null);
+	const [data, setData] = useState<LiveData | null>(null);
+	const [feed, setFeed] = useState<LiveEvent[]>([]);
+	const [busy, setBusy] = useState(false);
+	const funnel = useApi<{ rows: { stage: string }[] }>(
+		game &&
+			`/games/${game.id}/metrics/funnel?${query({ days: 30, platform: "", version: "", country: "", compare: false })}`,
+	);
+	const stages = useMemo(() => (funnel.data?.rows.map((r) => r.stage) ?? []).slice(0, 14), [funnel.data]);
+	const lanes = useRef<string[]>([]);
+	lanes.current = stages;
+	// Altitude: the first stage flies lowest, later stages higher. The bottom lane is everything that isn't progress.
+	const laneY = (i: number, n: number) => 0.9 - ((i + 1) / (n + 1)) * 0.8;
 
-  // Everyone seen in the last 45 seconds keeps a faint streak in the lane they are in, so the field shows where players are.
-  const present = useRef(new Map<string, { lane: number; color: string; seen: number }>());
-  useEffect(() => {
-    if (!canvas.current) return;
-    field.current = wind(canvas.current, 34);
-    const beat = setInterval(() => {
-      const n = lanes.current.length, now = Date.now();
-      for (const [id, p] of present.current) {
-        if (now - p.seen > 45000) present.current.delete(id);
-        else field.current?.gust({ y: p.lane >= 0 && n ? laneY(p.lane, n) : 0.95, color: p.color, quiet: true, delay: Math.random() * 2200 });
-      }
-    }, 2400);
-    return () => { clearInterval(beat); field.current?.stop(); };
-  }, []);
+	// Everyone seen in the last 45 seconds keeps a faint streak in the lane they are in, so the field shows where players are.
+	const present = useRef(new Map<string, { lane: number; color: string; seen: number }>());
+	useEffect(() => {
+		if (!canvas.current) return;
+		field.current = wind(canvas.current, 34);
+		const beat = setInterval(() => {
+			const n = lanes.current.length,
+				now = Date.now();
+			for (const [id, p] of present.current) {
+				if (now - p.seen > 45000) present.current.delete(id);
+				else
+					field.current?.gust({
+						y: p.lane >= 0 && n ? laneY(p.lane, n) : 0.95,
+						color: p.color,
+						quiet: true,
+						delay: Math.random() * 2200,
+					});
+			}
+		}, 2400);
+		return () => {
+			clearInterval(beat);
+			field.current?.stop();
+		};
+	}, []);
 
-  useEffect(() => {
-    if (!game) return;
-    let since = Date.now() - 20000, alive = true, timer = 0;
-    const tick = async () => {
-      try {
-        const d = await api<LiveData>(`/games/${game.id}/live?since=${since}`);
-        if (!alive) return;
-        since = d.now;
-        setData(d);
-        if (d.events.length) setFeed((f) => [...d.events.slice().reverse(), ...f].slice(0, 40));
-        const n = lanes.current.length;
-        d.events.forEach((e, k) => {
-          const delay = (k / Math.max(1, d.events.length)) * 2600;
-          const color = platformColor(e.platform);
-          const i = e.name ? lanes.current.indexOf(e.name) : -1;
-          const here = present.current.get(e.session);
-          if (e.type === "session_end") present.current.delete(e.session);
-          else present.current.set(e.session, { lane: here?.lane ?? -1, color, seen: Date.now() });
-          if (e.type === "progress" && i >= 0) {
-            const next = Math.min(n - 1, i + 1);
-            present.current.set(e.session, { lane: e.status === "complete" ? next : i, color, seen: Date.now() });
-            if (e.status === "complete") field.current?.gust({ y: laneY(i, n), to: laneY(next, n), color, delay });
-            else if (e.status === "fail") field.current?.gust({ y: laneY(i, n), color: "var(--down)", kind: "fall", delay });
-            else field.current?.gust({ y: laneY(i, n), color, delay });
-          } else if (e.type === "business") field.current?.gust({ y: here && here.lane >= 0 ? laneY(here.lane, n) : 0.5, color: "var(--sun)", kind: "burst", delay });
-          else if (e.type === "error") field.current?.gust({ y: 0.95, color: "var(--down)", kind: "fall", delay });
-          else if (e.type === "session_start") field.current?.gust({ y: 0.95, to: n ? laneY(0, n) : 0.6, color, delay });
-        });
-      } catch { /* keep polling */ }
-      timer = window.setTimeout(tick, 3000);
-    };
-    tick();
-    return () => { alive = false; clearTimeout(timer); };
-  }, [game?.id]);
+	useEffect(() => {
+		if (!game) return;
+		let since = Date.now() - 20000,
+			alive = true,
+			timer = 0;
+		const tick = async () => {
+			try {
+				const d = await api<LiveData>(`/games/${game.id}/live?since=${since}`);
+				if (!alive) return;
+				since = d.now;
+				setData(d);
+				if (d.events.length) setFeed((f) => [...d.events.slice().reverse(), ...f].slice(0, 40));
+				const n = lanes.current.length;
+				d.events.forEach((e, k) => {
+					const delay = (k / Math.max(1, d.events.length)) * 2600;
+					const color = platformColor(e.platform);
+					const i = e.name ? lanes.current.indexOf(e.name) : -1;
+					const here = present.current.get(e.session);
+					if (e.type === "session_end") present.current.delete(e.session);
+					else present.current.set(e.session, { lane: here?.lane ?? -1, color, seen: Date.now() });
+					if (e.type === "progress" && i >= 0) {
+						const next = Math.min(n - 1, i + 1);
+						present.current.set(e.session, { lane: e.status === "complete" ? next : i, color, seen: Date.now() });
+						if (e.status === "complete") field.current?.gust({ y: laneY(i, n), to: laneY(next, n), color, delay });
+						else if (e.status === "fail")
+							field.current?.gust({ y: laneY(i, n), color: "var(--down)", kind: "fall", delay });
+						else field.current?.gust({ y: laneY(i, n), color, delay });
+					} else if (e.type === "business")
+						field.current?.gust({
+							y: here && here.lane >= 0 ? laneY(here.lane, n) : 0.5,
+							color: "var(--sun)",
+							kind: "burst",
+							delay,
+						});
+					else if (e.type === "error") field.current?.gust({ y: 0.95, color: "var(--down)", kind: "fall", delay });
+					else if (e.type === "session_start")
+						field.current?.gust({ y: 0.95, to: n ? laneY(0, n) : 0.6, color, delay });
+				});
+			} catch {
+				/* keep polling */
+			}
+			timer = window.setTimeout(tick, 3000);
+		};
+		void tick();
+		return () => {
+			alive = false;
+			clearTimeout(timer);
+		};
+	}, [game?.id]);
 
-  if (!game) return null;
-  const perMin = data?.per_minute ?? [];
-  const lastMin = perMin.at(-2)?.events ?? 0;
-  return (
-    <>
-      <div class="head">
-        <div><h1>Live</h1><p class="sub">Every streak is a player. They climb a lane when they complete a stage and sink when they fail one. Colour is the platform.</p></div>
-        <div class="actions">
-          {game.id === demoId && <button class="btn" disabled={busy} onClick={async () => { setBusy(true); try { await api(`/games/${game.id}/simulate`, { method: "POST" }); } finally { setTimeout(() => setBusy(false), 4000); } }}><Icon name="bolt" />{busy ? "Players arriving…" : "Send demo players"}</button>}
-        </div>
-      </div>
-      <div class="kpis">
-        <div class="kpi"><span>Playing now</span><b>{fmt(data?.active_installs ?? 0, "count")}</b><span class="delta">active in the last 5 minutes</span></div>
-        <div class="kpi"><span>Sessions</span><b>{fmt(data?.active_sessions ?? 0, "count")}</b><span class="delta">open in the last 5 minutes</span></div>
-        <div class="kpi"><span>Events per minute</span><b>{fmt(lastMin, "count")}</b><span class="delta">in the last full minute</span></div>
-        <div class="kpi"><span>Last 30 minutes</span><Spark values={perMin.map((m) => m.events)} width={170} height={38} /><span class="delta">events per minute</span></div>
-      </div>
-      <div class="livewrap">
-        <div class="field-wind">
-          <canvas ref={canvas} role="img" aria-label="Live players flowing through the game's stages" />
-          <div class="lanes">
-            {stages.map((s, i) => <span class="lane" key={s} style={{ top: `${laneY(i, stages.length) * 100}%` }}>{s}<i /></span>)}
-            <span class="lane" style={{ top: "95%" }}>arriving</span>
-          </div>
-          <div class="legend" style={{ position: "absolute", right: "14px", top: "12px" }}>
-            {game.meta.platforms.map((p) => <span key={p}><i class="key" style={{ background: platformColor(p) }} />{p}</span>)}
-            <span><i class="key" style={{ background: "var(--down)" }} />fail or error</span>
-            <span><i class="key box" style={{ background: "var(--sun)", borderRadius: "50%" }} />purchase</span>
-          </div>
-        </div>
-        <div class="ticker">
-          <h3>Just now</h3>
-          <ol>
-            {feed.map((e, i) => (
-              <li key={`${e.ts}-${e.session}-${i}`}><i style={{ background: e.type === "error" || e.status === "fail" ? "var(--down)" : e.type === "business" ? "var(--sun)" : platformColor(e.platform) }} />
-                <span title={describe(e)}>{describe(e)}</span><time>{e.country ?? ""} {ago(e.ts)}</time></li>
-            ))}
-            {!feed.length && <li><i /><span class="muted">Waiting for events…</span><time /></li>}
-          </ol>
-        </div>
-      </div>
-    </>
-  );
+	if (!game) return null;
+	const perMin = data?.per_minute ?? [];
+	const lastMin = perMin.at(-2)?.events ?? 0;
+	return (
+		<>
+			<div class="head">
+				<div>
+					<h1>Live</h1>
+					<p class="sub">
+						Every streak is a player. They climb a lane when they complete a stage and sink when they fail one. Colour
+						is the platform.
+					</p>
+				</div>
+				<div class="actions">
+					{game.id === demoId && (
+						<button
+							type="button"
+							class="btn"
+							disabled={busy}
+							onClick={async () => {
+								setBusy(true);
+								try {
+									await api(`/games/${game.id}/simulate`, { method: "POST" });
+								} finally {
+									setTimeout(() => setBusy(false), 4000);
+								}
+							}}
+						>
+							<Icon name="bolt" />
+							{busy ? "Players arriving…" : "Send demo players"}
+						</button>
+					)}
+				</div>
+			</div>
+			<div class="kpis">
+				<div class="kpi">
+					<span>Playing now</span>
+					<b>{fmt(data?.active_installs ?? 0, "count")}</b>
+					<span class="delta">active in the last 5 minutes</span>
+				</div>
+				<div class="kpi">
+					<span>Sessions</span>
+					<b>{fmt(data?.active_sessions ?? 0, "count")}</b>
+					<span class="delta">open in the last 5 minutes</span>
+				</div>
+				<div class="kpi">
+					<span>Events per minute</span>
+					<b>{fmt(lastMin, "count")}</b>
+					<span class="delta">in the last full minute</span>
+				</div>
+				<div class="kpi">
+					<span>Last 30 minutes</span>
+					<Spark values={perMin.map((m) => m.events)} width={170} height={38} />
+					<span class="delta">events per minute</span>
+				</div>
+			</div>
+			<div class="livewrap">
+				<div class="field-wind">
+					<canvas ref={canvas} role="img" aria-label="Live players flowing through the game's stages" />
+					<div class="lanes">
+						{stages.map((s, i) => (
+							<span class="lane" key={s} style={{ top: `${laneY(i, stages.length) * 100}%` }}>
+								{s}
+								<i />
+							</span>
+						))}
+						<span class="lane" style={{ top: "95%" }}>
+							arriving
+						</span>
+					</div>
+					<div class="legend" style={{ position: "absolute", right: "14px", top: "12px" }}>
+						{game.meta.platforms.map((p) => (
+							<span key={p}>
+								<i class="key" style={{ background: platformColor(p) }} />
+								{p}
+							</span>
+						))}
+						<span>
+							<i class="key" style={{ background: "var(--down)" }} />
+							fail or error
+						</span>
+						<span>
+							<i class="key box" style={{ background: "var(--sun)", borderRadius: "50%" }} />
+							purchase
+						</span>
+					</div>
+				</div>
+				<div class="ticker">
+					<h3>Just now</h3>
+					<ol>
+						{feed.map((e, i) => (
+							<li key={`${e.ts}-${e.session}-${i}`}>
+								<i
+									style={{
+										background:
+											e.type === "error" || e.status === "fail"
+												? "var(--down)"
+												: e.type === "business"
+													? "var(--sun)"
+													: platformColor(e.platform),
+									}}
+								/>
+								<span title={describe(e)}>{describe(e)}</span>
+								<time>
+									{e.country ?? ""} {ago(e.ts)}
+								</time>
+							</li>
+						))}
+						{!feed.length && (
+							<li>
+								<i />
+								<span class="muted">Waiting for events…</span>
+								<time />
+							</li>
+						)}
+					</ol>
+				</div>
+			</div>
+		</>
+	);
 }

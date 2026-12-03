@@ -8,74 +8,96 @@ import { MAX_BODY_BYTES, validate } from "./validate.ts";
 
 // Reads at most `limit` bytes so an oversized or endless body can't exhaust memory.
 async function readCapped(req: Request, limit: number): Promise<string | null> {
-  if (Number(req.headers.get("content-length") ?? 0) > limit) return null;
-  if (!req.body) return "";
-  const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > limit) { await reader.cancel(); return null; }
-    chunks.push(value);
-  }
-  const all = new Uint8Array(size);
-  let off = 0;
-  for (const c of chunks) { all.set(c, off); off += c.byteLength; }
-  return new TextDecoder().decode(all);
+	if (Number(req.headers.get("content-length") ?? 0) > limit) return null;
+	if (!req.body) return "";
+	const reader = req.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		size += value.byteLength;
+		if (size > limit) {
+			await reader.cancel();
+			return null;
+		}
+		chunks.push(value);
+	}
+	const all = new Uint8Array(size);
+	let off = 0;
+	for (const c of chunks) {
+		all.set(c, off);
+		off += c.byteLength;
+	}
+	return new TextDecoder().decode(all);
 }
 
 const CORS = {
-  "access-control-allow-origin": "*", // games run on any origin: itch.io, capacitor://localhost, file://
-  "access-control-allow-methods": "GET, POST, OPTIONS",
-  "access-control-allow-headers": "content-type",
-  "access-control-max-age": "86400",
+	"access-control-allow-origin": "*", // games run on any origin: itch.io, capacitor://localhost, file://
+	"access-control-allow-methods": "GET, POST, OPTIONS",
+	"access-control-allow-headers": "content-type",
+	"access-control-max-age": "86400",
 };
 
 const reply = (status: number, error?: string) =>
-  new Response(error ? JSON.stringify({ error }) : null, {
-    status,
-    headers: error ? { ...CORS, "content-type": "application/json" } : CORS,
-  });
+	new Response(error ? JSON.stringify({ error }) : null, {
+		status,
+		headers: error ? { ...CORS, "content-type": "application/json" } : CORS,
+	});
 
 async function project(env: Env, key: string): Promise<string | Response> {
-  const { success } = await env.LIMITER.limit({ key });
-  if (!success) return reply(429, "rate limited");
-  return (await env.KEYS.get(key, { cacheTtl: 300 })) ?? reply(403, "unknown key");
+	const { success } = await env.LIMITER.limit({ key });
+	if (!success) return reply(429, "rate limited");
+	return (await env.KEYS.get(key, { cacheTtl: 300 })) ?? reply(403, "unknown key");
 }
 
 async function events(req: Request, env: Env): Promise<Response> {
-  const text = await readCapped(req, MAX_BODY_BYTES);
-  if (text === null) return reply(413, "payload too large");
-  let body: unknown;
-  try { body = JSON.parse(text); } catch { return reply(400, "invalid json"); }
-  const batch = validate(body);
-  if (typeof batch === "string") return reply(400, batch);
+	const text = await readCapped(req, MAX_BODY_BYTES);
+	if (text === null) return reply(413, "payload too large");
+	let body: unknown;
+	try {
+		body = JSON.parse(text);
+	} catch {
+		return reply(400, "invalid json");
+	}
+	const batch = validate(body);
+	if (typeof batch === "string") return reply(400, batch);
 
-  const projectId = await project(env, batch.key);
-  if (projectId instanceof Response) return projectId;
+	const projectId = await project(env, batch.key);
+	if (projectId instanceof Response) return projectId;
 
-  const cc: unknown = (req as Request<unknown, IncomingRequestCfProperties>).cf?.country;
-  const country = typeof cc === "string" && /^[A-Z]{2}$/.test(cc) && cc !== "XX" && cc !== "T1" ? cc : null;
-  const firstDay = batch.rows.reduce((d, r) => (r.day < d ? r.day : d), batch.rows[0].day);
-  await append(env.DB, projectId, batch.rows.map((r) => ({ ...r, country })),
-    batch.ab.map(([experiment, variant]) => ({ experiment, variant, install_id: batch.rows[0].install_id, day: firstDay })));
-  return reply(204);
+	const cc: unknown = (req as Request<unknown, IncomingRequestCfProperties>).cf?.country;
+	const country = typeof cc === "string" && /^[A-Z]{2}$/.test(cc) && cc !== "XX" && cc !== "T1" ? cc : null;
+	// biome-ignore lint/complexity/useMathMinMax: days are "2026-12-03" strings; Math.min would turn them into NaN
+	const firstDay = batch.rows.reduce((d, r) => (r.day < d ? r.day : d), batch.rows[0].day);
+	await append(
+		env.DB,
+		projectId,
+		batch.rows.map((r) => ({ ...r, country })),
+		batch.ab.map(([experiment, variant]) => ({
+			experiment,
+			variant,
+			install_id: batch.rows[0].install_id,
+			day: firstDay,
+		})),
+	);
+	return reply(204);
 }
 
 async function config(url: URL, env: Env): Promise<Response> {
-  const key = url.searchParams.get("k") ?? "";
-  if (!key || key.length > 64) return reply(400, "pass your project key as ?k=");
-  const projectId = await project(env, key);
-  if (projectId instanceof Response) return projectId;
-  const live = (await liveConfig(env.KEYS, projectId)) ?? '{"v":0,"values":{},"experiments":[]}';
-  return new Response(live, { headers: { ...CORS, "content-type": "application/json", "cache-control": "public, max-age=60" } });
+	const key = url.searchParams.get("k") ?? "";
+	if (!key || key.length > 64) return reply(400, "pass your project key as ?k=");
+	const projectId = await project(env, key);
+	if (projectId instanceof Response) return projectId;
+	const live = (await liveConfig(env.KEYS, projectId)) ?? '{"v":0,"values":{},"experiments":[]}';
+	return new Response(live, {
+		headers: { ...CORS, "content-type": "application/json", "cache-control": "public, max-age=60" },
+	});
 }
 
 export async function handleIngest(req: Request, env: Env, url: URL): Promise<Response> {
-  if (req.method === "OPTIONS") return reply(204);
-  if (url.pathname === "/v1/e") return req.method === "POST" ? events(req, env) : reply(405, "method not allowed");
-  if (url.pathname === "/v1/c") return req.method === "GET" ? config(url, env) : reply(405, "method not allowed");
-  return reply(404, "not found");
+	if (req.method === "OPTIONS") return reply(204);
+	if (url.pathname === "/v1/e") return req.method === "POST" ? events(req, env) : reply(405, "method not allowed");
+	if (url.pathname === "/v1/c") return req.method === "GET" ? config(url, env) : reply(405, "method not allowed");
+	return reply(404, "not found");
 }

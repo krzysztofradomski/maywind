@@ -1,42 +1,47 @@
 // Maywind: events in, admin app, API and MCP server in one Worker.
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "maywind",
-  "main": "src/index.ts",
-  "compatibility_date": "2026-11-29",
-  // Optional: your own hostnames. Games ship the event address, so once released it is permanent.
-  // Keep words like "analytics", "telemetry" and "track" out of it: ad blockers drop them.
-  // "routes": [{ "pattern": "in.example.com", "custom_domain": true }, { "pattern": "maywind.example.com", "custom_domain": true }],
-  "assets": {
-    "directory": "./public",
-    "binding": "ASSETS",
-    "not_found_handling": "single-page-application",
-    "run_worker_first": ["/v1/*", "/api/*", "/mcp"]
-  },
-  "d1_databases": [
-    // The Deploy to Cloudflare button creates this and fills in the id. By hand: `wrangler d1 create maywind`.
-    { "binding": "DB", "database_name": "maywind", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
-  ],
-  "kv_namespaces": [
-    // Project keys and the live remote configs. By hand: `wrangler kv namespace create maywind`.
-    { "binding": "KEYS", "id": "00000000000000000000000000000000" }
-  ],
-  "ratelimits": [
-    // Per project key, across all players of that game.
-    // ponytail: one static limit for every project; per-plan limits come with billing.
-    { "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 1000, "period": 10 } },
-    // Sign-in tries per address.
-    { "name": "LOGIN_LIMITER", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } }
-  ],
-  "vars": {
-    // Address put into the SDK snippet. Leave empty to use the address the admin is opened on.
-    "INGEST_URL": ""
-  },
-  "secrets": { "required": ["ADMIN_TOKEN"] },
-  "observability": {
-    "enabled": true,
-    // Invocation logs and traces record request metadata (IP, user agent). We store neither, so they stay off.
-    "logs": { "enabled": true, "invocation_logs": false },
-    "traces": { "enabled": false }
-  }
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "maywind",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-11-29",
+	// Optional: your own hostnames. Games ship the event address, so once released it is permanent.
+	// Keep words like "analytics", "telemetry" and "track" out of it: ad blockers drop them.
+	// "routes": [{ "pattern": "in.example.com", "custom_domain": true }, { "pattern": "maywind.example.com", "custom_domain": true }],
+	"assets": {
+		"directory": "./public",
+		"binding": "ASSETS",
+		"not_found_handling": "single-page-application",
+		"run_worker_first": ["/v1/*", "/api/*", "/mcp"]
+	},
+	"d1_databases": [
+		// The Deploy to Cloudflare button creates this and fills in the id. By hand: `wrangler d1 create maywind`.
+		{
+			"binding": "DB",
+			"database_name": "maywind",
+			"database_id": "00000000-0000-0000-0000-000000000000",
+			"migrations_dir": "migrations"
+		}
+	],
+	"kv_namespaces": [
+		// Project keys and the live remote configs. By hand: `wrangler kv namespace create maywind`.
+		{ "binding": "KEYS", "id": "00000000000000000000000000000000" }
+	],
+	"ratelimits": [
+		// Per project key, across all players of that game.
+		// ponytail: one static limit for every project; per-plan limits come with billing.
+		{ "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 1000, "period": 10 } },
+		// Sign-in tries per address.
+		{ "name": "LOGIN_LIMITER", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } }
+	],
+	"vars": {
+		// Address put into the SDK snippet. Leave empty to use the address the admin is opened on.
+		"INGEST_URL": ""
+	},
+	"secrets": { "required": ["ADMIN_TOKEN"] },
+	"observability": {
+		"enabled": true,
+		// Invocation logs and traces record request metadata (IP, user agent). We store neither, so they stay off.
+		"logs": { "enabled": true, "invocation_logs": false },
+		"traces": { "enabled": false }
+	}
 }

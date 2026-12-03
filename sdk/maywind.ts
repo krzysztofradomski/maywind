@@ -18,21 +18,34 @@
 //
 // Load time, web vitals and frame rate are measured in the browser and sent by themselves; init({ performance: false }) turns that off.
 
-import { MAX_EVENTS, problem, type AdAction, type Platform, type ProgressStatus, type Severity, type WireBatch, type WireEvent } from "./wire.ts";
+import {
+	type AdAction,
+	MAX_EVENTS,
+	type Platform,
+	type ProgressStatus,
+	problem,
+	type Severity,
+	type WireBatch,
+	type WireEvent,
+} from "./wire.ts";
 
 // The one default address. Pass `endpoint` to use your own deployment.
 const DEFAULT_ENDPOINT = "https://in.maywind.app";
 const MAX_QUEUE = 500;
 const NEW_SESSION_AFTER_MS = 5 * 60 * 1000;
-const Q = "mw_q", ID = "mw_id", OFF = "mw_off", CFG = "mw_cfg", AB = "mw_ab";
+const Q = "mw_q",
+	ID = "mw_id",
+	OFF = "mw_off",
+	CFG = "mw_cfg",
+	AB = "mw_ab";
 
 export type Options = {
-  key: string;
-  version: string;
-  platform?: Platform; // auto-detected for Capacitor; pass "steam" from Electron builds
-  endpoint?: string;
-  flushInterval?: number; // ms, default 10000
-  performance?: boolean; // measure web vitals, load time and frame rate; default true
+	key: string;
+	version: string;
+	platform?: Platform; // auto-detected for Capacitor; pass "steam" from Electron builds
+	endpoint?: string;
+	flushInterval?: number; // ms, default 10000
+	performance?: boolean; // measure web vitals, load time and frame rate; default true
 };
 
 type Event = WireEvent & { s: string; v: string }; // queued with the session and version it happened in
@@ -53,275 +66,381 @@ const listeners = new Set<() => void>();
 let resolveReady: () => void;
 
 /** Resolves once the first remote config download has finished or failed. Never rejects. */
-export const ready: Promise<void> = new Promise((r) => { resolveReady = r; });
+export const ready: Promise<void> = new Promise((r) => {
+	resolveReady = r;
+});
 
 const store = {
-  get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
-  set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode or full */ } },
-  del: (k: string) => { try { localStorage.removeItem(k); } catch { /* ignore */ } },
+	get: (k: string) => {
+		try {
+			return localStorage.getItem(k);
+		} catch {
+			return null;
+		}
+	},
+	set: (k: string, v: string) => {
+		try {
+			localStorage.setItem(k, v);
+		} catch {
+			/* private mode or full */
+		}
+	},
+	del: (k: string) => {
+		try {
+			localStorage.removeItem(k);
+		} catch {
+			/* ignore */
+		}
+	},
 };
 
-const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+const randomId = () =>
+	Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 const save = () => store.set(Q, JSON.stringify(queue));
 const optedOut = () => store.get(OFF) === "1";
 
 function installId() {
-  let id = store.get(ID);
-  if (!id) { id = randomId(); store.set(ID, id); }
-  return id;
+	let id = store.get(ID);
+	if (!id) {
+		id = randomId();
+		store.set(ID, id);
+	}
+	return id;
 }
 
 function detectPlatform(): Platform {
-  const cap = (globalThis as { Capacitor?: { getPlatform?: () => string } }).Capacitor;
-  const p = cap?.getPlatform?.();
-  return p === "ios" || p === "android" ? p : "web";
+	const cap = (globalThis as { Capacitor?: { getPlatform?: () => string } }).Capacitor;
+	const p = cap?.getPlatform?.();
+	return p === "ios" || p === "android" ? p : "web";
 }
 
 function push(e: Omit<Event, "ts" | "s" | "v">) {
-  if (!opts || optedOut()) return;
-  // The server refuses a whole batch for one bad event, so an event it would refuse is dropped here, by the same rule.
-  const why = problem(e);
-  if (why) return console.warn(`maywind: dropped a ${e.type} event: ${why}`, e);
-  queue.push({ ...e, ts: Date.now(), s: session, v: opts.version });
-  if (queue.length > MAX_QUEUE) queue = queue.slice(-MAX_QUEUE);
-  save();
+	if (!opts || optedOut()) return;
+	// The server refuses a whole batch for one bad event, so an event it would refuse is dropped here, by the same rule.
+	const why = problem(e);
+	if (why) return console.warn(`maywind: dropped a ${e.type} event: ${why}`, e);
+	queue.push({ ...e, ts: Date.now(), s: session, v: opts.version });
+	if (queue.length > MAX_QUEUE) queue = queue.slice(-MAX_QUEUE);
+	save();
 }
 
 function startSession() {
-  session = randomId();
-  sessionStart = Date.now();
-  push({ type: "session_start" });
+	session = randomId();
+	sessionStart = Date.now();
+	push({ type: "session_start" });
 }
 
 // --- remote config and A/B variants
 
 // FNV-1a: a stable hash, so an install always lands in the same variant without the server knowing who it is.
 function hash(s: string) {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
-  return h >>> 0;
+	let h = 2166136261;
+	for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+	return h >>> 0;
 }
 
 function applyRemote(r: Remote) {
-
-  values = { ...r.values };
-  assigned = {};
-  for (const exp of r.experiments ?? []) {
-    const total = exp.variants.reduce((n, v) => n + v.weight, 0);
-    let x = (hash(`${installId()}:${exp.id}`) / 4294967296) * total;
-    const chosen = exp.variants.find((v) => (x -= v.weight) < 0) ?? exp.variants[0];
-    assigned[exp.id] = chosen.name;
-    Object.assign(values, chosen.values);
-  }
-  listeners.forEach((cb) => { try { cb(); } catch (e) { console.error(e); } });
+	values = { ...r.values };
+	assigned = {};
+	for (const exp of r.experiments ?? []) {
+		const total = exp.variants.reduce((n, v) => n + v.weight, 0);
+		let x = (hash(`${installId()}:${exp.id}`) / 4294967296) * total;
+		const chosen =
+			exp.variants.find((v) => {
+				x -= v.weight;
+				return x < 0;
+			}) ?? exp.variants[0];
+		assigned[exp.id] = chosen.name;
+		Object.assign(values, chosen.values);
+	}
+	listeners.forEach((cb) => {
+		try {
+			cb();
+		} catch (e) {
+			console.error(e);
+		}
+	});
 }
 
 async function loadConfig() {
-  try {
-    const res = await fetch(`${opts!.endpoint}/v1/c?k=${encodeURIComponent(opts!.key)}`);
-    if (res.ok) {
-      const r = (await res.json()) as Remote;
-      store.set(CFG, JSON.stringify(r));
-      applyRemote(r);
-    }
-  } catch { /* offline: keep the cached copy */ }
-  resolveReady();
+	try {
+		const res = await fetch(`${opts!.endpoint}/v1/c?k=${encodeURIComponent(opts!.key)}`);
+		if (res.ok) {
+			const r = (await res.json()) as Remote;
+			store.set(CFG, JSON.stringify(r));
+			applyRemote(r);
+		}
+	} catch {
+		/* offline: keep the cached copy */
+	}
+	resolveReady();
 }
 
 /** A remote config value, or `fallback` when the key is not set (or nothing has been downloaded yet). */
 export function config<T>(key: string, fallback: T): T {
-  return key in values ? (values[key] as T) : fallback;
+	return key in values ? (values[key] as T) : fallback;
 }
 
 /** Runs `cb` whenever config values arrive or change. Returns a function that stops listening. */
 export function onConfig(cb: () => void): () => void {
-  listeners.add(cb);
-  return () => listeners.delete(cb);
+	listeners.add(cb);
+	return () => listeners.delete(cb);
 }
 
 /** The A/B variant this install is in, or null when the experiment is not running. */
 export function variant(experiment: string): string | null {
-  return assigned[experiment] ?? null;
+	return assigned[experiment] ?? null;
 }
 
 // --- performance: web vitals and frame rate, measured by the browser and sent when the page is hidden
 
 const vitals: Record<string, number> = {};
-let vitalsSent = false, frames = 0, slowFrames = 0, frameMs = 0, lastFrame = 0;
+let vitalsSent = false,
+	frames = 0,
+	slowFrames = 0,
+	frameMs = 0,
+	lastFrame = 0;
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function watch(type: string, each: (e: any) => void, more = {}) {
-  if (!PerformanceObserver.supportedEntryTypes?.includes(type)) return false;
-  new PerformanceObserver((list) => list.getEntries().forEach(each)).observe({ type, buffered: true, ...more });
-  return true;
+// The fields read from the browser's performance entries; which ones exist depends on the entry type.
+type Entry = PerformanceEntry & { value: number; hadRecentInput?: boolean; interactionId?: number };
+function watch(type: string, each: (e: Entry) => void, more = {}) {
+	if (!PerformanceObserver.supportedEntryTypes?.includes(type)) return false;
+	new PerformanceObserver((list) => (list.getEntries() as Entry[]).forEach(each)).observe({
+		type,
+		buffered: true,
+		...more,
+	});
+	return true;
 }
 
 function measure() {
-  if (typeof PerformanceObserver === "undefined") return;
-  try {
-    watch("paint", (e) => { if (e.name === "first-contentful-paint") vitals.fcp = e.startTime; });
-    watch("largest-contentful-paint", (e) => { vitals.lcp = e.startTime; }); // the last candidate is the one that counts
-    // Layout shift: the worst burst of shifts (under 1 s apart, 5 s at most), leaving out ones the player's own input caused.
-    let burst = 0, first = 0, last = 0;
-    if (watch("layout-shift", (e) => {
-      if (e.hadRecentInput) return;
-      if (e.startTime - last > 1000 || e.startTime - first > 5000) { burst = 0; first = e.startTime; }
-      last = e.startTime;
-      burst += e.value;
-      vitals.cls = Math.max(vitals.cls, burst);
-    })) vitals.cls = 0;
-    // ponytail: the slowest interaction. The standard drops one outlier per 50 interactions; do that if long sessions skew it.
-    watch("event", (e) => { if (e.interactionId) vitals.inp = Math.max(vitals.inp ?? 0, e.duration); }, { durationThreshold: 40 });
-  } catch { /* an observer this browser refuses: send what the others measure */ }
-  if (typeof requestAnimationFrame !== "function") return;
-  const frame = (t: number) => {
-    if (lastFrame) { frames++; frameMs += t - lastFrame; if (t - lastFrame > 50) slowFrames++; }
-    lastFrame = t;
-    requestAnimationFrame(frame);
-  };
-  requestAnimationFrame(frame);
+	if (typeof PerformanceObserver === "undefined") return;
+	try {
+		watch("paint", (e) => {
+			if (e.name === "first-contentful-paint") vitals.fcp = e.startTime;
+		});
+		watch("largest-contentful-paint", (e) => {
+			vitals.lcp = e.startTime;
+		}); // the last candidate is the one that counts
+		// Layout shift: the worst burst of shifts (under 1 s apart, 5 s at most), leaving out ones the player's own input caused.
+		let burst = 0,
+			first = 0,
+			last = 0;
+		if (
+			watch("layout-shift", (e) => {
+				if (e.hadRecentInput) return;
+				if (e.startTime - last > 1000 || e.startTime - first > 5000) {
+					burst = 0;
+					first = e.startTime;
+				}
+				last = e.startTime;
+				burst += e.value;
+				vitals.cls = Math.max(vitals.cls, burst);
+			})
+		)
+			vitals.cls = 0;
+		// ponytail: the slowest interaction. The standard drops one outlier per 50 interactions; do that if long sessions skew it.
+		watch(
+			"event",
+			(e) => {
+				if (e.interactionId) vitals.inp = Math.max(vitals.inp ?? 0, e.duration);
+			},
+			{ durationThreshold: 40 },
+		);
+	} catch {
+		/* an observer this browser refuses: send what the others measure */
+	}
+	if (typeof requestAnimationFrame !== "function") return;
+	const frame = (t: number) => {
+		if (lastFrame) {
+			frames++;
+			frameMs += t - lastFrame;
+			if (t - lastFrame > 50) slowFrames++;
+		}
+		lastFrame = t;
+		requestAnimationFrame(frame);
+	};
+	requestAnimationFrame(frame);
 }
 
 function reportPerformance() {
-  const send = (name: string, value: number) => push({ type: "perf", name, value: Math.round(value * 1000) / 1000 });
-  if (!vitalsSent) { // page-load numbers go once; the page is hidden many times
-    vitalsSent = true;
-    const nav = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
-    if (nav?.responseStart) vitals.ttfb = nav.responseStart;
-    if (nav?.loadEventEnd) vitals.load = nav.loadEventEnd;
-    for (const name in vitals) send(name, vitals[name]);
-  }
-  // Frame rate over the stretch the page was visible, once there is about a second of it.
-  if (frames >= 60) { send("fps", (frames * 1000) / frameMs); send("slow_frames", (slowFrames / frames) * 100); }
-  frames = slowFrames = frameMs = lastFrame = 0; // lastFrame 0: the hidden time is not a frame
+	const send = (name: string, value: number) => push({ type: "perf", name, value: Math.round(value * 1000) / 1000 });
+	if (!vitalsSent) {
+		// page-load numbers go once; the page is hidden many times
+		vitalsSent = true;
+		const nav = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
+		if (nav?.responseStart) vitals.ttfb = nav.responseStart;
+		if (nav?.loadEventEnd) vitals.load = nav.loadEventEnd;
+		for (const name in vitals) send(name, vitals[name]);
+	}
+	// Frame rate over the stretch the page was visible, once there is about a second of it.
+	if (frames >= 60) {
+		send("fps", (frames * 1000) / frameMs);
+		send("slow_frames", (slowFrames / frames) * 100);
+	}
+	frames = slowFrames = frameMs = lastFrame = 0; // lastFrame 0: the hidden time is not a frame
 }
 
 // --- sending
 
 // The leading run of events that share a session (the server takes one session per batch).
 function nextBatch(q: Event[]) {
-  const first = q[0];
-  let n = 0;
-  while (n < q.length && n < MAX_EVENTS && q[n].s === first.s && q[n].v === first.v) n++;
-  const events = q.slice(0, n).map(({ s, v, ...e }) => e);
-  // Variants are reported once, and again only if they change.
-  const ab = JSON.stringify(assigned);
-  const reportAb = ab !== "{}" && ab !== store.get(AB);
-  const batch: WireBatch = { key: opts!.key, install: installId(), session: first.s, platform: opts!.platform, version: first.v, events, ...(reportAb ? { ab: assigned } : {}) };
-  return { n, body: JSON.stringify(batch), ab: reportAb ? ab : null };
+	const first = q[0];
+	let n = 0;
+	while (n < q.length && n < MAX_EVENTS && q[n].s === first.s && q[n].v === first.v) n++;
+	const events = q.slice(0, n).map(({ s, v, ...e }) => e);
+	// Variants are reported once, and again only if they change.
+	const ab = JSON.stringify(assigned);
+	const reportAb = ab !== "{}" && ab !== store.get(AB);
+	const batch: WireBatch = {
+		key: opts!.key,
+		install: installId(),
+		session: first.s,
+		platform: opts!.platform,
+		version: first.v,
+		events,
+		...(reportAb ? { ab: assigned } : {}),
+	};
+	return { n, body: JSON.stringify(batch), ab: reportAb ? ab : null };
 }
 
 /** Sends queued events. Failed sends stay queued and are retried on the next flush or launch. */
 export async function flush(): Promise<void> {
-  if (!opts || sending || optedOut()) return;
-  sending = true;
-  try {
-    while (queue.length) {
-      const { n, body, ab } = nextBatch(queue);
-      const done = (inFlight = queue.slice(0, n));
-      const res = await fetch(`${opts.endpoint}/v1/e`, { method: "POST", body, headers: { "content-type": "text/plain" }, keepalive: true });
-      if (res.status >= 500 || res.status === 429) break; // retry later
-      queue = queue.filter((e) => !done.includes(e)); // sent, or refused for good (4xx); flushNow may have run meanwhile
-      // A refusal is nearly always a setup mistake (wrong key, odd version string): say so once, where a developer looks.
-      if (!res.ok && !warned) { warned = true; console.warn("maywind: the server refused events:", await res.text().catch(() => res.status)); }
-      if (ab && res.ok) store.set(AB, ab);
-      save();
-    }
-  } catch {
-    // offline: keep the queue
-  } finally {
-    sending = false;
-    inFlight = [];
-  }
+	if (!opts || sending || optedOut()) return;
+	sending = true;
+	try {
+		while (queue.length) {
+			const { n, body, ab } = nextBatch(queue);
+			const done = queue.slice(0, n);
+			inFlight = done;
+			const res = await fetch(`${opts.endpoint}/v1/e`, {
+				method: "POST",
+				body,
+				headers: { "content-type": "text/plain" },
+				keepalive: true,
+			});
+			if (res.status >= 500 || res.status === 429) break; // retry later
+			queue = queue.filter((e) => !done.includes(e)); // sent, or refused for good (4xx); flushNow may have run meanwhile
+			// A refusal is nearly always a setup mistake (wrong key, odd version string): say so once, where a developer looks.
+			if (!res.ok && !warned) {
+				warned = true;
+				console.warn("maywind: the server refused events:", await res.text().catch(() => res.status));
+			}
+			if (ab && res.ok) store.set(AB, ab);
+			save();
+		}
+	} catch {
+		// offline: keep the queue
+	} finally {
+		sending = false;
+		inFlight = [];
+	}
 }
 
 // Page is going away or to the background: send what we have without waiting for a reply.
 function flushNow() {
-  if (!opts || optedOut()) return;
-  // What flush is already sending is on a keepalive request of its own: sending it again would store it twice.
-  let rest = queue.filter((e) => !inFlight.includes(e));
-  if (!rest.length) return;
-  while (rest.length) {
-    const { n, body } = nextBatch(rest);
-    const url = `${opts.endpoint}/v1/e`;
-    const sent = navigator.sendBeacon?.(url, new Blob([body], { type: "text/plain" }));
-    if (!sent) { fetch(url, { method: "POST", body, headers: { "content-type": "text/plain" }, keepalive: true }).catch(() => {}); }
-    rest = rest.slice(n);
-  }
-  queue = [...inFlight]; // a copy: events pushed from here on are not part of the request that is still out
-  save();
+	if (!opts || optedOut()) return;
+	// What flush is already sending is on a keepalive request of its own: sending it again would store it twice.
+	let rest = queue.filter((e) => !inFlight.includes(e));
+	if (!rest.length) return;
+	while (rest.length) {
+		const { n, body } = nextBatch(rest);
+		const url = `${opts.endpoint}/v1/e`;
+		const sent = navigator.sendBeacon?.(url, new Blob([body], { type: "text/plain" }));
+		if (!sent) {
+			fetch(url, { method: "POST", body, headers: { "content-type": "text/plain" }, keepalive: true }).catch(() => {});
+		}
+		rest = rest.slice(n);
+	}
+	queue = [...inFlight]; // a copy: events pushed from here on are not part of the request that is still out
+	save();
 }
 
 function onVisibility() {
-  if (document.visibilityState === "hidden") {
-    hiddenAt = Date.now();
-    if (opts!.performance) reportPerformance();
-    push({ type: "session_end", value: hiddenAt - sessionStart });
-    flushNow();
-  } else if (hiddenAt && Date.now() - hiddenAt > NEW_SESSION_AFTER_MS) {
-    startSession();
-  }
+	if (document.visibilityState === "hidden") {
+		hiddenAt = Date.now();
+		if (opts!.performance) reportPerformance();
+		push({ type: "session_end", value: hiddenAt - sessionStart });
+		flushNow();
+	} else if (hiddenAt && Date.now() - hiddenAt > NEW_SESSION_AFTER_MS) {
+		startSession();
+	}
 }
 
 export function init(o: Options): void {
-  if (opts) return;
-  if (!o.key || !o.version) throw new Error("maywind.init needs key and version");
-  opts = { platform: detectPlatform(), endpoint: DEFAULT_ENDPOINT, flushInterval: 10000, performance: true, ...o };
-  opts.endpoint = opts.endpoint.replace(/\/+$/, "");
-  // ponytail: one saved queue per game, so two open tabs can both send what one of them saved. Key it per tab if that shows up.
-  try { queue = JSON.parse(store.get(Q) ?? "[]"); } catch { /* damaged: start empty */ }
-  if (!Array.isArray(queue)) queue = [];
-  try { const cached = store.get(CFG); if (cached) applyRemote(JSON.parse(cached)); } catch { /* bad cache: wait for a fresh copy */ }
-  startSession();
-  if (opts.performance) measure();
-  setInterval(flush, opts.flushInterval);
-  addEventListener("pagehide", flushNow);
-  document.addEventListener("visibilitychange", onVisibility);
-  void loadConfig().then(flush);
+	if (opts) return;
+	if (!o.key || !o.version) throw new Error("maywind.init needs key and version");
+	opts = { platform: detectPlatform(), endpoint: DEFAULT_ENDPOINT, flushInterval: 10000, performance: true, ...o };
+	opts.endpoint = opts.endpoint.replace(/\/+$/, "");
+	// ponytail: one saved queue per game, so two open tabs can both send what one of them saved. Key it per tab if that shows up.
+	try {
+		queue = JSON.parse(store.get(Q) ?? "[]");
+	} catch {
+		/* damaged: start empty */
+	}
+	if (!Array.isArray(queue)) queue = [];
+	try {
+		const cached = store.get(CFG);
+		if (cached) applyRemote(JSON.parse(cached));
+	} catch {
+		/* bad cache: wait for a fresh copy */
+	}
+	startSession();
+	if (opts.performance) measure();
+	setInterval(flush, opts.flushInterval);
+	addEventListener("pagehide", flushNow);
+	document.addEventListener("visibilitychange", onVisibility);
+	void loadConfig().then(flush);
 }
 
 // --- events
 
 /** Progress through a stage or level. `value` is optional: a score, or seconds taken. */
 export function progress(stage: string, status: ProgressStatus, value?: number): void {
-  push({ type: "progress", name: stage, status, value });
+	push({ type: "progress", name: stage, status, value });
 }
 
 /** A custom event, e.g. design("shop:open") or design("boss:damage", 120). Names: letters, digits and _ . : / - up to 64 chars. */
 export function design(name: string, value?: number): void {
-  push({ type: "design", name, value });
+	push({ type: "design", name, value });
 }
 
 /** A real-money purchase. `amount` is in whole currency units (1.99), `currency` an ISO code ("USD"). `where` is optional: "shop", "level_fail". */
 export function purchase(item: string, amount: number, currency: string, where?: string): void {
-  push({ type: "business", name: item, value: amount, currency: currency.toUpperCase(), item: where });
+	push({ type: "business", name: item, value: amount, currency: currency.toUpperCase(), item: where });
 }
 
 /** In-game currency given to the player, e.g. earn("coins", 50, "level_reward"). */
 export function earn(currency: string, amount: number, from?: string): void {
-  push({ type: "resource", name: currency, status: "source", value: amount, item: from });
+	push({ type: "resource", name: currency, status: "source", value: amount, item: from });
 }
 
 /** In-game currency the player spent, e.g. spend("coins", 200, "powerup"). */
 export function spend(currency: string, amount: number, on?: string): void {
-  push({ type: "resource", name: currency, status: "sink", value: amount, item: on });
+	push({ type: "resource", name: currency, status: "sink", value: amount, item: on });
 }
 
 /** An ad event. `revenue` is optional, in your main currency, if the ad network reports it. */
 export function ad(placement: string, action: AdAction, o: { network?: string; revenue?: number } = {}): void {
-  push({ type: "ad", name: placement, status: action, value: o.revenue, item: o.network });
+	push({ type: "ad", name: placement, status: action, value: o.revenue, item: o.network });
 }
 
 export function error(message: string, severity: Severity = "error"): void {
-  push({ type: "error", name: String(message).slice(0, 300), status: severity });
+	push({ type: "error", name: String(message).slice(0, 300), status: severity });
 }
 
 /** true: stop sending and drop queued events (remembered). false: resume. */
 export function optOut(off = true): void {
-  if (off) { store.set(OFF, "1"); queue = []; store.del(Q); }
-  else if (optedOut()) { store.del(OFF); if (opts) startSession(); }
+	if (off) {
+		store.set(OFF, "1");
+		queue = [];
+		store.del(Q);
+	} else if (optedOut()) {
+		store.del(OFF);
+		if (opts) startSession();
+	}
 }
 
 export function isOptedOut(): boolean {
-  return optedOut();
+	return optedOut();
 }

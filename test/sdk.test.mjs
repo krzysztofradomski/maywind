@@ -1,19 +1,32 @@
 // Runs the built SDK (public/sdk/maywind.js) in a pretend browser and lets it talk to the real Worker.
-import { test, before, after, beforeEach, afterEach } from "node:test";
+
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { after, afterEach, before, beforeEach, test } from "node:test";
 import { getPlatformProxy } from "wrangler";
 import worker from "../src/index.ts";
 
 const ENDPOINT = "https://mw.test";
-const realFetch = globalThis.fetch, realSetInterval = globalThis.setInterval, realWarn = console.warn;
-let proxy, env, n = 0;
+const realFetch = globalThis.fetch,
+	realSetInterval = globalThis.setInterval,
+	realWarn = console.warn;
+let proxy,
+	env,
+	n = 0;
 
 before(async () => {
-  proxy = await getPlatformProxy({ configPath: "wrangler.jsonc", persist: false });
-  env = { ...proxy.env, ADMIN_TOKEN: "s3cret", INGEST_URL: "" };
-  const sql = readdirSync("migrations").sort().map((f) => readFileSync(`migrations/${f}`, "utf8")).join(";\n").replace(/--.*$/gm, "");
-  for (const stmt of sql.split(";").map((s) => s.trim()).filter(Boolean)) await env.DB.prepare(stmt).run();
+	proxy = await getPlatformProxy({ configPath: "wrangler.jsonc", persist: false });
+	env = { ...proxy.env, ADMIN_TOKEN: "s3cret", INGEST_URL: "" };
+	const sql = readdirSync("migrations")
+		.sort()
+		.map((f) => readFileSync(`migrations/${f}`, "utf8"))
+		.join(";\n")
+		.replace(/--.*$/gm, "");
+	for (const stmt of sql
+		.split(";")
+		.map((s) => s.trim())
+		.filter(Boolean))
+		await env.DB.prepare(stmt).run();
 });
 after(() => proxy?.dispose());
 
@@ -21,434 +34,642 @@ after(() => proxy?.dispose());
 
 let net, page, warnings;
 function browser(storage = {}) {
-  const kept = new Map(Object.entries(storage));
-  page = { storage: kept, on: {}, intervals: [] };
-  globalThis.localStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)), removeItem: (k) => kept.delete(k) };
-  globalThis.document = { visibilityState: "visible", addEventListener: (t, f) => { page.on[t] = f; } };
-  globalThis.addEventListener = (t, f) => { page.on[t] = f; };
-  globalThis.setInterval = (f) => { page.intervals.push(f); return 0; }; // a real one would keep the test process alive
+	const kept = new Map(Object.entries(storage));
+	page = { storage: kept, on: {}, intervals: [] };
+	globalThis.localStorage = {
+		getItem: (k) => kept.get(k) ?? null,
+		setItem: (k, v) => kept.set(k, String(v)),
+		removeItem: (k) => kept.delete(k),
+	};
+	globalThis.document = {
+		visibilityState: "visible",
+		addEventListener: (t, f) => {
+			page.on[t] = f;
+		},
+	};
+	globalThis.addEventListener = (t, f) => {
+		page.on[t] = f;
+	};
+	globalThis.setInterval = (f) => {
+		page.intervals.push(f);
+		return 0;
+	}; // a real one would keep the test process alive
 }
-const hide = () => { document.visibilityState = "hidden"; page.on.visibilitychange(); };
-const show = () => { document.visibilityState = "visible"; page.on.visibilitychange(); };
+const hide = () => {
+	document.visibilityState = "hidden";
+	page.on.visibilitychange();
+};
+const show = () => {
+	document.visibilityState = "visible";
+	page.on.visibilitychange();
+};
 
 beforeEach(() => {
-  net = { mode: "online", posts: [], pending: new Set(), hold: null };
-  warnings = [];
-  console.warn = (...a) => warnings.push(a.join(" "));
-  const deliver = async (path, init, via) => {
-    if (net.mode === "offline") throw new TypeError("Failed to fetch");
-    const body = typeof init.body === "string" ? init.body : await init.body?.text();
-    const post = { path, via, body: body ? JSON.parse(body) : null, status: 0 };
-    if (path === "/v1/e") net.posts.push(post);
-    if (net.hold) await net.hold;
-    const res = typeof net.mode === "number" ? new Response(null, { status: net.mode })
-      : await worker.fetch(new Request(`http://x${path}`, { method: init.method, body }), env, proxy.ctx);
-    post.status = res.status;
-    return res;
-  };
-  const tracked = (p) => { net.pending.add(p); p.then(() => net.pending.delete(p), () => net.pending.delete(p)); return p; };
-  globalThis.fetch = (url, init = {}) => (String(url).startsWith(ENDPOINT) ? tracked(deliver(String(url).slice(ENDPOINT.length), init, "fetch")) : realFetch(url, init));
-  Object.defineProperty(globalThis, "navigator", { configurable: true, writable: true, value: {
-    sendBeacon: (url, blob) => { tracked(deliver(String(url).slice(ENDPOINT.length), { method: "POST", body: blob }, "beacon")).catch(() => {}); return true; },
-  } });
-  browser();
+	net = { mode: "online", posts: [], pending: new Set(), hold: null };
+	warnings = [];
+	console.warn = (...a) => warnings.push(a.join(" "));
+	const deliver = async (path, init, via) => {
+		if (net.mode === "offline") throw new TypeError("Failed to fetch");
+		const body = typeof init.body === "string" ? init.body : await init.body?.text();
+		const post = { path, via, body: body ? JSON.parse(body) : null, status: 0 };
+		if (path === "/v1/e") net.posts.push(post);
+		if (net.hold) await net.hold;
+		const res =
+			typeof net.mode === "number"
+				? new Response(null, { status: net.mode })
+				: await worker.fetch(new Request(`http://x${path}`, { method: init.method, body }), env, proxy.ctx);
+		post.status = res.status;
+		return res;
+	};
+	const tracked = (p) => {
+		net.pending.add(p);
+		p.then(
+			() => net.pending.delete(p),
+			() => net.pending.delete(p),
+		);
+		return p;
+	};
+	globalThis.fetch = (url, init = {}) =>
+		String(url).startsWith(ENDPOINT)
+			? tracked(deliver(String(url).slice(ENDPOINT.length), init, "fetch"))
+			: realFetch(url, init);
+	Object.defineProperty(globalThis, "navigator", {
+		configurable: true,
+		writable: true,
+		value: {
+			sendBeacon: (url, blob) => {
+				tracked(deliver(String(url).slice(ENDPOINT.length), { method: "POST", body: blob }, "beacon")).catch(() => {});
+				return true;
+			},
+		},
+	});
+	browser();
 });
 afterEach(() => {
-  globalThis.fetch = realFetch; globalThis.setInterval = realSetInterval; console.warn = realWarn;
-  delete globalThis.Capacitor;
+	globalThis.fetch = realFetch;
+	globalThis.setInterval = realSetInterval;
+	console.warn = realWarn;
+	delete globalThis.Capacitor;
 });
 
 // Lets everything the SDK started (config download, sends) finish.
 async function drain() {
-  for (let i = 0; i < 4; i++) {
-    await new Promise((r) => setImmediate(r));
-    while (net.pending.size) await Promise.allSettled([...net.pending]);
-  }
+	for (let i = 0; i < 4; i++) {
+		await new Promise((r) => setImmediate(r));
+		while (net.pending.size) await Promise.allSettled(net.pending);
+	}
 }
 // A fresh copy of the SDK, as after a page load. Storage survives unless a new browser() is made.
 const load = () => import(`../public/sdk/maywind.js?${++n}`);
 const adminApi = async (path, method = "GET", body) => {
-  const res = await worker.fetch(new Request(`http://x/api${path}`, { method, body: body && JSON.stringify(body), headers: { authorization: "Bearer s3cret" } }), env, proxy.ctx);
-  return res.json();
+	const res = await worker.fetch(
+		new Request(`http://x/api${path}`, {
+			method,
+			body: body && JSON.stringify(body),
+			headers: { authorization: "Bearer s3cret" },
+		}),
+		env,
+		proxy.ctx,
+	);
+	return res.json();
 };
 const newGame = () => adminApi("/games", "POST", { name: `SDK ${++n}` });
-const stored = async (id) => (await env.DB.prepare(
-  "SELECT type, name, status, value, item, currency, session_id, install_id, version, platform FROM events WHERE project_id = ? ORDER BY ts, rowid").bind(id).all()).results;
+const stored = async (id) =>
+	(
+		await env.DB.prepare(
+			"SELECT type, name, status, value, item, currency, session_id, install_id, version, platform FROM events WHERE project_id = ? ORDER BY ts, rowid",
+		)
+			.bind(id)
+			.all()
+	).results;
 async function start(game, over = {}) {
-  const sdk = await load();
-  sdk.init({ key: game.key, version: "1.2.3", endpoint: `${ENDPOINT}/`, ...over });
-  await drain();
-  return sdk;
+	const sdk = await load();
+	sdk.init({ key: game.key, version: "1.2.3", endpoint: `${ENDPOINT}/`, ...over });
+	await drain();
+	return sdk;
 }
 
 // --- sending
 
 test("every kind of event the SDK sends is stored by the Worker", async () => {
-  const game = await newGame();
-  const sdk = await start(game);
-  sdk.progress("level-1", "complete", 120);
-  sdk.design("shop:open");
-  sdk.purchase("coin_pack", 1.99, "usd", "shop");
-  sdk.earn("coins", 50, "level_reward");
-  sdk.spend("coins", 20, "powerup");
-  sdk.ad("level_end", "reward", { network: "admob", revenue: 0.01 });
-  sdk.error("Boss fight crashed", "critical");
-  await sdk.flush();
-  const rows = await stored(game.id);
-  assert.deepEqual(rows.map((r) => [r.type, r.name, r.status, r.value, r.item, r.currency]), [
-    ["session_start", null, null, null, null, null],
-    ["progress", "level-1", "complete", 120, null, null],
-    ["design", "shop:open", null, null, null, null],
-    ["business", "coin_pack", null, 1.99, "shop", "USD"],
-    ["resource", "coins", "source", 50, "level_reward", null],
-    ["resource", "coins", "sink", 20, "powerup", null],
-    ["ad", "level_end", "reward", 0.01, "admob", null],
-    ["error", "Boss fight crashed", "critical", null, null, null],
-  ]);
-  assert.equal(new Set(rows.map((r) => r.session_id)).size, 1);
-  assert.ok(rows.every((r) => r.version === "1.2.3" && r.platform === "web" && r.install_id === page.storage.get("mw_id")));
-  assert.match(page.storage.get("mw_id"), /^[0-9a-f]{32}$/);
-  assert.ok(net.posts.every((p) => p.status === 204));
-  assert.equal(page.storage.get("mw_q"), "[]", "nothing is left queued");
+	const game = await newGame();
+	const sdk = await start(game);
+	sdk.progress("level-1", "complete", 120);
+	sdk.design("shop:open");
+	sdk.purchase("coin_pack", 1.99, "usd", "shop");
+	sdk.earn("coins", 50, "level_reward");
+	sdk.spend("coins", 20, "powerup");
+	sdk.ad("level_end", "reward", { network: "admob", revenue: 0.01 });
+	sdk.error("Boss fight crashed", "critical");
+	await sdk.flush();
+	const rows = await stored(game.id);
+	assert.deepEqual(
+		rows.map((r) => [r.type, r.name, r.status, r.value, r.item, r.currency]),
+		[
+			["session_start", null, null, null, null, null],
+			["progress", "level-1", "complete", 120, null, null],
+			["design", "shop:open", null, null, null, null],
+			["business", "coin_pack", null, 1.99, "shop", "USD"],
+			["resource", "coins", "source", 50, "level_reward", null],
+			["resource", "coins", "sink", 20, "powerup", null],
+			["ad", "level_end", "reward", 0.01, "admob", null],
+			["error", "Boss fight crashed", "critical", null, null, null],
+		],
+	);
+	assert.equal(new Set(rows.map((r) => r.session_id)).size, 1);
+	assert.ok(
+		rows.every((r) => r.version === "1.2.3" && r.platform === "web" && r.install_id === page.storage.get("mw_id")),
+	);
+	assert.match(page.storage.get("mw_id"), /^[0-9a-f]{32}$/);
+	assert.ok(net.posts.every((p) => p.status === 204));
+	assert.equal(page.storage.get("mw_q"), "[]", "nothing is left queued");
 });
 
 test("init needs a key and a version, runs once, and detects Capacitor", async () => {
-  const game = await newGame();
-  const sdk = await load();
-  assert.throws(() => sdk.init({ key: "", version: "1" }), /key and version/);
-  sdk.design("too-early"); // before init: ignored
-  globalThis.Capacitor = { getPlatform: () => "ios" };
-  sdk.init({ key: game.key, version: "1.0.0", endpoint: ENDPOINT });
-  sdk.init({ key: "pk_other", version: "9.9.9", endpoint: ENDPOINT }); // ignored
-  await drain();
-  const rows = await stored(game.id);
-  assert.deepEqual(rows.map((r) => [r.type, r.platform, r.version]), [["session_start", "ios", "1.0.0"]]);
-  assert.equal(page.intervals.length, 1, "one flush timer");
+	const game = await newGame();
+	const sdk = await load();
+	assert.throws(() => sdk.init({ key: "", version: "1" }), /key and version/);
+	sdk.design("too-early"); // before init: ignored
+	globalThis.Capacitor = { getPlatform: () => "ios" };
+	sdk.init({ key: game.key, version: "1.0.0", endpoint: ENDPOINT });
+	sdk.init({ key: "pk_other", version: "9.9.9", endpoint: ENDPOINT }); // ignored
+	await drain();
+	const rows = await stored(game.id);
+	assert.deepEqual(
+		rows.map((r) => [r.type, r.platform, r.version]),
+		[["session_start", "ios", "1.0.0"]],
+	);
+	assert.equal(page.intervals.length, 1, "one flush timer");
 });
 
 test("an event the server would refuse is dropped by the SDK, so it cannot take a batch down with it", async () => {
-  const game = await newGame();
-  const sdk = await start(game);
-  sdk.earn("coins", 0, "level_reward");      // a reward of nothing
-  sdk.spend("coins", -5);
-  sdk.purchase("pack", 1, "dollars");
-  sdk.purchase("pack", -1, "USD");
-  sdk.error("");
-  sdk.error(" \n\t");
-  sdk.progress("level-1", "won");
-  sdk.ad("level_end", "skip");
-  sdk.design("bad name!");
-  sdk.design("x", Infinity);
-  sdk.design("x", "5");
-  sdk.earn("coins", 5, "bad item!");
-  sdk.design("kept");
-  await sdk.flush();
-  assert.deepEqual(net.posts.map((p) => p.status), net.posts.map(() => 204), "no batch was refused");
-  assert.deepEqual((await stored(game.id)).map((r) => r.name ?? r.type), ["session_start", "kept"]);
-  assert.equal(warnings.length, 12, "each dropped event is explained to the developer");
+	const game = await newGame();
+	const sdk = await start(game);
+	sdk.earn("coins", 0, "level_reward"); // a reward of nothing
+	sdk.spend("coins", -5);
+	sdk.purchase("pack", 1, "dollars");
+	sdk.purchase("pack", -1, "USD");
+	sdk.error("");
+	sdk.error(" \n\t");
+	sdk.progress("level-1", "won");
+	sdk.ad("level_end", "skip");
+	sdk.design("bad name!");
+	sdk.design("x", Infinity);
+	sdk.design("x", "5");
+	sdk.earn("coins", 5, "bad item!");
+	sdk.design("kept");
+	await sdk.flush();
+	assert.deepEqual(
+		net.posts.map((p) => p.status),
+		net.posts.map(() => 204),
+		"no batch was refused",
+	);
+	assert.deepEqual(
+		(await stored(game.id)).map((r) => r.name ?? r.type),
+		["session_start", "kept"],
+	);
+	assert.equal(warnings.length, 12, "each dropped event is explained to the developer");
 });
 
 test("a failed send keeps the events, across a restart, until the server takes them", async () => {
-  const game = await newGame();
-  net.mode = "offline";
-  const first = await start(game);
-  first.design("while-offline");
-  await first.flush();
-  assert.equal(JSON.parse(page.storage.get("mw_q")).length, 2, "queued on disk");
-  net.mode = 503;
-  await first.flush();
-  net.mode = 429;
-  await first.flush();
-  assert.equal(JSON.parse(page.storage.get("mw_q")).length, 2, "a busy server is retried, not given up on");
+	const game = await newGame();
+	net.mode = "offline";
+	const first = await start(game);
+	first.design("while-offline");
+	await first.flush();
+	assert.equal(JSON.parse(page.storage.get("mw_q")).length, 2, "queued on disk");
+	net.mode = 503;
+	await first.flush();
+	net.mode = 429;
+	await first.flush();
+	assert.equal(JSON.parse(page.storage.get("mw_q")).length, 2, "a busy server is retried, not given up on");
 
-  net.mode = "online";
-  await start(game); // the next launch
-  const rows = await stored(game.id);
-  assert.deepEqual(rows.map((r) => r.name ?? r.type), ["session_start", "while-offline", "session_start"]);
-  assert.equal(new Set(rows.map((r) => r.session_id)).size, 2, "each launch is its own session and its own batch");
-  assert.equal(new Set(rows.map((r) => r.install_id)).size, 1);
+	net.mode = "online";
+	await start(game); // the next launch
+	const rows = await stored(game.id);
+	assert.deepEqual(
+		rows.map((r) => r.name ?? r.type),
+		["session_start", "while-offline", "session_start"],
+	);
+	assert.equal(new Set(rows.map((r) => r.session_id)).size, 2, "each launch is its own session and its own batch");
+	assert.equal(new Set(rows.map((r) => r.install_id)).size, 1);
 });
 
 test("a batch the server refuses for good is dropped, and the developer is told why once", async () => {
-  const game = await newGame();
-  const sdk = await start(game, { version: "1.0 (beta)" });
-  sdk.design("a");
-  await sdk.flush();
-  sdk.design("b");
-  await sdk.flush();
-  assert.ok(net.posts.length >= 2 && net.posts.every((p) => p.status === 400));
-  assert.equal(page.storage.get("mw_q"), "[]");
-  assert.equal(warnings.filter((w) => /bad version/.test(w)).length, 1);
-  assert.equal((await stored(game.id)).length, 0);
+	const game = await newGame();
+	const sdk = await start(game, { version: "1.0 (beta)" });
+	sdk.design("a");
+	await sdk.flush();
+	sdk.design("b");
+	await sdk.flush();
+	assert.ok(net.posts.length >= 2 && net.posts.every((p) => p.status === 400));
+	assert.equal(page.storage.get("mw_q"), "[]");
+	assert.equal(warnings.filter((w) => /bad version/.test(w)).length, 1);
+	assert.equal((await stored(game.id)).length, 0);
 });
 
 test("a long queue goes out in batches of 100 and never grows past 500", async () => {
-  const game = await newGame();
-  net.mode = "offline";
-  const sdk = await start(game);
-  for (let i = 0; i < 600; i++) sdk.design("tick", i);
-  assert.equal(JSON.parse(page.storage.get("mw_q")).length, 500);
-  net.mode = "online";
-  await sdk.flush();
-  assert.deepEqual(net.posts.map((p) => p.body.events.length), [100, 100, 100, 100, 100]);
-  const rows = await stored(game.id);
-  assert.equal(rows.length, 500);
-  assert.deepEqual([rows[0].value, rows.at(-1).value], [100, 599], "the oldest are the ones dropped");
+	const game = await newGame();
+	net.mode = "offline";
+	const sdk = await start(game);
+	for (let i = 0; i < 600; i++) sdk.design("tick", i);
+	assert.equal(JSON.parse(page.storage.get("mw_q")).length, 500);
+	net.mode = "online";
+	await sdk.flush();
+	assert.deepEqual(
+		net.posts.map((p) => p.body.events.length),
+		[100, 100, 100, 100, 100],
+	);
+	const rows = await stored(game.id);
+	assert.equal(rows.length, 500);
+	assert.deepEqual([rows[0].value, rows.at(-1).value], [100, 599], "the oldest are the ones dropped");
 });
 
 // --- consent
 
 test("opting out drops the queue, sends nothing and is remembered; opting back in resumes", async () => {
-  const game = await newGame();
-  net.mode = "offline";
-  const sdk = await start(game);
-  sdk.design("before");
-  sdk.optOut();
-  net.mode = "online";
-  assert.equal(sdk.isOptedOut(), true);
-  assert.equal(page.storage.get("mw_q"), undefined);
-  sdk.design("ignored");
-  await sdk.flush();
-  hide();
-  await drain();
+	const game = await newGame();
+	net.mode = "offline";
+	const sdk = await start(game);
+	sdk.design("before");
+	sdk.optOut();
+	net.mode = "online";
+	assert.equal(sdk.isOptedOut(), true);
+	assert.equal(page.storage.get("mw_q"), undefined);
+	sdk.design("ignored");
+	await sdk.flush();
+	hide();
+	await drain();
 
-  const again = await start(game); // still off after a restart
-  again.design("ignored-too");
-  await again.flush();
-  assert.equal(net.posts.length, 0);
-  assert.equal((await stored(game.id)).length, 0);
+	const again = await start(game); // still off after a restart
+	again.design("ignored-too");
+	await again.flush();
+	assert.equal(net.posts.length, 0);
+	assert.equal((await stored(game.id)).length, 0);
 
-  again.optOut(false);
-  again.optOut(false); // already on: nothing more happens
-  again.design("after");
-  await again.flush();
-  assert.equal(again.isOptedOut(), false);
-  assert.deepEqual((await stored(game.id)).map((r) => r.name ?? r.type), ["session_start", "after"]);
+	again.optOut(false);
+	again.optOut(false); // already on: nothing more happens
+	again.design("after");
+	await again.flush();
+	assert.equal(again.isOptedOut(), false);
+	assert.deepEqual(
+		(await stored(game.id)).map((r) => r.name ?? r.type),
+		["session_start", "after"],
+	);
 });
 
 // --- robustness
 
 test("damaged saved state does not stop the game from starting", async () => {
-  const game = await newGame();
-  for (const storage of [{ mw_q: "null" }, { mw_q: '{"a":1}' }, { mw_q: "{broken" }, { mw_cfg: "{broken" }, { mw_cfg: '{"v":1,"values":{},"experiments":[{"id":"e","variants":[]}]}' }]) {
-    browser(storage);
-    const sdk = await load();
-    assert.doesNotThrow(() => sdk.init({ key: game.key, version: "1.0.0", endpoint: ENDPOINT }), JSON.stringify(storage));
-    sdk.design("ok");
-    await drain();
-    await sdk.flush();
-  }
-  assert.equal((await stored(game.id)).filter((r) => r.name === "ok").length, 5);
+	const game = await newGame();
+	for (const storage of [
+		{ mw_q: "null" },
+		{ mw_q: '{"a":1}' },
+		{ mw_q: "{broken" },
+		{ mw_cfg: "{broken" },
+		{ mw_cfg: '{"v":1,"values":{},"experiments":[{"id":"e","variants":[]}]}' },
+	]) {
+		browser(storage);
+		const sdk = await load();
+		assert.doesNotThrow(
+			() => sdk.init({ key: game.key, version: "1.0.0", endpoint: ENDPOINT }),
+			JSON.stringify(storage),
+		);
+		sdk.design("ok");
+		await drain();
+		await sdk.flush();
+	}
+	assert.equal((await stored(game.id)).filter((r) => r.name === "ok").length, 5);
 });
 
 test("storage that refuses to work (private mode) still lets events through", async () => {
-  const game = await newGame();
-  const no = () => { throw new Error("denied"); };
-  globalThis.localStorage = { getItem: no, setItem: no, removeItem: no };
-  const sdk = await load();
-  sdk.init({ key: game.key, version: "1.0.0", endpoint: ENDPOINT });
-  sdk.design("ok");
-  await drain();
-  await sdk.flush();
-  assert.deepEqual((await stored(game.id)).map((r) => r.name ?? r.type), ["session_start", "ok"]);
+	const game = await newGame();
+	const no = () => {
+		throw new Error("denied");
+	};
+	globalThis.localStorage = { getItem: no, setItem: no, removeItem: no };
+	const sdk = await load();
+	sdk.init({ key: game.key, version: "1.0.0", endpoint: ENDPOINT });
+	sdk.design("ok");
+	await drain();
+	await sdk.flush();
+	assert.deepEqual(
+		(await stored(game.id)).map((r) => r.name ?? r.type),
+		["session_start", "ok"],
+	);
 });
 
 // --- sessions and the page going away
 
 test("going to the background ends the session with its length; coming back after five minutes starts a new one", async (t) => {
-  const game = await newGame();
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
-  const sdk = await start(game);
-  t.mock.timers.tick(30000);
-  sdk.design("played");
-  hide();
-  await drain();
-  const beacon = net.posts.find((p) => p.via === "beacon");
-  assert.deepEqual(beacon.body.events.map((e) => [e.type, e.value]), [["design", undefined], ["session_end", 30000]]);
+	const game = await newGame();
+	t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	const sdk = await start(game);
+	t.mock.timers.tick(30000);
+	sdk.design("played");
+	hide();
+	await drain();
+	const beacon = net.posts.find((p) => p.via === "beacon");
+	assert.deepEqual(
+		beacon.body.events.map((e) => [e.type, e.value]),
+		[
+			["design", undefined],
+			["session_end", 30000],
+		],
+	);
 
-  t.mock.timers.tick(60000); // a short look elsewhere: same session
-  show();
-  sdk.design("back-soon");
-  hide();
-  await drain();
-  t.mock.timers.tick(6 * 60000); // a long break: a new session
-  show();
-  sdk.design("back-later");
-  await sdk.flush();
-  const rows = await stored(game.id);
-  assert.deepEqual(rows.map((r) => r.name ?? r.type), ["session_start", "played", "session_end", "back-soon", "session_end", "session_start", "back-later"]);
-  const sessions = [...new Set(rows.map((r) => r.session_id))];
-  assert.equal(sessions.length, 2);
-  assert.equal(rows.find((r) => r.name === "back-soon").session_id, sessions[0]);
-  assert.equal(rows.at(-1).session_id, sessions[1]);
+	t.mock.timers.tick(60000); // a short look elsewhere: same session
+	show();
+	sdk.design("back-soon");
+	hide();
+	await drain();
+	t.mock.timers.tick(6 * 60000); // a long break: a new session
+	show();
+	sdk.design("back-later");
+	await sdk.flush();
+	const rows = await stored(game.id);
+	assert.deepEqual(
+		rows.map((r) => r.name ?? r.type),
+		["session_start", "played", "session_end", "back-soon", "session_end", "session_start", "back-later"],
+	);
+	const sessions = [...new Set(rows.map((r) => r.session_id))];
+	assert.equal(sessions.length, 2);
+	assert.equal(rows.find((r) => r.name === "back-soon").session_id, sessions[0]);
+	assert.equal(rows.at(-1).session_id, sessions[1]);
 });
 
 test("events already on their way are not sent a second time when the page is hidden", async () => {
-  const game = await newGame();
-  const sdk = await start(game);
-  let release;
-  net.hold = new Promise((r) => { release = r; });
-  sdk.design("in-flight");
-  const sending = sdk.flush(); // waits on the held request
-  await new Promise((r) => setImmediate(r));
-  sdk.design("later");
-  hide();
-  show();
-  sdk.design("after-return"); // queued while the first request is still out: it must not be mistaken for part of it
-  net.hold = null;
-  release();
-  await sending;
-  await drain();
-  await sdk.flush();
-  const names = (await stored(game.id)).map((r) => r.name ?? r.type);
-  assert.deepEqual(names.filter((x) => x === "in-flight"), ["in-flight"], "stored once");
-  assert.ok(names.includes("later") && names.includes("session_end"));
-  assert.deepEqual(names.filter((x) => x === "after-return"), ["after-return"], "what was queued meanwhile is kept and sent");
+	const game = await newGame();
+	const sdk = await start(game);
+	let release;
+	net.hold = new Promise((r) => {
+		release = r;
+	});
+	sdk.design("in-flight");
+	const sending = sdk.flush(); // waits on the held request
+	await new Promise((r) => setImmediate(r));
+	sdk.design("later");
+	hide();
+	show();
+	sdk.design("after-return"); // queued while the first request is still out: it must not be mistaken for part of it
+	net.hold = null;
+	release();
+	await sending;
+	await drain();
+	await sdk.flush();
+	const names = (await stored(game.id)).map((r) => r.name ?? r.type);
+	assert.deepEqual(
+		names.filter((x) => x === "in-flight"),
+		["in-flight"],
+		"stored once",
+	);
+	assert.ok(names.includes("later") && names.includes("session_end"));
+	assert.deepEqual(
+		names.filter((x) => x === "after-return"),
+		["after-return"],
+		"what was queued meanwhile is kept and sent",
+	);
 });
 
 test("a page that is closing sends through a keepalive request when the beacon is refused", async () => {
-  const game = await newGame();
-  const sdk = await start(game);
-  navigator.sendBeacon = () => false;
-  sdk.design("last-words");
-  page.on.pagehide();
-  await drain();
-  assert.equal(net.posts.at(-1).via, "fetch");
-  assert.ok((await stored(game.id)).some((r) => r.name === "last-words"));
+	const game = await newGame();
+	const sdk = await start(game);
+	navigator.sendBeacon = () => false;
+	sdk.design("last-words");
+	page.on.pagehide();
+	await drain();
+	assert.equal(net.posts.at(-1).via, "fetch");
+	assert.ok((await stored(game.id)).some((r) => r.name === "last-words"));
 });
 
 // --- remote config and A/B variants
 
 test("remote config values arrive, an install stays in its variant, and the variant is reported once", async () => {
-  const game = await newGame();
-  await adminApi(`/games/${game.id}/config`, "PUT", { values: { speed: 2, greeting: "hi" } });
-  await adminApi(`/games/${game.id}/experiments`, "PUT", { id: "pace", status: "running", variants: [
-    { name: "control", weight: 1, values: {} }, { name: "fast", weight: 1, values: { speed: 3 } }] });
+	const game = await newGame();
+	await adminApi(`/games/${game.id}/config`, "PUT", { values: { speed: 2, greeting: "hi" } });
+	await adminApi(`/games/${game.id}/experiments`, "PUT", {
+		id: "pace",
+		status: "running",
+		variants: [
+			{ name: "control", weight: 1, values: {} },
+			{ name: "fast", weight: 1, values: { speed: 3 } },
+		],
+	});
 
-  const sdk = await load();
-  let calls = 0;
-  const stop = sdk.onConfig(() => { calls++; });
-  sdk.onConfig(() => { throw new Error("a listener that throws must not break the others"); });
-  const realError = console.error; console.error = () => {};
-  assert.equal(sdk.config("speed", 1), 1, "the fallback until values arrive");
-  sdk.init({ key: game.key, version: "1.0.0", endpoint: ENDPOINT });
-  await sdk.ready;
-  console.error = realError;
-  assert.equal(calls, 1);
-  stop();
-  const mine = sdk.variant("pace");
-  assert.ok(["control", "fast"].includes(mine));
-  assert.equal(sdk.config("speed", 1), mine === "fast" ? 3 : 2, "a variant's values override the base config");
-  assert.equal(sdk.config("greeting", ""), "hi");
-  assert.equal(sdk.config("missing", "fallback"), "fallback");
-  assert.equal(sdk.variant("not-running"), null);
+	const sdk = await load();
+	let calls = 0;
+	const stop = sdk.onConfig(() => {
+		calls++;
+	});
+	sdk.onConfig(() => {
+		throw new Error("a listener that throws must not break the others");
+	});
+	const realError = console.error;
+	console.error = () => {};
+	assert.equal(sdk.config("speed", 1), 1, "the fallback until values arrive");
+	sdk.init({ key: game.key, version: "1.0.0", endpoint: ENDPOINT });
+	await sdk.ready;
+	console.error = realError;
+	assert.equal(calls, 1);
+	stop();
+	const mine = sdk.variant("pace");
+	assert.ok(["control", "fast"].includes(mine));
+	assert.equal(sdk.config("speed", 1), mine === "fast" ? 3 : 2, "a variant's values override the base config");
+	assert.equal(sdk.config("greeting", ""), "hi");
+	assert.equal(sdk.config("missing", "fallback"), "fallback");
+	assert.equal(sdk.variant("not-running"), null);
 
-  await drain();
-  sdk.design("x");
-  await sdk.flush();
-  assert.deepEqual(net.posts.map((p) => p.body.ab), [{ pace: mine }, undefined], "reported with the first batch only");
-  const asg = (await env.DB.prepare("SELECT experiment, variant, install_id FROM assignments WHERE project_id = ?").bind(game.id).all()).results;
-  assert.deepEqual(asg, [{ experiment: "pace", variant: mine, install_id: page.storage.get("mw_id") }]);
+	await drain();
+	sdk.design("x");
+	await sdk.flush();
+	assert.deepEqual(
+		net.posts.map((p) => p.body.ab),
+		[{ pace: mine }, undefined],
+		"reported with the first batch only",
+	);
+	const asg = (
+		await env.DB.prepare("SELECT experiment, variant, install_id FROM assignments WHERE project_id = ?")
+			.bind(game.id)
+			.all()
+	).results;
+	assert.deepEqual(asg, [{ experiment: "pace", variant: mine, install_id: page.storage.get("mw_id") }]);
 
-  // The next launch, offline: the saved copy is used, the variant is the same, and ready still resolves.
-  net.mode = "offline";
-  const offline = await load();
-  offline.init({ key: game.key, version: "1.0.0", endpoint: ENDPOINT });
-  assert.equal(offline.variant("pace"), mine);
-  assert.equal(offline.config("greeting", ""), "hi");
-  await offline.ready;
+	// The next launch, offline: the saved copy is used, the variant is the same, and ready still resolves.
+	net.mode = "offline";
+	const offline = await load();
+	offline.init({ key: game.key, version: "1.0.0", endpoint: ENDPOINT });
+	assert.equal(offline.variant("pace"), mine);
+	assert.equal(offline.config("greeting", ""), "hi");
+	await offline.ready;
 });
 
 test("variants are handed out by weight", async () => {
-  const cached = JSON.stringify({ v: 1, values: {}, experiments: [{ id: "pace", variants: [{ name: "control", weight: 3, values: {} }, { name: "fast", weight: 1, values: {} }] }] });
-  net.mode = "offline";
-  let fast = 0;
-  for (let i = 0; i < 400; i++) {
-    browser({ mw_cfg: cached, mw_id: `install-${i}` });
-    const sdk = await load();
-    sdk.init({ key: "pk_x", version: "1.0.0", endpoint: ENDPOINT });
-    if (sdk.variant("pace") === "fast") fast++;
-  }
-  await drain();
-  assert.ok(fast > 70 && fast < 130, `about a quarter should be in "fast", got ${fast} of 400`);
+	const cached = JSON.stringify({
+		v: 1,
+		values: {},
+		experiments: [
+			{
+				id: "pace",
+				variants: [
+					{ name: "control", weight: 3, values: {} },
+					{ name: "fast", weight: 1, values: {} },
+				],
+			},
+		],
+	});
+	net.mode = "offline";
+	let fast = 0;
+	for (let i = 0; i < 400; i++) {
+		browser({ mw_cfg: cached, mw_id: `install-${i}` });
+		const sdk = await load();
+		sdk.init({ key: "pk_x", version: "1.0.0", endpoint: ENDPOINT });
+		if (sdk.variant("pace") === "fast") fast++;
+	}
+	await drain();
+	assert.ok(fast > 70 && fast < 130, `about a quarter should be in "fast", got ${fast} of 400`);
 });
 
 // --- performance: web vitals and frame rate
 
 // The browser's measuring tools, faked: observers the test can feed entries to, and frames it can run by hand.
-function browserPerformance({ types = ["largest-contentful-paint", "paint", "layout-shift", "event"], navigation = { responseStart: 180.4, loadEventEnd: 1250 } } = {}) {
-  const real = { PO: globalThis.PerformanceObserver, entries: performance.getEntriesByType, raf: globalThis.requestAnimationFrame };
-  const observers = {};
-  let next = null;
-  globalThis.PerformanceObserver = class {
-    static supportedEntryTypes = types;
-    constructor(cb) { this.cb = cb; }
-    observe(o) { observers[o.type] = { cb: this.cb, options: o }; }
-  };
-  performance.getEntriesByType = (type) => (type === "navigation" && navigation ? [navigation] : []);
-  globalThis.requestAnimationFrame = (cb) => { next = cb; return 1; };
-  return {
-    observers,
-    emit: (type, ...entries) => observers[type].cb({ getEntries: () => entries }),
-    frames: (...times) => { for (const t of times) { const cb = next; next = null; cb(t); } },
-    restore: () => { globalThis.PerformanceObserver = real.PO; performance.getEntriesByType = real.entries; if (real.raf) globalThis.requestAnimationFrame = real.raf; else delete globalThis.requestAnimationFrame; },
-  };
+function browserPerformance({
+	types = ["largest-contentful-paint", "paint", "layout-shift", "event"],
+	navigation = { responseStart: 180.4, loadEventEnd: 1250 },
+} = {}) {
+	const real = {
+		PO: globalThis.PerformanceObserver,
+		entries: performance.getEntriesByType,
+		raf: globalThis.requestAnimationFrame,
+	};
+	const observers = {};
+	let next = null;
+	globalThis.PerformanceObserver = class {
+		static supportedEntryTypes = types;
+		constructor(cb) {
+			this.cb = cb;
+		}
+		observe(o) {
+			observers[o.type] = { cb: this.cb, options: o };
+		}
+	};
+	performance.getEntriesByType = (type) => (type === "navigation" && navigation ? [navigation] : []);
+	globalThis.requestAnimationFrame = (cb) => {
+		next = cb;
+		return 1;
+	};
+	return {
+		observers,
+		emit: (type, ...entries) => observers[type].cb({ getEntries: () => entries }),
+		frames: (...times) => {
+			for (const t of times) {
+				const cb = next;
+				next = null;
+				cb(t);
+			}
+		},
+		restore: () => {
+			globalThis.PerformanceObserver = real.PO;
+			performance.getEntriesByType = real.entries;
+			if (real.raf) globalThis.requestAnimationFrame = real.raf;
+			else delete globalThis.requestAnimationFrame;
+		},
+	};
 }
-const perfRows = async (id) => Object.fromEntries((await stored(id)).filter((r) => r.type === "perf").map((r) => [r.name, r.value]));
+const perfRows = async (id) =>
+	Object.fromEntries((await stored(id)).filter((r) => r.type === "perf").map((r) => [r.name, r.value]));
 
 test("web vitals and frame rate are measured by the browser and sent once, when the page is first hidden", async () => {
-  const game = await newGame();
-  const b = browserPerformance();
-  try {
-    const sdk = await start(game);
-    assert.deepEqual(Object.keys(b.observers).sort(), ["event", "largest-contentful-paint", "layout-shift", "paint"]);
-    assert.ok(Object.values(b.observers).every((o) => o.options.buffered), "entries from before init are still read");
-    b.emit("paint", { name: "first-paint", startTime: 300 }, { name: "first-contentful-paint", startTime: 412.6 });
-    b.emit("largest-contentful-paint", { startTime: 900 }, { startTime: 1840.2 }); // the last candidate is the one that counts
-    // Two bursts of layout shift; the worse one is the score. A shift right after input is the player's own doing.
-    b.emit("layout-shift", { startTime: 1000, value: 0.05 }, { startTime: 1500, value: 0.04 }, { startTime: 9000, value: 0.2, hadRecentInput: true }, { startTime: 20000, value: 0.03 });
-    b.emit("event", { duration: 500 }, { interactionId: 7, duration: 64 }, { interactionId: 8, duration: 216 }, { interactionId: 9, duration: 48 });
-    // 61 smooth frames (16 ms apart), then one that took 200 ms.
-    b.frames(...Array.from({ length: 62 }, (_, i) => 1000 + i * 16), 1000 + 61 * 16 + 200);
-    hide();
-    await drain();
-    assert.deepEqual(await perfRows(game.id), { fcp: 412.6, lcp: 1840.2, cls: 0.09, inp: 216, ttfb: 180.4, load: 1250, fps: 52.721, slow_frames: 1.613 });
+	const game = await newGame();
+	const b = browserPerformance();
+	try {
+		await start(game);
+		assert.deepEqual(Object.keys(b.observers).sort(), ["event", "largest-contentful-paint", "layout-shift", "paint"]);
+		assert.ok(
+			Object.values(b.observers).every((o) => o.options.buffered),
+			"entries from before init are still read",
+		);
+		b.emit("paint", { name: "first-paint", startTime: 300 }, { name: "first-contentful-paint", startTime: 412.6 });
+		b.emit("largest-contentful-paint", { startTime: 900 }, { startTime: 1840.2 }); // the last candidate is the one that counts
+		// Two bursts of layout shift; the worse one is the score. A shift right after input is the player's own doing.
+		b.emit(
+			"layout-shift",
+			{ startTime: 1000, value: 0.05 },
+			{ startTime: 1500, value: 0.04 },
+			{ startTime: 9000, value: 0.2, hadRecentInput: true },
+			{ startTime: 20000, value: 0.03 },
+		);
+		b.emit(
+			"event",
+			{ duration: 500 },
+			{ interactionId: 7, duration: 64 },
+			{ interactionId: 8, duration: 216 },
+			{ interactionId: 9, duration: 48 },
+		);
+		// 61 smooth frames (16 ms apart), then one that took 200 ms.
+		b.frames(...Array.from({ length: 62 }, (_, i) => 1000 + i * 16), 1000 + 61 * 16 + 200);
+		hide();
+		await drain();
+		assert.deepEqual(await perfRows(game.id), {
+			fcp: 412.6,
+			lcp: 1840.2,
+			cls: 0.09,
+			inp: 216,
+			ttfb: 180.4,
+			load: 1250,
+			fps: 52.721,
+			slow_frames: 1.613,
+		});
 
-    // Coming back and leaving again: the page-load numbers are not sent twice, the frame rate of the new stretch is.
-    show();
-    b.frames(...Array.from({ length: 62 }, (_, i) => 50000 + i * 10));
-    hide();
-    await drain();
-    const rows = (await stored(game.id)).filter((r) => r.type === "perf");
-    assert.equal(rows.filter((r) => r.name === "lcp").length, 1);
-    assert.deepEqual(rows.filter((r) => r.name === "fps").map((r) => r.value), [52.721, 100], "the time spent hidden is not counted as one long frame");
-    assert.ok(net.posts.every((p) => p.status === 204), "the Worker accepts every measurement");
-    void sdk;
-  } finally { b.restore(); }
+		// Coming back and leaving again: the page-load numbers are not sent twice, the frame rate of the new stretch is.
+		show();
+		b.frames(...Array.from({ length: 62 }, (_, i) => 50000 + i * 10));
+		hide();
+		await drain();
+		const rows = (await stored(game.id)).filter((r) => r.type === "perf");
+		assert.equal(rows.filter((r) => r.name === "lcp").length, 1);
+		assert.deepEqual(
+			rows.filter((r) => r.name === "fps").map((r) => r.value),
+			[52.721, 100],
+			"the time spent hidden is not counted as one long frame",
+		);
+		assert.ok(
+			net.posts.every((p) => p.status === 204),
+			"the Worker accepts every measurement",
+		);
+	} finally {
+		b.restore();
+	}
 });
 
 test("only what the browser can measure is sent, and performance: false sends none of it", async () => {
-  const game = await newGame();
-  let b = browserPerformance({ types: ["paint"], navigation: null });
-  try {
-    await start(game);
-    assert.deepEqual(Object.keys(b.observers), ["paint"]);
-    b.emit("paint", { name: "first-contentful-paint", startTime: 300 });
-    b.frames(1, 2, 3); // too few frames to call a frame rate
-    hide();
-    await drain();
-    assert.deepEqual(await perfRows(game.id), { fcp: 300 }, "no layout-shift support means no score, not a score of 0");
-  } finally { b.restore(); }
+	const game = await newGame();
+	let b = browserPerformance({ types: ["paint"], navigation: null });
+	try {
+		await start(game);
+		assert.deepEqual(Object.keys(b.observers), ["paint"]);
+		b.emit("paint", { name: "first-contentful-paint", startTime: 300 });
+		b.frames(1, 2, 3); // too few frames to call a frame rate
+		hide();
+		await drain();
+		assert.deepEqual(await perfRows(game.id), { fcp: 300 }, "no layout-shift support means no score, not a score of 0");
+	} finally {
+		b.restore();
+	}
 
-  browser();
-  const other = await newGame();
-  b = browserPerformance();
-  try {
-    await start(other, { performance: false });
-    assert.deepEqual(Object.keys(b.observers), []);
-    hide();
-    await drain();
-    assert.deepEqual(await perfRows(other.id), {});
-    assert.deepEqual((await stored(other.id)).map((r) => r.type), ["session_start", "session_end"]);
-  } finally { b.restore(); }
+	browser();
+	const other = await newGame();
+	b = browserPerformance();
+	try {
+		await start(other, { performance: false });
+		assert.deepEqual(Object.keys(b.observers), []);
+		hide();
+		await drain();
+		assert.deepEqual(await perfRows(other.id), {});
+		assert.deepEqual(
+			(await stored(other.id)).map((r) => r.type),
+			["session_start", "session_end"],
+		);
+	} finally {
+		b.restore();
+	}
 });

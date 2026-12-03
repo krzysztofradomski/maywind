@@ -12,56 +12,70 @@ const MAX_SKEW_MS = 3600 * 1000;
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
 const VERSION = /^[A-Za-z0-9._+-]{1,32}$/;
 
-export type Row = Omit<EventRow, "country">; // the country comes from the request, not the payload
+type Row = Omit<EventRow, "country">; // the country comes from the request, not the payload
 
 export type Batch = { key: string; rows: Row[]; ab: [experiment: string, variant: string][] };
 
 // Error messages are free text from any game client. Keep them printable and short so they can't smuggle
 // control characters or hidden lines into logs, pages or an AI agent's context.
-export const cleanText = (s: string, max = 300) => s.replace(CONTROL, " ").trim().slice(0, max);
+// Text from a request body: a string or number as written, anything else (an object, a list) as "",
+// so "[object Object]" never becomes a game's or an experiment's name.
+export const asText = (v: unknown): string => (typeof v === "string" || typeof v === "number" ? String(v) : "");
+
+const cleanText = (s: string, max = 300) => s.replace(CONTROL, " ").trim().slice(0, max);
 
 // Returns the batch or an error message. One bad event rejects the whole batch (the SDK drops 4xx batches).
 export function validate(body: unknown, now = Date.now()): Batch | string {
-  if (!body || typeof body !== "object" || Array.isArray(body)) return "body must be an object";
-  const b = body as Record<string, unknown>;
-  if (typeof b.key !== "string" || b.key.length > 64) return "bad key";
-  if (typeof b.install !== "string" || !ID.test(b.install)) return "bad install";
-  if (typeof b.session !== "string" || !ID.test(b.session)) return "bad session";
-  if (!isPlatform(b.platform)) return "bad platform";
-  if (typeof b.version !== "string" || !VERSION.test(b.version)) return "bad version";
-  if (!Array.isArray(b.events) || b.events.length === 0 || b.events.length > MAX_EVENTS) return `events must be 1-${MAX_EVENTS} items`;
+	if (!body || typeof body !== "object" || Array.isArray(body)) return "body must be an object";
+	const b = body as Record<string, unknown>;
+	if (typeof b.key !== "string" || b.key.length > 64) return "bad key";
+	if (typeof b.install !== "string" || !ID.test(b.install)) return "bad install";
+	if (typeof b.session !== "string" || !ID.test(b.session)) return "bad session";
+	if (!isPlatform(b.platform)) return "bad platform";
+	if (typeof b.version !== "string" || !VERSION.test(b.version)) return "bad version";
+	if (!Array.isArray(b.events) || b.events.length === 0 || b.events.length > MAX_EVENTS)
+		return `events must be 1-${MAX_EVENTS} items`;
 
-  const ab: Batch["ab"] = [];
-  if (b.ab !== undefined) {
-    if (!b.ab || typeof b.ab !== "object" || Array.isArray(b.ab)) return "bad ab";
-    const entries = Object.entries(b.ab as Record<string, unknown>);
-    if (entries.length > MAX_EXPERIMENTS) return `ab: at most ${MAX_EXPERIMENTS} experiments`;
-    for (const [exp, variant] of entries) {
-      if (!NAME.test(exp) || typeof variant !== "string" || !NAME.test(variant)) return "bad ab";
-      ab.push([exp, variant]);
-    }
-  }
+	const ab: Batch["ab"] = [];
+	if (b.ab !== undefined) {
+		if (!b.ab || typeof b.ab !== "object" || Array.isArray(b.ab)) return "bad ab";
+		const entries = Object.entries(b.ab as Record<string, unknown>);
+		if (entries.length > MAX_EXPERIMENTS) return `ab: at most ${MAX_EXPERIMENTS} experiments`;
+		for (const [exp, variant] of entries) {
+			if (!NAME.test(exp) || typeof variant !== "string" || !NAME.test(variant)) return "bad ab";
+			ab.push([exp, variant]);
+		}
+	}
 
-  const rows: Row[] = [];
-  for (const e of b.events as unknown[]) {
-    if (!e || typeof e !== "object") return "bad event";
-    const { type, name, status, value, item, currency, ts } = e as Record<string, unknown>;
-    const why = problem(e as Record<string, unknown>);
-    // The order below matches what games have always been told: type, then time, then the rest.
-    if (why === "bad event type") return why;
-    if (typeof ts !== "number" || !Number.isInteger(ts) || ts < now - MAX_AGE_MS || ts > now + MAX_SKEW_MS) return "bad ts";
-    if (why) return why;
-    const t = type as string;
-    const n = t === "error" ? cleanText(name as string) : NAMED.includes(t) ? (name as string) : null;
-    const s = t === "error" ? ((status as string | undefined) ?? "error") : t in STATUS ? (status as string) : null;
-    const c = t === "business" ? (currency as string) : null;
+	const rows: Row[] = [];
+	for (const e of b.events as unknown[]) {
+		if (!e || typeof e !== "object") return "bad event";
+		const { type, name, status, value, item, currency, ts } = e as Record<string, unknown>;
+		const why = problem(e as Record<string, unknown>);
+		// The order below matches what games have always been told: type, then time, then the rest.
+		if (why === "bad event type") return why;
+		if (typeof ts !== "number" || !Number.isInteger(ts) || ts < now - MAX_AGE_MS || ts > now + MAX_SKEW_MS)
+			return "bad ts";
+		if (why) return why;
+		const t = type as string;
+		const n = t === "error" ? cleanText(name as string) : NAMED.includes(t) ? (name as string) : null;
+		const s = t === "error" ? ((status as string | undefined) ?? "error") : t in STATUS ? (status as string) : null;
+		const c = t === "business" ? (currency as string) : null;
 
-    rows.push({
-      install_id: b.install, session_id: b.session, platform: b.platform, version: b.version,
-      type: t, name: n, status: s, value: typeof value === "number" ? value : null,
-      item: typeof item === "string" ? item : null, currency: c,
-      ts, day: new Date(ts).toISOString().slice(0, 10),
-    });
-  }
-  return { key: b.key, rows, ab };
+		rows.push({
+			install_id: b.install,
+			session_id: b.session,
+			platform: b.platform,
+			version: b.version,
+			type: t,
+			name: n,
+			status: s,
+			value: typeof value === "number" ? value : null,
+			item: typeof item === "string" ? item : null,
+			currency: c,
+			ts,
+			day: new Date(ts).toISOString().slice(0, 10),
+		});
+	}
+	return { key: b.key, rows, ab };
 }

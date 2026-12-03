@@ -1,102 +1,224 @@
 // The admin app itself, run in a DOM (happy-dom) and talking to the real Worker: sign-in, every screen, the charts.
-import { test, before, after, afterEach } from "node:test";
+
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { after, afterEach, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { Window } from "happy-dom";
 import { getPlatformProxy } from "wrangler";
-import worker from "../src/index.ts";
+import { fmt } from "../admin/src/lib.ts";
 import { METRIC } from "../src/catalogue.ts";
 import { DEMO_PARTS } from "../src/demo.ts";
-import { fmt } from "../admin/src/lib.ts";
+import worker from "../src/index.ts";
 
 const OUT = "test/.build";
-let proxy, env, win, session = "", jar = "", requests = [], copied = "", downloads = [], n = 0, charts, preact;
+let proxy,
+	env,
+	win,
+	session = "",
+	jar = "",
+	requests = [],
+	copied = "",
+	downloads = [],
+	n = 0,
+	charts,
+	preact;
 
 // --- the Worker, with the demo game loaded
 
 before(async () => {
-  proxy = await getPlatformProxy({ configPath: "wrangler.jsonc", persist: false });
-  env = { ...proxy.env, ADMIN_TOKEN: "s3cret", INGEST_URL: "" };
-  const sql = readdirSync("migrations").sort().map((f) => readFileSync(`migrations/${f}`, "utf8")).join(";\n").replace(/--.*$/gm, "");
-  for (const stmt of sql.split(";").map((s) => s.trim()).filter(Boolean)) await env.DB.prepare(stmt).run();
-  for (let part = 0; part < DEMO_PARTS; part++) await server("/api/demo", { method: "POST", body: { part } });
-  // One sign-in for the whole file (the Worker allows ten tries a minute); each test starts with this cookie.
-  const signIn = await worker.fetch(new Request("http://x/api/login", { method: "POST", body: JSON.stringify({ token: "s3cret" }) }), env, proxy.ctx);
-  session = signIn.headers.get("set-cookie").split(";")[0];
+	proxy = await getPlatformProxy({ configPath: "wrangler.jsonc", persist: false });
+	env = { ...proxy.env, ADMIN_TOKEN: "s3cret", INGEST_URL: "" };
+	const sql = readdirSync("migrations")
+		.sort()
+		.map((f) => readFileSync(`migrations/${f}`, "utf8"))
+		.join(";\n")
+		.replace(/--.*$/gm, "");
+	for (const stmt of sql
+		.split(";")
+		.map((s) => s.trim())
+		.filter(Boolean))
+		await env.DB.prepare(stmt).run();
+	for (let part = 0; part < DEMO_PARTS; part++) await server("/api/demo", { method: "POST", body: { part } });
+	// One sign-in for the whole file (the Worker allows ten tries a minute); each test starts with this cookie.
+	const signIn = await worker.fetch(
+		new Request("http://x/api/login", { method: "POST", body: JSON.stringify({ token: "s3cret" }) }),
+		env,
+		proxy.ctx,
+	);
+	session = signIn.headers.get("set-cookie").split(";")[0];
 
-  // The app as the build makes it, except that preact stays outside the bundle so tests share its one copy.
-  mkdirSync(OUT, { recursive: true });
-  const common = { bundle: true, format: "esm", target: "es2022", jsx: "automatic", jsxImportSource: "preact",
-    external: ["preact", "preact/*"], loader: { ".css": "empty", ".woff2": "empty" }, logLevel: "silent" };
-  await build({ ...common, entryPoints: ["admin/src/main.tsx"], outfile: `${OUT}/app.mjs` });
-  await build({ ...common, outfile: `${OUT}/parts.mjs`, stdin: { resolveDir: ".", loader: "ts", contents:
-    'export * from "./admin/src/charts.tsx"; export { Delta, Widget } from "./admin/src/widgets.tsx"; export { csv, AppCtx } from "./admin/src/lib.ts";' } });
+	// The app as the build makes it, except that preact stays outside the bundle so tests share its one copy.
+	mkdirSync(OUT, { recursive: true });
+	const common = {
+		bundle: true,
+		format: "esm",
+		target: "es2022",
+		jsx: "automatic",
+		jsxImportSource: "preact",
+		external: ["preact", "preact/*"],
+		loader: { ".css": "empty", ".woff2": "empty" },
+		logLevel: "silent",
+	};
+	await build({ ...common, entryPoints: ["admin/src/main.tsx"], outfile: `${OUT}/app.mjs` });
+	await build({
+		...common,
+		outfile: `${OUT}/parts.mjs`,
+		stdin: {
+			resolveDir: ".",
+			loader: "ts",
+			contents:
+				'export * from "./admin/src/charts.tsx"; export { Delta, Widget } from "./admin/src/widgets.tsx"; export { csv, AppCtx } from "./admin/src/lib.ts";',
+		},
+	});
 });
-after(async () => { await proxy?.dispose(); });
+after(async () => {
+	await proxy?.dispose();
+});
 
 // Straight to the Worker as the admin token holder: for setting things up and for checking what the app did.
 async function server(path, { method = "GET", body } = {}) {
-  const res = await worker.fetch(new Request(`http://x${path}`, { method, body: body && JSON.stringify(body), headers: { authorization: "Bearer s3cret" } }), env, proxy.ctx);
-  return res.json();
+	const res = await worker.fetch(
+		new Request(`http://x${path}`, {
+			method,
+			body: body && JSON.stringify(body),
+			headers: { authorization: "Bearer s3cret" },
+		}),
+		env,
+		proxy.ctx,
+	);
+	return res.json();
 }
-const ingest = (key, install, events) => worker.fetch(new Request("http://x/v1/e", { method: "POST", body: JSON.stringify({
-  key, install, session: `session-${install}`, platform: "web", version: "1.0.0", events: events.map((e) => ({ ts: Date.now(), ...e })) }) }), env, proxy.ctx);
+const ingest = (key, install, events) =>
+	worker.fetch(
+		new Request("http://x/v1/e", {
+			method: "POST",
+			body: JSON.stringify({
+				key,
+				install,
+				session: `session-${install}`,
+				platform: "web",
+				version: "1.0.0",
+				events: events.map((e) => ({ ts: Date.now(), ...e })),
+			}),
+		}),
+		env,
+		proxy.ctx,
+	);
 
 // --- the browser
 
-const GLOBALS = ["window", "document", "location", "history", "localStorage", "HTMLElement", "Element", "Node", "Event", "KeyboardEvent", "MouseEvent",
-  "MutationObserver", "getComputedStyle", "matchMedia", "devicePixelRatio"];
+const GLOBALS = [
+	"window",
+	"document",
+	"location",
+	"history",
+	"localStorage",
+	"HTMLElement",
+	"Element",
+	"Node",
+	"Event",
+	"KeyboardEvent",
+	"MouseEvent",
+	"MutationObserver",
+	"getComputedStyle",
+	"matchMedia",
+	"devicePixelRatio",
+];
 const saved = {};
 
 function openBrowser(hash = "#/") {
-  win = new Window({ url: `http://x/${hash}` });
-  win.document.body.innerHTML = '<div id="app"></div>';
-  for (const k of GLOBALS) { saved[k] = Object.getOwnPropertyDescriptor(globalThis, k); Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: win[k] }); }
-  for (const k of ["addEventListener", "removeEventListener", "dispatchEvent"]) globalThis[k] = win[k].bind(win);
-  Object.defineProperty(globalThis, "navigator", { configurable: true, writable: true, value: { clipboard: { writeText: async (t) => { copied = t; } } } });
-  // No layout engine: every measured element is 900 wide and canvases draw nowhere. Frames do arrive (Preact runs
-  // effects after one), so the wind field animates into the void until its page is left.
-  globalThis.ResizeObserver = class { constructor(cb) { this.cb = cb; } observe() { this.cb([{ contentRect: { width: 900, height: 300 } }]); } disconnect() {} };
-  const ink = new Proxy({}, { get: (t, k) => t[k] ?? (() => ink), set: (t, k, v) => { t[k] = v; return true; } });
-  win.HTMLCanvasElement.prototype.getContext = () => ink;
-  globalThis.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 2);
-  globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
-  globalThis.confirm = () => true;
-  const follow = win.HTMLAnchorElement.prototype.click;
-  win.HTMLAnchorElement.prototype.click = function () { if (this.download) downloads.push(this.download); else follow.call(this); };
-  jar = ""; requests = []; copied = ""; downloads = [];
-  // Requests go to the Worker, with the session cookie a browser would keep.
-  globalThis.fetch = async (url, init = {}) => {
-    const u = new URL(String(url), "http://x");
-    requests.push(`${init.method ?? "GET"} ${u.pathname}${u.search}`);
-    const headers = new Headers(init.headers);
-    if (jar) headers.set("cookie", jar);
-    const res = await worker.fetch(new Request(`http://x${u.pathname}${u.search}`, { method: init.method, body: init.body, headers }), env, proxy.ctx);
-    const cookie = res.headers.get("set-cookie");
-    if (cookie) jar = cookie.split(";")[0];
-    return res;
-  };
+	win = new Window({ url: `http://x/${hash}` });
+	win.document.body.innerHTML = '<div id="app"></div>';
+	for (const k of GLOBALS) {
+		saved[k] = Object.getOwnPropertyDescriptor(globalThis, k);
+		Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: win[k] });
+	}
+	for (const k of ["addEventListener", "removeEventListener", "dispatchEvent"]) globalThis[k] = win[k].bind(win);
+	Object.defineProperty(globalThis, "navigator", {
+		configurable: true,
+		writable: true,
+		value: {
+			clipboard: {
+				writeText: async (t) => {
+					copied = t;
+				},
+			},
+		},
+	});
+	// No layout engine: every measured element is 900 wide and canvases draw nowhere. Frames do arrive (Preact runs
+	// effects after one), so the wind field animates into the void until its page is left.
+	globalThis.ResizeObserver = class {
+		constructor(cb) {
+			this.cb = cb;
+		}
+		observe() {
+			this.cb([{ contentRect: { width: 900, height: 300 } }]);
+		}
+		disconnect() {}
+	};
+	const ink = new Proxy(
+		{},
+		{
+			get: (t, k) => t[k] ?? (() => ink),
+			set: (t, k, v) => {
+				t[k] = v;
+				return true;
+			},
+		},
+	);
+	win.HTMLCanvasElement.prototype.getContext = () => ink;
+	globalThis.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 2);
+	globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+	globalThis.confirm = () => true;
+	const follow = win.HTMLAnchorElement.prototype.click;
+	win.HTMLAnchorElement.prototype.click = function () {
+		if (this.download) downloads.push(this.download);
+		else follow.call(this);
+	};
+	jar = "";
+	requests = [];
+	copied = "";
+	downloads = [];
+	// Requests go to the Worker, with the session cookie a browser would keep.
+	globalThis.fetch = async (url, init = {}) => {
+		const u = new URL(String(url), "http://x");
+		requests.push(`${init.method ?? "GET"} ${u.pathname}${u.search}`);
+		const headers = new Headers(init.headers);
+		if (jar) headers.set("cookie", jar);
+		const res = await worker.fetch(
+			new Request(`http://x${u.pathname}${u.search}`, { method: init.method, body: init.body, headers }),
+			env,
+			proxy.ctx,
+		);
+		const cookie = res.headers.get("set-cookie");
+		if (cookie) jar = cookie.split(";")[0];
+		return res;
+	};
 }
 const realFetch = globalThis.fetch;
 afterEach(async () => {
-  if (!win) return;
-  if (preact) preact.render(null, win.document.getElementById("app")); // unmount: clears the app's timers
-  await new Promise((r) => setTimeout(r, 0));
-  await win.happyDOM.close();
-  for (const k of GLOBALS) { if (saved[k]) Object.defineProperty(globalThis, k, saved[k]); else delete globalThis[k]; }
-  globalThis.fetch = realFetch;
-  win = null;
+	if (!win) return;
+	if (preact) preact.render(null, win.document.getElementById("app")); // unmount: clears the app's timers
+	await new Promise((r) => setTimeout(r, 0));
+	await win.happyDOM.close();
+	for (const k of GLOBALS) {
+		if (saved[k]) Object.defineProperty(globalThis, k, saved[k]);
+		else delete globalThis[k];
+	}
+	globalThis.fetch = realFetch;
+	win = null;
 });
 
 // Opens the app at a page. Signed in already unless told otherwise.
 async function open(hash = "#/", { signedIn = true } = {}) {
-  openBrowser(hash);
-  preact = await import("preact");
-  if (signedIn) jar = session;
-  await import(`${pathToFileURL(`${OUT}/app.mjs`)}?${++n}`);
-  await until(() => $(signedIn ? ".shell" : ".login"), "the app to start");
+	openBrowser(hash);
+	preact = await import("preact");
+	if (signedIn) jar = session;
+	n += 1; // a new address each time, so every test gets a fresh copy of the app
+	await import(`${pathToFileURL(`${OUT}/app.mjs`)}?${n}`);
+	await until(() => $(signedIn ? ".shell" : ".login"), "the app to start");
 }
 
 // --- finding and using what is on screen
@@ -109,564 +231,859 @@ const tick = (ms = 12) => new Promise((r) => setTimeout(r, ms));
 // cannot type inside that frame, so a test waits it out before using a form.
 const settled = () => tick(60);
 async function until(fn, what, ms = 4000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    let got; try { got = fn(); } catch { got = null; }
-    if (got) return got;
-    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}. On screen: ${text().slice(0, 300)}`);
-    await tick();
-  }
+	const end = Date.now() + ms;
+	for (;;) {
+		let got;
+		try {
+			got = fn();
+		} catch {
+			got = null;
+		}
+		if (got) return got;
+		if (Date.now() > end) throw new Error(`Timed out waiting for ${what}. On screen: ${text().slice(0, 300)}`);
+		await tick();
+	}
 }
 // A button or link by what it says, its title or its accessible name.
-const control = (label, root = win.document) => $$("button, a, [role=option]", root)
-  .find((b) => text(b) === label || b.title === label || b.getAttribute("aria-label") === label || ($("b", b) && text($("b", b)) === label));
-const click = async (label, root) => { (await until(() => control(label, root), `"${label}"`)).click(); await tick(); };
-const field = (label, root = win.document) => $$("input, textarea, select", root).find((i) => i.getAttribute("aria-label") === label || i.placeholder === label || text(i.closest("label") ?? i).startsWith(label));
+const control = (label, root = win.document) =>
+	$$("button, a, [role=option]", root).find(
+		(b) =>
+			text(b) === label ||
+			b.title === label ||
+			b.getAttribute("aria-label") === label ||
+			($("b", b) && text($("b", b)) === label),
+	);
+const click = async (label, root) => {
+	(await until(() => control(label, root), `"${label}"`)).click();
+	await tick();
+};
+const field = (label, root = win.document) =>
+	$$("input, textarea, select", root).find(
+		(i) =>
+			i.getAttribute("aria-label") === label ||
+			i.placeholder === label ||
+			text(i.closest("label") ?? i).startsWith(label),
+	);
 async function type(label, value, root) {
-  const el = await until(() => field(label, root), `the field "${label}"`);
-  el.value = value;
-  el.dispatchEvent(new win.Event(el.tagName === "SELECT" || el.type === "date" ? "change" : "input", { bubbles: true }));
-  await tick();
+	const el = await until(() => field(label, root), `the field "${label}"`);
+	el.value = value;
+	el.dispatchEvent(
+		new win.Event(el.tagName === "SELECT" || el.type === "date" ? "change" : "input", { bubbles: true }),
+	);
+	await tick();
 }
 const widget = (title) => $$("section.cell").find((s) => text($("h3", s)) === title);
-const loaded = (title) => until(() => { const w = widget(title); return w && !$(".empty:empty", w) && ($("svg, table, .empty", $(".wbody", w)) ? w : null); }, `the widget "${title}"`);
+const loaded = (title) =>
+	until(() => {
+		const w = widget(title);
+		return w && !$(".empty:empty", w) && ($("svg, table, .empty", $(".wbody", w)) ? w : null);
+	}, `the widget "${title}"`);
 const lastRequest = (part) => requests.filter((r) => r.includes(part)).at(-1);
 
 // --- signing in
 
 test("a wrong token shows why; the right one opens the games list; signing out returns to sign-in", async () => {
-  await open("#/", { signedIn: false });
-  assert.match(text(), /Sign in with the admin token/);
-  await type("Admin token", "guess");
-  await click("Sign in");
-  await until(() => /doesn't match this deployment's ADMIN_TOKEN/.test(text($(".err"))), "the refusal");
-  await type("Admin token", "s3cret");
-  await click("Sign in");
-  await until(() => $(".shell"), "the app");
-  assert.match(text($(".head")), /Your games/);
-  assert.match(jar, /^mw_session=\d+\.[0-9a-f]{64}$/, "the session cookie is set");
-  await click("Sign out");
-  // The app reloads the page after signing out; here that is a fresh start with the cleared cookie.
-  await until(() => lastRequest("POST /api/logout"), "the sign-out call");
-  assert.equal(jar, "mw_session=");
+	await open("#/", { signedIn: false });
+	assert.match(text(), /Sign in with the admin token/);
+	await type("Admin token", "guess");
+	await click("Sign in");
+	await until(() => /doesn't match this deployment's ADMIN_TOKEN/.test(text($(".err"))), "the refusal");
+	await type("Admin token", "s3cret");
+	await click("Sign in");
+	await until(() => $(".shell"), "the app");
+	assert.match(text($(".head")), /Your games/);
+	assert.match(jar, /^mw_session=\d+\.[0-9a-f]{64}$/, "the session cookie is set");
+	await click("Sign out");
+	// The app reloads the page after signing out; here that is a fresh start with the cleared cookie.
+	await until(() => lastRequest("POST /api/logout"), "the sign-out call");
+	assert.equal(jar, "mw_session=");
 });
 
 test("a session that ends while the app is open sends the user back to sign-in", async () => {
-  await open("#/g/demo/overview");
-  await loaded("Daily active installs");
-  jar = "";
-  await click("7 days");
-  await until(() => $(".login"), "the sign-in form");
+	await open("#/g/demo/overview");
+	await loaded("Daily active installs");
+	jar = "";
+	await click("7 days");
+	await until(() => $(".login"), "the sign-in form");
 });
 
 // --- games
 
 test("adding a game opens its setup page with its key; a test event from there is received", async () => {
-  await open("#/");
-  await until(() => /Paper Kites/.test(text($(".games"))), "the demo game's card");
-  assert.match(text($(".gamecard")), /active today, .* at this week’s peak/);
-  await type("Game name", "Kite Runner");
-  await click("Add game");
-  await until(() => /^#\/g\/p_[0-9a-f]+\/setup$/.test(location.hash), "the setup page");
-  await until(() => /Set up Kite Runner/.test(text($(".head"))), "the game's name");
-  const game = (await server("/api/games")).games.find((g) => g.name === "Kite Runner");
-  const key = (await server(`/api/games/${game.id}`)).public_key;
-  assert.ok($$(".codeblock").some((c) => text(c).includes(`key: "${key}"`)), "the snippet carries this game's key");
-  assert.match(text(), /Waiting for the first event/);
-  assert.equal(document.title, "Kite Runner · Maywind");
+	await open("#/");
+	await until(() => /Paper Kites/.test(text($(".games"))), "the demo game's card");
+	assert.match(text($(".gamecard")), /active today, .* at this week’s peak/);
+	await type("Game name", "Kite Runner");
+	await click("Add game");
+	await until(() => /^#\/g\/p_[0-9a-f]+\/setup$/.test(location.hash), "the setup page");
+	await until(() => /Set up Kite Runner/.test(text($(".head"))), "the game's name");
+	const game = (await server("/api/games")).games.find((g) => g.name === "Kite Runner");
+	const key = (await server(`/api/games/${game.id}`)).public_key;
+	assert.ok(
+		$$(".codeblock").some((c) => text(c).includes(`key: "${key}"`)),
+		"the snippet carries this game's key",
+	);
+	assert.match(text(), /Waiting for the first event/);
+	assert.equal(document.title, "Kite Runner · Maywind");
 
-  await click("Copy", $$(".codeblock").find((c) => text(c).startsWith(key)));
-  assert.equal(copied, key);
-  await click("Send a test event from here");
-  await until(() => /Sent\. It shows up on the Live page/.test(text()), "the confirmation");
-  await until(() => /Receiving events from 1 installs/.test(text()), "the page to notice the first event");
+	await click(
+		"Copy",
+		$$(".codeblock").find((c) => text(c).startsWith(key)),
+	);
+	assert.equal(copied, key);
+	await click("Send a test event from here");
+	await until(() => /Sent\. It shows up on the Live page/.test(text()), "the confirmation");
+	await until(() => /Receiving events from 1 installs/.test(text()), "the page to notice the first event");
 });
 
 test("a game is renamed from setup, and deleted only after its name is typed", async () => {
-  const { id } = await server("/api/games", { method: "POST", body: { name: "Old Name" } });
-  await open(`#/g/${id}/setup`);
-  await until(() => /Set up Old Name/.test(text()), "the setup page");
-  await settled();
-  const rename = () => control("Rename");
-  assert.equal(rename().disabled, true, "nothing to rename yet");
-  await type("Name", "New Name");
-  assert.equal(rename().disabled, false);
-  await click("Rename");
-  await until(() => text($(".gamepick")) === "New Name", "the new name in the sidebar");
+	const { id } = await server("/api/games", { method: "POST", body: { name: "Old Name" } });
+	await open(`#/g/${id}/setup`);
+	await until(() => /Set up Old Name/.test(text()), "the setup page");
+	await settled();
+	const rename = () => control("Rename");
+	assert.equal(rename().disabled, true, "nothing to rename yet");
+	await type("Name", "New Name");
+	assert.equal(rename().disabled, false);
+	await click("Rename");
+	await until(() => text($(".gamepick")) === "New Name", "the new name in the sidebar");
 
-  const del = () => control("Delete game");
-  assert.equal(del().disabled, true);
-  await type("Type “New Name” to confirm", "New Nam");
-  assert.equal(del().disabled, true, "a near miss is not enough");
-  await type("Type “New Name” to confirm", "New Name");
-  await click("Delete game");
-  await until(() => location.hash === "#/", "the games list");
-  await until(() => !/New Name/.test(text($(".games"))), "the game to be gone");
-  assert.equal((await server("/api/games")).games.some((g) => g.id === id), false);
+	const del = () => control("Delete game");
+	assert.equal(del().disabled, true);
+	await type("Type “New Name” to confirm", "New Nam");
+	assert.equal(del().disabled, true, "a near miss is not enough");
+	await type("Type “New Name” to confirm", "New Name");
+	await click("Delete game");
+	await until(() => location.hash === "#/", "the games list");
+	await until(() => !/New Name/.test(text($(".games"))), "the game to be gone");
+	assert.equal(
+		(await server("/api/games")).games.some((g) => g.id === id),
+		false,
+	);
 });
 
 test("a game, page or dashboard that does not exist says so and offers a way back", async () => {
-  await open("#/g/nope/overview");
-  await until(() => /No such game/.test(text()), "the message");
-  assert.ok(control("See all games"));
-  location.hash = "#/g/demo/nowhere";
-  await until(() => /Page not found/.test(text()), "the page message");
-  assert.ok(control("Back to the overview"));
-  location.hash = "#/g/demo/d/missing";
-  await until(() => /That dashboard is gone/.test(text()), "the dashboard message");
+	await open("#/g/nope/overview");
+	await until(() => /No such game/.test(text()), "the message");
+	assert.ok(control("See all games"));
+	location.hash = "#/g/demo/nowhere";
+	await until(() => /Page not found/.test(text()), "the page message");
+	assert.ok(control("Back to the overview"));
+	location.hash = "#/g/demo/d/missing";
+	await until(() => /That dashboard is gone/.test(text()), "the dashboard message");
 });
 
 // --- overview and filters
 
 test("the overview shows the numbers the API gives, a finding as its headline, and its charts", async () => {
-  await open("#/g/demo/overview");
-  const s = await server("/api/games/demo/summary");
-  await until(() => text($(".hero h2")) === s.insights[0].title, "the headline finding");
-  assert.deepEqual($$(".findings li b").map(text), s.insights.slice(1).map((f) => f.title));
-  const kpi = (label) => $$(".kpi").find((k) => text($("span", k)) === label);
-  for (const [label, key, unit] of [["Active installs", "active_installs", "count"], ["New installs", "new_installs", "count"], ["Day 1 retention", "d1", "percent"],
-    ["Average session", "session_length", "seconds"], ["Revenue", "revenue", "money"], ["Error-free sessions", "error_free_sessions", "percent"]]) {
-    assert.equal(text($("b", kpi(label))), fmt(s.current[key], unit, s.currency, true), label);
-  }
-  assert.match(text(kpi("Active installs")), /% vs before/);
-  assert.match(text(kpi("Day 1 retention")), /pts vs before/, "rates compare in points");
+	await open("#/g/demo/overview");
+	const s = await server("/api/games/demo/summary");
+	await until(() => text($(".hero h2")) === s.insights[0].title, "the headline finding");
+	assert.deepEqual(
+		$$(".findings li b").map(text),
+		s.insights.slice(1).map((f) => f.title),
+	);
+	const kpi = (label) => $$(".kpi").find((k) => text($("span", k)) === label);
+	for (const [label, key, unit] of [
+		["Active installs", "active_installs", "count"],
+		["New installs", "new_installs", "count"],
+		["Day 1 retention", "d1", "percent"],
+		["Average session", "session_length", "seconds"],
+		["Revenue", "revenue", "money"],
+		["Error-free sessions", "error_free_sessions", "percent"],
+	]) {
+		assert.equal(text($("b", kpi(label))), fmt(s.current[key], unit, s.currency, true), label);
+	}
+	assert.match(text(kpi("Active installs")), /% vs before/);
+	assert.match(text(kpi("Day 1 retention")), /pts vs before/, "rates compare in points");
 
-  const dau = await loaded("Daily active installs");
-  const api = await server("/api/games/demo/metrics/dau");
-  assert.equal(text($(".big", dau)), `${fmt(api.total, "count")}avg per day`);
-  assert.equal($(".wbody svg", dau).getAttribute("aria-label"), "Daily active installs");
-  assert.equal($(".legend", dau), null, "one series needs no legend");
-  assert.ok($$(".flag text", dau).length >= 1, "release days are flagged");
+	const dau = await loaded("Daily active installs");
+	const api = await server("/api/games/demo/metrics/dau");
+	assert.equal(text($(".big", dau)), `${fmt(api.total, "count")}avg per day`);
+	assert.equal($(".wbody svg", dau).getAttribute("aria-label"), "Daily active installs");
+	assert.equal($(".legend", dau), null, "one series needs no legend");
+	assert.ok($$(".flag text", dau).length >= 1, "release days are flagged");
 
-  const byPlatform = await loaded("New installs by platform");
-  assert.deepEqual($$(".legend span", byPlatform).map(text).sort(), ["android", "ios", "steam", "web"], "two or more series get a legend");
-  const colours = Object.fromEntries($$(".legend span", byPlatform).map((sp) => [text(sp), $("i", sp).style.background]));
-  const versions = await loaded("Version adoption");
-  assert.equal($$(".flag", versions).length, 0, "a chart split by version does not also flag versions");
-  await loaded("Progression funnel");
-  assert.match(text(widget("Progression funnel")), /biggest drop/);
-  await loaded("Top errors");
+	const byPlatform = await loaded("New installs by platform");
+	assert.deepEqual(
+		$$(".legend span", byPlatform).map(text).sort(),
+		["android", "ios", "steam", "web"],
+		"two or more series get a legend",
+	);
+	const colours = Object.fromEntries(
+		$$(".legend span", byPlatform).map((sp) => [text(sp), $("i", sp).style.background]),
+	);
+	const versions = await loaded("Version adoption");
+	assert.equal($$(".flag", versions).length, 0, "a chart split by version does not also flag versions");
+	await loaded("Progression funnel");
+	assert.match(text(widget("Progression funnel")), /biggest drop/);
+	await loaded("Top errors");
 
-  // A platform keeps its colour on another page.
-  location.hash = "#/g/demo/d/audience";
-  const active = await loaded("Active installs by platform");
-  for (const sp of $$(".legend span", active)) assert.equal($("i", sp).style.background, colours[text(sp)], `${text(sp)} keeps its colour`);
+	// A platform keeps its colour on another page.
+	location.hash = "#/g/demo/d/audience";
+	const active = await loaded("Active installs by platform");
+	for (const sp of $$(".legend span", active))
+		assert.equal($("i", sp).style.background, colours[text(sp)], `${text(sp)} keeps its colour`);
 });
 
 test("filters refetch for the chosen period and platform, and comparing adds the period before", async () => {
-  await open("#/g/demo/overview");
-  await loaded("Daily active installs");
-  await click("7 days");
-  const weekAgo = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
-  await until(() => lastRequest("/summary").includes(`from=${weekAgo}`), "a request for the last 7 days");
-  const week = await server(`/api/games/demo/summary?${lastRequest("/summary").split("?")[1]}`);
-  await until(() => text($$(".kpi b")[0]) === fmt(week.current.active_installs, "count", "USD", true), "the 7-day figure");
-  assert.equal(control("7 days").getAttribute("aria-pressed"), "true");
-  assert.equal(new URLSearchParams(lastRequest("/metrics/dau?").split("?")[1]).get("from"), weekAgo, "the charts follow the same period");
+	await open("#/g/demo/overview");
+	await loaded("Daily active installs");
+	await click("7 days");
+	const weekAgo = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
+	await until(() => lastRequest("/summary").includes(`from=${weekAgo}`), "a request for the last 7 days");
+	const week = await server(`/api/games/demo/summary?${lastRequest("/summary").split("?")[1]}`);
+	await until(
+		() => text($$(".kpi b")[0]) === fmt(week.current.active_installs, "count", "USD", true),
+		"the 7-day figure",
+	);
+	assert.equal(control("7 days").getAttribute("aria-pressed"), "true");
+	assert.equal(
+		new URLSearchParams(lastRequest("/metrics/dau?").split("?")[1]).get("from"),
+		weekAgo,
+		"the charts follow the same period",
+	);
 
-  await type("Platform", "ios");
-  await until(() => lastRequest("/summary")?.includes("platform=ios"), "a request for iOS only");
-  const ios = await server(`/api/games/demo/summary?${lastRequest("/summary").split("?")[1]}`);
-  await until(() => text($$(".kpi b")[0]) === fmt(ios.current.active_installs, "count", "USD", true), "the iOS figure");
-  assert.ok(ios.current.active_installs < week.current.active_installs);
+	await type("Platform", "ios");
+	await until(() => lastRequest("/summary")?.includes("platform=ios"), "a request for iOS only");
+	const ios = await server(`/api/games/demo/summary?${lastRequest("/summary").split("?")[1]}`);
+	await until(() => text($$(".kpi b")[0]) === fmt(ios.current.active_installs, "count", "USD", true), "the iOS figure");
+	assert.ok(ios.current.active_installs < week.current.active_installs);
 
-  const compare = $(".switch input");
-  compare.checked = true;
-  compare.dispatchEvent(new win.Event("change", { bubbles: true }));
-  const dau = await until(() => { const w = widget("Daily active installs"); return w && $(".big .delta", w) ? w : null; }, "the comparison");
-  assert.match(text($(".big", dau)), /vs before/);
-  assert.equal($$(".wbody svg path[stroke]", dau).length, 2, "the period before is drawn as a second, quiet line");
-  assert.equal($(".legend", dau), null, "and stays out of the legend");
+	const compare = $(".switch input");
+	compare.checked = true;
+	compare.dispatchEvent(new win.Event("change", { bubbles: true }));
+	const dau = await until(() => {
+		const w = widget("Daily active installs");
+		return w && $(".big .delta", w) ? w : null;
+	}, "the comparison");
+	assert.match(text($(".big", dau)), /vs before/);
+	assert.equal($$(".wbody svg path[stroke]", dau).length, 2, "the period before is drawn as a second, quiet line");
+	assert.equal($(".legend", dau), null, "and stays out of the legend");
 
-  await type("From", "2026-11-01");
-  await until(() => lastRequest("/summary")?.includes("from=2026-11-01"), "a request for the chosen dates");
-  assert.equal(control("7 days").getAttribute("aria-pressed"), "false", "a custom range is no longer one of the presets");
+	await type("From", "2026-11-01");
+	await until(() => lastRequest("/summary")?.includes("from=2026-11-01"), "a request for the chosen dates");
+	assert.equal(
+		control("7 days").getAttribute("aria-pressed"),
+		"false",
+		"a custom range is no longer one of the presets",
+	);
 });
 
 // --- widgets
 
 test("a widget explains itself, turns into a table, and downloads as CSV", async () => {
-  await open("#/g/demo/overview");
-  const w = await loaded("Daily active installs");
-  await click("What is this?", w);
-  assert.equal(text($(".about", w)), METRIC.dau.about);
-  await click("Show as a table", w);
-  await until(() => $("table.data", w), "the table");
-  assert.deepEqual($$("th", w).map(text), ["Day", "Daily active installs"]);
-  assert.equal($$("tbody tr", w).length, 30);
-  assert.equal(text($("tbody td", w)), new Date().toISOString().slice(0, 10), "newest day first");
+	await open("#/g/demo/overview");
+	const w = await loaded("Daily active installs");
+	await click("What is this?", w);
+	assert.equal(text($(".about", w)), METRIC.dau.about);
+	await click("Show as a table", w);
+	await until(() => $("table.data", w), "the table");
+	assert.deepEqual($$("th", w).map(text), ["Day", "Daily active installs"]);
+	assert.equal($$("tbody tr", w).length, 30);
+	assert.equal(text($("tbody td", w)), new Date().toISOString().slice(0, 10), "newest day first");
 
-  const blobs = [];
-  const make = URL.createObjectURL;
-  URL.createObjectURL = (b) => { blobs.push(b); return "blob:test"; };
-  try { await click("Download CSV", w); } finally { URL.createObjectURL = make; }
-  assert.deepEqual(downloads, ["dau.csv"]);
-  const lines = (await blobs[0].text()).split("\n");
-  assert.equal(lines[0], "Day,Daily active installs");
-  assert.equal(lines.length, 31);
+	const blobs = [];
+	const make = URL.createObjectURL;
+	URL.createObjectURL = (b) => {
+		blobs.push(b);
+		return "blob:test";
+	};
+	try {
+		await click("Download CSV", w);
+	} finally {
+		URL.createObjectURL = make;
+	}
+	assert.deepEqual(downloads, ["dau.csv"]);
+	const lines = (await blobs[0].text()).split("\n");
+	assert.equal(lines[0], "Day,Daily active installs");
+	assert.equal(lines.length, 31);
 });
 
 test("a chart's tooltip lists every series, and the arrow keys move it", async () => {
-  await open("#/g/demo/overview");
-  const w = await loaded("New installs by platform");
-  const svg = $(".wbody svg", w);
-  const key = (k) => { svg.dispatchEvent(new win.KeyboardEvent("keydown", { key: k, bubbles: true })); return tick(); };
-  assert.equal($(".tip", w), null);
-  await key("ArrowRight");
-  const days = (await server("/api/games/demo/metrics/new_installs?dim=platform")).days;
-  const label = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-  assert.equal(text($(".tip h4", w)), label(days[0]));
-  assert.deepEqual($$(".tip em", w).map(text).sort(), ["android", "ios", "steam", "web"]);
-  await key("ArrowRight");
-  assert.equal(text($(".tip h4", w)), label(days[1]));
-  await key("ArrowLeft");
-  assert.equal(text($(".tip h4", w)), label(days[0]));
-  await key("Escape");
-  assert.equal($(".tip", w), null);
+	await open("#/g/demo/overview");
+	const w = await loaded("New installs by platform");
+	const svg = $(".wbody svg", w);
+	const key = (k) => {
+		svg.dispatchEvent(new win.KeyboardEvent("keydown", { key: k, bubbles: true }));
+		return tick();
+	};
+	assert.equal($(".tip", w), null);
+	await key("ArrowRight");
+	const days = (await server("/api/games/demo/metrics/new_installs?dim=platform")).days;
+	const label = (d) =>
+		new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+	assert.equal(text($(".tip h4", w)), label(days[0]));
+	assert.deepEqual($$(".tip em", w).map(text).sort(), ["android", "ios", "steam", "web"]);
+	await key("ArrowRight");
+	assert.equal(text($(".tip h4", w)), label(days[1]));
+	await key("ArrowLeft");
+	assert.equal(text($(".tip h4", w)), label(days[0]));
+	await key("Escape");
+	assert.equal($(".tip", w), null);
 });
 
 // --- dashboards
 
 test("a built-in dashboard is duplicated, edited, saved and deleted", async () => {
-  await open("#/g/demo/d/quality");
-  await loaded("Error-free sessions");
-  assert.match(text($(".head")), /Quality.*Errors your players hit/);
-  await click("Duplicate to customise");
-  await until(() => /^#\/g\/demo\/d\/d[a-z0-9]+$/.test(location.hash), "the copy");
-  const id = location.hash.split("/").at(-1);
-  await until(() => text($(".head h1")) === "Quality (mine)", "the copy's name");
-  assert.ok(control("Quality (mine)", $(".side")), "it is in the sidebar");
-  const before = (await server("/api/games/demo/dashboards")).dashboards.find((d) => d.id === id);
+	await open("#/g/demo/d/quality");
+	await loaded("Error-free sessions");
+	assert.match(text($(".head")), /Quality.*Errors your players hit/);
+	await click("Duplicate to customise");
+	await until(() => /^#\/g\/demo\/d\/d[a-z0-9]+$/.test(location.hash), "the copy");
+	const id = location.hash.split("/").at(-1);
+	await until(() => text($(".head h1")) === "Quality (mine)", "the copy's name");
+	assert.ok(control("Quality (mine)", $(".side")), "it is in the sidebar");
+	const before = (await server("/api/games/demo/dashboards")).dashboards.find((d) => d.id === id);
 
-  await click("Edit");
-  await type("Dashboard name", "Crashes");
-  const first = () => text($("section.cell h3"));
-  assert.equal(first(), "Error-free sessions");
-  await click("Move later", $("section.cell"));
-  assert.equal(first(), "Errors by severity", "the first chart moved one place later");
-  await click("Remove", $("section.cell"));
-  assert.equal($$("section.cell").length, before.layout.length - 1);
-  await click("Change width", $("section.cell"));
+	await click("Edit");
+	await type("Dashboard name", "Crashes");
+	const first = () => text($("section.cell h3"));
+	assert.equal(first(), "Error-free sessions");
+	await click("Move later", $("section.cell"));
+	assert.equal(first(), "Errors by severity", "the first chart moved one place later");
+	await click("Remove", $("section.cell"));
+	assert.equal($$("section.cell").length, before.layout.length - 1);
+	await click("Change width", $("section.cell"));
 
-  await click("Add a chart");
-  const drawer = await until(() => $(".drawer"), "the chart picker");
-  await type("Search metrics, e.g. retention, revenue, level", "zzzz", drawer);
-  assert.match(text(drawer), /No metric matches “zzzz”/);
-  await type("Search metrics, e.g. retention, revenue, level", "paying", drawer);
-  await click("Paying installs", drawer);
-  assert.equal(text($("header h2", drawer)), "Paying installs");
-  await type("Split by", "platform", drawer);
-  await until(() => /Paying installs by platform/.test(text($("section.cell h3", drawer))), "the preview to follow");
-  await click("Table", drawer);
-  await type("Title (optional)", "Who pays", drawer);
-  await click("Add to dashboard", drawer);
-  await click("Close", drawer);
-  await click("Save dashboard");
-  await until(() => text($(".head h1")) === "Crashes", "the saved name");
+	await click("Add a chart");
+	const drawer = await until(() => $(".drawer"), "the chart picker");
+	await type("Search metrics, e.g. retention, revenue, level", "zzzz", drawer);
+	assert.match(text(drawer), /No metric matches “zzzz”/);
+	await type("Search metrics, e.g. retention, revenue, level", "paying", drawer);
+	await click("Paying installs", drawer);
+	assert.equal(text($("header h2", drawer)), "Paying installs");
+	await type("Split by", "platform", drawer);
+	await until(() => /Paying installs by platform/.test(text($("section.cell h3", drawer))), "the preview to follow");
+	await click("Table", drawer);
+	await type("Title (optional)", "Who pays", drawer);
+	await click("Add to dashboard", drawer);
+	await click("Close", drawer);
+	await click("Save dashboard");
+	await until(() => text($(".head h1")) === "Crashes", "the saved name");
 
-  const after = (await server("/api/games/demo/dashboards")).dashboards.find((d) => d.id === id);
-  assert.equal(after.name, "Crashes");
-  assert.equal(after.layout.length, before.layout.length);
-  assert.deepEqual(after.layout.at(-1), { metric: "paying_installs", w: 6, dim: "platform", viz: "table", title: "Who pays" });
-  assert.deepEqual([after.layout[0].metric, after.layout[0].w], ["error_free_sessions", 8], "the chart left in front, one step wider");
-  assert.equal(after.layout.some((w) => w.title === "Errors by severity"), false, "the removed chart is gone");
+	const after = (await server("/api/games/demo/dashboards")).dashboards.find((d) => d.id === id);
+	assert.equal(after.name, "Crashes");
+	assert.equal(after.layout.length, before.layout.length);
+	assert.deepEqual(after.layout.at(-1), {
+		metric: "paying_installs",
+		w: 6,
+		dim: "platform",
+		viz: "table",
+		title: "Who pays",
+	});
+	assert.deepEqual(
+		[after.layout[0].metric, after.layout[0].w],
+		["error_free_sessions", 8],
+		"the chart left in front, one step wider",
+	);
+	assert.equal(
+		after.layout.some((w) => w.title === "Errors by severity"),
+		false,
+		"the removed chart is gone",
+	);
 
-  await click("Delete");
-  await until(() => location.hash === "#/g/demo/overview", "the overview");
-  assert.equal((await server("/api/games/demo/dashboards")).dashboards.some((d) => d.id === id), false);
+	await click("Delete");
+	await until(() => location.hash === "#/g/demo/overview", "the overview");
+	assert.equal(
+		(await server("/api/games/demo/dashboards")).dashboards.some((d) => d.id === id),
+		false,
+	);
 });
 
 test("a new dashboard opens empty, ready for its first chart; cancelling an edit changes nothing", async () => {
-  await open("#/g/demo/overview");
-  await click("New dashboard");
-  await until(() => /^#\/g\/demo\/d\/d[a-z0-9]+$/.test(location.hash), "the new dashboard");
-  const id = location.hash.split("/").at(-1);
-  const drawer = await until(() => $(".drawer"), "the chart picker, opened for you");
-  await click("Top errors", drawer);
-  assert.match(text(drawer), /Only messages containing \(optional\)/);
-  await click("Back", drawer);
-  await click("Event count", drawer);
-  assert.match(text(drawer), /Which event\?/);
-  await click("Add to dashboard", drawer);
-  await click("Cancel");
-  assert.match(text(), /An empty dashboard/);
-  assert.deepEqual((await server("/api/games/demo/dashboards")).dashboards.find((d) => d.id === id).layout, []);
-  await server(`/api/games/demo/dashboards/${id}`, { method: "DELETE" });
+	await open("#/g/demo/overview");
+	await click("New dashboard");
+	await until(() => /^#\/g\/demo\/d\/d[a-z0-9]+$/.test(location.hash), "the new dashboard");
+	const id = location.hash.split("/").at(-1);
+	const drawer = await until(() => $(".drawer"), "the chart picker, opened for you");
+	await click("Top errors", drawer);
+	assert.match(text(drawer), /Only messages containing \(optional\)/);
+	await click("Back", drawer);
+	await click("Event count", drawer);
+	assert.match(text(drawer), /Which event\?/);
+	await click("Add to dashboard", drawer);
+	await click("Cancel");
+	assert.match(text(), /An empty dashboard/);
+	assert.deepEqual((await server("/api/games/demo/dashboards")).dashboards.find((d) => d.id === id).layout, []);
+	await server(`/api/games/demo/dashboards/${id}`, { method: "DELETE" });
 });
 
 test("the Performance dashboard shows web vitals in milliseconds and seconds, and frame rate", async () => {
-  await open("#/g/demo/d/performance");
-  assert.equal(text($(".side [aria-current=page]")), "Performance");
-  const lcp = await loaded("Largest contentful paint");
-  const api = await server("/api/games/demo/metrics/lcp");
-  assert.ok(api.total > 500 && api.total < 10000, `a believable demo LCP, got ${api.total}`);
-  assert.equal(text($(".big", lcp)), `${fmt(api.total, "ms")}overall`);
-  assert.match(text($(".big", lcp)), / s| ms/);
-  await click("What is this?", lcp);
-  assert.match(text($(".about", lcp)), /75th percentile|three in four/);
-  const fps = await loaded("Frame rate");
-  assert.equal(text($(".big", fps)), `${fmt((await server("/api/games/demo/metrics/fps")).total, "number")}overall`);
-  const split = await loaded("Largest contentful paint by platform");
-  assert.deepEqual($$(".legend span", split).map(text).sort(), ["android", "ios", "steam", "web"]);
+	await open("#/g/demo/d/performance");
+	assert.equal(text($(".side [aria-current=page]")), "Performance");
+	const lcp = await loaded("Largest contentful paint");
+	const api = await server("/api/games/demo/metrics/lcp");
+	assert.ok(api.total > 500 && api.total < 10000, `a believable demo LCP, got ${api.total}`);
+	assert.equal(text($(".big", lcp)), `${fmt(api.total, "ms")}overall`);
+	assert.match(text($(".big", lcp)), / s| ms/);
+	await click("What is this?", lcp);
+	assert.match(text($(".about", lcp)), /75th percentile|three in four/);
+	const fps = await loaded("Frame rate");
+	assert.equal(text($(".big", fps)), `${fmt((await server("/api/games/demo/metrics/fps")).total, "number")}overall`);
+	const split = await loaded("Largest contentful paint by platform");
+	assert.deepEqual($$(".legend span", split).map(text).sort(), ["android", "ios", "steam", "web"]);
 });
 
 // --- remote config and A/B tests
 
 test("remote config: settings are added, checked, published, removed and restored", async () => {
-  const { id, key } = await server("/api/games", { method: "POST", body: { name: "Tuned" } });
-  const live = async () => (await (await worker.fetch(new Request(`http://x/v1/c?k=${key}`), env, proxy.ctx)).json()).values;
-  await open(`#/g/${id}/config`);
-  await until(() => /Nothing published yet/.test(text()), "the empty config");
-  await settled();
-  await click("Add a setting");
-  await type("Setting name", "wind_speed");
-  await type("Value", "fast");
-  await click("Publish version 1");
-  await until(() => /“wind_speed” needs a number/.test(text($(".note.bad"))), "the refusal");
-  assert.deepEqual(await live(), {}, "nothing was published");
-  await type("Value", "1.5");
-  await click("Add a setting");
-  const rows = () => $$("table.cfg tr");
-  await type("Setting name", "shop_open", rows()[1]);
-  await type("Type", "switch", rows()[1]);
-  assert.match(text(), /2 changes not published yet/);
-  await type("What changed and why (optional)", "launch settings");
-  await click("Publish version 1");
-  await until(() => /Version 1 is live/.test(text()), "version 1");
-  await settled();
-  assert.deepEqual(await live(), { wind_speed: 1.5, shop_open: true });
-  assert.match(text(), /Version 1 .* ago: launch settings/);
-  assert.match(text($(".codeblock")), /maywind\.config\("wind_speed", 1\)/);
+	const { id, key } = await server("/api/games", { method: "POST", body: { name: "Tuned" } });
+	const live = async () =>
+		(await (await worker.fetch(new Request(`http://x/v1/c?k=${key}`), env, proxy.ctx)).json()).values;
+	await open(`#/g/${id}/config`);
+	await until(() => /Nothing published yet/.test(text()), "the empty config");
+	await settled();
+	await click("Add a setting");
+	await type("Setting name", "wind_speed");
+	await type("Value", "fast");
+	await click("Publish version 1");
+	await until(() => /“wind_speed” needs a number/.test(text($(".note.bad"))), "the refusal");
+	assert.deepEqual(await live(), {}, "nothing was published");
+	await type("Value", "1.5");
+	await click("Add a setting");
+	const rows = () => $$("table.cfg tr");
+	await type("Setting name", "shop_open", rows()[1]);
+	await type("Type", "switch", rows()[1]);
+	assert.match(text(), /2 changes not published yet/);
+	await type("What changed and why (optional)", "launch settings");
+	await click("Publish version 1");
+	await until(() => /Version 1 is live/.test(text()), "version 1");
+	await settled();
+	assert.deepEqual(await live(), { wind_speed: 1.5, shop_open: true });
+	assert.match(text(), /Version 1 .* ago: launch settings/);
+	assert.match(text($(".codeblock")), /maywind\.config\("wind_speed", 1\)/);
 
-  await click("Remove this setting", rows()[1]);
-  assert.match(text(), /1 change not published yet \(removing shop_open\)/);
-  await click("Publish version 2");
-  await until(() => /Version 2 is live/.test(text()), "version 2");
-  await settled();
-  assert.deepEqual(await live(), { wind_speed: 1.5 });
+	await click("Remove this setting", rows()[1]);
+	assert.match(text(), /1 change not published yet \(removing shop_open\)/);
+	await click("Publish version 2");
+	await until(() => /Version 2 is live/.test(text()), "version 2");
+	await settled();
+	assert.deepEqual(await live(), { wind_speed: 1.5 });
 
-  await click("Restore");
-  assert.equal(rows().length, 2, "version 1 is back in the editor");
-  assert.deepEqual(await live(), { wind_speed: 1.5 }, "but nothing changes for players until it is published");
-  await click("Discard");
-  assert.equal(rows().length, 1);
+	await click("Restore");
+	assert.equal(rows().length, 2, "version 1 is back in the editor");
+	assert.deepEqual(await live(), { wind_speed: 1.5 }, "but nothing changes for players until it is published");
+	await click("Discard");
+	assert.equal(rows().length, 1);
 });
 
 test("A/B tests: results show per group, and a test is drafted, started, stopped and deleted", async () => {
-  await open("#/g/demo/tests");
-  const demo = (await server("/api/games/demo/experiments")).experiments[0];
-  const panel = await until(() => $$(".panel").find((p) => text($("h2", p)) === demo.name), "the demo's test");
-  assert.deepEqual($$("tbody tr td:first-child", panel).map(text), demo.variants.map((v) => v.name));
-  assert.equal(text($$("tbody tr", panel)[0].children[2]), fmt(demo.results[0].installs, "count"));
-  assert.match(text(panel), /Running for/);
-  assert.match(text(panel), /% sure|no clear difference yet|too few players yet/, "the second group is compared with the first");
+	await open("#/g/demo/tests");
+	const demo = (await server("/api/games/demo/experiments")).experiments[0];
+	const panel = await until(() => $$(".panel").find((p) => text($("h2", p)) === demo.name), "the demo's test");
+	assert.deepEqual(
+		$$("tbody tr td:first-child", panel).map(text),
+		demo.variants.map((v) => v.name),
+	);
+	assert.equal(text($$("tbody tr", panel)[0].children[2]), fmt(demo.results[0].installs, "count"));
+	assert.match(text(panel), /Running for/);
+	assert.match(
+		text(panel),
+		/% sure|no clear difference yet|too few players yet/,
+		"the second group is compared with the first",
+	);
 
-  await click("New test");
-  await type("Id, used in code", "kite_size");
-  await type("Variants", "{not json");
-  await click("Save as draft");
-  await until(() => /Variants must be valid JSON/.test(text($(".note.bad"))), "the JSON refusal");
-  await type("Variants", '[{"name":"control","weight":1,"values":{}}]');
-  await click("Save as draft");
-  await until(() => /2 to 6 variants/.test(text($(".note.bad"))), "the server's refusal");
-  await type("Variants", '[{"name":"control","weight":1,"values":{}},{"name":"big","weight":1,"values":{"kite":2}}]');
-  await click("Save as draft");
-  const mine = () => $$(".panel").find((p) => text($(".mono", p)) === "kite_size");
-  await until(() => mine() && /Draft/.test(text(mine())), "the draft");
-  assert.match(text(mine()), /kite = 2/);
-  assert.match(text(mine()), /the normal settings/);
-  const running = async () => (await (await worker.fetch(new Request("http://x/v1/c?k=pk_demo"), env, proxy.ctx)).json()).experiments.map((e) => e.id);
-  assert.equal((await running()).includes("kite_size"), false);
-  await click("Start", mine());
-  await until(() => /Running for/.test(text(mine())), "it to start");
-  assert.equal((await running()).includes("kite_size"), true, "games now download it");
-  await click("Stop", mine());
-  await until(() => /Stopped/.test(text(mine())), "it to stop");
-  await click("Delete", mine());
-  await until(() => !mine(), "it to be gone");
-  assert.equal((await server("/api/games/demo/experiments")).experiments.some((e) => e.id === "kite_size"), false);
+	await click("New test");
+	await type("Id, used in code", "kite_size");
+	await type("Variants", "{not json");
+	await click("Save as draft");
+	await until(() => /Variants must be valid JSON/.test(text($(".note.bad"))), "the JSON refusal");
+	await type("Variants", '[{"name":"control","weight":1,"values":{}}]');
+	await click("Save as draft");
+	await until(() => /2 to 6 variants/.test(text($(".note.bad"))), "the server's refusal");
+	await type("Variants", '[{"name":"control","weight":1,"values":{}},{"name":"big","weight":1,"values":{"kite":2}}]');
+	await click("Save as draft");
+	const mine = () => $$(".panel").find((p) => text($(".mono", p)) === "kite_size");
+	await until(() => mine() && /Draft/.test(text(mine())), "the draft");
+	assert.match(text(mine()), /kite = 2/);
+	assert.match(text(mine()), /the normal settings/);
+	const running = async () =>
+		(await (await worker.fetch(new Request("http://x/v1/c?k=pk_demo"), env, proxy.ctx)).json()).experiments.map(
+			(e) => e.id,
+		);
+	assert.equal((await running()).includes("kite_size"), false);
+	await click("Start", mine());
+	await until(() => /Running for/.test(text(mine())), "it to start");
+	assert.equal((await running()).includes("kite_size"), true, "games now download it");
+	await click("Stop", mine());
+	await until(() => /Stopped/.test(text(mine())), "it to stop");
+	await click("Delete", mine());
+	await until(() => !mine(), "it to be gone");
+	assert.equal(
+		(await server("/api/games/demo/experiments")).experiments.some((e) => e.id === "kite_size"),
+		false,
+	);
 });
 
 // --- live
 
 test("the live page shows who is playing and describes each event as it arrives", async () => {
-  const { id, key } = await server("/api/games", { method: "POST", body: { name: "Live One" } });
-  await ingest(key, "install-live1", [{ type: "session_start" }, { type: "progress", name: "level-1", status: "start" }, { type: "progress", name: "level-1", status: "complete" },
-    { type: "progress", name: "level-2", status: "fail" }, { type: "business", name: "coin_pack", value: 1.99, currency: "USD" },
-    { type: "resource", name: "coins", status: "sink", value: 20 }, { type: "ad", name: "level_end", status: "show" }, { type: "error", name: "Boss crashed" }, { type: "design", name: "shop:open" }]);
-  await open(`#/g/${id}/live`);
-  await until(() => $$(".ticker li").length >= 9, "the events");
-  assert.deepEqual($$(".ticker li span").map(text).reverse(), ["started playing", "started level-1", "completed level-1", "failed level-2", "bought coin_pack",
-    "spent 20 coins", "ad show at level_end", "error: Boss crashed", "shop:open"]);
-  const kpi = (label) => text($("b", $$(".kpi").find((k) => text($("span", k)) === label)));
-  assert.equal(kpi("Playing now"), "1");
-  assert.equal(kpi("Sessions"), "1");
-  await until(() => $$(".lane").map(text).includes("level-1"), "a lane per stage");
-  assert.equal(control("Send demo players"), undefined, "only the demo game can be sent pretend players");
+	const { id, key } = await server("/api/games", { method: "POST", body: { name: "Live One" } });
+	await ingest(key, "install-live1", [
+		{ type: "session_start" },
+		{ type: "progress", name: "level-1", status: "start" },
+		{ type: "progress", name: "level-1", status: "complete" },
+		{ type: "progress", name: "level-2", status: "fail" },
+		{ type: "business", name: "coin_pack", value: 1.99, currency: "USD" },
+		{ type: "resource", name: "coins", status: "sink", value: 20 },
+		{ type: "ad", name: "level_end", status: "show" },
+		{ type: "error", name: "Boss crashed" },
+		{ type: "design", name: "shop:open" },
+	]);
+	await open(`#/g/${id}/live`);
+	await until(() => $$(".ticker li").length >= 9, "the events");
+	assert.deepEqual($$(".ticker li span").map(text).reverse(), [
+		"started playing",
+		"started level-1",
+		"completed level-1",
+		"failed level-2",
+		"bought coin_pack",
+		"spent 20 coins",
+		"ad show at level_end",
+		"error: Boss crashed",
+		"shop:open",
+	]);
+	const kpi = (label) =>
+		text(
+			$(
+				"b",
+				$$(".kpi").find((k) => text($("span", k)) === label),
+			),
+		);
+	assert.equal(kpi("Playing now"), "1");
+	assert.equal(kpi("Sessions"), "1");
+	await until(() => $$(".lane").map(text).includes("level-1"), "a lane per stage");
+	assert.equal(control("Send demo players"), undefined, "only the demo game can be sent pretend players");
 
-  location.hash = "#/g/demo/live";
-  await click("Send demo players");
-  await until(() => lastRequest("POST /api/games/demo/simulate"), "the simulate call");
-  assert.match(text(control("Players arriving…") ?? win.document.body), /Players arriving/);
+	location.hash = "#/g/demo/live";
+	await click("Send demo players");
+	await until(() => lastRequest("POST /api/games/demo/simulate"), "the simulate call");
+	assert.match(text(control("Players arriving…") ?? win.document.body), /Players arriving/);
 });
 
 // --- getting around
 
 test("the command palette finds pages, dashboards, metrics and games, and Enter goes there", async () => {
-  await open("#/g/demo/overview");
-  await loaded("Daily active installs");
-  const press = (key, init = {}) => { win.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true, ...init })); return tick(); };
-  await press("k", { metaKey: true });
-  const palette = await until(() => $(".palette"), "the palette");
-  const options = () => $$("[role=option]", palette).map((o) => text(o));
-  assert.deepEqual(options().slice(0, 3), ["OverviewPage", "LivePage", "EngagementDashboard"]);
-  await type("Go to a dashboard, a game, a metric…", "paper game", palette);
-  assert.deepEqual(options(), ["Paper Kites (demo)Game"], "every word must match, across the name and its kind");
-  await type("Go to a dashboard, a game, a metric…", "day 7", palette);
-  assert.deepEqual(options(), ["Day 7 retentionMetric in Retention"]);
-  await type("Go to a dashboard, a game, a metric…", "zzzz", palette);
-  assert.match(text(palette), /Nothing matches/);
-  await type("Go to a dashboard, a game, a metric…", "retention", palette);
-  const input = $("input", palette);
-  const keyIn = (key) => { input.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true })); return tick(); };
-  assert.equal($("[aria-selected=true]", palette).textContent, "RetentionDashboard");
-  await keyIn("ArrowDown");
-  await keyIn("ArrowUp");
-  await keyIn("Enter");
-  await until(() => location.hash === "#/g/demo/d/retention", "the retention dashboard");
-  assert.equal($(".palette"), null, "the palette closes");
-  await loaded("Retention by first day");
-  assert.ok($$("table.cohort tbody tr").length > 5, "the cohort table has a row per first day");
+	await open("#/g/demo/overview");
+	await loaded("Daily active installs");
+	const press = (key, init = {}) => {
+		win.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true, ...init }));
+		return tick();
+	};
+	await press("k", { metaKey: true });
+	const palette = await until(() => $(".palette"), "the palette");
+	assert.ok(win.document.activeElement === $("input", palette), "typing goes straight into the search box");
+	const options = () => $$("[role=option]", palette).map((o) => text(o));
+	assert.deepEqual(options().slice(0, 3), ["OverviewPage", "LivePage", "EngagementDashboard"]);
+	await type("Go to a dashboard, a game, a metric…", "paper game", palette);
+	assert.deepEqual(options(), ["Paper Kites (demo)Game"], "every word must match, across the name and its kind");
+	await type("Go to a dashboard, a game, a metric…", "day 7", palette);
+	assert.deepEqual(options(), ["Day 7 retentionMetric in Retention"]);
+	await type("Go to a dashboard, a game, a metric…", "zzzz", palette);
+	assert.match(text(palette), /Nothing matches/);
+	await type("Go to a dashboard, a game, a metric…", "retention", palette);
+	const input = $("input", palette);
+	const keyIn = (key) => {
+		input.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true }));
+		return tick();
+	};
+	assert.equal($("[aria-selected=true]", palette).textContent, "RetentionDashboard");
+	await keyIn("ArrowDown");
+	await keyIn("ArrowUp");
+	await keyIn("Enter");
+	await until(() => location.hash === "#/g/demo/d/retention", "the retention dashboard");
+	assert.equal($(".palette"), null, "the palette closes");
+	await loaded("Retention by first day");
+	assert.ok($$("table.cohort tbody tr").length > 5, "the cohort table has a row per first day");
 
-  await press("k", { ctrlKey: true });
-  await until(() => $(".palette"), "the palette again");
-  $("input", $(".palette")).dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-  await until(() => !$(".palette"), "it to close on Escape");
+	await press("k", { ctrlKey: true });
+	await until(() => $(".palette"), "the palette again");
+	$("input", $(".palette")).dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+	await until(() => !$(".palette"), "it to close on Escape");
 });
 
 test("the sidebar switches games and marks the current page; the theme toggle is remembered", async () => {
-  const { id } = await server("/api/games", { method: "POST", body: { name: "Second Game" } });
-  await open("#/g/demo/d/retention");
-  await until(() => text($(".gamepick")) === "Paper Kites (demo)", "the game's name");
-  assert.equal(text($(".side [aria-current=page]")), "Retention");
-  $(".gamepick").click();
-  await click("Second Game", await until(() => $(".menu"), "the game menu"));
-  await until(() => location.hash === `#/g/${id}/overview`, "the other game");
-  await until(() => /Waiting for the first player/.test(text($(".hero"))), "its empty overview");
-  assert.ok(control("Set up the SDK", $(".hero")));
-  assert.equal($(".menu"), null, "the menu closes");
+	const { id } = await server("/api/games", { method: "POST", body: { name: "Second Game" } });
+	await open("#/g/demo/d/retention");
+	await until(() => text($(".gamepick")) === "Paper Kites (demo)", "the game's name");
+	assert.equal(text($(".side [aria-current=page]")), "Retention");
+	$(".gamepick").click();
+	await click("Second Game", await until(() => $(".menu"), "the game menu"));
+	await until(() => location.hash === `#/g/${id}/overview`, "the other game");
+	await until(() => /Waiting for the first player/.test(text($(".hero"))), "its empty overview");
+	assert.ok(control("Set up the SDK", $(".hero")));
+	assert.equal($(".menu"), null, "the menu closes");
 
-  assert.equal(document.documentElement.dataset.theme ?? "light", "light");
-  await click("Dark theme");
-  assert.equal(document.documentElement.dataset.theme, "dark");
-  assert.equal(localStorage.getItem("mw_theme"), "dark");
-  await click("Light theme");
-  assert.equal(document.documentElement.dataset.theme, "light");
-  await server(`/api/games/${id}`, { method: "DELETE", body: { confirm: "Second Game" } });
+	assert.equal(document.documentElement.dataset.theme ?? "light", "light");
+	await click("Dark theme");
+	assert.equal(document.documentElement.dataset.theme, "dark");
+	assert.equal(localStorage.getItem("mw_theme"), "dark");
+	await click("Light theme");
+	assert.equal(document.documentElement.dataset.theme, "light");
+	await server(`/api/games/${id}`, { method: "DELETE", body: { confirm: "Second Game" } });
 });
 
 // --- the chart components on their own
 
 async function mount(render) {
-  openBrowser();
-  jar = session;
-  preact = await import("preact");
-  charts = await import(`${pathToFileURL(`${OUT}/parts.mjs`)}`);
-  const root = win.document.getElementById("app");
-  preact.render(render(charts, preact.h), root);
-  await settled();
-  return root;
+	openBrowser();
+	jar = session;
+	preact = await import("preact");
+	charts = await import(`${pathToFileURL(`${OUT}/parts.mjs`)}`);
+	const root = win.document.getElementById("app");
+	preact.render(render(charts, preact.h), root);
+	await settled();
+	return root;
 }
 
 test("TimeChart: axis, gaps, bars, flags and what happens with nothing to draw", async () => {
-  const x = ["2026-12-01", "2026-12-02", "2026-12-03"];
-  const root = await mount((c, h) => h("div", null,
-    h("div", { id: "line" }, h(c.TimeChart, { x, unit: "percent", label: "Win rate", series: [{ key: "Win rate", values: [60, null, 80] }], flags: [{ i: 1, label: "1.1.0" }] })),
-    h("div", { id: "bars" }, h(c.TimeChart, { x, unit: "count", kind: "bar", label: "Installs", series: [{ key: "web", values: [3, 0, 5] }, { key: "ios", values: [1, 2, 0] }] })),
-    h("div", { id: "one" }, h(c.TimeChart, { x: ["2026-12-03"], unit: "money", currency: "EUR", label: "Revenue", series: [{ key: "Revenue", values: [12] }] })),
-    h("div", { id: "flat" }, h(c.TimeChart, { x, unit: "count", label: "Nothing", series: [{ key: "Nothing", values: [0, 0, 0] }] }))));
-  const line = $("#line", root);
-  assert.deepEqual($$("svg > g > text", line).slice(0, 5).map(text), ["0%", "25%", "50%", "75%", "100%"], "a rate's axis runs to 100%");
-  assert.match($("path[stroke]", line).getAttribute("d"), /^M[\d.]+,[\d.]+M[\d.]+,[\d.]+$/, "a missing day breaks the line instead of drawing through zero");
-  assert.equal(text($(".flag text", line)), "1.1.0");
-  assert.equal($("svg", line).getAttribute("role"), "img");
-  const chart = $("svg", line);
-  assert.ok([chart.tabIndex, chart.getAttribute("tabindex"), chart.getAttribute("tabIndex")].some((v) => String(v) === "0"), "reachable by keyboard");
+	const x = ["2026-12-01", "2026-12-02", "2026-12-03"];
+	const root = await mount((c, h) =>
+		h(
+			"div",
+			null,
+			h(
+				"div",
+				{ id: "line" },
+				h(c.TimeChart, {
+					x,
+					unit: "percent",
+					label: "Win rate",
+					series: [{ key: "Win rate", values: [60, null, 80] }],
+					flags: [{ i: 1, label: "1.1.0" }],
+				}),
+			),
+			h(
+				"div",
+				{ id: "bars" },
+				h(c.TimeChart, {
+					x,
+					unit: "count",
+					kind: "bar",
+					label: "Installs",
+					series: [
+						{ key: "web", values: [3, 0, 5] },
+						{ key: "ios", values: [1, 2, 0] },
+					],
+				}),
+			),
+			h(
+				"div",
+				{ id: "one" },
+				h(c.TimeChart, {
+					x: ["2026-12-03"],
+					unit: "money",
+					currency: "EUR",
+					label: "Revenue",
+					series: [{ key: "Revenue", values: [12] }],
+				}),
+			),
+			h(
+				"div",
+				{ id: "flat" },
+				h(c.TimeChart, { x, unit: "count", label: "Nothing", series: [{ key: "Nothing", values: [0, 0, 0] }] }),
+			),
+		),
+	);
+	const line = $("#line", root);
+	assert.deepEqual(
+		$$("svg > g > text", line).slice(0, 5).map(text),
+		["0%", "25%", "50%", "75%", "100%"],
+		"a rate's axis runs to 100%",
+	);
+	assert.match(
+		$("path[stroke]", line).getAttribute("d"),
+		/^M[\d.]+,[\d.]+M[\d.]+,[\d.]+$/,
+		"a missing day breaks the line instead of drawing through zero",
+	);
+	assert.equal(text($(".flag text", line)), "1.1.0");
+	assert.equal($("svg", line).getAttribute("role"), "img");
+	const chart = $("svg", line);
+	assert.ok(
+		[chart.tabIndex, chart.getAttribute("tabindex"), chart.getAttribute("tabIndex")].some((v) => String(v) === "0"),
+		"reachable by keyboard",
+	);
 
-  const bars = $("#bars", root);
-  assert.deepEqual($$(".legend span", bars).map(text), ["web", "ios"]);
-  assert.equal($$("svg > path, svg > rect", bars).filter((el) => el.getAttribute("fill")?.startsWith("var(--s")).length, 4, "one mark per non-zero value, stacked");
-  assert.deepEqual($$("svg > g > text", bars).slice(0, 5).map(text), ["0", "2", "4", "6", "8"], "the axis fits the tallest stack (5) on round steps");
+	const bars = $("#bars", root);
+	assert.deepEqual($$(".legend span", bars).map(text), ["web", "ios"]);
+	assert.equal(
+		$$("svg > path, svg > rect", bars).filter((el) => el.getAttribute("fill")?.startsWith("var(--s")).length,
+		4,
+		"one mark per non-zero value, stacked",
+	);
+	assert.deepEqual(
+		$$("svg > g > text", bars).slice(0, 5).map(text),
+		["0", "2", "4", "6", "8"],
+		"the axis fits the tallest stack (5) on round steps",
+	);
 
-  assert.equal($$("circle", $("#one", root)).length, 1, "a single day is a dot, not an invisible line");
-  assert.equal(text($$("svg > g > text", $("#one", root))[4]), "€20.00");
-  assert.deepEqual($$("svg > g > text", $("#flat", root)).slice(0, 5).map(text), ["0", "1", "2", "3", "4"], "all zeros still gets an axis");
+	assert.equal($$("circle", $("#one", root)).length, 1, "a single day is a dot, not an invisible line");
+	assert.equal(text($$("svg > g > text", $("#one", root))[4]), "€20.00");
+	assert.deepEqual(
+		$$("svg > g > text", $("#flat", root)).slice(0, 5).map(text),
+		["0", "1", "2", "3", "4"],
+		"all zeros still gets an axis",
+	);
 });
 
 test("FunnelStream, CohortHeatmap, DataTable, Spark and Delta", async () => {
-  const funnel = [{ stage: "level-1", reached: 100, completed: 90, completion: 90, win_rate: 80, fails: 20, drop: 10 },
-    { stage: "a-very-long-stage-name", reached: 90, completed: 40, completion: 44.4, win_rate: 30, fails: 70, drop: 50 }, { stage: "level-3", reached: 45, completed: 30, completion: 66.7, win_rate: 60, fails: 10, drop: null }];
-  const cohorts = { offsets: [0, 1], average: [100, 40], cohorts: [{ day: "2026-12-01", size: 20, values: [100, 40] }, { day: "2026-12-02", size: 10, values: [100, null] }] };
-  const columns = [{ key: "name", title: "Item", unit: "text" }, { key: "n", title: "Sold", unit: "count" }, { key: "rev", title: "Revenue", unit: "money" }];
-  const rows = [{ name: "hat", n: 3, rev: 9 }, { name: "kite", n: 10, rev: 5 }, { name: "bell", n: 1, rev: null }];
-  const root = await mount((c, h) => h("div", null,
-    h("div", { id: "funnel" }, h(c.FunnelStream, { rows: funnel })), h("div", { id: "nofunnel" }, h(c.FunnelStream, { rows: [] })),
-    h("div", { id: "cohort" }, h(c.CohortHeatmap, { data: cohorts })), h("div", { id: "nocohort" }, h(c.CohortHeatmap, { data: { offsets: [], average: [], cohorts: [] } })),
-    h("div", { id: "table" }, h(c.DataTable, { columns, rows, currency: "USD" })), h("div", { id: "notable" }, h(c.DataTable, { columns, rows: [] })),
-    h("div", { id: "spark" }, h(c.Spark, { values: [0, 5, 10], width: 104, height: 26 })),
-    h("div", { id: "d1" }, h(c.Delta, { now: 120, before: 100 })), h("div", { id: "d2" }, h(c.Delta, { now: 40, before: 45, unit: "percent" })),
-    h("div", { id: "d3" }, h(c.Delta, { now: 5, before: 10, good: "down" })), h("div", { id: "d4" }, h(c.Delta, { now: 100.2, before: 100 })),
-    h("div", { id: "d5" }, h(c.Delta, { now: 5, before: 0 })), h("div", { id: "d6" }, h(c.Delta, { now: null, before: 3 }))));
+	const funnel = [
+		{ stage: "level-1", reached: 100, completed: 90, completion: 90, win_rate: 80, fails: 20, drop: 10 },
+		{
+			stage: "a-very-long-stage-name",
+			reached: 90,
+			completed: 40,
+			completion: 44.4,
+			win_rate: 30,
+			fails: 70,
+			drop: 50,
+		},
+		{ stage: "level-3", reached: 45, completed: 30, completion: 66.7, win_rate: 60, fails: 10, drop: null },
+	];
+	const cohorts = {
+		offsets: [0, 1],
+		average: [100, 40],
+		cohorts: [
+			{ day: "2026-12-01", size: 20, values: [100, 40] },
+			{ day: "2026-12-02", size: 10, values: [100, null] },
+		],
+	};
+	const columns = [
+		{ key: "name", title: "Item", unit: "text" },
+		{ key: "n", title: "Sold", unit: "count" },
+		{ key: "rev", title: "Revenue", unit: "money" },
+	];
+	const rows = [
+		{ name: "hat", n: 3, rev: 9 },
+		{ name: "kite", n: 10, rev: 5 },
+		{ name: "bell", n: 1, rev: null },
+	];
+	const root = await mount((c, h) =>
+		h(
+			"div",
+			null,
+			h("div", { id: "funnel" }, h(c.FunnelStream, { rows: funnel })),
+			h("div", { id: "nofunnel" }, h(c.FunnelStream, { rows: [] })),
+			h("div", { id: "cohort" }, h(c.CohortHeatmap, { data: cohorts })),
+			h("div", { id: "nocohort" }, h(c.CohortHeatmap, { data: { offsets: [], average: [], cohorts: [] } })),
+			h("div", { id: "table" }, h(c.DataTable, { columns, rows, currency: "USD" })),
+			h("div", { id: "notable" }, h(c.DataTable, { columns, rows: [] })),
+			h("div", { id: "spark" }, h(c.Spark, { values: [0, 5, 10], width: 104, height: 26 })),
+			h("div", { id: "d1" }, h(c.Delta, { now: 120, before: 100 })),
+			h("div", { id: "d2" }, h(c.Delta, { now: 40, before: 45, unit: "percent" })),
+			h("div", { id: "d3" }, h(c.Delta, { now: 5, before: 10, good: "down" })),
+			h("div", { id: "d4" }, h(c.Delta, { now: 100.2, before: 100 })),
+			h("div", { id: "d5" }, h(c.Delta, { now: 5, before: 0 })),
+			h("div", { id: "d6" }, h(c.Delta, { now: null, before: 3 })),
+		),
+	);
 
-  const f = $("#funnel", root);
-  assert.deepEqual($$("text.num", f).map(text), ["100", "90", "45"]);
-  assert.deepEqual($$("text.stage", f).map(text), ["level-1", "a-very-long…", "level-3"], "long names are cut");
-  assert.deepEqual($$("text.lost", f).map(text), ["−10%", "−50%"]);
-  assert.match(text(f), /biggest drop/);
-  $$("g.col", f)[1].dispatchEvent(new win.Event("focus"));
-  await tick();
-  assert.match(text($(".tip", f)), /a-very-long-stage-name.*Installs reached90.*Completed it40 \(44\.4%\).*Lost before next stage50%/);
-  assert.match(text($("#nofunnel", root)), /No progress events in this period/);
+	const f = $("#funnel", root);
+	assert.deepEqual($$("text.num", f).map(text), ["100", "90", "45"]);
+	assert.deepEqual($$("text.stage", f).map(text), ["level-1", "a-very-long…", "level-3"], "long names are cut");
+	assert.deepEqual($$("text.lost", f).map(text), ["−10%", "−50%"]);
+	assert.match(text(f), /biggest drop/);
+	$$("g.col", f)[1].dispatchEvent(new win.Event("focus"));
+	await tick();
+	assert.match(
+		text($(".tip", f)),
+		/a-very-long-stage-name.*Installs reached90.*Completed it40 \(44\.4%\).*Lost before next stage50%/,
+	);
+	assert.match(text($("#nofunnel", root)), /No progress events in this period/);
 
-  const c = $("#cohort", root);
-  assert.deepEqual($$("thead th", c).map(text), ["First day", "New installs", "Day 0", "Day 1"]);
-  assert.deepEqual($$("tbody tr", c).map((tr) => [...tr.children].map(text)), [["All", "30", "100%", "40%"], ["Dec 1", "20", "100%", "40%"], ["Dec 2", "10", "100%", ""]]);
-  assert.match(text($("#nocohort", root)), /No new installs in this period yet/);
+	const c = $("#cohort", root);
+	assert.deepEqual($$("thead th", c).map(text), ["First day", "New installs", "Day 0", "Day 1"]);
+	assert.deepEqual(
+		$$("tbody tr", c).map((tr) => [...tr.children].map(text)),
+		[
+			["All", "30", "100%", "40%"],
+			["Dec 1", "20", "100%", "40%"],
+			["Dec 2", "10", "100%", ""],
+		],
+	);
+	assert.match(text($("#nocohort", root)), /No new installs in this period yet/);
 
-  const t = $("#table", root);
-  const firstColumn = () => $$("tbody tr td:first-child", t).map(text);
-  assert.deepEqual(firstColumn(), ["hat", "kite", "bell"], "the order it was given");
-  $$("th", t)[1].click(); await tick();
-  assert.deepEqual(firstColumn(), ["kite", "hat", "bell"], "first click: largest first");
-  assert.equal($$("th", t)[1].getAttribute("aria-sort"), "descending");
-  $$("th", t)[1].click(); await tick();
-  assert.deepEqual(firstColumn(), ["bell", "hat", "kite"]);
-  $$("th", t)[0].click(); await tick();
-  assert.deepEqual(firstColumn(), ["kite", "hat", "bell"], "text sorts by letter");
-  assert.equal(text($$("tbody tr", t).at(-1).children[2]), "–", "a missing value is a dash");
-  assert.match(text($("#notable", root)), /Nothing here for this period/);
+	const t = $("#table", root);
+	const firstColumn = () => $$("tbody tr td:first-child", t).map(text);
+	assert.deepEqual(firstColumn(), ["hat", "kite", "bell"], "the order it was given");
+	$$("th", t)[1].click();
+	await tick();
+	assert.deepEqual(firstColumn(), ["kite", "hat", "bell"], "first click: largest first");
+	assert.equal($$("th", t)[1].getAttribute("aria-sort"), "descending");
+	$$("th", t)[1].click();
+	await tick();
+	assert.deepEqual(firstColumn(), ["bell", "hat", "kite"]);
+	$$("th", t)[0].click();
+	await tick();
+	assert.deepEqual(firstColumn(), ["kite", "hat", "bell"], "text sorts by letter");
+	assert.equal(text($$("tbody tr", t).at(-1).children[2]), "–", "a missing value is a dash");
+	assert.match(text($("#notable", root)), /Nothing here for this period/);
 
-  assert.equal($("#spark polyline", root).getAttribute("points"), "2,23 52,13 102,3");
-  assert.deepEqual(["d1", "d2", "d3", "d4", "d5", "d6"].map((id) => [text($(`#${id}`, root)), $(`#${id} .delta`, root).className.trim()]), [
-    ["20% vs before", "delta good"], ["5 pts vs before", "delta bad"], ["50% vs before", "delta good"], ["no change vs before", "delta"],
-    ["no earlier data", "delta"], ["no earlier data", "delta"]]);
+	assert.equal($("#spark polyline", root).getAttribute("points"), "2,23 52,13 102,3");
+	assert.deepEqual(
+		["d1", "d2", "d3", "d4", "d5", "d6"].map((id) => [
+			text($(`#${id}`, root)),
+			$(`#${id} .delta`, root).className.trim(),
+		]),
+		[
+			["20% vs before", "delta good"],
+			["5 pts vs before", "delta bad"],
+			["50% vs before", "delta good"],
+			["no change vs before", "delta"],
+			["no earlier data", "delta"],
+			["no earlier data", "delta"],
+		],
+	);
 });
 
 test("a widget for an unknown metric, a failed request and an empty period each say what happened", async () => {
-  const app = { game: { id: "demo", meta: { money: [], versions: [] } }, filters: { days: 7, platform: "", version: "", country: "", compare: false } };
-  const root = await mount((c, h) => h(c.AppCtx.Provider, { value: app },
-    h(c.Widget, { spec: { metric: "made_up" } }), h(c.Widget, { spec: { metric: "funnel", dim: "country" } }), h(c.Widget, { spec: { metric: "event_count", event: "never:sent" } })));
-  assert.match(text(root), /Unknown metric “made_up”/);
-  await until(() => /can't be broken down by country/.test(text(root)), "the server's refusal");
-  await until(() => /Nothing recorded for this period for “never:sent”/.test(text(root)), "the empty state");
+	const app = {
+		game: { id: "demo", meta: { money: [], versions: [] } },
+		filters: { days: 7, platform: "", version: "", country: "", compare: false },
+	};
+	const root = await mount((c, h) =>
+		h(
+			c.AppCtx.Provider,
+			{ value: app },
+			h(c.Widget, { spec: { metric: "made_up" } }),
+			h(c.Widget, { spec: { metric: "funnel", dim: "country" } }),
+			h(c.Widget, { spec: { metric: "event_count", event: "never:sent" } }),
+		),
+	);
+	assert.match(text(root), /Unknown metric “made_up”/);
+	await until(() => /can't be broken down by country/.test(text(root)), "the server's refusal");
+	await until(() => /Nothing recorded for this period for “never:sent”/.test(text(root)), "the empty state");
 });
 
 test("CSV export quotes what needs quoting and disarms spreadsheet formulas", async () => {
-  await mount((c, h) => h("div"));
-  const blobs = [];
-  const make = URL.createObjectURL;
-  URL.createObjectURL = (b) => { blobs.push(b); return "blob:test"; };
-  try { charts.csv(["Message", "Count"], [["=HYPERLINK(\"http://evil\")", 3], ["plain, with a comma", null], ["+1", -2], ["say \"hi\"", 0]], "errors"); } finally { URL.createObjectURL = make; }
-  assert.deepEqual(downloads, ["errors.csv"]);
-  assert.deepEqual((await blobs[0].text()).split("\n"), ["Message,Count", `"'=HYPERLINK(""http://evil"")",3`, '"plain, with a comma",', "'+1,-2", '"say ""hi""",0']);
+	await mount((_c, h) => h("div"));
+	const blobs = [];
+	const make = URL.createObjectURL;
+	URL.createObjectURL = (b) => {
+		blobs.push(b);
+		return "blob:test";
+	};
+	try {
+		charts.csv(
+			["Message", "Count"],
+			[
+				['=HYPERLINK("http://evil")', 3],
+				["plain, with a comma", null],
+				["+1", -2],
+				['say "hi"', 0],
+			],
+			"errors",
+		);
+	} finally {
+		URL.createObjectURL = make;
+	}
+	assert.deepEqual(downloads, ["errors.csv"]);
+	assert.deepEqual((await blobs[0].text()).split("\n"), [
+		"Message,Count",
+		`"'=HYPERLINK(""http://evil"")",3`,
+		'"plain, with a comma",',
+		"'+1,-2",
+		'"say ""hi""",0',
+	]);
 });

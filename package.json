@@ -1,69 +1,75 @@
 {
-  "name": "maywind",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "build": "node scripts/build.mjs && tsc --noEmit && tsc --noEmit -p admin",
-    "test": "pnpm run build && node --test \"test/*.test.mjs\"",
-    "dev": "node scripts/dev.mjs",
-    "deploy": "pnpm run build && wrangler d1 migrations apply DB --remote && wrangler deploy",
-    "deploy:site": "node scripts/build.mjs && wrangler deploy -c wrangler.site.jsonc",
-    "types": "wrangler types --strict-vars=false",
-    "create-project": "node scripts/create-project.mjs",
-    "coverage": "pnpm run build && c8 node --test \"test/*.test.mjs\""
-  },
-  "devDependencies": {
-    "@fontsource-variable/bricolage-grotesque": "^5.3.0",
-    "@fontsource-variable/geist": "^5.3.0",
-    "@fontsource-variable/geist-mono": "^5.3.0",
-    "c8": "^12.0.0",
-    "esbuild": "^0.28.2",
-    "happy-dom": "^21.0.4",
-    "typescript": "^7.0.2",
-    "wrangler": "^4.170.0"
-  },
-  "allowScripts": {
-    "esbuild@0.28.2": true,
-    "workerd@1.20261129.1": true
-  },
-  "dependencies": {
-    "preact": "^11.2.0"
-  },
-  "cloudflare": {
-    "bindings": {
-      "ADMIN_TOKEN": {
-        "description": "The password for your Maywind admin and MCP server. Pick a long random string and keep it safe."
-      },
-      "DB": {
-        "description": "Stores your games' events."
-      },
-      "KEYS": {
-        "description": "Stores each game's public key and its live remote config."
-      },
-      "INGEST_URL": {
-        "description": "Leave empty unless games should send events to a different hostname than the admin."
-      }
-    }
-  },
-  "packageManager": "pnpm@12.21.0",
-  "c8": {
-    "include": [
-      "src/**",
-      "sdk/wire.ts",
-      "public/sdk/maywind.js",
-      "test/.build/app.mjs",
-      "scripts/create-project.mjs"
-    ],
-    "exclude": [
-      "**/*.d.ts"
-    ],
-    "reporter": [
-      "text"
-    ],
-    "check-coverage": true,
-    "lines": 95,
-    "statements": 95,
-    "functions": 85,
-    "branches": 85
-  }
+	"name": "maywind",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "node scripts/build.mjs && tsc --noEmit && tsc --noEmit -p admin",
+		"lint": "biome check . && oxlint --type-aware --deny-warnings && knip",
+		"format": "biome check --write .",
+		"test": "pnpm run build && node --test \"test/*.test.mjs\"",
+		"dev": "node scripts/dev.mjs",
+		"deploy": "pnpm run build && wrangler d1 migrations apply DB --remote && wrangler deploy",
+		"deploy:site": "node scripts/build.mjs && wrangler deploy -c wrangler.site.jsonc",
+		"types": "wrangler types --strict-vars=false",
+		"create-project": "node scripts/create-project.mjs",
+		"coverage": "pnpm run build && c8 node --test \"test/*.test.mjs\""
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.9",
+		"@fontsource-variable/bricolage-grotesque": "^5.3.0",
+		"@fontsource-variable/geist": "^5.3.0",
+		"@fontsource-variable/geist-mono": "^5.3.0",
+		"c8": "^12.0.0",
+		"esbuild": "^0.28.2",
+		"happy-dom": "^21.0.4",
+		"knip": "6.50.0",
+		"oxlint": "1.96.0",
+		"oxlint-tsgolint": "7.0.2009",
+		"typescript": "^7.0.2",
+		"wrangler": "^4.170.0"
+	},
+	"allowScripts": {
+		"esbuild@0.28.2": true,
+		"workerd@1.20261129.1": true
+	},
+	"dependencies": {
+		"preact": "^11.2.0"
+	},
+	"cloudflare": {
+		"bindings": {
+			"ADMIN_TOKEN": {
+				"description": "The password for your Maywind admin and MCP server. Pick a long random string and keep it safe."
+			},
+			"DB": {
+				"description": "Stores your games' events."
+			},
+			"KEYS": {
+				"description": "Stores each game's public key and its live remote config."
+			},
+			"INGEST_URL": {
+				"description": "Leave empty unless games should send events to a different hostname than the admin."
+			}
+		}
+	},
+	"packageManager": "pnpm@12.21.0",
+	"c8": {
+		"include": [
+			"src/**",
+			"sdk/wire.ts",
+			"public/sdk/maywind.js",
+			"test/.build/app.mjs",
+			"scripts/create-project.mjs"
+		],
+		"exclude": [
+			"**/*.d.ts"
+		],
+		"reporter": [
+			"text"
+		],
+		"check-coverage": true,
+		"lines": 95,
+		"statements": 95,
+		"functions": 85,
+		"branches": 85
+	}
 }

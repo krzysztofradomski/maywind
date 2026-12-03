@@ -1,14 +1,14 @@
 {
-  "compilerOptions": {
-    "target": "es2020",
-    "module": "es2020",
-    "lib": ["es2020", "dom"],
-    "strict": true,
-    "declaration": true,
-    "removeComments": true,
-    "rootDir": "dist",
-    "outDir": "../public/sdk",
-    "types": []
-  },
-  "files": ["dist/maywind.ts"]
+	"compilerOptions": {
+		"target": "es2020",
+		"module": "es2020",
+		"lib": ["es2020", "dom"],
+		"strict": true,
+		"declaration": true,
+		"removeComments": true,
+		"rootDir": "dist",
+		"outDir": "../public/sdk",
+		"types": []
+	},
+	"files": ["dist/maywind.ts"]
 }

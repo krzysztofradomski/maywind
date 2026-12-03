@@ -1,0 +1,33 @@
+// What oxlint checks on top of Biome: correctness rules that need the types (a promise nobody awaits,
+// an object turned into "[object Object]"), plus its import and promise checks. Biome owns formatting and style.
+{
+	"$schema": "./node_modules/oxlint/configuration_schema.json",
+	"plugins": ["typescript", "unicorn", "oxc", "import", "promise"],
+	"categories": { "correctness": "error" },
+	"rules": {
+		// `({ s, v, ...rest }) => rest` is how a field is left out; the named ones are unused on purpose.
+		"no-unused-vars": ["error", { "ignoreRestSiblings": true }],
+		// Biome reports the same thing (noControlCharactersInRegex); one suppression per place is enough.
+		"no-control-regex": "off"
+	},
+	"overrides": [
+		{
+			// Tests are plain JavaScript run by node:test, so several type-based rules have nothing to go on.
+			"files": ["test/**"],
+			"rules": {
+				// test() returns a promise the runner collects itself.
+				"typescript/no-floating-promises": "off",
+				// Without types every value is "possibly an object".
+				"typescript/no-base-to-string": "off",
+				"typescript/restrict-template-expressions": "off",
+				// Tests save a browser function, replace it, and put the saved one back.
+				"typescript/unbound-method": "off",
+				// Lists of words are sorted alphabetically, which is what sort() does.
+				"typescript/require-array-sort-compare": "off",
+				// site.test.mjs runs the built landing script the way a browser would.
+				"typescript/no-implied-eval": "off"
+			}
+		}
+	],
+	"ignorePatterns": ["worker-configuration.d.ts"]
+}

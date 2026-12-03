@@ -14,7 +14,7 @@ Rules that must survive every change:
 - **SDK stays dependency-free** and small, and must work on plain web, Capacitor and Electron.
 - **Charts** follow the rules in `admin/src/charts.tsx`: one axis, thin marks, a legend for two or more series, a tooltip that lists every series, a table view, and colours that follow the entity (a platform keeps its colour everywhere).
 
-Before finishing: `pnpm test`, and for anything visible `pnpm run dev` and look at it in the browser, in both themes. After changing `wrangler.jsonc`, run `pnpm run types`.
+Before finishing: `pnpm run lint` (`pnpm run format` fixes formatting), `pnpm test`, and for anything visible `pnpm run dev` and look at it in the browser, in both themes. After changing `wrangler.jsonc`, run `pnpm run types`.
 
 Ask before deploying, creating Cloudflare resources or buying domains.
 

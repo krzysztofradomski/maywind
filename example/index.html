@@ -13,9 +13,9 @@
 <body>
   <h1>Tiny game</h1>
   <p>Level <b id="level">1</b>. Each button sends events through the SDK to this Maywind. Open the <a href="/#/g/demo/live">Live page</a> of the demo game to watch them arrive.</p>
-  <button id="start">Start level</button><button id="win">Complete level</button><button id="lose">Fail level</button>
-  <br><button id="buy">Buy coin pack ($1.99)</button><button id="crash">Throw error</button>
-  <br><button id="flush">Send now</button><button id="opt"></button>
+  <button type="button" id="start">Start level</button><button type="button" id="win">Complete level</button><button type="button" id="lose">Fail level</button>
+  <br><button type="button" id="buy">Buy coin pack ($1.99)</button><button type="button" id="crash">Throw error</button>
+  <br><button type="button" id="flush">Send now</button><button type="button" id="opt"></button>
   <p id="log"></p>
   <script type="module">
     import * as maywind from "/sdk/maywind.js";
@@ -26,7 +26,7 @@
 
     let level = 1;
     const $ = (id) => document.getElementById(id);
-    const log = (s) => ($("log").textContent = `${new Date().toLocaleTimeString()} ${s}\n` + $("log").textContent);
+    const log = (s) => ($("log").textContent = `${new Date().toLocaleTimeString()} ${s}\n${$("log").textContent}`);
     const opt = () => ($("opt").textContent = maywind.isOptedOut() ? "Opt back in" : "Opt out");
     opt();
 

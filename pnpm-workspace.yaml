@@ -15,5 +15,5 @@ blockExoticSubdeps: true
 # Install scripts run only for the packages named here; a new one stops the install until it is reviewed.
 strictDepBuilds: true
 allowBuilds:
-  esbuild: true   # picks the binary for this machine
-  workerd: true   # the local Workers runtime behind wrangler dev and the tests
+  esbuild: true # picks the binary for this machine
+  workerd: true # the local Workers runtime behind wrangler dev and the tests

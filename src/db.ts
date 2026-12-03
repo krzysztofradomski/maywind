@@ -10,47 +10,55 @@
 // counts them and two helpers can't claim the same one. A name with no value is an error; a value nobody names is ignored.
 
 const SCOPE = [
-  "ev AS (SELECT * FROM events WHERE project_id = ?1)",
-  "inst AS (SELECT * FROM install_log WHERE project_id = ?1)",
-  "asg AS (SELECT * FROM assignments WHERE project_id = ?1)",
-  "project AS (SELECT * FROM projects WHERE id = ?1)",
+	"ev AS (SELECT * FROM events WHERE project_id = ?1)",
+	"inst AS (SELECT * FROM install_log WHERE project_id = ?1)",
+	"asg AS (SELECT * FROM assignments WHERE project_id = ?1)",
+	"project AS (SELECT * FROM projects WHERE id = ?1)",
 ].join(", ");
 // Every table keyed by project_id. The read guard and eraseProject both come from this list: add a new table here.
 const PROJECT_TABLES = ["events", "install_log", "assignments", "experiments", "configs", "dashboards"] as const;
 const FORBIDDEN = new RegExp(`\\b(${PROJECT_TABLES.join("|")}|projects|sqlite_\\w*|attach|pragma)\\b|;`, "i");
 
 export async function projectQuery<T = Record<string, unknown>>(
-  db: D1Database, projectId: string, sql: string, values: Record<string, unknown> = {},
+	db: D1Database,
+	projectId: string,
+	sql: string,
+	values: Record<string, unknown> = {},
 ): Promise<T[]> {
-  if (!projectId) throw new Error("projectQuery: projectId is required");
-  if (FORBIDDEN.test(sql)) throw new Error("projectQuery: use the ev, inst, asg and project views, not tables");
-  if (sql.includes("?")) throw new Error("projectQuery: pass values by name (:name), not as ? slots");
-  const names: string[] = [];
-  // String literals and -- comments are matched first and passed through, so a colon inside them stays text.
-  const body = sql.trim().replace(/'(?:[^']|'')*'|--[^\n]*|:([a-z_][a-z0-9_]*)/gi, (text, name?: string) => {
-    if (name === undefined) return text;
-    if (!(name in values)) throw new Error(`projectQuery: no value for :${name}`);
-    if (!names.includes(name)) names.push(name);
-    return `?${names.indexOf(name) + 2}`; // ?1 is the project
-  });
-  const full = /^with\s/i.test(body) ? `WITH ${SCOPE}, ${body.slice(5)}` : `WITH ${SCOPE} ${body}`;
-  const { results } = await db.prepare(full).bind(projectId, ...names.map((n) => values[n] ?? null)).all<T>();
-  return results;
+	if (!projectId) throw new Error("projectQuery: projectId is required");
+	if (FORBIDDEN.test(sql)) throw new Error("projectQuery: use the ev, inst, asg and project views, not tables");
+	if (sql.includes("?")) throw new Error("projectQuery: pass values by name (:name), not as ? slots");
+	const names: string[] = [];
+	// String literals and -- comments are matched first and passed through, so a colon inside them stays text.
+	const body = sql.trim().replace(/'(?:[^']|'')*'|--[^\n]*|:([a-z_][a-z0-9_]*)/gi, (text, name?: string) => {
+		if (name === undefined) return text;
+		if (!(name in values)) throw new Error(`projectQuery: no value for :${name}`);
+		if (!names.includes(name)) names.push(name);
+		return `?${names.indexOf(name) + 2}`; // ?1 is the project
+	});
+	const full = /^with\s/i.test(body) ? `WITH ${SCOPE}, ${body.slice(5)}` : `WITH ${SCOPE} ${body}`;
+	const { results } = await db
+		.prepare(full)
+		.bind(projectId, ...names.map((n) => values[n] ?? null))
+		.all<T>();
+	return results;
 }
 
 export type Project = { id: string; name: string; public_key: string | null; created_at: number };
 
 // Project list for the admin. Cross-tenant on purpose: the admin token sees every project.
 export async function listProjects(db: D1Database) {
-  const { results } = await db.prepare("SELECT id, name, public_key, created_at FROM projects ORDER BY created_at").all<Project>();
-  return results;
+	const { results } = await db
+		.prepare("SELECT id, name, public_key, created_at FROM projects ORDER BY created_at")
+		.all<Project>();
+	return results;
 }
 
 export const getProject = (db: D1Database, id: string) =>
-  db.prepare("SELECT id, name, public_key, created_at FROM projects WHERE id = ?").bind(id).first<Project>();
+	db.prepare("SELECT id, name, public_key, created_at FROM projects WHERE id = ?").bind(id).first<Project>();
 
 export const renameProject = (db: D1Database, id: string, name: string) =>
-  db.prepare("UPDATE projects SET name = ? WHERE id = ?").bind(name, id).run();
+	db.prepare("UPDATE projects SET name = ? WHERE id = ?").bind(name, id).run();
 
 // Where a project's live config sits in KV (written by config.ts, read by the event endpoint).
 export const liveConfigKey = (projectId: string) => `cfg:${projectId}`;
@@ -59,30 +67,42 @@ export const liveConfigKey = (projectId: string) => `cfg:${projectId}`;
 // key lookups), and append writes nothing for it from the moment it is gone.
 // `reset` empties it instead: what was recorded and tuned goes, the game, its key and its dashboards stay.
 export async function eraseProject(db: D1Database, keys: KVNamespace, id: string, { reset = false } = {}) {
-  const row = await getProject(db, id);
-  await db.batch([
-    ...PROJECT_TABLES.filter((t) => !(reset && t === "dashboards")).map((t) => db.prepare(`DELETE FROM ${t} WHERE project_id = ?`).bind(id)),
-    ...(reset ? [] : [db.prepare("DELETE FROM projects WHERE id = ?").bind(id)]),
-  ]);
-  if (row?.public_key && !reset) await keys.delete(row.public_key);
-  await keys.delete(liveConfigKey(id));
+	const row = await getProject(db, id);
+	await db.batch([
+		...PROJECT_TABLES.filter((t) => !(reset && t === "dashboards")).map((t) =>
+			db.prepare(`DELETE FROM ${t} WHERE project_id = ?`).bind(id),
+		),
+		...(reset ? [] : [db.prepare("DELETE FROM projects WHERE id = ?").bind(id)]),
+	]);
+	if (row?.public_key && !reset) await keys.delete(row.public_key);
+	await keys.delete(liveConfigKey(id));
 }
 
 // --- writing
 
 export type EventRow = {
-  install_id: string; session_id: string; platform: string; version: string;
-  type: string; name: string | null; status: string | null; value: number | null;
-  item: string | null; currency: string | null; country: string | null; ts: number; day: string;
+	install_id: string;
+	session_id: string;
+	platform: string;
+	version: string;
+	type: string;
+	name: string | null;
+	status: string | null;
+	value: number | null;
+	item: string | null;
+	currency: string | null;
+	country: string | null;
+	ts: number;
+	day: string;
 };
 export type Assignment = { experiment: string; install_id: string; variant: string; day: string };
 
 type Value = string | number | null;
 const lit = (v: Value) => {
-  if (v === null) return "NULL";
-  if (typeof v === "string") return `'${v.replaceAll("'", "''")}'`;
-  if (!Number.isFinite(v)) throw new Error("append: numbers must be finite");
-  return String(v);
+	if (v === null) return "NULL";
+	if (typeof v === "string") return `'${v.replaceAll("'", "''")}'`;
+	if (!Number.isFinite(v)) throw new Error("append: numbers must be finite");
+	return String(v);
 };
 
 // Multi-row INSERTs. Bound: as many rows as fit in D1's 100 parameters per statement. Inline: 400 rows per statement,
@@ -90,17 +110,20 @@ const lit = (v: Value) => {
 // not exist are not written: a key can stay cached at the edge for minutes after its game is erased, and events that
 // arrive in that time must not outlive the game.
 function inserts(db: D1Database, into: string, tail: string, rows: Value[][], inline: boolean): D1PreparedStatement[] {
-  if (!rows.length) return [];
-  const per = inline ? 400 : Math.floor(100 / rows[0].length);
-  const out: D1PreparedStatement[] = [];
-  const sql = (values: string) => `INSERT INTO ${into} SELECT * FROM (VALUES ${values}) WHERE EXISTS (SELECT 1 FROM projects WHERE id = column1) ${tail}`;
-  for (let i = 0; i < rows.length; i += per) {
-    const chunk = rows.slice(i, i + per);
-    out.push(inline
-      ? db.prepare(sql(chunk.map((r) => `(${r.map(lit).join(",")})`).join(",")))
-      : db.prepare(sql(chunk.map((r) => `(${r.map(() => "?").join(",")})`).join(","))).bind(...chunk.flat()));
-  }
-  return out;
+	if (!rows.length) return [];
+	const per = inline ? 400 : Math.floor(100 / rows[0].length);
+	const out: D1PreparedStatement[] = [];
+	const sql = (values: string) =>
+		`INSERT INTO ${into} SELECT * FROM (VALUES ${values}) WHERE EXISTS (SELECT 1 FROM projects WHERE id = column1) ${tail}`;
+	for (let i = 0; i < rows.length; i += per) {
+		const chunk = rows.slice(i, i + per);
+		out.push(
+			inline
+				? db.prepare(sql(chunk.map((r) => `(${r.map(lit).join(",")})`).join(",")))
+				: db.prepare(sql(chunk.map((r) => `(${r.map(() => "?").join(",")})`).join(","))).bind(...chunk.flat()),
+		);
+	}
+	return out;
 }
 
 // Appends events for one project, in one transaction, and keeps what follows from them in step: each install's first
@@ -108,42 +131,92 @@ function inserts(db: D1Database, into: string, tail: string, rows: Value[][], in
 // gets nothing written.
 // `generated` is for rows this Worker made up itself (the demo game), where thousands must fit in a few statements:
 // their values are written into the SQL text. Never set it for anything a client sent: those stay bound parameters.
-export async function append(db: D1Database, projectId: string, events: EventRow[], assignments: Assignment[] = [], { generated: inline = false } = {}) {
-  if (!projectId) throw new Error("append: projectId is required");
-  const firsts = new Map<string, EventRow>();
-  for (const e of events) {
-    const f = firsts.get(e.install_id);
-    if (!f || e.ts < f.ts) firsts.set(e.install_id, e);
-  }
-  // ponytail: no event ids, so a retried batch whose response was lost is stored twice. Add an id + unique index if that skews numbers.
-  await db.batch([
-    ...inserts(db, "events (project_id, install_id, session_id, platform, version, type, name, status, value, item, currency, country, ts, day)", "",
-      events.map((e) => [projectId, e.install_id, e.session_id, e.platform, e.version, e.type, e.name, e.status, e.value, e.item, e.currency, e.country, e.ts, e.day]), inline),
-    ...inserts(db, "install_log (project_id, install_id, first_day, platform, version, country)",
-      "ON CONFLICT DO UPDATE SET first_day = MIN(first_day, excluded.first_day), country = COALESCE(country, excluded.country)",
-      [...firsts.values()].map((e) => [projectId, e.install_id, e.day, e.platform, e.version, e.country]), inline),
-    ...inserts(db, "assignments (project_id, experiment, install_id, variant, day)", "ON CONFLICT DO NOTHING",
-      assignments.map((a) => [projectId, a.experiment, a.install_id, a.variant, a.day]), inline),
-  ]);
+export async function append(
+	db: D1Database,
+	projectId: string,
+	events: EventRow[],
+	assignments: Assignment[] = [],
+	{ generated: inline = false } = {},
+) {
+	if (!projectId) throw new Error("append: projectId is required");
+	const firsts = new Map<string, EventRow>();
+	for (const e of events) {
+		const f = firsts.get(e.install_id);
+		if (!f || e.ts < f.ts) firsts.set(e.install_id, e);
+	}
+	// ponytail: no event ids, so a retried batch whose response was lost is stored twice. Add an id + unique index if that skews numbers.
+	await db.batch([
+		...inserts(
+			db,
+			"events (project_id, install_id, session_id, platform, version, type, name, status, value, item, currency, country, ts, day)",
+			"",
+			events.map((e) => [
+				projectId,
+				e.install_id,
+				e.session_id,
+				e.platform,
+				e.version,
+				e.type,
+				e.name,
+				e.status,
+				e.value,
+				e.item,
+				e.currency,
+				e.country,
+				e.ts,
+				e.day,
+			]),
+			inline,
+		),
+		...inserts(
+			db,
+			"install_log (project_id, install_id, first_day, platform, version, country)",
+			"ON CONFLICT DO UPDATE SET first_day = MIN(first_day, excluded.first_day), country = COALESCE(country, excluded.country)",
+			[...firsts.values()].map((e) => [projectId, e.install_id, e.day, e.platform, e.version, e.country]),
+			inline,
+		),
+		...inserts(
+			db,
+			"assignments (project_id, experiment, install_id, variant, day)",
+			"ON CONFLICT DO NOTHING",
+			assignments.map((a) => [projectId, a.experiment, a.install_id, a.variant, a.day]),
+			inline,
+		),
+	]);
 }
 
-export const randomHex = (bytes: number) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
+export const randomHex = (bytes: number) =>
+	Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
 
 // Creates a project and its public key. The same setupKey always returns the same project, so retries are safe.
-export async function setUpGame(db: D1Database, keys: KVNamespace, name: string, setupKey: string, fixed?: { id: string; key: string }) {
-  const find = () => db.prepare("SELECT id, name, public_key FROM projects WHERE setup_key = ?").bind(setupKey)
-    .first<{ id: string; name: string; public_key: string }>();
-  let row = await find();
-  let created = false;
-  if (!row) {
-    const id = fixed?.id ?? "p_" + randomHex(6), key = fixed?.key ?? "pk_" + randomHex(18);
-    const res = await db.prepare("INSERT INTO projects (id, name, created_at, public_key, setup_key) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
-      .bind(id, name, Date.now(), key, setupKey).run();
-    created = res.meta.changes === 1;
-    row = await find();
-    if (!row) throw new Error("setUpGame: project row missing after insert");
-  }
-  // Written on every call: if an earlier call died between D1 and KV, the retry repairs it.
-  await keys.put(row.public_key, row.id);
-  return { id: row.id, name: row.name, key: row.public_key, created };
+export async function setUpGame(
+	db: D1Database,
+	keys: KVNamespace,
+	name: string,
+	setupKey: string,
+	fixed?: { id: string; key: string },
+) {
+	const find = () =>
+		db
+			.prepare("SELECT id, name, public_key FROM projects WHERE setup_key = ?")
+			.bind(setupKey)
+			.first<{ id: string; name: string; public_key: string }>();
+	let row = await find();
+	let created = false;
+	if (!row) {
+		const id = fixed?.id ?? `p_${randomHex(6)}`,
+			key = fixed?.key ?? `pk_${randomHex(18)}`;
+		const res = await db
+			.prepare(
+				"INSERT INTO projects (id, name, created_at, public_key, setup_key) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+			)
+			.bind(id, name, Date.now(), key, setupKey)
+			.run();
+		created = res.meta.changes === 1;
+		row = await find();
+		if (!row) throw new Error("setUpGame: project row missing after insert");
+	}
+	// Written on every call: if an earlier call died between D1 and KV, the retry repairs it.
+	await keys.put(row.public_key, row.id);
+	return { id: row.id, name: row.name, key: row.public_key, created };
 }
