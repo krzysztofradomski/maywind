@@ -31,7 +31,7 @@ test("numbers read the way a person would say them", () => {
 		[654.44, "money", "$654"],
 		[25000, "money", "$25K"],
 	];
-	for (const [v, unit, want] of /** @type {[number, Parameters<typeof fmt>[1], string][]} */ (cases))
+	for (const [v, unit, want] of cases as [number, Parameters<typeof fmt>[1], string][])
 		assert.equal(fmt(v, unit), want, `${v} ${unit}`);
 	assert.equal(fmt(1500, "count", "USD", true), "1.5K", "short form for tight spaces");
 	assert.equal(fmt(3, "money", "EUR"), "€3.00");
@@ -59,10 +59,9 @@ test("filters become the query the API expects", () => {
 });
 
 test("every built-in dashboard widget names a real metric, a breakdown it supports and a width that fits", () => {
-	/** @type {[string, typeof OVERVIEW][]} */
-	const layouts = [
+	const layouts: [string, typeof OVERVIEW][] = [
 		["overview", OVERVIEW],
-		...PRESETS.map((p) => /** @type {[string, typeof OVERVIEW]} */ ([p.id, p.layout])),
+		...PRESETS.map((p): [string, typeof OVERVIEW] => [p.id, p.layout]),
 	];
 	assert.equal(new Set(PRESETS.map((p) => p.id)).size, PRESETS.length, "preset ids are unique");
 	for (const [id, layout] of layouts) {

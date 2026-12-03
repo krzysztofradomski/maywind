@@ -13,5 +13,5 @@
 		"skipLibCheck": true,
 		"types": []
 	},
-	"include": ["src", "../src/catalogue.ts"]
+	"include": ["src", "theme.ts", "../example", "../src/catalogue.ts"]
 }

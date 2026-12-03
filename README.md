@@ -135,22 +135,25 @@ Retention is strict: an install counts for day N only if it played exactly N day
 
 ## How it is built
 
-| File                                  | What it does                                                                                                                                                                   |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `src/index.ts`                        | The Worker: routes `/v1/*` (games), `/api/*` (admin), `/mcp`, and serves the admin app                                                                                         |
-| `src/ingest.ts`, `src/validate.ts`    | The event endpoint and remote config download; what is accepted and stored                                                                                                     |
-| `sdk/wire.ts`                         | The wire format: names, platforms, statuses, batch size and the one rule for whether an event is acceptable, shared by the SDK and the Worker                                  |
-| `src/db.ts`                           | The game store: `projectQuery` (the only way event data is read; queries see views already filtered to one game and may not name the real tables), `append` and `eraseProject` |
-| `src/catalogue.ts`, `src/metrics.ts`  | The KPI catalogue and the queries behind it, plus summary, findings and the live feed                                                                                          |
-| `src/config.ts`                       | Remote config versions and A/B tests                                                                                                                                           |
-| `src/api.ts`                          | Admin JSON API and sign-in                                                                                                                                                     |
-| `src/mcp.ts`                          | The MCP server: an adapter over the same metric engine the admin uses                                                                                                          |
-| `src/demo.ts`                         | The demo game generator                                                                                                                                                        |
-| `admin/`                              | The admin app (Preact, hand-drawn SVG charts, no chart library). `admin/public/_headers` sets its content policy: scripts only from the deployment itself                      |
-| `sdk/maywind.ts`                      | The SDK. The build inlines `sdk/wire.ts`, so what ships is one file                                                                                                            |
-| `migrations/`                         | D1 schema. `project_id` is on every row and leads every index                                                                                                                  |
-| `site/`, `wrangler.site.jsonc`        | The maywind.app landing page (`pnpm run deploy:site`)                                                                                                                          |
-| `vite.config.ts`, `scripts/build.mjs` | The build. Vite bundles the admin app and the landing page's script, `tsc` compiles the SDK, and Wrangler bundles the Worker                                                   |
+| File                                 | What it does                                                                                                                                                                   |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/index.ts`                       | The Worker: routes `/v1/*` (games), `/api/*` (admin), `/mcp`, and serves the admin app                                                                                         |
+| `src/ingest.ts`, `src/validate.ts`   | The event endpoint and remote config download; what is accepted and stored                                                                                                     |
+| `sdk/wire.ts`                        | The wire format: names, platforms, statuses, batch size and the one rule for whether an event is acceptable, shared by the SDK and the Worker                                  |
+| `src/db.ts`                          | The game store: `projectQuery` (the only way event data is read; queries see views already filtered to one game and may not name the real tables), `append` and `eraseProject` |
+| `src/catalogue.ts`, `src/metrics.ts` | The KPI catalogue and the queries behind it, plus summary, findings and the live feed                                                                                          |
+| `src/config.ts`                      | Remote config versions and A/B tests                                                                                                                                           |
+| `src/api.ts`                         | Admin JSON API and sign-in                                                                                                                                                     |
+| `src/mcp.ts`                         | The MCP server: an adapter over the same metric engine the admin uses                                                                                                          |
+| `src/demo.ts`                        | The demo game generator                                                                                                                                                        |
+| `admin/`                             | The admin app (Preact, hand-drawn SVG charts, no chart library). `admin/public/_headers` sets its content policy: scripts only from the deployment itself                      |
+| `sdk/maywind.ts`                     | The SDK. The build inlines `sdk/wire.ts`, so what ships is one file                                                                                                            |
+| `migrations/`                        | D1 schema. `project_id` is on every row and leads every index                                                                                                                  |
+| `site/`, `wrangler.site.jsonc`       | The maywind.app landing page (`pnpm run deploy:site`)                                                                                                                          |
+| `admin/theme.ts`, `example/`         | The script that sets the admin's theme before first paint, and the SDK example page with its script                                                                            |
+| `vite.config.ts`, `scripts/build.ts` | The build. Vite bundles the admin app and the landing page's script, `tsc` compiles the SDK, and Wrangler bundles the Worker                                                   |
+
+Everything is TypeScript, including the tests and the build scripts: Node 24 and newer run `.ts` files as they are. A test fails if a JavaScript file or a script written inside a page is added.
 
 ### Tests
 
@@ -158,23 +161,23 @@ Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm r
 
 | Unit tests (`test/unit/`): one module at a time | What it tests                                                       |
 | ----------------------------------------------- | ------------------------------------------------------------------- |
-| `validate.test.mjs`, `ingest.test.mjs`          | What a batch must look like, and the public endpoints games talk to |
-| `db.test.mjs`                                   | The game store: one game's rows only, appending, erasing            |
-| `metrics.test.mjs`                              | Every metric with every breakdown, and exact headline numbers       |
-| `config.test.mjs`                               | Remote config and A/B tests                                         |
-| `api.test.mjs`, `mcp.test.mjs`                  | The admin API and sign-in; the MCP server                           |
-| `sdk.test.mjs`                                  | The built SDK in a pretend browser                                  |
-| `admin.test.mjs`                                | The admin app's helpers and built-in dashboards                     |
-| `site.test.mjs`                                 | The landing page                                                    |
-| `scripts.test.mjs`                              | What the build writes and what `create-project` does                |
+| `validate.test.ts`, `ingest.test.ts`            | What a batch must look like, and the public endpoints games talk to |
+| `db.test.ts`                                    | The game store: one game's rows only, appending, erasing            |
+| `metrics.test.ts`                               | Every metric with every breakdown, and exact headline numbers       |
+| `config.test.ts`                                | Remote config and A/B tests                                         |
+| `api.test.ts`, `mcp.test.ts`                    | The admin API and sign-in; the MCP server                           |
+| `sdk.test.ts`                                   | The built SDK in a pretend browser                                  |
+| `admin.test.ts`                                 | The admin app's helpers and built-in dashboards                     |
+| `site.test.ts`                                  | The landing page                                                    |
+| `scripts.test.ts`                               | What the build writes and what `create-project` does                |
 
 | End-to-end tests (`test/e2e/`): the product through its outer surfaces | What it tests                                                                                                     |
 | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `stack.test.mjs`                                                       | The built project under `wrangler dev`, over HTTP: static files and headers, sign-in, events in, numbers out, MCP |
-| `admin-app.test.mjs`                                                   | The whole admin app in a DOM, driving the real Worker: every screen and the charts                                |
-| `example.test.mjs`                                                     | The SDK example page: its buttons, through the built SDK, into the Worker                                         |
+| `stack.test.ts`                                                        | The built project under `wrangler dev`, over HTTP: static files and headers, sign-in, events in, numbers out, MCP |
+| `admin-app.test.ts`                                                    | The whole admin app in a DOM, driving the real Worker: every screen and the charts                                |
+| `example.test.ts`                                                      | The SDK example page: its buttons, through the built SDK, into the Worker                                         |
 
-`test/worker.mjs` is the shared setup for the Worker's tests.
+`test/worker.ts` is the shared setup for the Worker's tests.
 
 `pnpm run coverage` runs every test and enforces two minimums, on every commit to `main` and every pull request (`.github/workflows/test.yml`):
 
@@ -192,7 +195,7 @@ New behaviour is written test first, and a bug fix comes with a test that failed
 | Biome                                          | Formatting (tabs, 120 columns) of code, styles, Markdown and the HTML pages; import order; its recommended lint rules             | `biome.jsonc`                                                |
 | oxlint                                         | Correctness rules that need the types: a promise nobody awaits, an object turned into text, a method used without its object      | `.oxlintrc.json`                                             |
 | knip                                           | Files, exports and dependencies nothing uses                                                                                      | `knip.jsonc`                                                 |
-| TypeScript (`pnpm run typecheck`)              | The Worker, the admin app, and the tests and scripts (plain JavaScript, checked without strict mode)                              | `tsconfig.json`, `admin/tsconfig.json`, `test/tsconfig.json` |
+| TypeScript (`pnpm run typecheck`)              | The Worker, the admin app, and the tests and scripts (the last two without strict mode)                                           | `tsconfig.json`, `admin/tsconfig.json`, `test/tsconfig.json` |
 | actionlint, zizmor (`pnpm run lint:workflows`) | The pipeline's own files: mistakes and security problems. Runs in the pipeline; locally it needs `brew install actionlint zizmor` | `.github/workflows/test.yml`                                 |
 
 A pre-commit hook (`.githooks/pre-commit`) runs `pnpm run lint` and `pnpm run typecheck` before each commit. `pnpm install` switches it on in a fresh clone; `git commit --no-verify` skips it once.

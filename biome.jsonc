@@ -40,6 +40,21 @@
 			"quoteStyle": "double"
 		}
 	},
+	"overrides": [
+		{
+			// Tests read JSON replies and swap browser globals for small fakes, and assert the shapes themselves,
+			// so `any` is the honest type there.
+			"includes": ["test/**"],
+			"linter": {
+				"rules": {
+					"suspicious": {
+						"noExplicitAny": "off",
+						"noImplicitAnyLet": "off"
+					}
+				}
+			}
+		}
+	],
 	"assist": {
 		"enabled": true,
 		"actions": {

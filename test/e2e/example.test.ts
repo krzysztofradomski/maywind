@@ -7,7 +7,7 @@ import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
 import { getPlatformProxy } from "wrangler";
-import { handle } from "../worker.mjs";
+import { handle } from "../worker.ts";
 
 let proxy, env;
 before(async () => {
@@ -32,12 +32,14 @@ before(async () => {
 after(() => proxy?.dispose());
 
 // The tests replace browser globals with small fakes, which do not have the real ones' full types.
-const g = /** @type {any} */ (globalThis);
+const g = globalThis as any;
 test("each button on the example page sends what it says, and opting out stops it", async () => {
 	const html = readFileSync("example/index.html", "utf8");
 	const w = new Window({ url: "http://x/example/" });
+	assert.match(html, /<script type="module" src="main\.js"><\/script>/, "the page loads its script from a file");
 	w.document.write(html.replace(/<script[\s\S]*?<\/script>/, ""));
-	const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
+	// What the build made of example/main.ts.
+	const script = readFileSync("public/example/main.js", "utf8");
 	assert.match(script, /import \* as maywind from "\/sdk\/maywind\.js";/, "the page loads the SDK this Maywind serves");
 
 	const real = { fetch: g.fetch, setInterval: g.setInterval };
@@ -47,7 +49,7 @@ test("each button on the example page sends what it says, and opting out stops i
 	g.addEventListener = w.addEventListener.bind(w);
 	Object.defineProperty(globalThis, "navigator", { configurable: true, writable: true, value: {} });
 	g.setInterval = () => 0;
-	g.fetch = (url, init = {}) => {
+	g.fetch = (url: unknown, init: RequestInit = {}) => {
 		const u = new URL(String(url), "http://x");
 		const p = handle(new Request(`http://x${u.pathname}${u.search}`, { method: init.method, body: init.body }), env);
 		pending.add(p);
@@ -71,7 +73,7 @@ test("each button on the example page sends what it says, and opting out stops i
 		await import(`${pathToFileURL(resolve(file))}?${Date.now()}`);
 		await drain();
 
-		const $ = (id) => /** @type {any} */ (w.document.getElementById(id));
+		const $ = (id: string) => w.document.getElementById(id) as any;
 		assert.equal($("opt").textContent, "Opt out");
 		assert.match(
 			$("log").textContent,

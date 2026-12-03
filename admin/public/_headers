@@ -1,11 +1,7 @@
-# Response headers for the admin app's static files (the Worker's own JSON replies are not touched).
-# The admin shows text that any game client can send, so scripts may only come from this deployment.
+# Response headers for the static files: the admin app and the SDK example page (the Worker's own JSON replies
+# are not touched). The admin shows text that any game client can send, so scripts may only come from this deployment.
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   X-Frame-Options: DENY
   Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
-
-# The SDK example is a single page with its own inline script.
-/example/*
-  ! Content-Security-Policy

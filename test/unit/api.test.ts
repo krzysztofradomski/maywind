@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { api, batch, count, env, handle, post, send, useWorker } from "../worker.mjs";
+import { api, batch, count, env, handle, post, send, useWorker } from "../worker.ts";
 
 useWorker({ seed: true });
 

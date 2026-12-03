@@ -5,10 +5,12 @@
 	"entry": [
 		"sdk/maywind.ts", // the SDK
 		"site/hero.ts", // the landing page's script
-		"scripts/*.mjs",
-		"test/*/*.test.mjs"
+		"scripts/*.ts",
+		"admin/theme.ts", // sets the theme before first paint
+		"example/main.ts", // the SDK example page's script
+		"test/*/*.test.ts"
 	],
-	"project": ["src/**", "admin/src/**", "sdk/*.ts", "site/*.ts", "scripts/**", "test/**"],
+	"project": ["src/**", "admin/src/**", "example/*.ts", "sdk/*.ts", "site/*.ts", "scripts/**", "test/**"],
 	// The workflow linters come from Homebrew or the pipeline, not from npm.
 	"ignoreBinaries": ["actionlint", "zizmor"],
 	"ignoreDependencies": [

@@ -17,16 +17,16 @@ let server,
 const freePort = () =>
 	new Promise((done) => {
 		const s = createServer().listen(0, "127.0.0.1", () => {
-			const { port } = /** @type {import("node:net").AddressInfo} */ (s.address());
+			const { port } = s.address() as import("node:net").AddressInfo;
 			s.close(() => done(port));
 		});
 	});
-const get = (path, init) => fetch(`${base}${path}`, { redirect: "manual", ...init });
-/**
- * @param {string} path
- * @param {{ method?: string, body?: unknown }} [init]
- */
-const admin = async (path, { method = "GET", body } = {}) => {
+
+import type { Reply } from "../worker.ts";
+
+const get = (path: string, init?: RequestInit): Promise<Reply> =>
+	fetch(`${base}${path}`, { redirect: "manual", ...init });
+const admin = async (path: string, { method = "GET", body }: { method?: string; body?: unknown } = {}) => {
 	const res = await get(`/api${path}`, {
 		method,
 		body: body && JSON.stringify(body),
@@ -105,20 +105,22 @@ test("the admin app is served with its content policy, on any path, and its file
 		assert.equal(page.headers.get("x-content-type-options"), "nosniff");
 		assert.equal(page.headers.get("referrer-policy"), "no-referrer");
 	}
-	for (const [path, type] of /** @type {[string, RegExp][]} */ ([
+	for (const [path, type] of [
 		["/assets/main.js", /javascript/],
 		["/assets/main.css", /css/],
 		["/theme.js", /javascript/],
 		["/sdk/maywind.js", /javascript/],
 		["/sdk/maywind.d.ts", /./],
-	])) {
+	] as [string, RegExp][]) {
 		const res = await get(path);
 		assert.equal(res.status, 200, path);
 		assert.match(res.headers.get("content-type") ?? "", type, path);
 	}
 	const example = await get("/example/");
 	assert.equal(example.status, 200);
-	assert.equal(example.headers.get("content-security-policy"), null, "the example page keeps its inline script");
+	assert.match(example.headers.get("content-security-policy") ?? "", /script-src 'self'/, "the example page too");
+	assert.match(await example.text(), /<script type="module" src="main\.js">/);
+	assert.match((await get("/example/main.js")).headers.get("content-type") ?? "", /javascript/);
 	assert.equal(example.headers.get("x-frame-options"), "DENY");
 });
 

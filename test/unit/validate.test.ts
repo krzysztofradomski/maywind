@@ -5,13 +5,10 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { PLATFORMS, problem, STATUS } from "../../sdk/wire.ts";
 import { MAX_EVENTS, validate } from "../../src/validate.ts";
-import { batch, now } from "../worker.mjs";
+import { batch, now } from "../worker.ts";
 
-/**
- * The stored form of a batch the Worker accepts; the test fails with the reason if it is refused.
- * @returns {Exclude<ReturnType<typeof validate>, string>}
- */
-const accepted = (body, at = now) => {
+// The stored form of a batch the Worker accepts; the test fails with the reason if it is refused.
+const accepted = (body: unknown, at = now): Exclude<ReturnType<typeof validate>, string> => {
 	const b = validate(body, at);
 	if (typeof b === "string") assert.fail(b);
 	return b;
@@ -118,7 +115,7 @@ test("the SDK and the Worker judge an event by the same rule", () => {
 		[{ type: "error", name: "boom" }, null],
 		[{ type: "session_end", value: 1200 }, null],
 	];
-	for (const [e, why] of /** @type {[Record<string, unknown>, string | null][]} */ (cases)) {
+	for (const [e, why] of cases as [Record<string, unknown>, string | null][]) {
 		assert.equal(problem(e), why, JSON.stringify(e));
 		const got = validate(batch({}, { status: undefined, name: undefined, ...e }), now);
 		assert.equal(typeof got === "string" ? got : null, why, `the Worker agrees about ${JSON.stringify(e)}`);
@@ -173,11 +170,11 @@ test("a performance measurement is a named number, zero or more", () => {
 		"object",
 		"a perfect score of 0 counts",
 	);
-	for (const [e, why] of /** @type {[Record<string, unknown>, string][]} */ ([
+	for (const [e, why] of [
 		[{ type: "perf", name: "lcp" }, "perf needs a value >= 0"],
 		[{ type: "perf", name: "lcp", value: -1 }, "perf needs a value >= 0"],
 		[{ type: "perf", value: 5 }, "bad name"],
-	])) {
+	] as [Record<string, unknown>, string][]) {
 		assert.equal(problem(e), why);
 		assert.equal(validate(batch({}, { status: undefined, name: undefined, ...e }), now), why);
 	}

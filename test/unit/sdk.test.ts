@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 import { getPlatformProxy } from "wrangler";
-import { handle } from "../worker.mjs";
+import { handle } from "../worker.ts";
 
 // The tests replace browser globals with small fakes, which do not have the real ones' full types.
-const g = /** @type {any} */ (globalThis);
+const g = globalThis as any;
 const ENDPOINT = "https://mw.test";
 const realFetch = g.fetch,
 	realSetInterval = g.setInterval,
@@ -542,10 +542,11 @@ function browserPerformance({
 		entries: performance.getEntriesByType,
 		raf: g.requestAnimationFrame,
 	};
-	const observers = {};
+	const observers: Record<string, { cb: (list: unknown) => void; options: { type: string; buffered?: boolean } }> = {};
 	let next = null;
 	g.PerformanceObserver = class {
 		static supportedEntryTypes = types;
+		cb: (list: unknown) => void;
 		constructor(cb) {
 			this.cb = cb;
 		}

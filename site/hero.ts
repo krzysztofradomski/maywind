@@ -1,5 +1,5 @@
 // The landing page hero: the same wind field the admin's Live page uses, fed with a scripted game
-// where level 6 is too hard. Built to site/hero.js by scripts/build.mjs.
+// where level 6 is too hard. Built to site/hero.js by scripts/build.ts.
 import { wind } from "../admin/src/wind.ts";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#wind");

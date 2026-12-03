@@ -2,22 +2,25 @@
 	"name": "maywind",
 	"private": true,
 	"type": "module",
+	"engines": {
+		"node": ">=24"
+	},
 	"scripts": {
 		"prepare": "git config core.hooksPath .githooks || true",
-		"build": "node scripts/build.mjs && pnpm run typecheck",
+		"build": "node scripts/build.ts && pnpm run typecheck",
 		"typecheck": "tsc --noEmit && tsc --noEmit -p admin && tsc -p test",
 		"lint": "biome check . && oxlint --type-aware --deny-warnings && knip",
 		"lint:workflows": "actionlint && zizmor --offline .github/workflows",
 		"format": "biome check --write .",
-		"test": "pnpm run build && node --test \"test/unit/*.test.mjs\" \"test/e2e/*.test.mjs\"",
-		"test:unit": "pnpm run build && node --test \"test/unit/*.test.mjs\"",
-		"test:e2e": "pnpm run build && node --test \"test/e2e/*.test.mjs\"",
-		"dev": "node scripts/dev.mjs",
+		"test": "pnpm run build && node --test \"test/unit/*.test.ts\" \"test/e2e/*.test.ts\"",
+		"test:unit": "pnpm run build && node --test \"test/unit/*.test.ts\"",
+		"test:e2e": "pnpm run build && node --test \"test/e2e/*.test.ts\"",
+		"dev": "node scripts/dev.ts",
 		"deploy": "pnpm run build && wrangler d1 migrations apply DB --remote && wrangler deploy",
-		"deploy:site": "node scripts/build.mjs && wrangler deploy -c wrangler.site.jsonc",
+		"deploy:site": "node scripts/build.ts && wrangler deploy -c wrangler.site.jsonc",
 		"types": "wrangler types --strict-vars=false",
-		"create-project": "node scripts/create-project.mjs",
-		"coverage": "pnpm run build && c8 node --test \"test/unit/*.test.mjs\" \"test/e2e/*.test.mjs\" && c8 check-coverage --config hot-paths.c8.json"
+		"create-project": "node scripts/create-project.ts",
+		"coverage": "pnpm run build && c8 node --test \"test/unit/*.test.ts\" \"test/e2e/*.test.ts\" && c8 check-coverage --config hot-paths.c8.json"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.9",
@@ -64,7 +67,7 @@
 			"sdk/wire.ts",
 			"public/sdk/maywind.js",
 			"test/.build/app.mjs",
-			"scripts/create-project.mjs"
+			"scripts/create-project.ts"
 		],
 		"exclude": [
 			"**/*.d.ts"

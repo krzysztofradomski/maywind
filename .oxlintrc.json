@@ -26,7 +26,7 @@
 				"typescript/unbound-method": "off",
 				// Lists of words are sorted alphabetically, which is what sort() does.
 				"typescript/require-array-sort-compare": "off",
-				// site.test.mjs runs the built landing script the way a browser would.
+				// site.test.ts runs the built landing script the way a browser would.
 				"typescript/no-implied-eval": "off"
 			}
 		}

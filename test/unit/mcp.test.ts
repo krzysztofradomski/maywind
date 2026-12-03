@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { api, batch, call, count, mcp, post, send, useWorker } from "../worker.mjs";
+import { api, batch, call, count, mcp, post, send, useWorker } from "../worker.ts";
 
 useWorker({ seed: true, demo: true });
 

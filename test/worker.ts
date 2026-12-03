@@ -1,5 +1,5 @@
 // Shared setup for the Worker's tests: the Worker runs in Node against local, in-memory D1 and KV from wrangler.
-// Not a test file itself (the test command only runs *.test.mjs).
+// Not a test file itself (the test command only runs *.test.ts).
 
 import { readdirSync, readFileSync } from "node:fs";
 import { after, before } from "node:test";
@@ -24,21 +24,18 @@ export const batch = (over = {}, ev = {}) => ({
 /**
  * Hands the Worker a request, as the runtime would. A test's plain Request stands in for the one Cloudflare
  * builds (which also carries the caller's country), hence the cast.
- * @param {Request} req
- * @param {Env} bindings
- * @returns {Promise<Response>}
  */
-export const handle = (req, bindings) => worker.fetch(/** @type {any} */ (req), bindings);
-export const send = (path, init) => handle(new Request(`http://x${path}`, init), env);
+export const handle = (req: Request, bindings: Env): Promise<Reply> => worker.fetch(req as any, bindings);
+// A response whose JSON is loosely typed: each test asserts the shape it expects.
+export type Reply = Omit<Response, "json"> & { json(): Promise<any> };
+export const send = (path: string, init?: RequestInit) => handle(new Request(`http://x${path}`, init), env);
 export const post = (body) =>
 	send("/v1/e", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) });
 export const count = async (project) =>
 	(await env.DB.prepare("SELECT COUNT(*) AS n FROM events WHERE project_id = ?").bind(project).first()).n;
-/**
- * @param {string} path
- * @param {{ method?: string, body?: unknown, token?: string, headers?: Record<string, string> }} [init]
- */
-export const api = async (path, { method = "GET", body, token = "s3cret", headers = {} } = {}) => {
+type ApiInit = { method?: string; body?: unknown; token?: string | null; headers?: Record<string, string> };
+// What comes back: the status, the parsed JSON (loosely typed, the tests assert its shape) and the headers.
+export const api = async (path: string, { method = "GET", body, token = "s3cret", headers = {} }: ApiInit = {}) => {
 	const res = await send(`/api${path}`, {
 		method,
 		body: body === undefined ? undefined : JSON.stringify(body),
@@ -48,7 +45,7 @@ export const api = async (path, { method = "GET", body, token = "s3cret", header
 };
 
 let rpcId = 0;
-export async function mcp(method, params, { token = "s3cret", headers = {} } = {}) {
+export async function mcp(method: string, params?: unknown, { token = "s3cret", headers = {} }: ApiInit = {}) {
 	const res = await send("/mcp", {
 		method: "POST",
 		headers: {

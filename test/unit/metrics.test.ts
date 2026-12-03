@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { METRICS } from "../../src/catalogue.ts";
 import { DEMO_PARTS } from "../../src/demo.ts";
-import { api, batch, now, post, send, useWorker } from "../worker.mjs";
+import { api, batch, now, post, send, useWorker } from "../worker.ts";
 
 useWorker({ seed: true });
 

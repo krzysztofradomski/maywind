@@ -1,11 +1,11 @@
 // Builds everything the Worker serves from ./public: the admin app, the SDK and the example page.
-//   node scripts/build.mjs          one build
-//   node scripts/build.mjs --watch  rebuild the admin app on change
+//   node scripts/build.ts          one build
+//   node scripts/build.ts --watch  rebuild the admin app on change
 // Vite bundles the admin app and the landing page's script; tsc compiles the SDK; Wrangler bundles the Worker.
 
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { build } from "vite";
+import { build, type InlineConfig } from "vite";
 
 const watch = process.argv.includes("--watch");
 rmSync("public", { recursive: true, force: true });
@@ -23,23 +23,47 @@ writeFileSync(
 	sdk.replace(wireImport, () => readFileSync("sdk/wire.ts", "utf8").replace(/^export const /gm, "const ")),
 );
 execFileSync("pnpm", ["exec", "tsc", "-p", "sdk"], { stdio: "inherit" });
-cpSync("example", "public/example", { recursive: true });
+// A small script that is not part of the admin bundle: one TypeScript file in, one JavaScript file out.
+const script = (entry: string, outDir: string, file: string, format: "iife" | "es", more: InlineConfig = {}) =>
+	build({
+		configFile: false,
+		logLevel: "warn",
+		...more,
+		build: {
+			lib: { entry, formats: [format], name: "script", fileName: () => file },
+			outDir,
+			emptyOutDir: false,
+			copyPublicDir: false,
+			target: "es2022",
+			...more.build,
+		},
+	});
+
+// Sets the theme before first paint. A classic script of its own, so the admin page needs no inline script;
+// it lands in admin/public, which the admin build below copies as it is.
+await script("admin/theme.ts", "admin/public", "theme.js", "iife");
+
 // The admin app, by Vite (vite.config.ts): index.html, the bundle, and what is in admin/public.
 await build({ build: { minify: !watch, sourcemap: watch, watch: watch ? {} : null }, logLevel: "warn" });
 
+// The SDK example page. Its script imports the SDK's source for the types; in the built file that import is the
+// SDK the Worker serves, so the page exercises exactly what a game would download. Left readable on purpose.
+mkdirSync("public/example", { recursive: true });
+cpSync("example/index.html", "public/example/index.html");
+await script("example/main.ts", "public/example", "main.js", "es", {
+	plugins: [
+		{
+			name: "served-sdk",
+			enforce: "pre",
+			resolveId: (id) => (id.endsWith("sdk/maywind.ts") ? { id: "/sdk/maywind.js", external: "absolute" } : null),
+		},
+	],
+	build: { minify: false },
+});
+
 // The landing page (site/) shares the wind field and the fonts with the admin.
 // A classic script, not a module, so the page also works when opened straight from disk.
-await build({
-	configFile: false,
-	logLevel: "warn",
-	build: {
-		lib: { entry: "site/hero.ts", formats: ["iife"], name: "hero", fileName: () => "hero.js" },
-		outDir: "site",
-		emptyOutDir: false,
-		copyPublicDir: false,
-		target: "es2022",
-	},
-});
+await script("site/hero.ts", "site", "hero.js", "iife");
 mkdirSync("site/fonts", { recursive: true });
 cpSync(
 	"node_modules/@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-standard-normal.woff2",

@@ -9,3 +9,4 @@ site/fonts/
 preview/
 test/.build/
 coverage/
+admin/public/theme.js

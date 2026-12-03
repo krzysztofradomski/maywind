@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MAX_BODY_BYTES } from "../../src/validate.ts";
-import { api, batch, count, env, handle, now, post, send, today, useWorker } from "../worker.mjs";
+import { api, batch, count, env, handle, now, post, send, today, useWorker } from "../worker.ts";
 
 useWorker({ seed: false });
 
@@ -28,7 +28,7 @@ test("the event endpoint rejects invalid json and oversized bodies without writi
 			c.close();
 		},
 	});
-	assert.equal((await send("/v1/e", { method: "POST", body: stream, duplex: "half" })).status, 413);
+	assert.equal((await send("/v1/e", { method: "POST", body: stream, duplex: "half" } as RequestInit)).status, 413);
 	assert.equal(await count("A"), before);
 });
 
@@ -84,7 +84,7 @@ test("the project comes from the key, not the payload", async () => {
 test("a rate-limited key gets 429 and writes nothing; country is kept only when it is a real code", async () => {
 	const { id, key } = (await api("/games", { method: "POST", body: { name: "Edges" } })).body;
 	const limited = { ...env, LIMITER: { limit: async () => ({ success: false }) } };
-	const req = (b, cf) =>
+	const req = (b: unknown, cf?: { country: string }) =>
 		Object.assign(new Request("http://x/v1/e", { method: "POST", body: JSON.stringify(b) }), cf ? { cf } : {});
 	assert.equal((await handle(req(batch({ key })), limited)).status, 429);
 	assert.equal(await count(id), 0);

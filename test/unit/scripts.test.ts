@@ -18,6 +18,7 @@ test("the build writes everything the Worker serves", () => {
 		"public/sdk/maywind.js",
 		"public/sdk/maywind.d.ts",
 		"public/example/index.html",
+		"public/example/main.js",
 		"site/hero.js",
 		"site/fonts/geist.woff2",
 	]) {
@@ -58,6 +59,21 @@ test("the build writes everything the Worker serves", () => {
 	assert.ok(statSync("public/sdk/maywind.js").size < 14000, "the SDK stays small");
 });
 
+test("the project's own code is TypeScript: no JavaScript files, no scripts written inside pages", () => {
+	const tracked = execFileSync("git", ["ls-files"], { encoding: "utf8" }).trim().split("\n");
+	assert.deepEqual(
+		tracked.filter((f) => /\.(js|mjs|cjs|jsx)$/.test(f)),
+		[],
+		"write it as .ts or .tsx; the build makes the JavaScript",
+	);
+	for (const page of tracked.filter((f) => f.endsWith(".html")))
+		assert.doesNotMatch(
+			readFileSync(page, "utf8"),
+			/<script(?![^>]*\bsrc=)[^>]*>|\son[a-z]+\s*=/i,
+			`${page}: scripts live in .ts files, loaded with src`,
+		);
+});
+
 // A stand-in for pnpm that writes down how it was called, so the script runs without touching any database.
 function fakePnpm() {
 	const dir = mkdtempSync(join(tmpdir(), "maywind-scripts-"));
@@ -72,7 +88,7 @@ function fakePnpm() {
 
 test("create-project adds the game to D1 and its key to KV, locally unless told otherwise", () => {
 	const local = fakePnpm();
-	const out = execFileSync("node", ["scripts/create-project.mjs", "Kite's Edge"], { env: local.env, encoding: "utf8" });
+	const out = execFileSync("node", ["scripts/create-project.ts", "Kite's Edge"], { env: local.env, encoding: "utf8" });
 	const [, id, key] = out.match(/project_id: (p_[0-9a-f]{12})\nkey:\s+(pk_[\w-]{24})/) ?? [];
 	assert.ok(id && key, out);
 	const [insert, put] = local.calls();
@@ -84,13 +100,13 @@ test("create-project adds the game to D1 and its key to KV, locally unless told 
 	assert.equal(put, `exec wrangler kv key put ${key} ${id} --binding KEYS --local`);
 
 	const remote = fakePnpm();
-	execFileSync("node", ["scripts/create-project.mjs", "Far Away", "--remote"], { env: remote.env, encoding: "utf8" });
+	execFileSync("node", ["scripts/create-project.ts", "Far Away", "--remote"], { env: remote.env, encoding: "utf8" });
 	assert.ok(remote.calls().every((c) => c.includes("--remote") && !c.includes("--local")));
 });
 
 test("create-project without a name explains itself and changes nothing", () => {
 	const fake = fakePnpm();
-	const run = spawnSync("node", ["scripts/create-project.mjs"], { env: fake.env, encoding: "utf8" });
+	const run = spawnSync("node", ["scripts/create-project.ts"], { env: fake.env, encoding: "utf8" });
 	assert.equal(run.status, 1);
 	assert.match(run.stderr, /usage: pnpm create-project "Game name"/);
 	assert.deepEqual(fake.calls(), []);

@@ -10,10 +10,10 @@ import { getPlatformProxy } from "wrangler";
 import { fmt } from "../../admin/src/lib.ts";
 import { METRIC } from "../../src/catalogue.ts";
 import { DEMO_PARTS } from "../../src/demo.ts";
-import { handle } from "../worker.mjs";
+import { handle } from "../worker.ts";
 
 // The tests replace browser globals with small fakes, which do not have the real ones' full types.
-const g = /** @type {any} */ (globalThis);
+const g = globalThis as any;
 const OUT = "test/.build";
 let proxy,
 	env,
@@ -77,11 +77,7 @@ after(async () => {
 });
 
 // Straight to the Worker as the admin token holder: for setting things up and for checking what the app did.
-/**
- * @param {string} path
- * @param {{ method?: string, body?: unknown }} [init]
- */
-async function server(path, { method = "GET", body } = {}) {
+async function server(path: string, { method = "GET", body }: { method?: string; body?: unknown } = {}): Promise<any> {
 	const res = await handle(
 		new Request(`http://x${path}`, {
 			method,
@@ -151,6 +147,7 @@ function openBrowser(hash = "#/") {
 	// No layout engine: every measured element is 900 wide and canvases draw nowhere. Frames do arrive (Preact runs
 	// effects after one), so the wind field animates into the void until its page is left.
 	g.ResizeObserver = class {
+		cb: (entries: unknown[]) => void;
 		constructor(cb) {
 			this.cb = cb;
 		}
@@ -183,7 +180,7 @@ function openBrowser(hash = "#/") {
 	copied = "";
 	downloads = [];
 	// Requests go to the Worker, with the session cookie a browser would keep.
-	g.fetch = async (url, init = {}) => {
+	g.fetch = async (url: unknown, init: RequestInit = {}) => {
 		const u = new URL(String(url), "http://x");
 		requests.push(`${init.method ?? "GET"} ${u.pathname}${u.search}`);
 		const headers = new Headers(init.headers);
@@ -253,7 +250,7 @@ const control = (label, root = win.document) =>
 			b.getAttribute("aria-label") === label ||
 			($("b", b) && text($("b", b)) === label),
 	);
-const click = async (label, root) => {
+const click = async (label: string, root?) => {
 	(await until(() => control(label, root), `"${label}"`)).click();
 	await tick();
 };
@@ -264,7 +261,7 @@ const field = (label, root = win.document) =>
 			i.placeholder === label ||
 			text(i.closest("label") ?? i).startsWith(label),
 	);
-async function type(label, value, root) {
+async function type(label: string, value: string, root?) {
 	const el = await until(() => field(label, root), `the field "${label}"`);
 	el.value = value;
 	el.dispatchEvent(
@@ -384,14 +381,14 @@ test("the overview shows the numbers the API gives, a finding as its headline, a
 		s.insights.slice(1).map((f) => f.title),
 	);
 	const kpi = (label) => $$(".kpi").find((k) => text($("span", k)) === label);
-	for (const [label, key, unit] of /** @type {[string, string, Parameters<typeof fmt>[1]][]} */ ([
+	for (const [label, key, unit] of [
 		["Active installs", "active_installs", "count"],
 		["New installs", "new_installs", "count"],
 		["Day 1 retention", "d1", "percent"],
 		["Average session", "session_length", "seconds"],
 		["Revenue", "revenue", "money"],
 		["Error-free sessions", "error_free_sessions", "percent"],
-	])) {
+	] as [string, string, Parameters<typeof fmt>[1]][]) {
 		assert.equal(text($("b", kpi(label))), fmt(s.current[key], unit, s.currency, true), label);
 	}
 	assert.match(text(kpi("Active installs")), /% vs before/);

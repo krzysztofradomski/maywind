@@ -5,20 +5,20 @@
 //   http://localhost:8788            the landing page (site/)
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { wrangler } from "./create-project.mjs";
+import { wrangler } from "./create-project.ts";
 
 const PORT = 8787;
 if (!existsSync(".dev.vars")) writeFileSync(".dev.vars", "ADMIN_TOKEN=dev\n");
 const token = readFileSync(".dev.vars", "utf8").match(/^ADMIN_TOKEN=(\S+)/m)?.[1] ?? "dev";
 
 const run = (cmd, args) => spawn(cmd, args, { stdio: "inherit" }).on("exit", (code) => process.exit(code ?? 1));
-run("node", ["scripts/build.mjs", "--watch"]);
+run("node", ["scripts/build.ts", "--watch"]);
 while (!existsSync("public/assets/main.js")) await new Promise((r) => setTimeout(r, 200));
 wrangler("d1", "migrations", "apply", "DB", "--local");
 run("pnpm", ["exec", "wrangler", "dev", "--port", PORT]);
 run("pnpm", ["exec", "wrangler", "dev", "-c", "wrangler.site.jsonc", "--port", PORT + 1, "--inspector-port", 9230]);
 
-const api = (path, init) =>
+const api = (path: string, init?: RequestInit) =>
 	fetch(`http://localhost:${PORT}/api${path}`, { ...init, headers: { authorization: `Bearer ${token}` } });
 while (
 	!(await api("/me").then(
@@ -27,10 +27,12 @@ while (
 	))
 )
 	await new Promise((r) => setTimeout(r, 300));
-const { games } = await (await api("/games")).json();
+const { games } = (await (await api("/games")).json()) as { games: { id: string }[] };
 if (!games.some((g) => g.id === "demo")) {
 	for (let part = 0, done = false; !done; part++)
-		({ done } = await (await api("/demo", { method: "POST", body: JSON.stringify({ part }) })).json());
+		({ done } = (await (await api("/demo", { method: "POST", body: JSON.stringify({ part }) })).json()) as {
+			done: boolean;
+		});
 	console.log("\nLoaded the demo game “Paper Kites” (key pk_demo).");
 }
 console.log(
