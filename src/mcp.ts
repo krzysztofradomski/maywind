@@ -180,7 +180,7 @@ async function callTool(env: Env, name: string, args: Json, origin: string): Pro
       const since = addDays(today(), -6);
       // ponytail: one query per game; fine for dozens of games, aggregate in one admin query past that.
       const games = await Promise.all((await listProjects(env.DB)).map(async (p) => {
-        const [row] = await projectQuery<{ n: number }>(env.DB, p.id, "SELECT COUNT(DISTINCT install_id) AS n FROM ev WHERE day >= ?2", since);
+        const [row] = await projectQuery<{ n: number }>(env.DB, p.id, "SELECT COUNT(DISTINCT install_id) AS n FROM ev WHERE day >= :since", { since });
         return { id: p.id, name: p.name, active_installs_7d: Number(row?.n ?? 0) };
       }));
       return { games, note: games.length ? undefined : "No games yet. Create one with set_up_game." };

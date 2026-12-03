@@ -6,7 +6,8 @@
 //   ev      = its events          inst    = its installs (first-seen day, platform, version, country)
 //   asg     = its A/B assignments project = its row
 // and may not name the real tables, so a query cannot read another tenant's rows even if it forgets a WHERE.
-// ?1 is the project id; pass your own parameters as ?2, ?3, ...
+// Values go in by name: write :since in the SQL and pass { since }. The store numbers the slots itself, so no query
+// counts them and two helpers can't claim the same one. A name with no value is an error; a value nobody names is ignored.
 
 const SCOPE = [
   "ev AS (SELECT * FROM events WHERE project_id = ?1)",
@@ -19,13 +20,19 @@ const PROJECT_TABLES = ["events", "install_log", "assignments", "experiments", "
 const FORBIDDEN = new RegExp(`\\b(${PROJECT_TABLES.join("|")}|projects|sqlite_\\w*|attach|pragma)\\b|;`, "i");
 
 export async function projectQuery<T = Record<string, unknown>>(
-  db: D1Database, projectId: string, sql: string, ...params: unknown[]
+  db: D1Database, projectId: string, sql: string, values: Record<string, unknown> = {},
 ): Promise<T[]> {
   if (!projectId) throw new Error("projectQuery: projectId is required");
   if (FORBIDDEN.test(sql)) throw new Error("projectQuery: use the ev, inst, asg and project views, not tables");
-  const body = sql.trim();
+  if (sql.includes("?")) throw new Error("projectQuery: pass values by name (:name), not as ? slots");
+  const names: string[] = [];
+  const body = sql.trim().replace(/(?<![\w:']):([a-z_][a-z0-9_]*)/gi, (_, name: string) => {
+    if (!(name in values)) throw new Error(`projectQuery: no value for :${name}`);
+    if (!names.includes(name)) names.push(name);
+    return `?${names.indexOf(name) + 2}`; // ?1 is the project
+  });
   const full = /^with\s/i.test(body) ? `WITH ${SCOPE}, ${body.slice(5)}` : `WITH ${SCOPE} ${body}`;
-  const { results } = await db.prepare(full).bind(projectId, ...params).all<T>();
+  const { results } = await db.prepare(full).bind(projectId, ...names.map((n) => values[n] ?? null)).all<T>();
   return results;
 }
 

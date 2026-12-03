@@ -163,7 +163,7 @@ test("projectQuery only sees the given project's rows", async () => {
   const [a] = await projectQuery(env.DB, "A", "SELECT COUNT(*) AS n FROM ev");
   assert.equal(a.n, await count("A"));
   // even asking for the other project explicitly returns nothing
-  const [leak] = await projectQuery(env.DB, "A", "SELECT COUNT(*) AS n FROM ev WHERE project_id = ?2", "B");
+  const [leak] = await projectQuery(env.DB, "A", "SELECT COUNT(*) AS n FROM ev WHERE project_id = :other", { other: "B" });
   assert.equal(leak.n, 0);
   const viaCte = await projectQuery(env.DB, "A", "WITH x AS (SELECT name FROM ev) SELECT name FROM x WHERE name = 'b-secret'");
   assert.equal(viaCte.length, 0);
@@ -186,6 +186,13 @@ test("projectQuery refuses to name real tables", async () => {
     "PRAGMA table_info(ev)",
   ]) await assert.rejects(projectQuery(env.DB, "A", sql), /views, not tables/, sql);
   await assert.rejects(projectQuery(env.DB, "", "SELECT 1"), /projectId is required/);
+});
+
+test("projectQuery takes values by name and numbers the slots itself", async () => {
+  const [row] = await projectQuery(env.DB, "A", "SELECT :b AS b, :a AS a, :b AS again, 'x:y' AS text, :unset AS n", { a: 1, b: "two", unset: undefined, unused: 9 });
+  assert.deepEqual(row, { b: "two", a: 1, again: "two", text: "x:y", n: null });
+  await assert.rejects(projectQuery(env.DB, "A", "SELECT :missing AS m", { a: 1 }), /no value for :missing/);
+  await assert.rejects(projectQuery(env.DB, "A", "SELECT ?2 AS m", { a: 1 }), /by name/);
 });
 
 // --- admin API

@@ -121,7 +121,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (path === "/games" && method === "GET") {
     const since = addDays(today(), -6);
     const games = await Promise.all((await listProjects(env.DB)).map(async (p) => {
-      const days = await projectQuery<{ day: string; n: number }>(env.DB, p.id, "SELECT day, COUNT(DISTINCT install_id) AS n FROM ev WHERE day >= ?2 GROUP BY day", since);
+      const days = await projectQuery<{ day: string; n: number }>(env.DB, p.id, "SELECT day, COUNT(DISTINCT install_id) AS n FROM ev WHERE day >= :since GROUP BY day", { since });
       const byDay = new Map(days.map((d) => [d.day, d.n]));
       return { id: p.id, name: p.name, created_at: p.created_at, week: Array.from({ length: 7 }, (_, i) => byDay.get(addDays(since, i)) ?? 0) };
     }));

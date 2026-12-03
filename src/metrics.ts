@@ -28,16 +28,16 @@ const dayList = (from: string, to: string) => {
 };
 
 // f = the project's events narrowed by the filters; fi = its installs narrowed the same way (version = first version).
-// ?2 platform, ?3 version, ?4 country, ?5 first day, ?6 last day. Extra parameters start at ?7.
-const SCOPE = `WITH rng AS (SELECT ?5 AS d0, ?6 AS d1),
-  f AS (SELECT * FROM ev WHERE (?2 IS NULL OR platform = ?2) AND (?3 IS NULL OR version = ?3) AND (?4 IS NULL OR country = ?4)),
-  fi AS (SELECT * FROM inst WHERE (?2 IS NULL OR platform = ?2) AND (?3 IS NULL OR version = ?3) AND (?4 IS NULL OR country = ?4))`;
+// Every query can use :platform, :version, :country, :from and :to; pass anything else it needs by name.
+const SCOPE = `WITH rng AS (SELECT :from AS d0, :to AS d1),
+  f AS (SELECT * FROM ev WHERE (:platform IS NULL OR platform = :platform) AND (:version IS NULL OR version = :version) AND (:country IS NULL OR country = :country)),
+  fi AS (SELECT * FROM inst WHERE (:platform IS NULL OR platform = :platform) AND (:version IS NULL OR version = :version) AND (:country IS NULL OR country = :country))`;
 
-function q<T = Record<string, number | string | null>>(c: Ctx, sql: string, ...more: unknown[]) {
+function q<T = Record<string, number | string | null>>(c: Ctx, sql: string, more: Record<string, unknown> = {}) {
   const { platform = null, version = null, country = null, from, to } = c.f;
-  const params = [platform, version, country, from, to, ...more];
-  const key = `${sql}\n${JSON.stringify(params)}`;
-  const run = () => projectQuery<T>(c.db, c.id, `${SCOPE} ${sql}`, ...params);
+  const values = { platform, version, country, from, to, ...more };
+  const key = `${sql}\n${JSON.stringify(values)}`;
+  const run = () => projectQuery<T>(c.db, c.id, `${SCOPE} ${sql}`, values);
   if (!c.memo) return run();
   if (!c.memo.has(key)) c.memo.set(key, run());
   return c.memo.get(key) as Promise<T[]>;
@@ -65,15 +65,16 @@ const grid = (rows: { day: string | number | null; k: string | number | null; v:
 type Row3 = { day: string; k: string; v: number };
 
 // Narrow by event name: exact, or a prefix ending in *.
-function nameFilter(c: Ctx): { sql: string; params: unknown[] } {
-  if (!c.event) return { sql: "", params: [] };
+function nameFilter(c: Ctx): { sql: string; values: Record<string, unknown> } {
+  if (!c.event) return { sql: "", values: {} };
   const prefix = c.event.endsWith("*");
-  return { sql: " AND (CASE WHEN ?8 THEN substr(name, 1, length(?7)) = ?7 ELSE name = ?7 END)", params: [prefix ? c.event.slice(0, -1) : c.event, prefix ? 1 : 0] };
+  return { sql: " AND (CASE WHEN :event_is_prefix THEN substr(name, 1, length(:event)) = :event ELSE name = :event END)",
+    values: { event: prefix ? c.event.slice(0, -1) : c.event, event_is_prefix: prefix ? 1 : 0 } };
 }
 
 async function evDaily(c: Ctx, agg: string, where: string, byName = false): Promise<Grid> {
-  const nf = byName ? nameFilter(c) : { sql: "", params: [] };
-  return grid(await q<Row3>(c, `SELECT day, ${dimSql(c)} AS k, ${agg} AS v FROM f WHERE day BETWEEN ?5 AND ?6 AND (${where})${nf.sql} GROUP BY day, k`, ...nf.params));
+  const nf = byName ? nameFilter(c) : { sql: "", values: {} };
+  return grid(await q<Row3>(c, `SELECT day, ${dimSql(c)} AS k, ${agg} AS v FROM f WHERE day BETWEEN :from AND :to AND (${where})${nf.sql} GROUP BY day, k`, nf.values));
 }
 
 async function sessionDaily(c: Ctx): Promise<{ n: Grid; len: Grid; bad: Grid }> {
@@ -81,7 +82,7 @@ async function sessionDaily(c: Ctx): Promise<{ n: Grid; len: Grid; bad: Grid }> 
   const rows = await q<{ day: string; k: string; n: number; len: number; bad: number }>(c,
     `, s AS (SELECT MIN(day) AS day, ${dim} AS k, MAX(ts) - MIN(ts) AS len,
                MAX(type = 'error' AND status IN ('error', 'critical')) AS bad
-             FROM f WHERE day BETWEEN ?5 AND ?6 GROUP BY session_id)
+             FROM f WHERE day BETWEEN :from AND :to GROUP BY session_id)
      SELECT day, k, COUNT(*) AS n, SUM(len) / 1000.0 AS len, SUM(bad) AS bad FROM s GROUP BY day, k`);
   return {
     n: grid(rows.map((r) => ({ day: r.day, k: r.k, v: r.n }))),
@@ -92,15 +93,15 @@ async function sessionDaily(c: Ctx): Promise<{ n: Grid; len: Grid; bad: Grid }> 
 
 async function installDaily(c: Ctx): Promise<Grid> {
   const dim = c.dim && ["platform", "version", "country"].includes(c.dim) ? DIM_SQL[c.dim] : `'${ALL}'`;
-  return grid(await q<Row3>(c, `SELECT first_day AS day, ${dim} AS k, COUNT(*) AS v FROM fi WHERE first_day BETWEEN ?5 AND ?6 GROUP BY day, k`));
+  return grid(await q<Row3>(c, `SELECT first_day AS day, ${dim} AS k, COUNT(*) AS v FROM fi WHERE first_day BETWEEN :from AND :to GROUP BY day, k`));
 }
 
 async function rolling(c: Ctx, window: number): Promise<Grid> {
   return grid(await q<Row3>(c,
-    `, act AS (SELECT DISTINCT install_id, day FROM f WHERE day BETWEEN date(?5, ?7) AND ?6),
-       days AS (SELECT DISTINCT day FROM act WHERE day >= ?5)
+    `, act AS (SELECT DISTINCT install_id, day FROM f WHERE day BETWEEN date(:from, :back) AND :to),
+       days AS (SELECT DISTINCT day FROM act WHERE day >= :from)
      SELECT d.day AS day, '${ALL}' AS k, COUNT(DISTINCT a.install_id) AS v
-     FROM days d JOIN act a ON a.day BETWEEN date(d.day, ?7) AND d.day GROUP BY d.day`, `-${window - 1} day`));
+     FROM days d JOIN act a ON a.day BETWEEN date(d.day, :back) AND d.day GROUP BY d.day`, { back: `-${window - 1} day` }));
 }
 
 // For installs first seen in the range: what happened N days after their first day.
@@ -108,16 +109,16 @@ async function rolling(c: Ctx, window: number): Promise<Grid> {
 async function cohorts(c: Ctx, maxN: number, kind: "returned" | "revenue" = "returned", currency?: string) {
   const dimI = c.dim === "country" ? "COALESCE(i.country, 'unknown')" : c.dim && ["platform", "version"].includes(c.dim) ? `i.${c.dim}` : `'${ALL}'`;
   const sizes = q<{ d0: string; k: string; size: number }>(c,
-    `SELECT i.first_day AS d0, ${dimI} AS k, COUNT(*) AS size FROM fi i WHERE i.first_day BETWEEN ?5 AND ?6 GROUP BY d0, k`);
+    `SELECT i.first_day AS d0, ${dimI} AS k, COUNT(*) AS size FROM fi i WHERE i.first_day BETWEEN :from AND :to GROUP BY d0, k`);
   const cells = kind === "returned"
     ? q<{ d0: string; k: string; n: number; v: number }>(c,
         `SELECT i.first_day AS d0, ${dimI} AS k, CAST(julianday(e.day) - julianday(i.first_day) AS INTEGER) AS n, COUNT(DISTINCT i.install_id) AS v
-         FROM fi i JOIN ev e ON e.install_id = i.install_id AND e.day > i.first_day AND e.day <= date(i.first_day, ?7)
-         WHERE i.first_day BETWEEN ?5 AND ?6 GROUP BY d0, k, n`, `+${maxN} day`)
+         FROM fi i JOIN ev e ON e.install_id = i.install_id AND e.day > i.first_day AND e.day <= date(i.first_day, :reach)
+         WHERE i.first_day BETWEEN :from AND :to GROUP BY d0, k, n`, { reach: `+${maxN} day` })
     : q<{ d0: string; k: string; n: number; v: number }>(c,
         `SELECT i.first_day AS d0, ${dimI} AS k, CAST(julianday(e.day) - julianday(i.first_day) AS INTEGER) AS n, SUM(e.value) AS v
-         FROM fi i JOIN ev e ON e.install_id = i.install_id AND e.type = 'business' AND e.currency = ?8 AND e.day >= i.first_day AND e.day <= date(i.first_day, ?7)
-         WHERE i.first_day BETWEEN ?5 AND ?6 GROUP BY d0, k, n`, `+${maxN} day`, currency);
+         FROM fi i JOIN ev e ON e.install_id = i.install_id AND e.type = 'business' AND e.currency = :cur AND e.day >= i.first_day AND e.day <= date(i.first_day, :reach)
+         WHERE i.first_day BETWEEN :from AND :to GROUP BY d0, k, n`, { reach: `+${maxN} day`, cur: currency });
   return { sizes: await sizes, cells: await cells };
 }
 
@@ -213,28 +214,28 @@ async function retentionTrend(c: Ctx, n: number): Promise<SeriesResult> {
 
 export async function mainCurrency(c: Ctx): Promise<string> {
   if (c.event && /^[A-Z]{3}$/.test(c.event)) return c.event;
-  const [row] = await q<{ currency: string }>(c, "SELECT currency FROM f WHERE type = 'business' AND day BETWEEN ?5 AND ?6 GROUP BY currency ORDER BY SUM(value) DESC LIMIT 1");
+  const [row] = await q<{ currency: string }>(c, "SELECT currency FROM f WHERE type = 'business' AND day BETWEEN :from AND :to GROUP BY currency ORDER BY SUM(value) DESC LIMIT 1");
   return row?.currency ?? "USD";
 }
 
 const revenue = async (c: Ctx) => {
   const cur = await mainCurrency(c);
-  return grid(await q<Row3>(c, `SELECT day, ${dimSql(c)} AS k, SUM(value) AS v FROM f WHERE day BETWEEN ?5 AND ?6 AND type = 'business' AND currency = ?7 GROUP BY day, k`, cur));
+  return grid(await q<Row3>(c, `SELECT day, ${dimSql(c)} AS k, SUM(value) AS v FROM f WHERE day BETWEEN :from AND :to AND type = 'business' AND currency = :cur GROUP BY day, k`, { cur }));
 };
 const ACTIVE = "1", PAYING = "type = 'business'";
 const dau = (c: Ctx) => evDaily(c, "COUNT(DISTINCT install_id)", ACTIVE);
 const payers = (c: Ctx) => evDaily(c, "COUNT(DISTINCT install_id)", PAYING);
 // Different installs over the whole period. Daily counts can't be added up to this: one install plays on many days.
 const periodInstalls = async (c: Ctx, where: string) =>
-  Number((await q<{ n: number }>(c, `SELECT COUNT(DISTINCT install_id) AS n FROM f WHERE day BETWEEN ?5 AND ?6 AND (${where})`))[0]?.n ?? 0);
+  Number((await q<{ n: number }>(c, `SELECT COUNT(DISTINCT install_id) AS n FROM f WHERE day BETWEEN :from AND :to AND (${where})`))[0]?.n ?? 0);
 
 async function segments(c: Ctx, dim: "platform" | "version" | "country"): Promise<TableResult> {
   const cur = await mainCurrency(c);
   const cd = { ...c, dim };
   const [act, fresh, ret] = await Promise.all([
     q(c, `SELECT ${DIM_SQL[dim]} AS segment, COUNT(DISTINCT install_id) AS installs, COUNT(DISTINCT session_id) AS sessions,
-            SUM(CASE WHEN type = 'business' AND currency = ?7 THEN value ELSE 0 END) AS revenue, SUM(type = 'error') AS errors
-          FROM f WHERE day BETWEEN ?5 AND ?6 GROUP BY segment ORDER BY installs DESC LIMIT 50`, cur),
+            SUM(CASE WHEN type = 'business' AND currency = :cur THEN value ELSE 0 END) AS revenue, SUM(type = 'error') AS errors
+          FROM f WHERE day BETWEEN :from AND :to GROUP BY segment ORDER BY installs DESC LIMIT 50`, { cur }),
     installDaily(cd),
     cohorts(cd, 1),
   ]);
@@ -270,8 +271,8 @@ async function funnelRows(c: Ctx): Promise<FunnelRow[]> {
        COUNT(DISTINCT CASE WHEN e.status = 'complete' THEN e.install_id END) AS completed,
        SUM(e.status = 'start') AS attempts, SUM(e.status = 'fail') AS fails, SUM(e.status = 'complete') AS completes,
        AVG(CASE WHEN e.status = 'complete' THEN e.value END) AS avg_value
-     FROM f e JOIN fi i ON i.install_id = e.install_id AND i.first_day BETWEEN ?5 AND ?6 JOIN seen s ON s.name = e.name
-     WHERE e.type = 'progress' AND e.day BETWEEN ?5 AND ?6 GROUP BY e.name ORDER BY MIN(s.t), e.name LIMIT 60`);
+     FROM f e JOIN fi i ON i.install_id = e.install_id AND i.first_day BETWEEN :from AND :to JOIN seen s ON s.name = e.name
+     WHERE e.type = 'progress' AND e.day BETWEEN :from AND :to GROUP BY e.name ORDER BY MIN(s.t), e.name LIMIT 60`);
   return rows.map((r, i) => ({
     ...r,
     drop: i < rows.length - 1 && r.reached ? round(Math.max(0, 1 - rows[i + 1].reached / r.reached) * 100, "percent") : null,
@@ -285,7 +286,7 @@ const economyRows = (c: Ctx) => q<{ currency: string; item: string; earned: numb
   `SELECT name AS currency, COALESCE(item, 'other') AS item,
      SUM(CASE WHEN status = 'source' THEN value ELSE 0 END) AS earned, SUM(CASE WHEN status = 'sink' THEN value ELSE 0 END) AS spent,
      COUNT(DISTINCT install_id) AS installs
-   FROM f WHERE type = 'resource' AND day BETWEEN ?5 AND ?6 GROUP BY currency, item ORDER BY earned + spent DESC LIMIT 80`);
+   FROM f WHERE type = 'resource' AND day BETWEEN :from AND :to GROUP BY currency, item ORDER BY earned + spent DESC LIMIT 80`);
 
 // --- the metrics
 
@@ -359,7 +360,7 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
     const cur = await mainCurrency(c);
     const rows = await q(c,
       `SELECT name AS item, COUNT(*) AS purchases, COUNT(DISTINCT install_id) AS installs, SUM(value) AS revenue, AVG(value) AS avg_price
-       FROM f WHERE type = 'business' AND currency = ?7 AND day BETWEEN ?5 AND ?6 GROUP BY name ORDER BY revenue DESC LIMIT 30`, cur);
+       FROM f WHERE type = 'business' AND currency = :cur AND day BETWEEN :from AND :to GROUP BY name ORDER BY revenue DESC LIMIT 30`, { cur });
     return {
       kind: "table",
       columns: [{ key: "item", title: "Item", unit: "text" }, { key: "revenue", title: `Revenue (${cur})`, unit: "money" }, { key: "purchases", title: "Purchases", unit: "count" },
@@ -391,7 +392,7 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
       { key: "per_install", title: "Per install", unit: "number" }, { key: "total_value", title: "Value (sum)", unit: "number" }, { key: "avg_value", title: "Value (avg)", unit: "number" }],
     rows: (await q(c,
       `SELECT name, COUNT(*) AS count, COUNT(DISTINCT install_id) AS installs, SUM(value) AS total_value, AVG(value) AS avg_value
-       FROM f WHERE type = 'design' AND day BETWEEN ?5 AND ?6 GROUP BY name ORDER BY count DESC LIMIT 50`))
+       FROM f WHERE type = 'design' AND day BETWEEN :from AND :to GROUP BY name ORDER BY count DESC LIMIT 50`))
       .map((r) => ({ ...r, per_install: round(Number(r.count) / Math.max(1, Number(r.installs)), "number"), avg_value: r.avg_value === null ? null : round(Number(r.avg_value), "number") })),
   }),
 
@@ -407,8 +408,8 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
       `SELECT name AS message, MAX(status) AS severity, COUNT(*) AS count, COUNT(DISTINCT install_id) AS installs,
          REPLACE(GROUP_CONCAT(DISTINCT version), ',', ', ') AS versions, REPLACE(GROUP_CONCAT(DISTINCT platform), ',', ', ') AS platforms,
          MIN(day) AS first_seen, MAX(day) AS last_seen
-       FROM f WHERE type = 'error' AND day BETWEEN ?5 AND ?6 AND (?7 IS NULL OR instr(lower(name), lower(?7)) > 0)
-       GROUP BY name ORDER BY count DESC LIMIT 40`, c.event ?? null),
+       FROM f WHERE type = 'error' AND day BETWEEN :from AND :to AND (:text IS NULL OR instr(lower(name), lower(:text)) > 0)
+       GROUP BY name ORDER BY count DESC LIMIT 40`, { text: c.event ?? null }),
   }),
 
   platforms: (c) => segments(c, "platform"),
@@ -517,7 +518,7 @@ export async function meta(db: D1Database, id: string) {
   // D1 limits how many SELECTs one UNION can hold, so these run side by side instead.
   const one = (kind: string, col: string, agg: string, where: string) =>
     projectQuery<{ v: string | null; n: number; d: string | null }>(db, id,
-      `SELECT ${col} AS v, ${agg} AS n, MIN(day) AS d FROM ev WHERE day >= ?2 AND ${where} GROUP BY ${col}`, since)
+      `SELECT ${col} AS v, ${agg} AS n, MIN(day) AS d FROM ev WHERE day >= :since AND ${where} GROUP BY ${col}`, { since })
       .then((r) => r.map((x) => ({ ...x, kind })));
   const rows = (await Promise.all([
     one("version", "version", "COUNT(DISTINCT install_id)", "1"),
@@ -545,12 +546,12 @@ export async function live(db: D1Database, id: string, since: number) {
   const from = Math.max(since, now - 120000);
   const [events, [active], minutes, stages] = await Promise.all([
     projectQuery(db, id,
-      "SELECT type, name, status, value, platform, country, version, ts, substr(session_id, -6) AS session FROM ev WHERE ts > ?2 AND ts <= ?3 ORDER BY ts DESC LIMIT 400", from, now),
-    projectQuery<{ n: number; sessions: number }>(db, id, "SELECT COUNT(DISTINCT install_id) AS n, COUNT(DISTINCT session_id) AS sessions FROM ev WHERE ts > ?2 AND ts <= ?3", now - 300000, now),
+      "SELECT type, name, status, value, platform, country, version, ts, substr(session_id, -6) AS session FROM ev WHERE ts > :after AND ts <= :now ORDER BY ts DESC LIMIT 400", { after: from, now }),
+    projectQuery<{ n: number; sessions: number }>(db, id, "SELECT COUNT(DISTINCT install_id) AS n, COUNT(DISTINCT session_id) AS sessions FROM ev WHERE ts > :after AND ts <= :now", { after: now - 300000, now }),
     projectQuery<{ m: number; n: number; installs: number }>(db, id,
-      "SELECT CAST(ts / 60000 AS INTEGER) AS m, COUNT(*) AS n, COUNT(DISTINCT install_id) AS installs FROM ev WHERE ts > ?2 AND ts <= ?3 GROUP BY m ORDER BY m", now - 1800000, now),
+      "SELECT CAST(ts / 60000 AS INTEGER) AS m, COUNT(*) AS n, COUNT(DISTINCT install_id) AS installs FROM ev WHERE ts > :after AND ts <= :now GROUP BY m ORDER BY m", { after: now - 1800000, now }),
     projectQuery<{ name: string; n: number }>(db, id,
-      "SELECT name, COUNT(DISTINCT install_id) AS n FROM ev WHERE type = 'progress' AND ts > ?2 AND ts <= ?3 GROUP BY name ORDER BY n DESC LIMIT 12", now - 900000, now),
+      "SELECT name, COUNT(DISTINCT install_id) AS n FROM ev WHERE type = 'progress' AND ts > :after AND ts <= :now GROUP BY name ORDER BY n DESC LIMIT 12", { after: now - 900000, now }),
   ]);
   const byMinute = new Map(minutes.map((m) => [Number(m.m), m]));
   const nowMin = Math.floor(now / 60000);
@@ -570,14 +571,14 @@ export async function live(db: D1Database, id: string, since: number) {
 export async function experimentResults(db: D1Database, id: string, experiment: string, goal: string | null) {
   const prefix = goal?.endsWith("*") ?? false;
   const rows = await projectQuery<Record<string, number | string | null>>(db, id,
-    `WITH a AS (SELECT install_id, variant, day FROM asg WHERE experiment = ?2),
+    `WITH a AS (SELECT install_id, variant, day FROM asg WHERE experiment = :experiment),
        per AS (
          SELECT a.variant, a.install_id, a.day,
            COUNT(DISTINCT e.session_id) AS sessions,
            MAX(e.day = date(a.day, '+1 day')) AS d1, MAX(e.day = date(a.day, '+7 day')) AS d7,
            SUM(CASE WHEN e.type = 'business' THEN e.value ELSE 0 END) AS revenue,
            MAX(e.type = 'business') AS paid,
-           MAX(e.type = 'design' AND ?3 IS NOT NULL AND (CASE WHEN ?4 THEN substr(e.name, 1, length(?3)) = ?3 ELSE e.name = ?3 END)) AS goal,
+           MAX(e.type = 'design' AND :goal IS NOT NULL AND (CASE WHEN :goal_is_prefix THEN substr(e.name, 1, length(:goal)) = :goal ELSE e.name = :goal END)) AS goal,
            SUM(e.type = 'progress' AND e.status = 'complete') AS completes
          FROM a LEFT JOIN ev e ON e.install_id = a.install_id AND e.day >= a.day
          GROUP BY a.variant, a.install_id)
@@ -585,7 +586,7 @@ export async function experimentResults(db: D1Database, id: string, experiment: 
        SUM(day <= date('now', '-1 day')) AS d1_eligible, SUM(CASE WHEN day <= date('now', '-1 day') THEN d1 ELSE 0 END) AS d1,
        SUM(day <= date('now', '-7 day')) AS d7_eligible, SUM(CASE WHEN day <= date('now', '-7 day') THEN d7 ELSE 0 END) AS d7,
        AVG(sessions) AS sessions, SUM(revenue) AS revenue, SUM(paid) AS payers, SUM(goal) AS goal, AVG(completes) AS completes
-     FROM per GROUP BY variant ORDER BY variant`, experiment, goal ? (prefix ? goal.slice(0, -1) : goal) : null, prefix ? 1 : 0);
+     FROM per GROUP BY variant ORDER BY variant`, { experiment, goal: goal ? (prefix ? goal.slice(0, -1) : goal) : null, goal_is_prefix: prefix ? 1 : 0 });
   return rows.map((r) => ({
     variant: String(r.variant), installs: Number(r.installs),
     d1: { n: Number(r.d1 ?? 0), of: Number(r.d1_eligible ?? 0) }, d7: { n: Number(r.d7 ?? 0), of: Number(r.d7_eligible ?? 0) },
