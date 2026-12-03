@@ -16,9 +16,12 @@ const SCOPE = [
 	"project AS (SELECT * FROM projects WHERE id = ?1)",
 ].join(", ");
 // Every table keyed by project_id. The read guard and eraseProject both come from this list: add a new table here.
-// Deployment-wide tables users, invites, api_tokens and audit are not game data and stay outside this list.
+// Deployment-wide tables users, invites, api_tokens and audit are refused by the read guard but not erased with a game.
 const PROJECT_TABLES = ["events", "install_log", "assignments", "experiments", "configs", "dashboards"] as const;
-const FORBIDDEN = new RegExp(`\\b(${PROJECT_TABLES.join("|")}|projects|sqlite_\\w*|attach|pragma)\\b|;`, "i");
+const FORBIDDEN = new RegExp(
+	`\\b(${PROJECT_TABLES.join("|")}|projects|users|invites|api_tokens|audit|sqlite_\\w*|attach|pragma)\\b|;`,
+	"i",
+);
 
 export async function projectQuery<T = Record<string, unknown>>(
 	db: D1Database,
