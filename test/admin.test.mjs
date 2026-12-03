@@ -1,0 +1,47 @@
+// The admin app's pure helpers: number formatting, the query a filter turns into, and the built-in dashboards.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { METRIC } from "../src/catalogue.ts";
+import { addDays, dayLabel, fmt, query, range } from "../admin/src/lib.ts";
+import { OVERVIEW, PRESETS } from "../admin/src/presets.ts";
+
+test("numbers read the way a person would say them", () => {
+  const cases = [
+    [null, "count", "–"], [undefined, "count", "–"], [NaN, "count", "–"],
+    [0, "count", "0"], [0.1, "count", "0.1"], [1854, "count", "1,854"], [12345, "count", "12.3K"],
+    [46.94, "percent", "46.9%"], [100, "percent", "100%"],
+    [42, "seconds", "42s"], [300, "seconds", "5m 00s"], [3725, "seconds", "1h 2m"],
+    [1.5, "money", "$1.50"], [654.44, "money", "$654"], [25000, "money", "$25K"],
+  ];
+  for (const [v, unit, want] of cases) assert.equal(fmt(v, unit), want, `${v} ${unit}`);
+  assert.equal(fmt(1500, "count", "USD", true), "1.5K", "short form for tight spaces");
+  assert.equal(fmt(3, "money", "EUR"), "€3.00");
+  assert.equal(fmt(3, "money", "not a currency"), "3 not a currency", "an unknown currency code still prints");
+  assert.equal(dayLabel("2026-12-03"), "Dec 3");
+  assert.equal(addDays("2026-12-31", 1), "2027-01-01");
+});
+
+test("filters become the query the API expects", () => {
+  const f = { days: 7, platform: "ios", version: "", country: "DE", compare: false };
+  const r = range(f);
+  assert.equal(r.to, new Date().toISOString().slice(0, 10));
+  assert.equal(r.from, addDays(r.to, -6), "seven days includes today");
+  const q = new URLSearchParams(query(f, { dim: "version", event: null }));
+  assert.deepEqual(Object.fromEntries(q), { from: r.from, to: r.to, platform: "ios", country: "DE", dim: "version" }, "empty filters are left out");
+  assert.deepEqual(range({ ...f, from: "2026-01-01", to: "2026-01-31" }), { from: "2026-01-01", to: "2026-01-31" }, "an explicit range wins");
+});
+
+test("every built-in dashboard widget names a real metric, a breakdown it supports and a width that fits", () => {
+  const layouts = [["overview", OVERVIEW], ...PRESETS.map((p) => [p.id, p.layout])];
+  assert.equal(new Set(PRESETS.map((p) => p.id)).size, PRESETS.length, "preset ids are unique");
+  for (const [id, layout] of layouts) {
+    assert.ok(layout.length > 0, id);
+    for (const w of layout) {
+      const def = METRIC[w.metric];
+      assert.ok(def, `${id}: unknown metric ${w.metric}`);
+      if (w.dim) assert.ok(def.dims?.includes(w.dim), `${id}: ${w.metric} cannot be broken down by ${w.dim}`);
+      if (def.event === "custom") assert.ok(w.event || w.dim === "name", `${id}: ${w.metric} needs an event, or a split by name`);
+      if (w.w !== undefined) assert.ok(Number.isInteger(w.w) && w.w >= 3 && w.w <= 12, `${id}: width ${w.w}`);
+    }
+  }
+});

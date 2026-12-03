@@ -18,7 +18,7 @@ mkdirSync("sdk/dist", { recursive: true });
 writeFileSync("sdk/dist/maywind.ts", sdk.replace(wireImport, () => readFileSync("sdk/wire.ts", "utf8").replace(/^export const /gm, "const ")));
 execFileSync("npx", ["tsc", "-p", "sdk"], { stdio: "inherit" });
 cpSync("example", "public/example", { recursive: true });
-cpSync("admin/index.html", "public/index.html");
+for (const f of ["index.html", "theme.js", "_headers"]) cpSync(`admin/${f}`, `public/${f}`);
 
 const ctx = await context({
   entryPoints: ["admin/src/main.tsx"],

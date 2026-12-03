@@ -336,7 +336,11 @@ export async function handleMcp(req: Request, env: Env, self: string): Promise<R
         const data = await callTool(env, name, args, self);
         return rpc(id, { result: { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data } });
       } catch (e) {
-        if (!(e instanceof ToolError)) throw e;
+        if (!(e instanceof ToolError)) {
+          // Not the agent's mistake. The details go to the Worker log, never to the agent.
+          console.error(JSON.stringify({ message: "mcp internal error", tool: name, error: String(e) }));
+          return rpcError(id, -32603, "Maywind hit an internal error running this tool. Retry once; if it fails again, tell the user to check the Worker log.");
+        }
         // Logged so the most common agent mistakes show up in Workers Logs.
         console.log(JSON.stringify({ message: "mcp tool error", tool: name, error: e.message }));
         return rpc(id, { result: { content: [{ type: "text", text: e.message }], isError: true } });

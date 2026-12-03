@@ -41,7 +41,7 @@ maywind.variant("level6_difficulty");                 // "control" | "easier" | 
 maywind.optOut(true); // stops sending and deletes queued events; remembered
 ```
 
-Sessions start on `init` and after the game has been in the background for more than 5 minutes. Events are queued in `localStorage`, sent every 10 seconds and when the page is hidden or closed, and kept for retry while offline (up to 500 events). Remote config is cached, so the last known values work offline.
+Sessions start on `init` and after the game has been in the background for more than 5 minutes. Events are queued in `localStorage`, sent every 10 seconds and when the page is hidden or closed, and kept for retry while offline (up to 500 events). Remote config is cached, so the last known values work offline. An event the server would refuse (a zero or negative `earn`, a currency that is not three letters, an empty error message, a name with spaces) is dropped by the SDK with a console warning, so it cannot take the rest of its batch with it. If the server refuses a batch anyway (wrong key, a version string with spaces), the SDK logs the reason once.
 
 **Choose the event address once.** Every shipped build sends to it, so it is permanent. Avoid `analytics`, `telemetry` or `track` in the hostname: ad blockers drop requests that contain them.
 
@@ -131,14 +131,14 @@ Retention is strict: an install counts for day N only if it played exactly N day
 |---|---|
 | `src/index.ts` | The Worker: routes `/v1/*` (games), `/api/*` (admin), `/mcp`, and serves the admin app |
 | `src/ingest.ts`, `src/validate.ts` | The event endpoint and remote config download; what is accepted and stored |
-| `sdk/wire.ts` | The wire format: names, platforms, statuses and batch size, shared by the SDK and the Worker |
+| `sdk/wire.ts` | The wire format: names, platforms, statuses, batch size and the one rule for whether an event is acceptable, shared by the SDK and the Worker |
 | `src/db.ts` | The game store: `projectQuery` (the only way event data is read; queries see views already filtered to one game and may not name the real tables), `append` and `eraseProject` |
 | `src/catalogue.ts`, `src/metrics.ts` | The KPI catalogue and the queries behind it, plus summary, findings and the live feed |
 | `src/config.ts` | Remote config versions and A/B tests |
 | `src/api.ts` | Admin JSON API and sign-in |
 | `src/mcp.ts` | The MCP server: an adapter over the same metric engine the admin uses |
 | `src/demo.ts` | The demo game generator |
-| `admin/` | The admin app (Preact, hand-drawn SVG charts, no chart library) |
+| `admin/` | The admin app (Preact, hand-drawn SVG charts, no chart library). `admin/_headers` sets its content policy: scripts only from the deployment itself |
 | `sdk/maywind.ts` | The SDK. The build inlines `sdk/wire.ts`, so what ships is one file |
 | `migrations/` | D1 schema. `project_id` is on every row and leads every index |
 | `site/`, `wrangler.site.jsonc` | The maywind.app landing page (`npm run deploy:site`) |
@@ -165,6 +165,8 @@ Types: `session_start`, `session_end`, `progress`, `design`, `business`, `resour
 ### Known limits
 
 - A batch that was stored but whose response was lost is stored twice on retry. Add event ids with a unique index if that matters.
+- Two tabs of one game share one saved queue, so events one tab saved and had not sent yet can be sent by both.
+- A game runs at most 10 A/B tests at once.
 - Revenue is summed per currency and dashboards show your most used one. There is no currency conversion.
 - A/B results use a two-proportion z-test against the first variant and need at least 30 installs per group.
 - One admin token signs in to the admin and the MCP server and can see every game. Per-user accounts are not built yet.

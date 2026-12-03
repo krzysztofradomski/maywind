@@ -16,7 +16,7 @@
 //
 //   maywind.optOut(true); // stops sending and clears queued events, remembered across launches
 
-import { MAX_EVENTS, NAME, type AdAction, type Platform, type ProgressStatus, type Severity, type WireBatch, type WireEvent } from "./wire.ts";
+import { MAX_EVENTS, problem, type AdAction, type Platform, type ProgressStatus, type Severity, type WireBatch, type WireEvent } from "./wire.ts";
 
 // The one default address. Pass `endpoint` to use your own deployment.
 const DEFAULT_ENDPOINT = "https://in.maywind.app";
@@ -42,6 +42,8 @@ let session = "";
 let sessionStart = 0;
 let hiddenAt = 0;
 let sending = false;
+let inFlight: Event[] = []; // what flush is waiting on a reply for
+let warned = false;
 let values: Record<string, unknown> = {};
 let assigned: Record<string, string> = {};
 const listeners = new Set<() => void>();
@@ -74,10 +76,9 @@ function detectPlatform(): Platform {
 
 function push(e: Omit<Event, "ts" | "s" | "v">) {
   if (!opts || optedOut()) return;
-  // The server rejects a whole batch for one bad event, so drop bad ones here.
-  if (e.name !== undefined && e.type !== "error" && !NAME.test(e.name)) return console.warn("maywind: bad name", e.name);
-  if (e.item !== undefined && !NAME.test(e.item)) return console.warn("maywind: bad item", e.item);
-  if (e.value !== undefined && !Number.isFinite(e.value)) return console.warn("maywind: bad value", e.value);
+  // The server refuses a whole batch for one bad event, so an event it would refuse is dropped here, by the same rule.
+  const why = problem(e);
+  if (why) return console.warn(`maywind: dropped a ${e.type} event: ${why}`, e);
   queue.push({ ...e, ts: Date.now(), s: session, v: opts.version });
   if (queue.length > MAX_QUEUE) queue = queue.slice(-MAX_QUEUE);
   save();
@@ -143,11 +144,11 @@ export function variant(experiment: string): string | null {
 // --- sending
 
 // The leading run of events that share a session (the server takes one session per batch).
-function nextBatch() {
-  const first = queue[0];
+function nextBatch(q: Event[]) {
+  const first = q[0];
   let n = 0;
-  while (n < queue.length && n < MAX_EVENTS && queue[n].s === first.s && queue[n].v === first.v) n++;
-  const events = queue.slice(0, n).map(({ s, v, ...e }) => e);
+  while (n < q.length && n < MAX_EVENTS && q[n].s === first.s && q[n].v === first.v) n++;
+  const events = q.slice(0, n).map(({ s, v, ...e }) => e);
   // Variants are reported once, and again only if they change.
   const ab = JSON.stringify(assigned);
   const reportAb = ab !== "{}" && ab !== store.get(AB);
@@ -161,11 +162,13 @@ export async function flush(): Promise<void> {
   sending = true;
   try {
     while (queue.length) {
-      const { n, body, ab } = nextBatch();
-      const done = queue.slice(0, n);
+      const { n, body, ab } = nextBatch(queue);
+      const done = (inFlight = queue.slice(0, n));
       const res = await fetch(`${opts.endpoint}/v1/e`, { method: "POST", body, headers: { "content-type": "text/plain" }, keepalive: true });
       if (res.status >= 500 || res.status === 429) break; // retry later
-      queue = queue.filter((e) => !done.includes(e)); // sent, or rejected for good (4xx); flushNow may have run meanwhile
+      queue = queue.filter((e) => !done.includes(e)); // sent, or refused for good (4xx); flushNow may have run meanwhile
+      // A refusal is nearly always a setup mistake (wrong key, odd version string): say so once, where a developer looks.
+      if (!res.ok && !warned) { warned = true; console.warn("maywind: the server refused events:", await res.text().catch(() => res.status)); }
       if (ab && res.ok) store.set(AB, ab);
       save();
     }
@@ -173,19 +176,24 @@ export async function flush(): Promise<void> {
     // offline: keep the queue
   } finally {
     sending = false;
+    inFlight = [];
   }
 }
 
 // Page is going away or to the background: send what we have without waiting for a reply.
 function flushNow() {
-  if (!opts || !queue.length || optedOut()) return;
-  while (queue.length) {
-    const { n, body } = nextBatch();
+  if (!opts || optedOut()) return;
+  // What flush is already sending is on a keepalive request of its own: sending it again would store it twice.
+  let rest = queue.filter((e) => !inFlight.includes(e));
+  if (!rest.length) return;
+  while (rest.length) {
+    const { n, body } = nextBatch(rest);
     const url = `${opts.endpoint}/v1/e`;
     const sent = navigator.sendBeacon?.(url, new Blob([body], { type: "text/plain" }));
     if (!sent) { fetch(url, { method: "POST", body, headers: { "content-type": "text/plain" }, keepalive: true }).catch(() => {}); }
-    queue = queue.slice(n);
+    rest = rest.slice(n);
   }
+  queue = [...inFlight]; // a copy: events pushed from here on are not part of the request that is still out
   save();
 }
 
@@ -204,7 +212,9 @@ export function init(o: Options): void {
   if (!o.key || !o.version) throw new Error("maywind.init needs key and version");
   opts = { platform: detectPlatform(), endpoint: DEFAULT_ENDPOINT, flushInterval: 10000, ...o };
   opts.endpoint = opts.endpoint.replace(/\/+$/, "");
-  try { queue = JSON.parse(store.get(Q) ?? "[]"); } catch { queue = []; }
+  // ponytail: one saved queue per game, so two open tabs can both send what one of them saved. Key it per tab if that shows up.
+  try { queue = JSON.parse(store.get(Q) ?? "[]"); } catch { /* damaged: start empty */ }
+  if (!Array.isArray(queue)) queue = [];
   try { const cached = store.get(CFG); if (cached) applyRemote(JSON.parse(cached)); } catch { /* bad cache: wait for a fresh copy */ }
   startSession();
   setInterval(flush, opts.flushInterval);
@@ -252,7 +262,7 @@ export function error(message: string, severity: Severity = "error"): void {
 /** true: stop sending and drop queued events (remembered). false: resume. */
 export function optOut(off = true): void {
   if (off) { store.set(OFF, "1"); queue = []; store.del(Q); }
-  else { store.del(OFF); if (opts) startSession(); }
+  else if (optedOut()) { store.del(OFF); if (opts) startSession(); }
 }
 
 export function isOptedOut(): boolean {

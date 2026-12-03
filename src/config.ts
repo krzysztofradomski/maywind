@@ -1,6 +1,6 @@
 // Remote config and A/B experiments. D1 keeps every published version; KV holds the live copy games download.
 import { liveConfigKey } from "./db.ts";
-import { NAME } from "../sdk/wire.ts";
+import { MAX_EXPERIMENTS, NAME } from "../sdk/wire.ts";
 
 export type Values = Record<string, string | number | boolean | null | object>;
 export type Variant = { name: string; weight: number; values: Values };
@@ -83,6 +83,11 @@ export async function saveExperiment(db: D1Database, kv: KVNamespace, projectId:
   const goal = input.goal ? String(input.goal) : null;
   if (goal && !NAME.test(goal.replace(/\*$/, ""))) throw new ConfigError("Goal must be a custom event name.");
   const variants = checkVariants(input.variants);
+  if (status === "running") {
+    // A game reports every running experiment's variant in one batch, and a batch carries at most MAX_EXPERIMENTS.
+    const others = (await listExperiments(db, projectId)).filter((e) => e.status === "running" && e.id !== id).length;
+    if (others >= MAX_EXPERIMENTS) throw new ConfigError(`A game can run ${MAX_EXPERIMENTS} experiments at once. Stop one before starting another.`);
+  }
   const now = Date.now();
   await db.prepare(
     `INSERT INTO experiments (project_id, id, name, status, variants, goal, created_at, started_at, stopped_at)

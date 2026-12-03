@@ -5,7 +5,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { getPlatformProxy } from "wrangler";
 import worker from "../src/index.ts";
 import { validate, MAX_BODY_BYTES, MAX_EVENTS } from "../src/validate.ts";
-import { PLATFORMS, STATUS } from "../sdk/wire.ts";
+import { PLATFORMS, STATUS, problem } from "../sdk/wire.ts";
 import { append, projectQuery } from "../src/db.ts";
 import { METRICS } from "../src/catalogue.ts";
 import { DEMO_PARTS } from "../src/demo.ts";
@@ -567,4 +567,166 @@ test("mcp can read and tune remote config, and a stale version is refused with t
   assert.match(stale.content[0].text, /version 2.*expected_version 2/);
   assert.match((await call("update_game_config", { game: "B", set: { wind: 1 } })).content[0].text, /call get_game_config/);
   assert.deepEqual((await (await send("/v1/c?k=pk_b")).json()).values, { wind: 0.7 });
+});
+
+// --- gaps found in review
+
+test("the SDK and the Worker judge an event by the same rule", () => {
+  const cases = [
+    [{ type: "resource", name: "coins", status: "source", value: 0 }, "resource needs a value > 0"],
+    [{ type: "business", name: "pack", value: 1, currency: "usd" }, "business needs an ISO 4217 currency"],
+    [{ type: "business", name: "pack", value: -1, currency: "USD" }, "business needs a value >= 0"],
+    [{ type: "error", name: " \n" }, "bad error message"],
+    [{ type: "progress", name: "level-1", status: "won" }, "bad status"],
+    [{ type: "design", name: "bad name!" }, "bad name"],
+    [{ type: "design", name: "x", value: NaN }, "bad value"],
+    [{ type: "design", name: "x", item: "bad item!" }, "bad item"],
+    [{ type: "teleport" }, "bad event type"],
+    [{ type: "design", name: "fine", value: 3 }, null],
+    [{ type: "error", name: "boom" }, null],
+    [{ type: "session_end", value: 1200 }, null],
+  ];
+  for (const [e, why] of cases) {
+    assert.equal(problem(e), why, JSON.stringify(e));
+    const got = validate(batch({}, { status: undefined, name: undefined, ...e }), now);
+    assert.equal(typeof got === "string" ? got : null, why, `the Worker agrees about ${JSON.stringify(e)}`);
+  }
+});
+
+test("append writes nothing for a game that does not exist, so late events cannot outlive a deleted game", async () => {
+  const row = { install_id: "install-late", session_id: "session-late", platform: "web", version: "1.0.0", type: "design", name: "late", status: null, value: null, item: null, currency: null, country: null, ts: now, day: today };
+  for (const generated of [false, true]) {
+    await append(env.DB, "p_deleted", [row], [{ experiment: "x", install_id: "install-late", variant: "a", day: today }], { generated });
+    for (const table of ["events", "install_log", "assignments"]) {
+      assert.equal((await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE project_id = 'p_deleted'`).first()).n, 0, `${table}, generated ${generated}`);
+    }
+  }
+});
+
+test("a game runs at most ten experiments at once, the most one batch may report", async () => {
+  const { id, key } = (await api("/games", { method: "POST", body: { name: "Many tests" } })).body;
+  const exp = (n, status = "running") => ({ id: `exp-${n}`, status, variants: [{ name: "a", weight: 1 }, { name: "b", weight: 1 }] });
+  for (let n = 1; n <= 10; n++) assert.equal((await api(`/games/${id}/experiments`, { method: "PUT", body: exp(n) })).status, 200);
+  const eleventh = await api(`/games/${id}/experiments`, { method: "PUT", body: exp(11) });
+  assert.equal(eleventh.status, 400);
+  assert.match(eleventh.body.error, /10 experiments.*Stop one/);
+  assert.equal((await api(`/games/${id}/experiments`, { method: "PUT", body: exp(11, "draft") })).status, 200, "a draft is fine");
+  assert.equal((await api(`/games/${id}/experiments`, { method: "PUT", body: exp(3) })).status, 200, "saving one that already runs is fine");
+  const live = await (await send(`/v1/c?k=${key}`)).json();
+  assert.equal(live.experiments.length, 10);
+  // What the SDK would report for all of them is a batch the Worker takes.
+  const ab = Object.fromEntries(live.experiments.map((e) => [e.id, "a"]));
+  assert.equal((await post(batch({ key, ab }))).status, 204);
+});
+
+test("deleting an experiment removes its assignments and stops publishing it", async () => {
+  const { id, key } = (await api("/games", { method: "POST", body: { name: "One test" } })).body;
+  await api(`/games/${id}/experiments`, { method: "PUT", body: { id: "pace", status: "running", variants: [{ name: "a", weight: 1 }, { name: "b", weight: 1 }] } });
+  await post(batch({ key, ab: { pace: "a" } }));
+  const left = async () => (await env.DB.prepare("SELECT (SELECT COUNT(*) FROM assignments WHERE project_id = ?1) + (SELECT COUNT(*) FROM experiments WHERE project_id = ?1) AS n").bind(id).first()).n;
+  assert.equal(await left(), 2);
+  assert.equal((await api(`/games/${id}/experiments/pace`, { method: "DELETE" })).status, 200);
+  assert.equal(await left(), 0);
+  assert.deepEqual((await (await send(`/v1/c?k=${key}`)).json()).experiments, []);
+});
+
+test("signing out clears the cookie, Basic auth carries the token, and a body that is not JSON is refused", async () => {
+  const out = await api("/logout", { method: "POST", token: null });
+  assert.match(out.headers.get("set-cookie"), /mw_session=;.*Max-Age=0/);
+  const basic = (password) => send("/api/me", { headers: { authorization: `Basic ${btoa(`anyone:${password}`)}` } });
+  assert.equal((await basic("s3cret")).status, 200);
+  assert.equal((await basic("wrong")).status, 401);
+  assert.equal((await send("/api/me", { headers: { authorization: "Basic %%%" } })).status, 401);
+  const notJson = await send("/api/games", { method: "POST", body: "name=x", headers: { authorization: "Bearer s3cret" } });
+  assert.equal(notJson.status, 400);
+  assert.match((await notJson.json()).error, /JSON object/);
+  assert.equal((await api("/games", { method: "POST", body: ["x"] })).status, 400);
+  assert.equal((await api("/nowhere")).status, 404);
+});
+
+test("an unexpected failure answers plainly and leaks nothing, to the admin and to an agent", async () => {
+  const broken = { ...env, DB: { prepare() { throw new Error("SECRET internals: table events at 10.0.0.7"); } } };
+  const realError = console.error; console.error = () => {};
+  try {
+    const res = await worker.fetch(new Request("http://x/api/games", { headers: { authorization: "Bearer s3cret" } }), broken, proxy.ctx);
+    assert.equal(res.status, 500);
+    assert.doesNotMatch(await res.text(), /SECRET|10\.0\.0\.7/);
+    const rpc = await worker.fetch(new Request("http://x/mcp", { method: "POST", headers: { authorization: "Bearer s3cret" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "list_games", arguments: {} } }) }), broken, proxy.ctx);
+    const reply = await rpc.json();
+    assert.equal(reply.id, 7);
+    assert.equal(reply.error.code, -32603);
+    assert.doesNotMatch(JSON.stringify(reply), /SECRET|10\.0\.0\.7/);
+  } finally { console.error = realError; }
+});
+
+test("mcp protocol edges: wrong verb, broken JSON, batches, ping, unknown methods, list_games", async () => {
+  const raw = (body, method = "POST") => send("/mcp", { method, headers: { authorization: "Bearer s3cret" }, body });
+  assert.equal((await raw(undefined, "GET")).status, 405);
+  const parse = await raw("{not json");
+  assert.equal(parse.status, 400);
+  assert.equal((await parse.json()).error.code, -32700);
+  assert.equal((await raw(JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "ping" }]))).status, 400);
+  assert.deepEqual((await mcp("ping")).body.result, {});
+  assert.equal((await mcp("resources/list")).body.error.code, -32601);
+  const games = (await call("list_games", {})).structuredContent.games;
+  assert.ok(games.some((g) => g.id === "A" && g.active_installs_7d >= 1));
+  assert.ok(games.every((g) => typeof g.active_installs_7d === "number"));
+});
+
+test("a rate-limited key gets 429 and writes nothing; country is kept only when it is a real code", async () => {
+  const { id, key } = (await api("/games", { method: "POST", body: { name: "Edges" } })).body;
+  const limited = { ...env, LIMITER: { limit: async () => ({ success: false }) } };
+  const req = (b, cf) => Object.assign(new Request("http://x/v1/e", { method: "POST", body: JSON.stringify(b) }), cf ? { cf } : {});
+  assert.equal((await worker.fetch(req(batch({ key })), limited, proxy.ctx)).status, 429);
+  assert.equal(await count(id), 0);
+  for (const [install, country] of [["install-de01", "DE"], ["install-tor1", "T1"], ["install-xx01", "XX"], ["install-low1", "de"], ["install-none", undefined]]) {
+    assert.equal((await worker.fetch(req(batch({ key, install }), { country }), env, proxy.ctx)).status, 204);
+  }
+  const { results } = await env.DB.prepare("SELECT install_id, country FROM install_log WHERE project_id = ? ORDER BY install_id").bind(id).all();
+  assert.deepEqual(results.map((r) => [r.install_id, r.country]), [["install-de01", "DE"], ["install-low1", null], ["install-none", null], ["install-tor1", null], ["install-xx01", null]]);
+});
+
+test("config and experiment input is checked, and each refusal says what to fix", async () => {
+  const { id } = (await api("/games", { method: "POST", body: { name: "Checks" } })).body;
+  const config = async (values) => (await api(`/games/${id}/config`, { method: "PUT", body: { values } })).body.error;
+  assert.match(await config([1, 2]), /object of key\/value pairs/);
+  assert.match(await config(null), /object of key\/value pairs/);
+  assert.match(await config({ "two words": 1 }), /Bad config key "two words"/);
+  assert.match(await config({ big: "x".repeat(33000) }), /larger than 32 KB/);
+  const noted = (await api(`/games/${id}/config`, { method: "PUT", body: { values: { a: 1 }, note: "n".repeat(500) } })).body;
+  assert.equal(noted.history[0].note.length, 200, "a long note is cut, not refused");
+
+  const two = [{ name: "a", weight: 1 }, { name: "b", weight: 1 }];
+  const experiment = async (over) => (await api(`/games/${id}/experiments`, { method: "PUT", body: { id: "exp", variants: two, ...over } })).body.error;
+  assert.match(await experiment({ id: "has space" }), /Experiment id uses/);
+  assert.match(await experiment({ status: "paused" }), /draft, running or stopped/);
+  assert.match(await experiment({ goal: "not a name!" }), /Goal must be a custom event name/);
+  assert.match(await experiment({ variants: [two[0]] }), /2 to 6 variants/);
+  assert.match(await experiment({ variants: [two[0], two[0]] }), /both named "a"/);
+  assert.match(await experiment({ variants: [two[0], { name: "b", weight: 0 }] }), /"b" needs a weight above 0/);
+  assert.match(await experiment({ variants: [two[0], { name: "b!", weight: 1 }] }), /Variant names use/);
+  assert.match(await experiment({ variants: [two[0], { name: "b", weight: 1, values: { "bad key": 1 } }] }), /Bad config key/);
+  assert.match(await experiment({ variants: [two[0], null] }), /Variant names use/);
+  assert.equal(await experiment({ goal: "shop:*" }), undefined, "a prefix goal is fine");
+  const saved = (await api(`/games/${id}/experiments`)).body.experiments[0];
+  assert.deepEqual([saved.status, saved.name, saved.goal, saved.started_at], ["draft", "exp", "shop:*", null], "defaults: a draft named after its id");
+
+  const tune = async (args) => (await call("update_game_config", { game: id, ...args })).content[0].text;
+  assert.match(await tune({ expected_version: 1, set: "wind=1" }), /"set" must be an object/);
+  assert.match(await tune({ expected_version: 1, remove: "wind" }), /"set" must be an object/);
+  assert.match(await tune({ expected_version: 1 }), /Nothing to change/);
+  assert.match(await tune({ expected_version: 1, set: { "bad key": 1 } }), /Bad config key/);
+});
+
+test("the admin page carries no inline script, and ships a content policy that would refuse one", () => {
+  const html = readFileSync("public/index.html", "utf8");
+  assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/, "every script has a src");
+  assert.doesNotMatch(html, /\son[a-z]+=|style=/, "no inline handlers or styles");
+  const headers = readFileSync("public/_headers", "utf8");
+  const csp = headers.match(/^\/\*\n(?:  .*\n)*?  Content-Security-Policy: (.*)$/m)?.[1] ?? "";
+  for (const part of ["default-src 'self'", "script-src 'self'", "frame-ancestors 'none'", "base-uri 'none'"]) assert.ok(csp.includes(part), `${part} in "${csp}"`);
+  assert.doesNotMatch(csp.replace(/style-src[^;]*/, ""), /unsafe-inline|unsafe-eval|\*/, "scripts are never allowed inline");
+  assert.match(headers, /X-Content-Type-Options: nosniff/);
+  assert.match(headers, /Referrer-Policy: no-referrer/);
 });

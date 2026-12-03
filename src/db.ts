@@ -55,7 +55,8 @@ export const renameProject = (db: D1Database, id: string, name: string) =>
 // Where a project's live config sits in KV (written by config.ts, read by the event endpoint).
 export const liveConfigKey = (projectId: string) => `cfg:${projectId}`;
 
-// Removes a project and everything stored for it, in D1 and KV. Its key stops working at once.
+// Removes a project and everything stored for it, in D1 and KV. Its key stops working within minutes (the edge caches
+// key lookups), and append writes nothing for it from the moment it is gone.
 // `reset` empties it instead: what was recorded and tuned goes, the game, its key and its dashboards stay.
 export async function eraseProject(db: D1Database, keys: KVNamespace, id: string, { reset = false } = {}) {
   const row = await getProject(db, id);
@@ -85,22 +86,26 @@ const lit = (v: Value) => {
 };
 
 // Multi-row INSERTs. Bound: as many rows as fit in D1's 100 parameters per statement. Inline: 400 rows per statement,
-// values written into the SQL text.
-function inserts(db: D1Database, head: string, tail: string, rows: Value[][], inline: boolean): D1PreparedStatement[] {
+// values written into the SQL text. Every row starts with its project id (column1), and rows for a project that does
+// not exist are not written: a key can stay cached at the edge for minutes after its game is erased, and events that
+// arrive in that time must not outlive the game.
+function inserts(db: D1Database, into: string, tail: string, rows: Value[][], inline: boolean): D1PreparedStatement[] {
   if (!rows.length) return [];
   const per = inline ? 400 : Math.floor(100 / rows[0].length);
   const out: D1PreparedStatement[] = [];
+  const sql = (values: string) => `INSERT INTO ${into} SELECT * FROM (VALUES ${values}) WHERE EXISTS (SELECT 1 FROM projects WHERE id = column1) ${tail}`;
   for (let i = 0; i < rows.length; i += per) {
     const chunk = rows.slice(i, i + per);
     out.push(inline
-      ? db.prepare(`${head} ${chunk.map((r) => `(${r.map(lit).join(",")})`).join(",")} ${tail}`)
-      : db.prepare(`${head} ${chunk.map((r) => `(${r.map(() => "?").join(",")})`).join(",")} ${tail}`).bind(...chunk.flat()));
+      ? db.prepare(sql(chunk.map((r) => `(${r.map(lit).join(",")})`).join(",")))
+      : db.prepare(sql(chunk.map((r) => `(${r.map(() => "?").join(",")})`).join(","))).bind(...chunk.flat()));
   }
   return out;
 }
 
 // Appends events for one project, in one transaction, and keeps what follows from them in step: each install's first
-// day (and the platform, version and country it started on) and its A/B assignments.
+// day (and the platform, version and country it started on) and its A/B assignments. A project that does not exist
+// gets nothing written.
 // `generated` is for rows this Worker made up itself (the demo game), where thousands must fit in a few statements:
 // their values are written into the SQL text. Never set it for anything a client sent: those stay bound parameters.
 export async function append(db: D1Database, projectId: string, events: EventRow[], assignments: Assignment[] = [], { generated: inline = false } = {}) {
@@ -112,12 +117,12 @@ export async function append(db: D1Database, projectId: string, events: EventRow
   }
   // ponytail: no event ids, so a retried batch whose response was lost is stored twice. Add an id + unique index if that skews numbers.
   await db.batch([
-    ...inserts(db, "INSERT INTO events (project_id, install_id, session_id, platform, version, type, name, status, value, item, currency, country, ts, day) VALUES", "",
+    ...inserts(db, "events (project_id, install_id, session_id, platform, version, type, name, status, value, item, currency, country, ts, day)", "",
       events.map((e) => [projectId, e.install_id, e.session_id, e.platform, e.version, e.type, e.name, e.status, e.value, e.item, e.currency, e.country, e.ts, e.day]), inline),
-    ...inserts(db, "INSERT INTO install_log (project_id, install_id, first_day, platform, version, country) VALUES",
+    ...inserts(db, "install_log (project_id, install_id, first_day, platform, version, country)",
       "ON CONFLICT DO UPDATE SET first_day = MIN(first_day, excluded.first_day), country = COALESCE(country, excluded.country)",
       [...firsts.values()].map((e) => [projectId, e.install_id, e.day, e.platform, e.version, e.country]), inline),
-    ...inserts(db, "INSERT INTO assignments (project_id, experiment, install_id, variant, day) VALUES", "ON CONFLICT DO NOTHING",
+    ...inserts(db, "assignments (project_id, experiment, install_id, variant, day)", "ON CONFLICT DO NOTHING",
       assignments.map((a) => [projectId, a.experiment, a.install_id, a.variant, a.day]), inline),
   ]);
 }
