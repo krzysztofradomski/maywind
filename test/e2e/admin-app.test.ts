@@ -335,6 +335,7 @@ const lastRequest = (part: string) => requests.filter((r) => r.includes(part)).a
 
 test("a wrong token shows why; the right one opens the games list; signing out returns to sign-in", async () => {
 	await open("#/", { signedIn: false });
+	await click("Use the admin token instead");
 	assert.match(text(), /Sign in with the admin token/);
 	await type("Admin token", "guess");
 	await click("Sign in");
@@ -356,6 +357,120 @@ test("a session that ends while the app is open sends the user back to sign-in",
 	jar = "";
 	await click("7 days");
 	await until(() => $(".login"), "the sign-in form");
+});
+
+// --- accounts, team, tokens and audit
+
+async function check(label: string, value: boolean, root?: Scope) {
+	const el = await until(() => field(label, root), `the checkbox "${label}"`);
+	el.checked = value;
+	el.dispatchEvent(new win.Event("change", { bubbles: true }));
+	await tick();
+}
+
+const password = "twelve-characters-or-more";
+
+test("an owner invites an editor limited to one game, who signs in and sees only that game", async (t) => {
+	const other = await server<Created>("/api/games", { method: "POST", body: { name: "Private game" } });
+	t.after(async () => {
+		await server(`/api/games/${other.id}`, { method: "DELETE", body: { confirm: other.name } });
+	});
+	await open("#/team");
+	await type("Email", "limited@example.com");
+	await type("Name", "Limited editor");
+	await type("Role", "editor");
+	await check("All games", false);
+	await check("Paper Kites (demo)", true);
+	await click("Invite member");
+	const link = await until(() => $(".one-time code")?.textContent, "the invite link");
+	assert.match(text($(".one-time")), /Send this link to Limited editor. It works for 7 days./);
+	jar = "";
+	location.hash = new URL(link).hash;
+	await until(() => control("Set password"), "the password form");
+	assert.match(text(), /12 characters or more/);
+	await type("Password", password);
+	await click("Set password");
+	await until(() => location.hash === "#/" && $(".shell"), "signed in at the games list");
+	await until(() => $$(".gamecard").length === 1, "only the allowed game");
+	assert.match(text($(".gamecard")), /Paper Kites/);
+	assert.ok(!text().includes("Private game"));
+	assert.match(text($(".account")), /Limited editor.*editor/);
+});
+
+test("a viewer sees no Config, A/B tests, Team or Audit in the navigation", async () => {
+	const { link } = await server<{ link: string }>("/api/users", {
+		method: "POST",
+		body: { email: "viewer@example.com", name: "Reader", role: "viewer", games: ["demo"] },
+	});
+	await open(new URL(link).hash, { signedIn: false, shows: ".login" });
+	await type("Password", password);
+	await click("Set password");
+	await until(() => location.hash === "#/" && $(".shell"), "signed in at the games list");
+	location.hash = "#/g/demo/overview";
+	await loaded("Daily active installs");
+	for (const label of ["Remote config", "A/B tests", "Team", "Audit"])
+		assert.equal(control(label, $(".side")), undefined, label);
+	assert.ok(control("Tokens", $(".side")));
+	location.hash = "#/g/demo/setup";
+	await until(() => /Set up/.test(text($(".head"))), "setup");
+	assert.equal(control("Rename"), undefined);
+	assert.equal(control("Delete game"), undefined);
+	win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }));
+	const palette = await until(() => $(".palette"), "the command palette");
+	const offered = $$("[role=option]", palette).map(text);
+	for (const label of ["Remote config", "A/B tests", "Team", "Audit"])
+		assert.ok(!offered.some((option) => option.startsWith(label)), label);
+	assert.ok(offered.includes("Set up the SDKGame"));
+	await type("Go to a dashboard, a game, a metric…", "Tokens", palette);
+	await until(() => $$("[role=option]", palette).some((option) => text(option) === "TokensPage"), "Tokens command");
+});
+
+test("a token is shown once and listed afterwards by name only", async () => {
+	await open("#/tokens");
+	await type("Name", "Build server");
+	await click("Create token");
+	const secret = await until(() => $(".one-time code")?.textContent, "the token");
+	assert.match(secret, /^mw_/);
+	assert.match(text($(".one-time")), /Copy it now: it won't be shown again./);
+	await click("Copy", $(".one-time"));
+	assert.equal(copied, secret);
+	location.hash = "#/";
+	await until(() => /Your games/.test(text($(".head"))), "games");
+	location.hash = "#/tokens";
+	await until(() => /Build server/.test(text($(".token-list"))), "the token by name");
+	assert.ok(!text().includes(secret));
+	await click("Revoke", $(".token-list"));
+	await click("Cancel", $(".token-list"));
+	assert.equal(lastRequest("DELETE /api/tokens/"), "");
+	await click("Revoke", $(".token-list"));
+	await click("Confirm revoke", $(".token-list"));
+	await until(() => /Revoked/.test(text($(".token-list"))), "revoked token");
+});
+
+test("signing in with email and password opens the account", async () => {
+	const { link } = await server<{ link: string }>("/api/users", {
+		method: "POST",
+		body: { email: "login@example.com", name: "Email member", role: "editor", games: ["demo"] },
+	});
+	await server(`/api/invites/${new URL(link).hash.split("/").at(-1)}`, { method: "POST", body: { password } });
+	await open("#/", { signedIn: false });
+	await type("Email", "login@example.com");
+	await type("Password", password);
+	await click("Sign in");
+	await until(() => /Email member/.test(text($(".account"))), "the signed-in account");
+});
+
+test("the audit page lists a config publish", async () => {
+	await server("/api/games/demo/config", { method: "PUT", body: { values: { speed: 2 }, note: "Audit screen test" } });
+	await open("#/audit");
+	await until(() => /config.publish/.test(text($(".audit-list"))), "the published config");
+	const row = $$(".audit-list article").find((el) => text(el).includes("config.publish"));
+	assert.match(text(row), /admin_token.*config.publish.*demo/);
+	$("summary", row)?.click();
+	assert.match(text($("pre", row)), /Audit screen test/);
+	await type("Actor", "nobody");
+	await click("Filter");
+	await until(() => /No audit entries/.test(text($(".audit-list"))), "filtered empty state");
 });
 
 // --- games
@@ -921,7 +1036,17 @@ test("on the public demo's address the app opens without signing in and shows ca
 		assert.match(text($(".big", dau)), /^[\d.,K]+avg per day$/);
 		const side = text($(".side"));
 		assert.match(side, /Paper Kites \(demo\).*Overview.*Live.*Engagement.*Retention/);
-		for (const gone of ["Sign out", "New dashboard", "Setup", "Remote config", "A/B tests", "All games"])
+		for (const gone of [
+			"Team",
+			"Tokens",
+			"Audit",
+			"Sign out",
+			"New dashboard",
+			"Setup",
+			"Remote config",
+			"A/B tests",
+			"All games",
+		])
 			assert.ok(!side.includes(gone), `the sidebar offers no "${gone}"`);
 		assert.ok($(".gamepick") === null, "there is one game, so nothing to switch to");
 
@@ -950,6 +1075,10 @@ test("on the public demo's address the app opens without signing in and shows ca
 		await until(() => /playing|started|finished|completed|level/i.test(text($(".main"))), "players on the Live page");
 		assert.ok(control("Send demo players") === undefined, "no players can be added");
 
+		for (const page of ["team", "tokens", "audit"]) {
+			location.hash = `#/${page}`;
+			await until(() => location.hash === "#/g/demo/overview", "hidden account page redirects");
+		}
 		// Pages that change things, and other games, are not there.
 		location.hash = "#/g/demo/setup";
 		await until(() => /Page not found/.test(text($(".main"))), "no setup page");
@@ -1195,6 +1324,7 @@ test("a widget for an unknown metric, a failed request and an empty period each 
 	// The app's shared state as a widget sees it: the demo game, the last 7 days, and nothing else going on.
 	const nothing = () => {};
 	const app: App = {
+		me: null,
 		games: [],
 		reloadGames: nothing,
 		game: {

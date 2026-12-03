@@ -1,15 +1,15 @@
 // Games, remote config, experiments, setup and sign-in.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Spark } from "./charts.tsx";
-import { ago, api, copy, fmt, focusNow, useApi, useApp } from "./lib.ts";
+import { ago, api, can, copy, fmt, focusNow, principal, useApi, useApp } from "./lib.ts";
 import { Icon } from "./widgets.tsx";
 import { wind } from "./wind.ts";
 
-function Code({ text }: { text: string }) {
+export function Code({ text }: { text: string }) {
 	const [done, setDone] = useState(false);
 	return (
 		<div class="codeblock">
-			{text}
+			<code>{text}</code>
 			<button
 				type="button"
 				class="btn small"
@@ -32,6 +32,9 @@ function Code({ text }: { text: string }) {
 
 export function Login({ onDone }: { onDone: () => void }) {
 	const [token, setToken] = useState("");
+	const [tokenMode, setTokenMode] = useState(false);
+	const [email, setEmail] = useState("");
+	const [password, setPassword] = useState("");
 	const [error, setError] = useState("");
 	const canvas = useRef<HTMLCanvasElement>(null);
 	useEffect(() => {
@@ -46,7 +49,7 @@ export function Login({ onDone }: { onDone: () => void }) {
 				onSubmit={async (e) => {
 					e.preventDefault();
 					try {
-						await api("/login", { method: "POST", body: { token } });
+						await api("/login", { method: "POST", body: tokenMode ? { token } : { email, password } });
 						onDone();
 					} catch (err) {
 						setError((err as Error).message);
@@ -54,19 +57,65 @@ export function Login({ onDone }: { onDone: () => void }) {
 				}}
 			>
 				<h1>Maywind</h1>
-				<p class="muted">Sign in with the admin token you chose when you deployed (the ADMIN_TOKEN secret).</p>
-				<label class="field">
-					<span>Admin token</span>
-					<input
-						class="input"
-						type="password"
-						autocomplete="current-password"
-						value={token}
-						onInput={(e) => setToken(e.currentTarget.value)}
-						ref={focusNow}
-					/>
-				</label>
-				{error && <p class="err">{error}</p>}
+				{tokenMode ? (
+					<p class="muted">Sign in with the admin token you chose when you deployed (the ADMIN_TOKEN secret).</p>
+				) : (
+					<p class="muted">Sign in with your email and password.</p>
+				)}
+				{tokenMode ? (
+					<label class="field">
+						<span>Admin token</span>
+						<input
+							class="input"
+							type="password"
+							autocomplete="current-password"
+							value={token}
+							onInput={(e) => setToken(e.currentTarget.value)}
+							ref={focusNow}
+						/>
+					</label>
+				) : (
+					<>
+						<label class="field">
+							<span>Email</span>
+							<input
+								class="input"
+								type="email"
+								autocomplete="username"
+								required
+								value={email}
+								onInput={(e) => setEmail(e.currentTarget.value)}
+								ref={focusNow}
+							/>
+						</label>
+						<label class="field">
+							<span>Password</span>
+							<input
+								class="input"
+								type="password"
+								autocomplete="current-password"
+								required
+								value={password}
+								onInput={(e) => setPassword(e.currentTarget.value)}
+							/>
+						</label>
+					</>
+				)}
+				<button
+					type="button"
+					class="btn"
+					onClick={() => {
+						setTokenMode(!tokenMode);
+						setError("");
+					}}
+				>
+					{tokenMode ? "Use email and password instead" : "Use the admin token instead"}
+				</button>
+				{error && (
+					<p class="err" role="alert">
+						{error}
+					</p>
+				)}
 				<button type="submit" class="btn primary" style={{ justifyContent: "center" }}>
 					Sign in
 				</button>
@@ -76,7 +125,7 @@ export function Login({ onDone }: { onDone: () => void }) {
 }
 
 export function GamesPage() {
-	const { games, reloadGames, go, demoId } = useApp();
+	const { games, reloadGames, go, demoId, me } = useApp();
 	const [name, setName] = useState("");
 	const [error, setError] = useState("");
 	const [demo, setDemo] = useState<number | null>(null);
@@ -128,47 +177,50 @@ export function GamesPage() {
 					</a>
 				))}
 			</div>
-			<div class="two" style={{ marginTop: "18px" }}>
-				<form class="panel stack" onSubmit={create}>
-					<div>
-						<h2>Add a game</h2>
-						<p>You get a key and the code to paste into the game.</p>
-					</div>
-					<div class="row">
-						<input
-							class="input grow"
-							placeholder="Game name"
-							value={name}
-							onInput={(e) => setName(e.currentTarget.value)}
-							required
-							maxLength={80}
-						/>
-						<button type="submit" class="btn primary">
-							<Icon name="plus" />
-							Add game
-						</button>
-					</div>
-				</form>
-				<div class="panel stack">
-					<div>
-						<h2>{hasDemo ? "Reset the demo game" : "Look around with a demo game"}</h2>
-						<p>
-							Loads “Paper Kites”, a made-up game with 90 days of players, purchases, errors and an A/B test, so every
-							dashboard has something to show. It is kept apart from your real games and you can delete it at any time.
-						</p>
-					</div>
-					{demo !== null ? (
-						<div class="bar">
-							<i style={{ width: `${(demo / 12) * 100}%` }} />
+			{me && can(principal(me), "manage_games") && (
+				<div class="two" style={{ marginTop: "18px" }}>
+					<form class="panel stack" onSubmit={create}>
+						<div>
+							<h2>Add a game</h2>
+							<p>You get a key and the code to paste into the game.</p>
 						</div>
-					) : (
-						<button type="button" class="btn" style={{ justifySelf: "start" }} onClick={loadDemo}>
-							<Icon name="bolt" />
-							{hasDemo ? "Reload demo data" : "Load the demo game"}
-						</button>
-					)}
+						<div class="row">
+							<input
+								class="input grow"
+								placeholder="Game name"
+								value={name}
+								onInput={(e) => setName(e.currentTarget.value)}
+								required
+								maxLength={80}
+							/>
+							<button type="submit" class="btn primary">
+								<Icon name="plus" />
+								Add game
+							</button>
+						</div>
+					</form>
+					<div class="panel stack">
+						<div>
+							<h2>{hasDemo ? "Reset the demo game" : "Look around with a demo game"}</h2>
+							<p>
+								Loads “Paper Kites”, a made-up game with 90 days of players, purchases, errors and an A/B test, so every
+								dashboard has something to show. It is kept apart from your real games and you can delete it at any
+								time.
+							</p>
+						</div>
+						{demo !== null ? (
+							<div class="bar">
+								<i style={{ width: `${(demo / 12) * 100}%` }} />
+							</div>
+						) : (
+							<button type="button" class="btn" style={{ justifySelf: "start" }} onClick={loadDemo}>
+								<Icon name="bolt" />
+								{hasDemo ? "Reload demo data" : "Load the demo game"}
+							</button>
+						)}
+					</div>
 				</div>
-			</div>
+			)}
 			{error && (
 				<p class="note bad" style={{ marginTop: "14px" }}>
 					{error}
@@ -734,7 +786,7 @@ export function ExperimentsPage() {
 // --- setup
 
 export function SetupPage() {
-	const { game, reloadGame, reloadGames, go } = useApp();
+	const { game, reloadGame, reloadGames, go, me } = useApp();
 	const [name, setName] = useState(game?.name ?? "");
 	const [sent, setSent] = useState("");
 	const [confirmName, setConfirmName] = useState("");
@@ -860,58 +912,67 @@ export function SetupPage() {
 							text={`claude mcp add --transport http maywind ${location.origin}/mcp \\\n  --header "Authorization: Bearer <your admin token>"`}
 						/>
 					</div>
-					<form
-						class="panel stack"
-						onSubmit={async (e) => {
-							e.preventDefault();
-							await api(`/games/${game.id}`, { method: "PATCH", body: { name } });
-							reloadGame();
-							reloadGames();
-						}}
-					>
-						<h2>Game details</h2>
-						<label class="field">
-							<span>Name</span>
-							<div class="row">
-								<input class="input grow" value={name} maxLength={80} onInput={(e) => setName(e.currentTarget.value)} />
-								<button type="submit" class="btn" disabled={name === game.name || !name.trim()}>
-									Rename
-								</button>
-							</div>
-						</label>
-						<div class="field">
-							<span>Key (public: it ships inside the game)</span>
-							<Code text={game.public_key ?? ""} />
-						</div>
-					</form>
-					<form
-						class="panel stack"
-						onSubmit={async (e) => {
-							e.preventDefault();
-							await api(`/games/${game.id}`, { method: "DELETE", body: { confirm: confirmName } });
-							reloadGames();
-							go("#/");
-						}}
-					>
-						<div>
-							<h2>Delete this game</h2>
-							<p>
-								Removes the game, its events, dashboards, remote config and tests. This can’t be undone, and builds
-								already shipped with this key will be turned away.
-							</p>
-						</div>
-						<div class="row">
-							<input
-								class="input grow"
-								placeholder={`Type “${game.name}” to confirm`}
-								value={confirmName}
-								onInput={(e) => setConfirmName(e.currentTarget.value)}
-							/>
-							<button type="submit" class="btn danger" disabled={confirmName !== game.name}>
-								Delete game
-							</button>
-						</div>
-					</form>
+					{me && can(principal(me), "manage_games", game.id) && (
+						<>
+							<form
+								class="panel stack"
+								onSubmit={async (e) => {
+									e.preventDefault();
+									await api(`/games/${game.id}`, { method: "PATCH", body: { name } });
+									reloadGame();
+									reloadGames();
+								}}
+							>
+								<h2>Game details</h2>
+								<label class="field">
+									<span>Name</span>
+									<div class="row">
+										<input
+											class="input grow"
+											value={name}
+											maxLength={80}
+											onInput={(e) => setName(e.currentTarget.value)}
+										/>
+										<button type="submit" class="btn" disabled={name === game.name || !name.trim()}>
+											Rename
+										</button>
+									</div>
+								</label>
+								<div class="field">
+									<span>Key (public: it ships inside the game)</span>
+									<Code text={game.public_key ?? ""} />
+								</div>
+							</form>
+							<form
+								class="panel stack"
+								onSubmit={async (e) => {
+									e.preventDefault();
+									await api(`/games/${game.id}`, { method: "DELETE", body: { confirm: confirmName } });
+									reloadGames();
+									go("#/");
+								}}
+							>
+								<div>
+									<h2>Delete this game</h2>
+									<p>
+										Removes the game, its events, dashboards, remote config and tests. This can’t be undone, and builds
+										already shipped with this key will be turned away.
+									</p>
+								</div>
+								<div class="row">
+									<input
+										class="input grow"
+										placeholder={`Type “${game.name}” to confirm`}
+										value={confirmName}
+										onInput={(e) => setConfirmName(e.currentTarget.value)}
+									/>
+									<button type="submit" class="btn danger" disabled={confirmName !== game.name}>
+										Delete game
+									</button>
+								</div>
+							</form>
+						</>
+					)}
 				</div>
 			</div>
 		</>

@@ -7,17 +7,21 @@ import {
 	type App,
 	AppCtx,
 	api,
+	can,
 	type Dashboard,
 	type Filters,
 	focusNow,
 	type Game,
 	type GameListItem,
+	type Me,
+	principal,
 	showDemoData,
 	useApi,
 } from "./lib.ts";
 import { ConfigPage, ExperimentsPage, GamesPage, Login, SetupPage } from "./manage.tsx";
 import { DashboardPage, LivePage, newDashboard, Overview } from "./pages.tsx";
 import { PRESETS } from "./presets.ts";
+import { AuditPage, InvitePage, TeamPage, TokensPage } from "./team.tsx";
 import { Icon } from "./widgets.tsx";
 
 const Mark = () => (
@@ -38,6 +42,8 @@ function useHash() {
 	useEffect(() => {
 		const on = () => setHash(location.hash || "#/");
 		addEventListener("hashchange", on);
+		// The hash may have changed between the first render and this effect, before anyone was listening.
+		on();
 		return () => removeEventListener("hashchange", on);
 	}, []);
 	return hash;
@@ -113,7 +119,7 @@ function Shell({ viewer }: { viewer: boolean }) {
 	const hash = useHash();
 	const [, gameId, page = "overview", sub] = hash.match(/^#\/g\/([^/]+)(?:\/([^/]+))?(?:\/([^/]+))?/) ?? [];
 	const games = useApi<{ games: GameListItem[] }>("/games");
-	const me = useApi<{ demo_id: string }>("/me");
+	const me = useApi<Me>(viewer ? null : "/me");
 	const gameApi = useApi<Game>(gameId ? `/games/${gameId}` : null);
 	const dash = useApi<{ dashboards: Dashboard[] }>(gameId ? `/games/${gameId}/dashboards` : null);
 	const [filters, setF] = useState<Filters>({
@@ -127,6 +133,13 @@ function Shell({ viewer }: { viewer: boolean }) {
 	const [theme, setTheme] = useState(document.documentElement.dataset.theme ?? "light");
 	const [palette, setPalette] = useState(false);
 	const [picking, setPicking] = useState(false);
+	const account = me.data;
+	const p = account ? principal(account) : null;
+	const team = !viewer && !!p && can(p, "manage_team");
+	const tokens = !viewer && !!p && p.kind !== "share";
+	const tune = !viewer && !!p && can(p, "tune", gameId);
+	const analyse = !viewer && !!p && can(p, "analyse", gameId);
+	const globalPage = hash.slice(2);
 	const game = gameApi.data && gameApi.data.id === gameId ? gameApi.data : null;
 	const go = (h: string) => {
 		location.hash = h;
@@ -163,6 +176,7 @@ function Shell({ viewer }: { viewer: boolean }) {
 		setTheme(next);
 	};
 	const app: App = {
+		me: account,
 		games: games.data?.games ?? [],
 		reloadGames: games.reload,
 		game,
@@ -196,14 +210,14 @@ function Shell({ viewer }: { viewer: boolean }) {
 						{ label: "Live", hint: "Page", run: () => go(g("live")) },
 						...PRESETS.map((p) => ({ label: p.name, hint: "Dashboard", run: () => go(g(`d/${p.id}`)) })),
 						...app.dashboards.map((d) => ({ label: d.name, hint: "Your dashboard", run: () => go(g(`d/${d.id}`)) })),
-						...(viewer
+						...(!tune
 							? []
 							: [
 									{ label: "Remote config", hint: "Tune", run: () => go(g("config")) },
 									{ label: "A/B tests", hint: "Tune", run: () => go(g("tests")) },
-									{ label: "Set up the SDK", hint: "Game", run: () => go(g("setup")) },
-									{ label: "New dashboard", hint: "Action", run: addDashboard },
 								]),
+						...(viewer ? [] : [{ label: "Set up the SDK", hint: "Game", run: () => go(g("setup")) }]),
+						...(analyse ? [{ label: "New dashboard", hint: "Action", run: addDashboard }] : []),
 						...METRICS.map((m) => ({
 							label: m.title,
 							hint: `Metric in ${m.group}`,
@@ -217,10 +231,17 @@ function Shell({ viewer }: { viewer: boolean }) {
 						...app.games.map((x) => ({ label: x.name, hint: "Game", run: () => go(`#/g/${x.id}/overview`) })),
 						{ label: "All games", hint: "Page", run: () => go("#/") },
 					]),
+			...(team
+				? [
+						{ label: "Team", hint: "Page", run: () => go("#/team") },
+						{ label: "Audit", hint: "Page", run: () => go("#/audit") },
+					]
+				: []),
+			...(tokens ? [{ label: "Tokens", hint: "Page", run: () => go("#/tokens") }] : []),
 			{ label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", hint: "Action", run: toggleTheme },
 			...(viewer ? [] : [{ label: "Sign out", hint: "Action", run: signOut }]),
 		],
-		[gameId, app.games, app.dashboards, theme, viewer],
+		[gameId, app.games, app.dashboards, theme, viewer, team, tokens, tune, analyse],
 	);
 
 	const Nav = ({
@@ -240,7 +261,17 @@ function Shell({ viewer }: { viewer: boolean }) {
 		</a>
 	);
 	const body =
-		viewer && gameId !== demoId ? null : !gameId ? (
+		viewer && gameId !== demoId ? null : globalPage === "team" && team ? (
+			<TeamPage />
+		) : globalPage === "tokens" && tokens ? (
+			<TokensPage />
+		) : globalPage === "audit" && team ? (
+			<AuditPage />
+		) : !gameId && ["team", "tokens", "audit"].includes(globalPage) ? (
+			<div class="panel">
+				<h2>Page not found</h2>
+			</div>
+		) : !gameId ? (
 			<GamesPage />
 		) : gameApi.error && !game ? (
 			<div class="panel">
@@ -255,9 +286,9 @@ function Shell({ viewer }: { viewer: boolean }) {
 			<LivePage />
 		) : page === "d" && sub ? (
 			<DashboardPage id={sub} />
-		) : page === "config" && !viewer ? (
+		) : page === "config" && tune ? (
 			<ConfigPage />
-		) : page === "tests" && !viewer ? (
+		) : page === "tests" && tune ? (
 			<ExperimentsPage />
 		) : page === "setup" && !viewer ? (
 			<SetupPage />
@@ -330,17 +361,23 @@ function Shell({ viewer }: { viewer: boolean }) {
 								))}
 								{!viewer && (
 									<>
-										<button type="button" class="nav" onClick={addDashboard}>
-											<Icon name="plus" />
-											New dashboard
-										</button>
-										<div class="navgroup">Tune</div>
-										<Nav to="config" icon="sliders">
-											Remote config
-										</Nav>
-										<Nav to="tests" icon="flask">
-											A/B tests
-										</Nav>
+										{analyse && (
+											<button type="button" class="nav" onClick={addDashboard}>
+												<Icon name="plus" />
+												New dashboard
+											</button>
+										)}
+										{tune && (
+											<>
+												<div class="navgroup">Tune</div>
+												<Nav to="config" icon="sliders">
+													Remote config
+												</Nav>
+												<Nav to="tests" icon="flask">
+													A/B tests
+												</Nav>
+											</>
+										)}
 										<div class="navgroup">Game</div>
 										<Nav to="setup" icon="gear">
 											Setup
@@ -353,6 +390,24 @@ function Shell({ viewer }: { viewer: boolean }) {
 						<a class="nav" href="#/" aria-current="page">
 							<Icon name="grid" />
 							All games
+						</a>
+					)}
+					{team && (
+						<a class="nav" href="#/team" aria-current={globalPage === "team" ? "page" : undefined}>
+							<Icon name="grid" />
+							Team
+						</a>
+					)}
+					{tokens && (
+						<a class="nav" href="#/tokens" aria-current={globalPage === "tokens" ? "page" : undefined}>
+							<Icon name="gear" />
+							Tokens
+						</a>
+					)}
+					{team && (
+						<a class="nav" href="#/audit" aria-current={globalPage === "audit" ? "page" : undefined}>
+							<Icon name="chart" />
+							Audit
 						</a>
 					)}
 					<div class="spacer" />
@@ -368,13 +423,19 @@ function Shell({ viewer }: { viewer: boolean }) {
 						{theme === "dark" ? "Light theme" : "Dark theme"}
 					</button>
 					{!viewer && (
-						<button type="button" class="nav" onClick={signOut}>
-							<Icon name="out" />
-							Sign out
-						</button>
+						<div class="account">
+							<div class="navgroup">
+								<b>{account?.name}</b>
+								<span>{account?.role}</span>
+							</div>
+							<button type="button" class="nav" onClick={signOut}>
+								<Icon name="out" />
+								Sign out
+							</button>
+						</div>
 					)}
 				</nav>
-				<main class="main" key={`${gameId}/${page}/${sub}`}>
+				<main class="main" key={`${globalPage}/${gameId}/${page}/${sub}`}>
 					{viewer && <p class="note">This is a public demo with made-up data. Nothing here can be changed.</p>}
 					{body}
 				</main>
@@ -385,6 +446,8 @@ function Shell({ viewer }: { viewer: boolean }) {
 }
 
 function Root() {
+	const hash = useHash();
+	const invite = hash.match(/^#\/invite\/([^/]+)$/)?.[1];
 	// "viewing" is a visitor on the public demo's address: no sign-in, the demo game only.
 	const [state, setState] = useState<"checking" | "in" | "viewing" | "out">("checking");
 	const check = () =>
@@ -401,7 +464,9 @@ function Root() {
 		addEventListener("mw-signed-out", out);
 		return () => removeEventListener("mw-signed-out", out);
 	}, []);
-	return state === "checking" ? null : state === "out" ? (
+	return state === "checking" ? null : invite && state !== "viewing" ? (
+		<InvitePage key={invite} token={invite} onDone={check} />
+	) : state === "out" ? (
 		<Login onDone={check} />
 	) : (
 		<Shell viewer={state === "viewing"} />

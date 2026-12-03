@@ -2,6 +2,10 @@
 import { createContext } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import type { Dim, Unit } from "../../src/catalogue.ts";
+import { can, type Principal } from "../../src/roles.ts";
+
+export { can };
+
 import { demoApi } from "./demo.ts";
 
 class ApiError extends Error {
@@ -203,7 +207,17 @@ export type WidgetSpec = {
 };
 export type Dashboard = { id: string; name: string; layout: WidgetSpec[]; position?: number };
 
+export type Me = Pick<Principal, "kind" | "name" | "role" | "games"> & {
+	ok: boolean;
+	ingest_url: string;
+	demo_id: string;
+	features: Record<string, boolean>;
+};
+// Sessions allow writes within their role; the server remains the authority for each call.
+export const principal = (me: Me): Principal => ({ ...me, id: null, write: true });
+
 export type App = {
+	me: Me | null;
 	games: GameListItem[];
 	reloadGames: () => void;
 	game: Game | null;
