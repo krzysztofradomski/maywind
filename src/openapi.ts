@@ -14,6 +14,8 @@ export function openapi(origin: string): Record<string, unknown> {
 				name,
 				in: "path",
 				required: true,
+				// The last segment of these two routes takes the rest of the path, so a "/" is part of the value.
+				...(name === "metric" || name === "experiment" ? { description: `The ${name} id; it may contain "/".` } : {}),
 				schema: { type: "string" },
 			})),
 			...Object.entries(route.query ?? {}).map(([name, description]) => ({

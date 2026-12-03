@@ -39,7 +39,7 @@ test("passwords use PBKDF2 SHA-256 with 100,000 iterations and a 16-byte hex sal
 	const salt = "000102030405060708090a0b0c0d0e0f";
 	const password = "pässword 🔑";
 	const expected = pbkdf2Sync(password, Buffer.from(salt, "hex"), 100_000, 32, "sha256").toString("hex");
-	assert.deepEqual(await hashPassword(password, salt), { hash: expected, salt });
+	assert.deepEqual(await hashPassword(password, salt), { hash: expected, salt, iter: 100_000 });
 	const first = await hashPassword(password);
 	const second = await hashPassword(password);
 	assert.match(first.salt, /^[0-9a-f]{32}$/);
@@ -47,6 +47,28 @@ test("passwords use PBKDF2 SHA-256 with 100,000 iterations and a 16-byte hex sal
 	assert.notEqual(first.salt, second.salt);
 	assert.notEqual(first.hash, second.hash);
 	assert.equal(await checkPassword(password, first.hash, second.salt), false);
+});
+
+test("a password counts the same however its accents are typed", async () => {
+	const composed = "p\u00e4ssword long enough";
+	const decomposed = "pa\u0308ssword long enough";
+	assert.notEqual(composed, decomposed);
+	const { hash, salt } = await hashPassword(composed);
+	assert.equal(await checkPassword(decomposed, hash, salt), true);
+	const other = await hashPassword(decomposed);
+	assert.equal(await checkPassword(composed, other.hash, other.salt), true);
+});
+
+test("a stored iteration count is used, and no count means 100,000", async () => {
+	const salt = "000102030405060708090a0b0c0d0e0f";
+	const fewer = await hashPassword("some password", salt, 1_000);
+	assert.equal(fewer.iter, 1_000);
+	assert.equal(fewer.hash, pbkdf2Sync("some password", Buffer.from(salt, "hex"), 1_000, 32, "sha256").toString("hex"));
+	assert.equal(await checkPassword("some password", fewer.hash, salt, 1_000), true);
+	assert.equal(await checkPassword("some password", fewer.hash, salt, null), false);
+	const usual = await hashPassword("some password", salt);
+	assert.equal(await checkPassword("some password", usual.hash, salt, null), true);
+	assert.equal(await checkPassword("some password", usual.hash, salt), true);
 });
 
 test("malformed password storage does not authenticate", async () => {
@@ -106,6 +128,7 @@ describe("account storage", () => {
 			games: "*",
 			pw_hash: null,
 			pw_salt: null,
+			pw_iter: null,
 			gen: 0,
 			created_at: 1,
 			disabled_at: null,

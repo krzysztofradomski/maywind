@@ -3,8 +3,9 @@ import { body, json } from "./api.ts";
 import { audit } from "./audit.ts";
 import { can, digest, hashPassword, parseGames, type Role, sessionResponse, userSession } from "./auth.ts";
 import { listProjects, randomHex } from "./db.ts";
+import { HttpError, SIGN_IN_OFF } from "./http.ts";
 import { contains } from "./roles.ts";
-import { HttpError, type PublicCtx, type RouteCtx } from "./routes.ts";
+import type { PublicCtx, RouteCtx } from "./routes.ts";
 
 const DAY = 86400000;
 const expired = () => new HttpError(410, "This link has expired. Ask for a new one.");
@@ -26,6 +27,8 @@ async function games(c: RouteCtx, value: unknown, role: Role): Promise<"*" | str
 	)
 		throw new HttpError(400, 'games must be "*" or an array of up to 200 existing game ids.');
 	if (!contains(c.p, { role, games: value })) throw new HttpError(403, "You can't give more access than you have.");
+	// An owner sees every game whatever the list says, so a list would only misreport their access.
+	if (role === "owner" && value !== "*") throw new HttpError(400, "Owners have access to every game.");
 	if (value === "*") return value;
 	const known = new Set((await listProjects(c.env.DB)).map((g) => g.id));
 	if (!value.every((id) => known.has(id))) throw new HttpError(400, "Choose existing game ids.");
@@ -98,7 +101,9 @@ export async function updateUser(c: RouteCtx) {
 	if (changingAccess && (await creator(c)) === current.id)
 		throw new HttpError(403, "You can't change your own access.");
 	currentAccess(c, current);
-	const scope = b.games === undefined ? current.games : storedGames(await games(c, b.games, next));
+	// Promoting to owner without a list means every game, which is what an owner has.
+	const kept = b.role !== undefined && next === "owner" ? "*" : current.games;
+	const scope = b.games === undefined ? kept : storedGames(await games(c, b.games, next));
 	if (changingAccess && !contained(c, { role: next, games: scope }))
 		throw new HttpError(403, "You can't give more access than you have.");
 	if (b.disabled !== undefined && typeof b.disabled !== "boolean")
@@ -141,6 +146,8 @@ export async function resetUser(c: RouteCtx) {
 	return json({ link: await link(c, current.id, "reset") });
 }
 export async function acceptInvite(c: PublicCtx) {
+	// Without ADMIN_TOKEN the link would be used up and the member left signed out.
+	if (!c.env.ADMIN_TOKEN) throw new HttpError(503, SIGN_IN_OFF);
 	const b = await body(c.req);
 	if (typeof b.password !== "string" || b.password.length < 12) throw new HttpError(400, "Use at least 12 characters.");
 	const name = b.name === undefined ? null : text(b.name, "name");
@@ -175,15 +182,16 @@ export async function acceptInvite(c: PublicCtx) {
 			throw expired();
 		}
 	}
-	const { hash, salt } = await hashPassword(b.password);
+	const { hash, salt, iter } = await hashPassword(b.password);
 	const now = Date.now();
 	// D1 batches are transactions: claim the link and change the password together, including on concurrent use.
 	const [changed] = await c.env.DB.batch([
-		c.env.DB.prepare(`UPDATE users SET pw_hash = ?, pw_salt = ?, name = coalesce(?, name), gen = gen + 1 WHERE id = ? AND gen = ? AND disabled_at IS NULL
+		c.env.DB.prepare(`UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iter = ?, name = coalesce(?, name), gen = gen + 1 WHERE id = ? AND gen = ? AND disabled_at IS NULL
 			AND (? IS NULL OR EXISTS (SELECT 1 FROM users AS issuer WHERE issuer.id = ? AND issuer.gen = ? AND issuer.disabled_at IS NULL))
 			AND EXISTS (SELECT 1 FROM invites WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?)`).bind(
 			hash,
 			salt,
+			iter,
 			name,
 			found.user_id,
 			found.gen,
@@ -241,7 +249,7 @@ export async function tokens(c: RouteCtx) {
 	return json({ tokens: visibleAccess(c, (await query.all<StoredAccess & { id: string }>()).results) });
 }
 export async function createToken(c: RouteCtx) {
-	if (c.p.kind === "api_token") throw new HttpError(403, "Create tokens while signed in.");
+	if (c.p.kind !== "user" && c.p.kind !== "admin_token") throw new HttpError(403, "Create tokens while signed in.");
 	const b = await body(c.req);
 	const name = text(b.name, "name");
 	const next = role(b.role);

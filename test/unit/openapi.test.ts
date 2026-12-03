@@ -34,6 +34,18 @@ test("every route is in the OpenAPI document", () => {
 	for (const route of ROUTES) assert.ok(doc.paths[pathFor(route.path)]?.[route.method.toLowerCase()], route.path);
 });
 
+test("the metric and experiment ids say they may contain a slash", () => {
+	const doc = document();
+	const described = (path: string, method: string, name: string) =>
+		doc.paths[path][method].parameters.find((p) => p.name === name)?.description;
+	assert.match(described("/api/games/{game}/metrics/{metric}", "get", "metric") ?? "", /may contain "\/"/);
+	assert.match(
+		described("/api/games/{game}/experiments/{experiment}", "delete", "experiment") ?? "",
+		/may contain "\/"/,
+	);
+	assert.equal(described("/api/games/{game}/metrics/{metric}", "get", "game"), undefined);
+});
+
 test("every operation describes its access, parameters and response", () => {
 	const doc = document();
 	const ids = new Set<string>();
@@ -54,6 +66,7 @@ test("every operation describes its access, parameters and response", () => {
 					name,
 					in: "path",
 					required: true,
+					...(name === "metric" || name === "experiment" ? { description: `The ${name} id; it may contain "/".` } : {}),
 					schema: { type: "string" },
 				},
 			);

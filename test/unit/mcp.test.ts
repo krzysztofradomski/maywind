@@ -2,8 +2,9 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { userSession } from "../../src/auth.ts";
+import { can, type Principal, type Role, userSession } from "../../src/auth.ts";
 import type { Summary } from "../../src/metrics.ts";
+import { canAddGames } from "../../src/roles.ts";
 import { api, batch, call, count, env, mcp, post, type Rpc, send, type ToolResult, useWorker } from "../worker.ts";
 
 // The parts of each reply these tests read.
@@ -342,4 +343,81 @@ test("MCP setup hides another game's idempotent retry and refuses restricted cre
 		(await setup("visible-game-a-setup")).content[0].text,
 		"Only members with access to every game can add games.",
 	);
+});
+
+test("every MCP write tool refuses exactly when can() refuses, and scoped members never see game B", async () => {
+	const sign = async (id: string, role: Role, games: "*" | string[]) => {
+		await env.DB.prepare("INSERT INTO users (id, email, name, role, games, created_at) VALUES (?, ?, ?, ?, ?, 0)")
+			.bind(id, `${id}@example.test`, id, role, games === "*" ? "*" : JSON.stringify(games))
+			.run();
+		return { token: null, headers: { cookie: `mw_session=${await userSession(env, id, 0)}`, origin: "http://x" } };
+	};
+	const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("mw_ro_secret"))).toString(
+		"hex",
+	);
+	await env.DB.prepare(
+		"INSERT INTO api_tokens (id, hash, name, role, games, write, created_at) VALUES ('ro', ?, 'Read only', 'admin', '*', 0, 0)",
+	)
+		.bind(hash)
+		.run();
+	const who = (role: Role, games: "*" | string[], write = true): Principal => ({
+		kind: "user",
+		id: null,
+		name: "",
+		role,
+		games,
+		write,
+	});
+	const principals = [
+		{ name: "owner", p: who("owner", "*"), scoped: false, auth: await sign("perm-owner", "owner", "*") },
+		{ name: "admin A", p: who("admin", ["A"]), scoped: true, auth: await sign("perm-admin", "admin", ["A"]) },
+		{ name: "editor A", p: who("editor", ["A"]), scoped: true, auth: await sign("perm-editor", "editor", ["A"]) },
+		{ name: "viewer A", p: who("viewer", ["A"]), scoped: true, auth: await sign("perm-viewer", "viewer", ["A"]) },
+		{
+			name: "read-only admin token",
+			p: who("admin", "*", false),
+			scoped: false,
+			auth: { token: "mw_ro_secret", headers: {} },
+		},
+	];
+	const listed = (await mcp<{ tools: Tool[] }>("tools/list")).body.result.tools;
+	const asks = (tool: string, game: string, tag: string, version: number): Record<string, unknown> => {
+		const args: Record<string, Record<string, unknown>> = {
+			list_games: {},
+			get_game_report: { game },
+			search_errors: { game },
+			get_metric: { game, metric: "dau" },
+			get_game_config: { game },
+			set_up_game: { name: `Perm ${tag}`, idempotency_key: `perm-setup-${tag}` },
+			update_game_config: { game, expected_version: version, set: { perm: tag } },
+		};
+		assert.ok(args[tool], `${tool} needs arguments in this test`);
+		return args[tool];
+	};
+	const run = async (as: (typeof principals)[number], tool: string, args: Record<string, unknown>) =>
+		(await mcp<ToolResult>("tools/call", { name: tool, arguments: args }, as.auth)).body.result;
+	const created: string[] = [];
+	for (const as of principals) {
+		for (const { name: tool, annotations } of listed) {
+			const tag = `${as.name.replaceAll(" ", "-")}-${tool}`;
+			const current = (await call<Config>("get_game_config", { game: "A" })).structuredContent.version;
+			const result = await run(as, tool, asks(tool, "A", tag, current));
+			if (tool === "update_game_config") assert.equal(!!result.isError, !can(as.p, "tune", "A"), `${as.name} ${tool}`);
+			else if (tool === "set_up_game") {
+				assert.equal(!!result.isError, !canAddGames(as.p), `${as.name} ${tool}`);
+				const game = (result.structuredContent as { game?: { id: string } } | undefined)?.game;
+				if (game) created.push(game.id);
+			} else assert.ok(annotations.readOnlyHint && !result.isError, `${as.name} can read with ${tool}`);
+		}
+		if (!as.scoped) continue;
+		for (const tool of ["get_game_report", "search_errors", "get_metric", "get_game_config", "update_game_config"]) {
+			const hidden = await run(as, tool, asks(tool, "B", as.name, 0));
+			assert.equal(hidden.isError, true, `${as.name} ${tool} on B`);
+			assert.match(hidden.content[0].text, /No game matches/);
+		}
+	}
+	for (const id of created) {
+		const { name } = (await api<{ name: string }>(`/games/${id}`)).body;
+		await api(`/games/${id}`, { method: "DELETE", body: { confirm: name } });
+	}
 });

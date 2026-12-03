@@ -8,22 +8,36 @@ export const digest = async (value: string): Promise<string> =>
 	hex(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(value))));
 const validSalt = (salt: string) => /^[0-9a-f]{32}$/i.test(salt);
 
-export async function hashPassword(pw: string, salt?: string): Promise<{ hash: string; salt: string }> {
+// The cost new passwords are hashed at, and what a row without a stored count was hashed at.
+const PW_ITER = 100_000;
+
+// The count is returned so a row records what it was hashed with: it can change later without locking anyone out.
+export async function hashPassword(
+	pw: string,
+	salt?: string,
+	iter: number = PW_ITER,
+): Promise<{ hash: string; salt: string; iter: number }> {
 	salt ??= hex(crypto.getRandomValues(new Uint8Array(16)));
 	if (!validSalt(salt)) throw new Error("Password salt must be 16 bytes encoded as hex");
 	const bytes = Uint8Array.from(salt.match(/../g) ?? [], (b) => Number.parseInt(b, 16));
-	const key = await crypto.subtle.importKey("raw", enc.encode(pw), "PBKDF2", false, ["deriveBits"]);
+	// NFC, so the same accents typed on another keyboard or device are the same password.
+	const key = await crypto.subtle.importKey("raw", enc.encode(pw.normalize("NFC")), "PBKDF2", false, ["deriveBits"]);
 	const bits = await crypto.subtle.deriveBits(
-		{ name: "PBKDF2", hash: "SHA-256", salt: bytes, iterations: 100_000 },
+		{ name: "PBKDF2", hash: "SHA-256", salt: bytes, iterations: iter },
 		key,
 		256,
 	);
-	return { hash: hex(new Uint8Array(bits)), salt };
+	return { hash: hex(new Uint8Array(bits)), salt, iter };
 }
 
-export async function checkPassword(pw: string, hash: string, salt: string): Promise<boolean> {
+export async function checkPassword(
+	pw: string,
+	hash: string,
+	salt: string,
+	iter: number | null = null,
+): Promise<boolean> {
 	if (!validSalt(salt) || !/^[0-9a-f]{64}$/i.test(hash)) return false;
-	const derived = (await hashPassword(pw, salt)).hash;
+	const derived = (await hashPassword(pw, salt, iter ?? PW_ITER)).hash;
 	const expected = hash.toLowerCase();
 	// Compare every character of the fixed-length hashes, without stopping at the first mismatch.
 	let diff = 0;
@@ -105,10 +119,21 @@ export function parseGames(value: string): Principal["games"] | null {
 }
 
 export async function signIn(env: Env, email: string, password: string): Promise<{ cookie: string } | null> {
-	const user = await env.DB.prepare("SELECT id, gen, disabled_at, pw_hash, pw_salt FROM users WHERE email = ?")
+	const user = await env.DB.prepare("SELECT id, gen, disabled_at, pw_hash, pw_salt, pw_iter FROM users WHERE email = ?")
 		.bind(email.trim().toLowerCase())
-		.first<Pick<SessionUser, "id" | "gen" | "disabled_at"> & { pw_hash: string | null; pw_salt: string | null }>();
-	const matches = await checkPassword(password, user?.pw_hash ?? DUMMY_HASH, user?.pw_salt ?? DUMMY_SALT);
+		.first<
+			Pick<SessionUser, "id" | "gen" | "disabled_at"> & {
+				pw_hash: string | null;
+				pw_salt: string | null;
+				pw_iter: number | null;
+			}
+		>();
+	const matches = await checkPassword(
+		password,
+		user?.pw_hash ?? DUMMY_HASH,
+		user?.pw_salt ?? DUMMY_SALT,
+		user?.pw_iter ?? null,
+	);
 	if (!user || !matches || !user.pw_hash || !user.pw_salt || user.disabled_at !== null || !env.ADMIN_TOKEN) return null;
 	return { cookie: await userSession(env, user.id, user.gen) };
 }

@@ -1,0 +1,107 @@
+// A deployment that ran before accounts existed must keep working when it applies the newer migrations.
+
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { after, before, test } from "node:test";
+import { getPlatformProxy } from "wrangler";
+import { batch, handle, type Rpc } from "../worker.ts";
+
+const TOKEN = "s3cret";
+let proxy: Awaited<ReturnType<typeof getPlatformProxy<Env>>>;
+let env: Env;
+
+async function apply(files: string[]) {
+	const sql = files
+		.map((f) => readFileSync(`migrations/${f}`, "utf8"))
+		.join(";\n")
+		.replace(/--.*$/gm, "");
+	for (const stmt of sql
+		.split(";")
+		.map((s) => s.trim())
+		.filter(Boolean))
+		await env.DB.prepare(stmt).run();
+}
+
+before(async () => {
+	proxy = await getPlatformProxy<Env>({ configPath: "wrangler.jsonc", persist: false });
+	env = { ...proxy.env, ADMIN_TOKEN: TOKEN, INGEST_URL: "" };
+	const migrations = readdirSync("migrations").sort();
+	// The last migration before accounts.
+	const before0004 = migrations.filter((f) => f < "0004");
+	assert.deepEqual(before0004.slice(0, 3), ["0001_init.sql", "0002_project_setup.sql", "0003_studio.sql"]);
+	await apply(before0004);
+	await env.DB.prepare(
+		"INSERT INTO projects (id, name, created_at, public_key) VALUES ('A', 'Game A', 0, 'pk_a')",
+	).run();
+	await env.KEYS.put("pk_a", "A");
+	const sent = await handle(new Request("http://x/v1/e", { method: "POST", body: JSON.stringify(batch()) }), env);
+	assert.equal(sent.status, 204, "the old schema still takes events");
+	// Everything from accounts onward, as `wrangler d1 migrations apply` would.
+	await apply(migrations.filter((f) => f >= "0004"));
+});
+after(() => proxy?.dispose());
+
+const get = (path: string, headers: Record<string, string>) => handle(new Request(`http://x${path}`, { headers }), env);
+
+type Me = { ok: boolean; kind: string; role: string; games: string };
+type Games = { games: { id: string; week: number[] }[] };
+
+test("the admin token still works as a Bearer token after the upgrade", async () => {
+	const me = await get("/api/me", { authorization: `Bearer ${TOKEN}` });
+	assert.equal(me.status, 200);
+	const body = await me.json<Me>();
+	assert.deepEqual([body.kind, body.role, body.games], ["admin_token", "owner", "*"]);
+});
+
+test("the admin token still works as a Basic password after the upgrade", async () => {
+	const basic = `Basic ${btoa(`admin:${TOKEN}`)}`;
+	const me = await get("/api/me", { authorization: basic });
+	assert.equal(me.status, 200);
+	assert.equal((await me.json<Me>()).kind, "admin_token");
+});
+
+test("a cookie signed before accounts existed still signs in", async () => {
+	// Built here from the documented recipe, not with the Worker's own helper: the cookie is
+	// `<issued>.` plus the hex HMAC-SHA256 of `maywind-session-v2:<issued>`, keyed by the admin token.
+	const issued = String(Date.now() - 3600_000);
+	const signature = createHmac("sha256", TOKEN).update(`maywind-session-v2:${issued}`).digest("hex");
+	const me = await get("/api/me", { cookie: `mw_session=${issued}.${signature}` });
+	assert.equal(me.status, 200);
+	assert.equal((await me.json<Me>()).kind, "admin_token");
+	const forged = await get("/api/me", { cookie: `mw_session=${issued}.${"0".repeat(64)}` });
+	assert.equal(forged.status, 401);
+});
+
+test("MCP lists its tools with the admin token after the upgrade", async () => {
+	const res = await handle(
+		new Request("http://x/mcp", {
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${TOKEN}`,
+				"content-type": "application/json",
+				accept: "application/json, text/event-stream",
+			},
+			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+		}),
+		env,
+	);
+	assert.equal(res.status, 200);
+	const { result } = await res.json<Rpc<{ tools: { name: string }[] }>>();
+	assert.ok(result.tools.some((t) => t.name === "get_game_report"));
+});
+
+test("the game and its events read back after the upgrade", async () => {
+	const list = await get("/api/games", { authorization: `Bearer ${TOKEN}` });
+	assert.equal(list.status, 200);
+	const game = (await list.json<Games>()).games.find((g) => g.id === "A");
+	assert.ok(game, "game A is listed");
+	assert.ok(
+		game.week.some((n) => n >= 1),
+		"its install shows in the week",
+	);
+	const stored = await env.DB.prepare("SELECT COUNT(*) AS n FROM events WHERE project_id = 'A'").first<{ n: number }>();
+	assert.ok((stored?.n ?? 0) >= 1);
+	const none = await env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<{ n: number }>();
+	assert.equal(none?.n, 0, "no members until someone is invited");
+});

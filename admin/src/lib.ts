@@ -209,6 +209,8 @@ export type Dashboard = { id: string; name: string; layout: WidgetSpec[]; positi
 
 export type Me = Pick<Principal, "kind" | "name" | "role" | "games"> & {
 	ok: boolean;
+	// The member's id: how the Team page tells which row is yours. The admin token has none.
+	id?: string | null;
 	ingest_url: string;
 	demo_id: string;
 	features: Record<string, boolean>;

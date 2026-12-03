@@ -1,6 +1,6 @@
 // Deployment-wide history deliberately survives erasing a game. Phase 5 prunes it after 400 days.
 import type { Principal } from "./auth.ts";
-import { HttpError } from "./routes.ts";
+import { HttpError } from "./http.ts";
 
 function clean(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(clean);

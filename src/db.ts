@@ -50,7 +50,7 @@ export async function projectQuery<T = Record<string, unknown>>(
 
 export type Project = { id: string; name: string; public_key: string | null; created_at: number };
 
-// Project list for the admin. Cross-tenant on purpose: the admin token sees every project.
+// Every project, on purpose: callers keep only the games their principal sees (seesGame) before showing any.
 export async function listProjects(db: D1Database) {
 	const { results } = await db
 		.prepare("SELECT id, name, public_key, created_at FROM projects ORDER BY created_at")

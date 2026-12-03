@@ -6,6 +6,7 @@ import { type Dim, METRIC } from "./catalogue.ts";
 import { ConfigError, deleteExperiment, getConfig, listExperiments, publishConfig, saveExperiment } from "./config.ts";
 import { eraseProject, listProjects, projectQuery, randomHex, renameProject, setUpGame } from "./db.ts";
 import { DEMO_ID, DEMO_PARTS, seedDemo, simulateLive } from "./demo.ts";
+import { HttpError, SIGN_IN_OFF } from "./http.ts";
 import { allowed, clientAddress, SIGN_IN } from "./limit.ts";
 import {
 	addDays,
@@ -21,7 +22,7 @@ import {
 	today,
 } from "./metrics.ts";
 import { can, canAddGames } from "./roles.ts";
-import { dispatch, HttpError, type PublicCtx, type RouteCtx } from "./routes.ts";
+import { dispatch, type PublicCtx, type RouteCtx } from "./routes.ts";
 import { asText } from "./validate.ts";
 
 export const json = (data: unknown, init?: { status?: number; headers?: Record<string, string> }) =>
@@ -93,6 +94,7 @@ export async function login(c: PublicCtx): Promise<Response> {
 	const { token, email, password } = await body(req);
 	let cookie: string;
 	if (typeof email === "string" && typeof password === "string") {
+		if (!env.ADMIN_TOKEN) throw new HttpError(503, SIGN_IN_OFF);
 		const signed = await signIn(env, email, password);
 		if (!signed) throw new HttpError(401, "That email or password doesn't match.");
 		cookie = signed.cookie;
@@ -112,6 +114,7 @@ export async function me(c: RouteCtx): Promise<Response> {
 	return json({
 		ok: true,
 		kind: c.p.kind,
+		id: c.p.kind === "user" ? c.p.id : null,
 		name: c.p.name,
 		role: c.p.role,
 		games: c.p.games,

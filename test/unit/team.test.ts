@@ -2,9 +2,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { hashPassword, type Role, userSession } from "../../src/auth.ts";
-import { HttpError } from "../../src/routes.ts";
-import { updateUser } from "../../src/team.ts";
-import { api, env, oneRow, useWorker } from "../worker.ts";
+import { HttpError } from "../../src/http.ts";
+import { managesTeamWhileSignedIn } from "../../src/routes.ts";
+import { createToken, updateUser } from "../../src/team.ts";
+import { api, env, handle, oneRow, useWorker } from "../worker.ts";
 
 useWorker();
 type Invitation = { id: string; link: string };
@@ -310,7 +311,7 @@ test("a scoped admin can promote a contained viewer to admin without sending gam
 });
 
 test("owners and the admin token can promote another member to owner", async () => {
-	const owner = await member("owner", ["A"]);
+	const owner = await member("owner");
 	for (const caller of [owner, {}]) {
 		const viewer = await member("viewer", ["A"]);
 		assert.equal(
@@ -363,7 +364,7 @@ test("scoped lists include only contained members and tokens", async () => {
 	const visible = await member("viewer", ["A"]);
 	const hidden = await member("admin");
 	const otherGame = await member("viewer", ["B"]);
-	const owner = await member("owner", ["A"]);
+	const owner = await member("owner");
 	const malformed = await member("viewer", ["A"]);
 	await env.DB.prepare("UPDATE users SET games = '{}' WHERE id = ?").bind(malformed.id).run();
 	const listed = await api<{ users: { id: string }[] }>("/users", admin);
@@ -376,7 +377,7 @@ test("scoped lists include only contained members and tokens", async () => {
 		["viewer", ["A"]],
 		["admin", "*"],
 		["viewer", ["B"]],
-		["owner", ["A"]],
+		["owner", "*"],
 	] as const) {
 		const minted = await api<Minted>("/tokens", {
 			method: "POST",
@@ -678,7 +679,7 @@ test("admin-token links survive unrelated changes and owner issuers contain ever
 		(await api(invitePath(reset.body.link), { method: "POST", token: null, body: { password } })).status,
 		200,
 	);
-	const owner = await member("owner", ["A"]);
+	const owner = await member("owner");
 	const owned = await api<{ link: string }>(`/users/${target.id}/reset`, { ...owner, method: "POST" });
 	assert.equal(owned.status, 200);
 	assert.equal(
@@ -691,13 +692,13 @@ test("API tokens cannot manage members, whether unowned owner or owned admin", a
 	const admin = await member("admin", ["A"]);
 	const target = await member("viewer", ["A"]);
 	for (const caller of [
-		{ auth: {}, role: "owner" },
-		{ auth: admin, role: "admin" },
+		{ auth: {}, role: "owner", games: "*" },
+		{ auth: admin, role: "admin", games: ["A"] },
 	]) {
 		const minted = await api<Minted>("/tokens", {
 			...caller.auth,
 			method: "POST",
-			body: { name: "Agent", role: caller.role, games: ["A"], write: true },
+			body: { name: "Agent", role: caller.role, games: caller.games, write: true },
 		});
 		assert.equal(minted.status, 201);
 		const before = await oneRow("SELECT role, games, gen, disabled_at FROM users WHERE id = ?", target.id);
@@ -843,4 +844,87 @@ test("acceptance compares the issuer with the target's current role and games", 
 			null,
 		);
 	}
+});
+
+// A principal the guards must refuse, though authenticate() never builds one for these routes.
+const share = { kind: "share", id: null, name: "Share", role: "owner", games: "*", write: true } as const;
+
+test("a share principal can't create tokens or manage members", async () => {
+	await assert.rejects(
+		createToken({
+			req: new Request("http://x/api/tokens", {
+				method: "POST",
+				body: JSON.stringify({ name: "Minted", role: "viewer", games: ["A"], write: false }),
+			}),
+			env,
+			url: new URL("http://x/api/tokens"),
+			params: {},
+			p: share,
+			game: null,
+		}),
+		(error: unknown) =>
+			error instanceof HttpError && error.status === 403 && error.message === "Create tokens while signed in.",
+	);
+	for (const kind of ["share", "api_token"] as const)
+		assert.equal(managesTeamWhileSignedIn({ ...share, kind }, "manage_team", "POST"), false, kind);
+	for (const kind of ["user", "admin_token"] as const)
+		assert.equal(managesTeamWhileSignedIn({ ...share, kind }, "manage_team", "POST"), true, kind);
+	assert.equal(managesTeamWhileSignedIn(share, "manage_team", "GET"), true, "reading is not managing");
+	assert.equal(managesTeamWhileSignedIn(share, "read", "POST"), true, "other routes have their own rules");
+});
+
+test("an owner's access is every game, for members and tokens", async () => {
+	const refusal = { error: "Owners have access to every game." };
+	const invite = (games: unknown) =>
+		api("/users", {
+			method: "POST",
+			body: { email: `${crypto.randomUUID()}@example.test`, name: "Owner", role: "owner", games },
+		});
+	const first = await invite(["A"]);
+	assert.equal(first.status, 400);
+	assert.deepEqual(first.body, refusal);
+	assert.equal((await invite("*")).status, 201);
+	const viewer = await member("viewer", ["A"]);
+	const both = await api(`/users/${viewer.id}`, { method: "PATCH", body: { role: "owner", games: ["A"] } });
+	assert.equal(both.status, 400);
+	assert.deepEqual(both.body, refusal);
+	assert.deepEqual(await oneRow("SELECT role, games FROM users WHERE id = ?", viewer.id), {
+		role: "viewer",
+		games: '["A"]',
+	});
+	const promoted = await api(`/users/${viewer.id}`, { method: "PATCH", body: { role: "owner" } });
+	assert.equal(promoted.status, 200);
+	assert.deepEqual(await oneRow("SELECT role, games FROM users WHERE id = ?", viewer.id), {
+		role: "owner",
+		games: "*",
+	});
+	const token = (games: unknown) =>
+		api("/tokens", { method: "POST", body: { name: "Owner token", role: "owner", games, write: true } });
+	const scoped = await token(["A"]);
+	assert.equal(scoped.status, 400);
+	assert.deepEqual(scoped.body, refusal);
+	assert.equal((await token("*")).status, 201);
+});
+
+test("sign-in and invitations say when ADMIN_TOKEN is not set, and change nothing", async () => {
+	const created = await api<Invitation>("/users", {
+		method: "POST",
+		body: { email: `${crypto.randomUUID()}@example.test`, name: "Waiting", role: "viewer", games: ["A"] },
+	});
+	const bare = { ...env, ADMIN_TOKEN: "" };
+	const post = (path: string, body: unknown) =>
+		handle(new Request(`http://x/api${path}`, { method: "POST", body: JSON.stringify(body) }), bare);
+	const login = await post("/login", { email: "someone@example.test", password });
+	assert.equal(login.status, 503);
+	assert.deepEqual(await login.json(), { error: "Set ADMIN_TOKEN to enable sign-in." });
+	const before = await oneRow("SELECT pw_hash, gen FROM users WHERE id = ?", created.body.id);
+	const accepted = await post(invitePath(created.body.link), { password });
+	assert.equal(accepted.status, 503);
+	assert.deepEqual(await accepted.json(), { error: "Set ADMIN_TOKEN to enable sign-in." });
+	assert.deepEqual(await oneRow("SELECT pw_hash, gen FROM users WHERE id = ?", created.body.id), before);
+	assert.equal(
+		(await api(invitePath(created.body.link), { method: "POST", token: null, body: { password } })).status,
+		200,
+		"the link is still unused",
+	);
 });

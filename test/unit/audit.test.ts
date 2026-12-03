@@ -351,4 +351,41 @@ describe("audit log", () => {
 			["game.delete", "mcp.set_up_game"],
 		);
 	});
+
+	test("a creation records what it made, but never the token or the link", async () => {
+		const made = await api<{ id: string }>("/games", { method: "POST", body: { name: "Audit created" } });
+		assert.equal(made.status, 201);
+		assert.deepEqual(
+			(await rows())
+				.filter((e) => e.action === "game.create")
+				.slice(0, 1)
+				.map((e) => [e.game, e.target]),
+			[[made.body.id, null]],
+		);
+		const invite = await api<{ id: string; link: string }>("/users", {
+			method: "POST",
+			body: { email: "audited-invite@example.test", name: "Audited", role: "viewer", games: ["A"] },
+		});
+		assert.equal(invite.status, 201);
+		const invited = (await rows())[0];
+		assert.equal(invited.action, "member.invite");
+		assert.equal(invited.target, invite.body.id);
+		const minted = await api<{ id: string; token: string }>("/tokens", {
+			method: "POST",
+			body: { name: "Audited token", role: "viewer", games: ["A"], write: false },
+		});
+		assert.equal(minted.status, 201);
+		const created = (await rows())[0];
+		assert.equal(created.action, "token.create");
+		assert.equal(created.target, minted.body.id);
+		const demo = await api<{ id: string }>("/demo", { method: "POST", body: { part: 0 } });
+		assert.equal(demo.status, 200);
+		const loaded = (await rows())[0];
+		assert.equal(loaded.action, "demo.load");
+		assert.equal(loaded.game, demo.body.id);
+		const stored = JSON.stringify((await env.DB.prepare("SELECT * FROM audit").all()).results);
+		assert.ok(!stored.includes(minted.body.token));
+		assert.ok(!stored.includes(invite.body.link));
+		assert.ok(!stored.includes(invite.body.link.split("/").at(-1) ?? "missing"));
+	});
 });

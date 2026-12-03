@@ -3,6 +3,7 @@ import * as api from "./api.ts";
 import { audit, listAudit } from "./audit.ts";
 import { type Action, authenticate, can, type Principal, seesGame } from "./auth.ts";
 import { getProject, type Project } from "./db.ts";
+import { HttpError } from "./http.ts";
 import { openapi } from "./openapi.ts";
 import * as team from "./team.ts";
 
@@ -29,13 +30,6 @@ export type Route = RouteInfo &
 		| { need: "public"; handler: (c: PublicCtx) => Promise<Response> }
 		| { need: Action; handler: (c: RouteCtx) => Promise<Response> }
 	);
-export class HttpError extends Error {
-	status: number;
-	constructor(status: number, message: string) {
-		super(message);
-		this.status = status;
-	}
-}
 
 const metricQuery = {
 	from: "First day, YYYY-MM-DD; defaults to 29 days before to.",
@@ -353,6 +347,14 @@ function match(pattern: string, path: string): Record<string, string> | null {
 	return parts.length === template.length ? params : null;
 }
 
+// False when the principal may not change members or tokens: only members and the admin token do.
+export function managesTeamWhileSignedIn(p: Principal, need: Action | "public", method: string): boolean {
+	return need !== "manage_team" || method === "GET" || p.kind === "user" || p.kind === "admin_token";
+}
+
+// Audited actions whose reply names what they made: a game for the first two, a member or token for the rest.
+const CREATIONS = new Set(["game.create", "demo.load", "member.invite", "token.create"]);
+
 export async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
 	const path = url.pathname.slice(4).replace(/\/$/, "");
 	const route = ROUTES.find((r) => r.method === req.method && match(r.path, path) !== null);
@@ -373,9 +375,8 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 		game = await getProject(env.DB, params.game);
 		if (!game) throw new HttpError(404, "No such game.");
 	}
-	// API tokens never manage members: links and accounts would outlive the token.
-	if (p.kind === "api_token" && route.need === "manage_team" && req.method !== "GET")
-		throw new HttpError(403, "Manage members while signed in.");
+	// Only a signed-in member or the admin token manages members: links and accounts would outlive a token or share.
+	if (!managesTeamWhileSignedIn(p, route.need, req.method)) throw new HttpError(403, "Manage members while signed in.");
 	if (!can(p, route.need, params.game)) throw new HttpError(403, "Your role can't do that.");
 	// Clone before the handler consumes the body; DELETE and reset requests may have no body.
 	const requestCopy = route.audit ? req.clone() : null;
@@ -391,14 +392,20 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 				.catch(() => ({}));
 			if (typeof published.version === "number") detail.version = published.version;
 		}
-		await audit(
-			env.DB,
-			p,
-			route.audit,
-			params.game ?? null,
-			params.user ?? params.token ?? params.dashboard ?? params.experiment ?? null,
-			detail,
-		);
+		let game = params.game ?? null;
+		let target = params.user ?? params.token ?? params.dashboard ?? params.experiment ?? null;
+		// A creation has no id in its address: read it from the reply. The token or link itself is never stored.
+		if (CREATIONS.has(route.audit)) {
+			const made: { id?: unknown } = await response
+				.clone()
+				.json<{ id?: unknown }>()
+				.catch(() => ({}));
+			if (typeof made.id === "string") {
+				if (route.audit === "member.invite" || route.audit === "token.create") target = made.id;
+				else game = made.id;
+			}
+		}
+		await audit(env.DB, p, route.audit, game, target, detail);
 	}
 	return response;
 }

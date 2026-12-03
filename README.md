@@ -180,13 +180,17 @@ An invite or reset link is shown once. Copy it and send it to the member. An inv
 
 Any change to a member ends their sessions, their unused links, and the unused links they issued. A link also stops working if its issuer can no longer manage that member. Links issued with the admin token are not rechecked later, even if `ADMIN_TOKEN` changes. To rotate a link, issue a new one; changing `ADMIN_TOKEN` alone does not replace it.
 
+Changing `ADMIN_TOKEN` signs every member out, because sessions are signed with it. Tokens made with the admin token survive the change, so after a leak, revoke the tokens that have no member on the Tokens page.
+
+Signing in runs one PBKDF2 derivation (about 10 ms of CPU), so on the Workers Free plan, check that sign-in succeeds after deploying.
+
 ## API tokens
 
 Create an API token on Tokens while signed in. It starts with `mw_…`, is shown once, and is stored only as a SHA-256 hash. Copy it before dismissing it. Choose a role no higher than yours, games within yours, whether writes are allowed, and an optional expiry. You can revoke it on Tokens.
 
 A token never has more access than its member has now. Reducing the member's role or games reduces the token's access too; disabling the member stops it. Tokens made with the admin token have no member to check against.
 
-Tokens can read and, with writes allowed and the right role, save dashboards, tune remote config and experiments, or manage games. They can't invite, change or reset members, or create tokens. They can list members (with `manage_team`) and revoke tokens. Turning writes on does not add permissions to the chosen role. API tokens keep working without `ADMIN_TOKEN` set; sessions need it.
+Tokens can read and, with writes allowed and the right role, save dashboards, tune remote config and experiments, or manage games. They can't invite, change or reset members, or create tokens. They can list members (with `manage_team` and writes allowed) and revoke tokens. Turning writes on does not add permissions to the chosen role. API tokens keep working without `ADMIN_TOKEN` set; sessions need it.
 
 For MCP, use the same command with your API token:
 
@@ -292,9 +296,10 @@ Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm r
 | `api.test.ts`, `mcp.test.ts`                    | The admin API and sign-in; the MCP server                                                                                         |
 | `auth.test.ts`                                  | Passwords, sessions and API token authentication, including changes to member access                                              |
 | `roles.test.ts`                                 | The four roles, game limits and contained access                                                                                  |
-| `permissions.test.ts`                           | Every admin route's access rules, token limits and audit coverage                                                                 |
+| `permissions.test.ts`                           | Every admin route's access rules and token limits                                                                                 |
 | `team.test.ts`                                  | Members, invites, reset links, API tokens and invalidation                                                                        |
-| `audit.test.ts`                                 | Recording changes, removing secrets, limiting detail and filtering access                                                         |
+| `audit.test.ts`                                 | Audit coverage of every route, recording changes, removing secrets, limiting detail and filtering access                          |
+| `upgrade.test.ts`                               | A deployment from before accounts keeps working after the newer migrations                                                        |
 | `openapi.test.ts`                               | The OpenAPI reference matches the routes, parameters and authentication                                                           |
 | `sdk.test.ts`                                   | The built SDK in a pretend browser                                                                                                |
 | `contract.test.ts`                              | `sdk/contract.json` is up to date, its cases are the TS SDK's answers, and every SDK's API test calls every call it should        |

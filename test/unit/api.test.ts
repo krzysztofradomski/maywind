@@ -1,10 +1,11 @@
 // The admin JSON API and sign-in (src/api.ts), and the headers the admin page ships with.
 
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Dashboard } from "../../admin/src/lib.ts";
-import { hashPassword, sessionValue, userSession } from "../../src/auth.ts";
+import { hashPassword, userSession } from "../../src/auth.ts";
 import type { Experiment } from "../../src/config.ts";
 import {
 	api,
@@ -343,6 +344,7 @@ test("a user signs in with email and password and gets their own role", async ()
 	assert.equal(me.status, 200);
 	assert.deepEqual(me.body, {
 		ok: true,
+		id: "login-user",
 		kind: "user",
 		name: "Editor",
 		role: "viewer",
@@ -417,9 +419,12 @@ test("a disabled user is refused", async () => {
 });
 
 test("the pre-accounts admin cookie still works", async () => {
+	// Built here, not with sessionValue, so a change to how the Worker signs can't also change what this expects.
+	const issued = String(Date.now());
+	const signature = createHmac("sha256", env.ADMIN_TOKEN).update(`maywind-session-v2:${issued}`).digest("hex");
 	const me = await api<{ role: string; kind: string }>("/me", {
 		token: null,
-		headers: { cookie: `mw_session=${await sessionValue(env.ADMIN_TOKEN)}` },
+		headers: { cookie: `mw_session=${issued}.${signature}` },
 	});
 	assert.equal(me.status, 200);
 	assert.equal(me.body.role, "owner");

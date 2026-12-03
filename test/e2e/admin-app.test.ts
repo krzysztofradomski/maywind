@@ -545,8 +545,41 @@ test("an admin sees an owner's row read-only", async () => {
 	assert.equal(control("Disable", row), undefined);
 	assert.equal(control("Reset link", row), undefined);
 	assert.equal($("select", row), null);
-	const mine = $$("article").find((a) => text($("h2", a)) === "The admin");
-	assert.ok(control("Save access", mine));
+	const mine = $$("article").find((a) => text($("h2", a)) === "The admin (you)");
+	assert.ok(mine, "your own row says so");
+	assert.equal(control("Save access", mine), undefined, "your own access can't be edited here");
+	assert.equal(control("Disable", mine), undefined, "and you can't lock yourself out");
+	assert.equal($("select", mine), null);
+});
+
+test("choosing owner hides the games: an owner has every game", async () => {
+	await open("#/team");
+	await type("Role", "editor");
+	await until(() => $(".access-games", $("form")), "the games picker");
+	await type("Role", "owner");
+	await until(() => !$(".access-games", $("form")), "no games picker for an owner");
+	await type("Email", "all-games-owner@example.com");
+	await type("Name", "Everything");
+	await click("Invite member");
+	await until(() => $(".one-time code"), "the invite link");
+	const sent = await server<{ users: { email: string; role: string; games: string }[] }>("/api/users");
+	const made = sent.users.find((u) => u.email === "all-games-owner@example.com");
+	assert.deepEqual([made?.role, made?.games], ["owner", "*"]);
+	await type("Role", "viewer");
+	await until(() => $(".access-games", $("form")), "the picker comes back for a viewer");
+});
+
+test("a one-time secret is announced without its value, and focus goes to Copy", async () => {
+	await open("#/tokens");
+	await type("Name", "Announced");
+	await click("Create token");
+	const secret = await until(() => $(".one-time code")?.textContent, "the token");
+	const panel = $(".one-time");
+	assert.equal(panel?.getAttribute("role"), null, "the secret itself is not a live region");
+	const live = $$("[role=status]").map(text);
+	assert.ok(live.includes("Token created."), "a polite announcement says what happened");
+	assert.ok(!live.some((t) => t.includes(secret)), "and never reads the value");
+	assert.equal(win.document.activeElement, control("Copy", panel));
 });
 
 test("an invite link that was already used shows the server's message", async () => {

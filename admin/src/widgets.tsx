@@ -1,7 +1,7 @@
 // A widget is one metric drawn one way. Default and custom dashboards are both lists of widgets.
 
 import type { ComponentChildren } from "preact";
-import { useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { DIM_LABEL, METRIC, type MetricDef, type Unit } from "../../src/catalogue.ts";
 import { CohortHeatmap, DataTable, type Flag, FunnelStream, type Line, Spark, TimeChart } from "./charts.tsx";
 import {
@@ -46,12 +46,18 @@ const PATHS: Record<string, string> = {
 	edit: "M4 20h4L19 9l-4-4L4 16v4Z",
 	bolt: "M13 3 5 14h6l-1 7 8-11h-6l1-7Z",
 };
-export function Code({ text }: { text: string }) {
+export function Code({ text, focus = false }: { text: string; focus?: boolean }) {
 	const [done, setDone] = useState(false);
+	const button = useRef<HTMLButtonElement>(null);
+	// For a value shown once: the next thing a keyboard or screen reader user needs is to copy it.
+	useEffect(() => {
+		if (focus) button.current?.focus();
+	}, [focus]);
 	return (
 		<div class="codeblock">
 			<code>{text}</code>
 			<button
+				ref={button}
 				type="button"
 				class="btn small"
 				onClick={() => {

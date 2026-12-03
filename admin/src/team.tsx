@@ -41,7 +41,16 @@ function Access({
 		<>
 			<label class="field">
 				<span>Role</span>
-				<select class="input" value={role} onChange={(e) => onRole(e.currentTarget.value as Role)}>
+				<select
+					class="input"
+					value={role}
+					onChange={(e) => {
+						const next = e.currentTarget.value as Role;
+						onRole(next);
+						// An owner has every game, so there is no list to choose.
+						if (next === "owner") onGames("*");
+					}}
+				>
 					{roles
 						.filter((r) => contains(p, { role: r, games: [] }))
 						.map((r) => (
@@ -51,46 +60,65 @@ function Access({
 						))}
 				</select>
 			</label>
-			<fieldset class="access-games">
-				<legend>Games</legend>
-				{(me.games === "*" || me.role === "owner") && (
-					<label>
-						<input
-							type="checkbox"
-							checked={games === "*"}
-							onChange={(e) => onGames(e.currentTarget.checked ? "*" : [])}
-						/>{" "}
-						All games
-					</label>
-				)}
-				{available.map((g) => (
-					<label key={g.id}>
-						<input
-							type="checkbox"
-							disabled={games === "*"}
-							checked={games === "*" || games.includes(g.id)}
-							onChange={(e) => {
-								if (games !== "*")
-									onGames(e.currentTarget.checked ? [...games, g.id] : games.filter((id) => id !== g.id));
-							}}
-						/>{" "}
-						{g.name}
-					</label>
-				))}
-			</fieldset>
+			{role !== "owner" && (
+				<fieldset class="access-games">
+					<legend>Games</legend>
+					{(me.games === "*" || me.role === "owner") && (
+						<label>
+							<input
+								type="checkbox"
+								checked={games === "*"}
+								onChange={(e) => onGames(e.currentTarget.checked ? "*" : [])}
+							/>{" "}
+							All games
+						</label>
+					)}
+					{available.map((g) => (
+						<label key={g.id}>
+							<input
+								type="checkbox"
+								disabled={games === "*"}
+								checked={games === "*" || games.includes(g.id)}
+								onChange={(e) => {
+									if (games !== "*")
+										onGames(e.currentTarget.checked ? [...games, g.id] : games.filter((id) => id !== g.id));
+								}}
+							/>{" "}
+							{g.name}
+						</label>
+					))}
+				</fieldset>
+			)}
 		</>
 	);
 }
 
-function Once({ value, message, dismiss }: { value: string; message: string; dismiss: () => void }) {
+// A secret shown once. It is not a live region, so a screen reader doesn't read it aloud: a separate polite note
+// says it exists, and focus goes to Copy.
+function Once({
+	value,
+	message,
+	created,
+	dismiss,
+}: {
+	value: string;
+	message: string;
+	created: string;
+	dismiss: () => void;
+}) {
 	return (
-		<div class="panel stack one-time" role="status">
-			<p>{message}</p>
-			<Code text={value} />
-			<button type="button" class="btn" onClick={dismiss}>
-				Dismiss
-			</button>
-		</div>
+		<>
+			<p class="sr" role="status">
+				{created}
+			</p>
+			<div class="panel stack one-time">
+				<p>{message}</p>
+				<Code text={value} focus />
+				<button type="button" class="btn" onClick={dismiss}>
+					Dismiss
+				</button>
+			</div>
+		</>
 	);
 }
 
@@ -118,11 +146,12 @@ function MemberRow({ member, reload }: { member: Member; reload: () => void }) {
 	const [link, setLink] = useState("");
 	const change = useChange();
 	const { me, games: available } = useApp();
-	// The Worker refuses changes to anyone above the caller, so those rows are shown, not offered.
-	const editable = !!me && contains(principal(me), { role: member.role, games: scope(member.games) });
+	const yours = !!me && me.id === member.id;
+	// The Worker refuses changes to anyone above the caller, and to yourself, so those rows are shown, not offered.
+	const editable = !yours && !!me && contains(principal(me), { role: member.role, games: scope(member.games) });
 	return (
 		<article class="panel stack">
-			<h2>{member.name}</h2>
+			<h2>{yours ? `${member.name} (you)` : member.name}</h2>
 			<p>
 				{member.email} · {member.disabled_at === null ? "Enabled" : "Disabled"}
 			</p>
@@ -189,6 +218,7 @@ function MemberRow({ member, reload }: { member: Member; reload: () => void }) {
 				<Once
 					value={link}
 					message={`Send this link to ${member.name}. It works for 1 day.`}
+					created="Link created."
 					dismiss={() => setLink("")}
 				/>
 			)}
@@ -261,6 +291,7 @@ export function TeamPage() {
 					<Once
 						value={invite.link}
 						message={`Send this link to ${invite.name}. It works for 7 days.`}
+						created="Link created."
 						dismiss={() => setInvite(null)}
 					/>
 				)}
@@ -400,7 +431,12 @@ export function TokensPage() {
 					)}
 				</form>
 				{secret && (
-					<Once value={secret} message="Copy it now: it won't be shown again." dismiss={() => setSecret("")} />
+					<Once
+						value={secret}
+						message="Copy it now: it won't be shown again."
+						created="Token created."
+						dismiss={() => setSecret("")}
+					/>
 				)}
 				<div class="stack token-list">
 					{tokens.error && (

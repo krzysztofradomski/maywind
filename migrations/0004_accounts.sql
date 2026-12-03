@@ -1,7 +1,8 @@
 CREATE TABLE users (
   id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
   role TEXT NOT NULL, games TEXT NOT NULL DEFAULT '*',      -- '*' or a JSON array of game ids
-  pw_hash TEXT, pw_salt TEXT, gen INTEGER NOT NULL DEFAULT 0, -- gen: bumped to end every session
+  pw_hash TEXT, pw_salt TEXT, pw_iter INTEGER,              -- pw_iter: PBKDF2 rounds; null means 100000
+  gen INTEGER NOT NULL DEFAULT 0, -- gen: bumped to end every session
   created_at INTEGER NOT NULL, disabled_at INTEGER
 );
 CREATE TABLE invites (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, purpose TEXT NOT NULL, -- invite | reset
