@@ -1064,6 +1064,9 @@ table.data tr:hover td {
 	overflow-x: auto;
 	white-space: pre;
 }
+.codeblock code {
+	font-size: inherit;
+}
 .codeblock::before {
 	content: "";
 	display: block;

@@ -4,7 +4,19 @@ import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import { DIM_LABEL, METRIC, type MetricDef, type Unit } from "../../src/catalogue.ts";
 import { CohortHeatmap, DataTable, type Flag, FunnelStream, type Line, Spark, TimeChart } from "./charts.tsx";
-import { addDays, csv, entityColor, fmt, query, range, seriesName, useApi, useApp, type WidgetSpec } from "./lib.ts";
+import {
+	addDays,
+	copy,
+	csv,
+	entityColor,
+	fmt,
+	query,
+	range,
+	seriesName,
+	useApi,
+	useApp,
+	type WidgetSpec,
+} from "./lib.ts";
 
 const PATHS: Record<string, string> = {
 	info: "M12 16v-5m0-3h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
@@ -34,6 +46,31 @@ const PATHS: Record<string, string> = {
 	edit: "M4 20h4L19 9l-4-4L4 16v4Z",
 	bolt: "M13 3 5 14h6l-1 7 8-11h-6l1-7Z",
 };
+export function Code({ text }: { text: string }) {
+	const [done, setDone] = useState(false);
+	return (
+		<div class="codeblock">
+			<code>{text}</code>
+			<button
+				type="button"
+				class="btn small"
+				onClick={() => {
+					copy(text).then(
+						() => {
+							setDone(true);
+							setTimeout(() => setDone(false), 1500);
+						},
+						() => {}, // the browser refused the clipboard: the button stays as it was
+					);
+				}}
+			>
+				<Icon name={done ? "check" : "copy"} />
+				{done ? "Copied" : "Copy"}
+			</button>
+		</div>
+	);
+}
+
 export function Icon({ name, class: cls = "icon" }: { name: string; class?: string }) {
 	return (
 		<svg

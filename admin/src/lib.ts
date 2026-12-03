@@ -2,9 +2,9 @@
 import { createContext } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import type { Dim, Unit } from "../../src/catalogue.ts";
-import { can, type Principal } from "../../src/roles.ts";
+import { can, canAddGames, type Principal } from "../../src/roles.ts";
 
-export { can };
+export { can, canAddGames };
 
 import { demoApi } from "./demo.ts";
 

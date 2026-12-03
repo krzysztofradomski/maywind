@@ -1,34 +1,9 @@
 // Games, remote config, experiments, setup and sign-in.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Spark } from "./charts.tsx";
-import { ago, api, can, copy, fmt, focusNow, principal, useApi, useApp } from "./lib.ts";
-import { Icon } from "./widgets.tsx";
+import { ago, api, can, canAddGames, fmt, focusNow, principal, useApi, useApp } from "./lib.ts";
+import { Code, Icon } from "./widgets.tsx";
 import { wind } from "./wind.ts";
-
-export function Code({ text }: { text: string }) {
-	const [done, setDone] = useState(false);
-	return (
-		<div class="codeblock">
-			<code>{text}</code>
-			<button
-				type="button"
-				class="btn small"
-				onClick={() => {
-					copy(text).then(
-						() => {
-							setDone(true);
-							setTimeout(() => setDone(false), 1500);
-						},
-						() => {}, // the browser refused the clipboard: the button stays as it was
-					);
-				}}
-			>
-				<Icon name={done ? "check" : "copy"} />
-				{done ? "Copied" : "Copy"}
-			</button>
-		</div>
-	);
-}
 
 export function Login({ onDone }: { onDone: () => void }) {
 	const [token, setToken] = useState("");
@@ -177,48 +152,52 @@ export function GamesPage() {
 					</a>
 				))}
 			</div>
-			{me && can(principal(me), "manage_games") && (
+			{me && (canAddGames(principal(me)) || can(principal(me), "manage_games", demoId)) && (
 				<div class="two" style={{ marginTop: "18px" }}>
-					<form class="panel stack" onSubmit={create}>
-						<div>
-							<h2>Add a game</h2>
-							<p>You get a key and the code to paste into the game.</p>
-						</div>
-						<div class="row">
-							<input
-								class="input grow"
-								placeholder="Game name"
-								value={name}
-								onInput={(e) => setName(e.currentTarget.value)}
-								required
-								maxLength={80}
-							/>
-							<button type="submit" class="btn primary">
-								<Icon name="plus" />
-								Add game
-							</button>
-						</div>
-					</form>
-					<div class="panel stack">
-						<div>
-							<h2>{hasDemo ? "Reset the demo game" : "Look around with a demo game"}</h2>
-							<p>
-								Loads “Paper Kites”, a made-up game with 90 days of players, purchases, errors and an A/B test, so every
-								dashboard has something to show. It is kept apart from your real games and you can delete it at any
-								time.
-							</p>
-						</div>
-						{demo !== null ? (
-							<div class="bar">
-								<i style={{ width: `${(demo / 12) * 100}%` }} />
+					{canAddGames(principal(me)) && (
+						<form class="panel stack" onSubmit={create}>
+							<div>
+								<h2>Add a game</h2>
+								<p>You get a key and the code to paste into the game.</p>
 							</div>
-						) : (
-							<button type="button" class="btn" style={{ justifySelf: "start" }} onClick={loadDemo}>
-								<Icon name="bolt" />
-								{hasDemo ? "Reload demo data" : "Load the demo game"}
-							</button>
-						)}
-					</div>
+							<div class="row">
+								<input
+									class="input grow"
+									placeholder="Game name"
+									value={name}
+									onInput={(e) => setName(e.currentTarget.value)}
+									required
+									maxLength={80}
+								/>
+								<button type="submit" class="btn primary">
+									<Icon name="plus" />
+									Add game
+								</button>
+							</div>
+						</form>
+					)}
+					{can(principal(me), "manage_games", demoId) && (
+						<div class="panel stack">
+							<div>
+								<h2>{hasDemo ? "Reset the demo game" : "Look around with a demo game"}</h2>
+								<p>
+									Loads “Paper Kites”, a made-up game with 90 days of players, purchases, errors and an A/B test, so
+									every dashboard has something to show. It is kept apart from your real games and you can delete it at
+									any time.
+								</p>
+							</div>
+							{demo !== null ? (
+								<div class="bar">
+									<i style={{ width: `${(demo / 12) * 100}%` }} />
+								</div>
+							) : (
+								<button type="button" class="btn" style={{ justifySelf: "start" }} onClick={loadDemo}>
+									<Icon name="bolt" />
+									{hasDemo ? "Reload demo data" : "Load the demo game"}
+								</button>
+							)}
+						</div>
+					)}
 				</div>
 			)}
 			{error && (

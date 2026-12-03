@@ -2,9 +2,13 @@
 import { useEffect, useState } from "preact/hooks";
 import { contains, type Role } from "../../src/roles.ts";
 import { api, can, principal, useApi, useApp } from "./lib.ts";
-import { Code } from "./manage.tsx";
+import { Code } from "./widgets.tsx";
 
 type Scope = "*" | string[];
+// A game's name, or its id when it is no longer listed.
+const gameName = (games: { id: string; name: string }[], id: string) => games.find((g) => g.id === id)?.name ?? id;
+const gameNames = (games: { id: string; name: string }[], which: Scope) =>
+	which === "*" ? "All games" : which.map((id) => gameName(games, id)).join(", ") || "No games";
 type Member = { id: string; email: string; name: string; role: Role; games: string; disabled_at: number | null };
 type Token = {
 	id: string;
@@ -113,56 +117,69 @@ function MemberRow({ member, reload }: { member: Member; reload: () => void }) {
 	const [games, setGames] = useState(scope(member.games));
 	const [link, setLink] = useState("");
 	const change = useChange();
+	const { me, games: available } = useApp();
+	// The Worker refuses changes to anyone above the caller, so those rows are shown, not offered.
+	const editable = !!me && contains(principal(me), { role: member.role, games: scope(member.games) });
 	return (
 		<article class="panel stack">
 			<h2>{member.name}</h2>
 			<p>
 				{member.email} · {member.disabled_at === null ? "Enabled" : "Disabled"}
 			</p>
-			<form
-				class="stack"
-				onSubmit={(e) => {
-					e.preventDefault();
-					void change.run(async () => {
-						await api(`/users/${member.id}`, { method: "PATCH", body: { role, games } });
-						reload();
-					});
-				}}
-			>
-				<Access role={role} games={games} onRole={setRole} onGames={setGames} />
-				<div class="row">
-					<button class="btn" type="submit" disabled={change.busy}>
-						Save access
-					</button>
-					<button
-						class="btn"
-						type="button"
-						disabled={change.busy}
-						onClick={() =>
-							change.run(async () => {
-								await api(`/users/${member.id}`, { method: "PATCH", body: { disabled: member.disabled_at === null } });
-								reload();
-							})
-						}
-					>
-						{member.disabled_at === null ? "Disable" : "Enable"}
-					</button>
-					<button
-						class="btn"
-						type="button"
-						disabled={change.busy}
-						onClick={() =>
-							change.run(async () => {
-								setLink("");
-								const r = await api<{ link: string }>(`/users/${member.id}/reset`, { method: "POST" });
-								setLink(r.link);
-							})
-						}
-					>
-						Reset link
-					</button>
-				</div>
-			</form>
+			{!editable && (
+				<p>
+					{member.role} · {gameNames(available, games)}
+				</p>
+			)}
+			{editable && (
+				<form
+					class="stack"
+					onSubmit={(e) => {
+						e.preventDefault();
+						void change.run(async () => {
+							await api(`/users/${member.id}`, { method: "PATCH", body: { role, games } });
+							reload();
+						});
+					}}
+				>
+					<Access role={role} games={games} onRole={setRole} onGames={setGames} />
+					<div class="row">
+						<button class="btn" type="submit" disabled={change.busy}>
+							Save access
+						</button>
+						<button
+							class="btn"
+							type="button"
+							disabled={change.busy}
+							onClick={() =>
+								change.run(async () => {
+									await api(`/users/${member.id}`, {
+										method: "PATCH",
+										body: { disabled: member.disabled_at === null },
+									});
+									reload();
+								})
+							}
+						>
+							{member.disabled_at === null ? "Disable" : "Enable"}
+						</button>
+						<button
+							class="btn"
+							type="button"
+							disabled={change.busy}
+							onClick={() =>
+								change.run(async () => {
+									setLink("");
+									const r = await api<{ link: string }>(`/users/${member.id}/reset`, { method: "POST" });
+									setLink(r.link);
+								})
+							}
+						>
+							Reset link
+						</button>
+					</div>
+				</form>
+			)}
 			{change.error && (
 				<p class="err" role="alert">
 					{change.error}
@@ -190,9 +207,11 @@ export function TeamPage() {
 	const change = useChange();
 	return (
 		<>
-			<header class="head">
-				<h1>Team</h1>
-			</header>
+			<div class="head">
+				<div>
+					<h1>Team</h1>
+				</div>
+			</div>
 			<div class="stack">
 				<form
 					class="panel stack"
@@ -261,14 +280,15 @@ export function TeamPage() {
 }
 
 function TokenRow({ token, reload }: { token: Token; reload: () => void }) {
+	const { games } = useApp();
 	const [confirming, setConfirming] = useState(false);
 	const change = useChange();
 	return (
 		<article class="panel stack">
 			<h2>{token.name}</h2>
 			<p>
-				{token.role} · {token.write ? "Writes allowed" : "Read only"} ·{" "}
-				{token.games === "*" ? "All games" : scope(token.games).toString()} · {token.user_id ?? "Admin token"}
+				{token.role} · {token.write ? "Writes allowed" : "Read only"} · {gameNames(games, scope(token.games))} ·{" "}
+				{token.user_id ?? "Admin token"}
 			</p>
 			<p>{token.expires_at === null ? "No expiry" : `Expires ${new Date(token.expires_at).toLocaleString()}`}</p>
 			{token.revoked_at !== null ? (
@@ -320,10 +340,14 @@ export function TokensPage() {
 	const change = useChange();
 	return (
 		<>
-			<header class="head">
-				<h1>Tokens</h1>
-				<p>{me && can(principal(me), "manage_team") ? "Your tokens and your team's tokens." : "Your API tokens."}</p>
-			</header>
+			<div class="head">
+				<div>
+					<h1>Tokens</h1>
+					<p class="sub">
+						{me && can(principal(me), "manage_team") ? "Your tokens and your team's tokens." : "Your API tokens."}
+					</p>
+				</div>
+			</div>
 			<div class="stack">
 				<form
 					class="panel stack"
@@ -406,7 +430,8 @@ type Entry = {
 	detail: Record<string, unknown> | null;
 };
 type Audit = { entries: Entry[]; next: number | null };
-function AuditResults({ filters }: { filters: string }) {
+function AuditResults({ filters, actorName }: { filters: string; actorName: (e: Entry) => string }) {
+	const { games } = useApp();
 	const first = useApi<Audit>(`/audit?${filters}`);
 	const [more, setMore] = useState<Entry[]>([]);
 	const [next, setNext] = useState<number | null>(null);
@@ -426,8 +451,8 @@ function AuditResults({ filters }: { filters: string }) {
 			{[...(first.data?.entries ?? []), ...more].map((e) => (
 				<article class="panel stack" key={e.id}>
 					<p>
-						<time dateTime={new Date(e.ts).toISOString()}>{new Date(e.ts).toLocaleString()}</time> · {e.actor} (
-						{e.actor_kind}) · {e.action} · {e.game ?? "All games"} · {e.target ?? "–"}
+						<time dateTime={new Date(e.ts).toISOString()}>{new Date(e.ts).toLocaleString()}</time> · {actorName(e)} ·{" "}
+						{e.action} · {e.game === null ? "–" : gameName(games, e.game)} · {e.target ?? "–"}
 					</p>
 					{e.detail && (
 						<details>
@@ -467,12 +492,24 @@ export function AuditPage() {
 	const [game, setGame] = useState("");
 	const [actor, setActor] = useState("");
 	const [filters, setFilters] = useState("");
+	const members = useApi<{ users: Member[] }>("/users");
+	const tokens = useApi<{ tokens: Token[] }>("/tokens");
+	const actorName = (e: Entry) => {
+		if (e.actor === "admin_token") return "Admin token";
+		const member = members.data?.users.find((u) => u.id === e.actor);
+		if (member) return member.name;
+		const token = tokens.data?.tokens.find((k) => k.id === e.actor);
+		if (token) return `API token ${token.name}`;
+		return e.actor_kind === "api_token" ? `API token ${e.actor}` : e.actor;
+	};
 	return (
 		<>
-			<header class="head">
-				<h1>Audit</h1>
-				<p>Newest changes first.</p>
-			</header>
+			<div class="head">
+				<div>
+					<h1>Audit</h1>
+					<p class="sub">Newest changes first.</p>
+				</div>
+			</div>
 			<div class="stack">
 				<form
 					class="panel row"
@@ -494,13 +531,21 @@ export function AuditPage() {
 					</label>
 					<label class="field grow">
 						<span>Actor</span>
-						<input class="input" value={actor} onInput={(e) => setActor(e.currentTarget.value)} />
+						<select class="input" value={actor} onChange={(e) => setActor(e.currentTarget.value)}>
+							<option value="">Anyone</option>
+							<option value="admin_token">Admin token</option>
+							{members.data?.users.map((u) => (
+								<option key={u.id} value={u.id}>
+									{u.name}
+								</option>
+							))}
+						</select>
 					</label>
 					<button class="btn" type="submit">
 						Filter
 					</button>
 				</form>
-				<AuditResults key={filters} filters={filters} />
+				<AuditResults key={filters} filters={filters} actorName={actorName} />
 			</div>
 		</>
 	);
@@ -516,7 +561,6 @@ export function InvitePage({ token, onDone }: { token: string; onDone: () => voi
 					e.preventDefault();
 					void change.run(async () => {
 						await api(`/invites/${encodeURIComponent(token)}`, { method: "POST", body: { password } });
-						location.hash = "#/";
 						onDone();
 					});
 				}}
@@ -543,6 +587,9 @@ export function InvitePage({ token, onDone }: { token: string; onDone: () => voi
 				<button class="btn primary" type="submit" disabled={change.busy || password.length < 12}>
 					Set password
 				</button>
+				<a class="muted" href="#/">
+					Back to sign in
+				</a>
 			</form>
 		</div>
 	);

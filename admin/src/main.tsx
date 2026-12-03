@@ -115,11 +115,10 @@ function Palette({ commands, onClose }: { commands: Command[]; onClose: () => vo
 	);
 }
 
-function Shell({ viewer }: { viewer: boolean }) {
+function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 	const hash = useHash();
 	const [, gameId, page = "overview", sub] = hash.match(/^#\/g\/([^/]+)(?:\/([^/]+))?(?:\/([^/]+))?/) ?? [];
 	const games = useApi<{ games: GameListItem[] }>("/games");
-	const me = useApi<Me>(viewer ? null : "/me");
 	const gameApi = useApi<Game>(gameId ? `/games/${gameId}` : null);
 	const dash = useApi<{ dashboards: Dashboard[] }>(gameId ? `/games/${gameId}/dashboards` : null);
 	const [filters, setF] = useState<Filters>({
@@ -133,7 +132,6 @@ function Shell({ viewer }: { viewer: boolean }) {
 	const [theme, setTheme] = useState(document.documentElement.dataset.theme ?? "light");
 	const [palette, setPalette] = useState(false);
 	const [picking, setPicking] = useState(false);
-	const account = me.data;
 	const p = account ? principal(account) : null;
 	const team = !viewer && !!p && can(p, "manage_team");
 	const tokens = !viewer && !!p && p.kind !== "share";
@@ -164,7 +162,7 @@ function Shell({ viewer }: { viewer: boolean }) {
 		document.title = game ? `${game.name} · Maywind` : "Maywind";
 	}, [game?.name]);
 	// A visitor has one place to be: the demo game.
-	const demoId = me.data?.demo_id ?? "demo";
+	const demoId = account?.demo_id ?? "demo";
 	useEffect(() => {
 		if (viewer && gameId !== demoId) go(`#/g/${demoId}/overview`);
 	}, [viewer, gameId, demoId]);
@@ -394,19 +392,19 @@ function Shell({ viewer }: { viewer: boolean }) {
 					)}
 					{team && (
 						<a class="nav" href="#/team" aria-current={globalPage === "team" ? "page" : undefined}>
-							<Icon name="grid" />
+							<Icon name="sliders" />
 							Team
 						</a>
 					)}
 					{tokens && (
 						<a class="nav" href="#/tokens" aria-current={globalPage === "tokens" ? "page" : undefined}>
-							<Icon name="gear" />
+							<Icon name="bolt" />
 							Tokens
 						</a>
 					)}
 					{team && (
 						<a class="nav" href="#/audit" aria-current={globalPage === "audit" ? "page" : undefined}>
-							<Icon name="chart" />
+							<Icon name="table" />
 							Audit
 						</a>
 					)}
@@ -450,26 +448,38 @@ function Root() {
 	const invite = hash.match(/^#\/invite\/([^/]+)$/)?.[1];
 	// "viewing" is a visitor on the public demo's address: no sign-in, the demo game only.
 	const [state, setState] = useState<"checking" | "in" | "viewing" | "out">("checking");
+	const [me, setMe] = useState<Me | null>(null);
+	// A used invite stays on screen until the sign-in check has answered, so sign-in never flashes in between.
+	const [finishing, setFinishing] = useState("");
 	const check = () =>
-		api<{ viewer?: boolean }>("/me").then(
-			(me) => {
-				if (me.viewer) showDemoData();
-				setState(me.viewer ? "viewing" : "in");
+		api<Me & { viewer?: boolean }>("/me").then(
+			(found) => {
+				if (found.viewer) showDemoData();
+				setMe(found);
+				setState(found.viewer ? "viewing" : "in");
 			},
 			() => setState("out"),
 		);
+	const accepted = async (token: string) => {
+		setFinishing(token);
+		// Replace, so the used invite address leaves the history.
+		location.replace("#/");
+		await check();
+		setFinishing("");
+	};
 	useEffect(() => {
 		void check();
 		const out = () => setState("out");
 		addEventListener("mw-signed-out", out);
 		return () => removeEventListener("mw-signed-out", out);
 	}, []);
-	return state === "checking" ? null : invite && state !== "viewing" ? (
-		<InvitePage key={invite} token={invite} onDone={check} />
+	const shown = invite ?? finishing;
+	return state === "checking" ? null : shown && state !== "viewing" ? (
+		<InvitePage key={shown} token={shown} onDone={() => accepted(shown)} />
 	) : state === "out" ? (
 		<Login onDone={check} />
 	) : (
-		<Shell viewer={state === "viewing"} />
+		<Shell viewer={state === "viewing"} me={me} />
 	);
 }
 

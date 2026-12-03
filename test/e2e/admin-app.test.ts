@@ -260,10 +260,13 @@ function downloadedFiles(t: TestContext) {
 }
 
 // Opens the app at a page. Signed in already unless told otherwise; `shows` is what it should start with.
-async function open(hash = "#/", { signedIn = true, shows }: { signedIn?: boolean; shows?: string } = {}) {
+async function open(
+	hash = "#/",
+	{ signedIn = true, shows, as }: { signedIn?: boolean; shows?: string; as?: string } = {},
+) {
 	openBrowser(hash);
 	preact = await import("preact");
-	if (signedIn) jar = session;
+	if (signedIn) jar = as ?? session;
 	n += 1; // a new address each time, so every test gets a fresh copy of the app
 	await import(`${pathToFileURL(`${OUT}/app.mjs`).href}?${n}`);
 	await until(() => $(shows ?? (signedIn ? ".shell" : ".login")), "the app to start");
@@ -461,16 +464,109 @@ test("signing in with email and password opens the account", async () => {
 });
 
 test("the audit page lists a config publish", async () => {
+	// Invited but never signed in, so nothing in the log is theirs.
+	const quiet = await server<{ id: string }>("/api/users", {
+		method: "POST",
+		body: { email: `quiet-${Date.now()}@example.com`, name: "Quiet viewer", role: "viewer", games: ["demo"] },
+	});
 	await server("/api/games/demo/config", { method: "PUT", body: { values: { speed: 2 }, note: "Audit screen test" } });
 	await open("#/audit");
-	await until(() => /config.publish/.test(text($(".audit-list"))), "the published config");
+	await until(
+		() => /config.publish.*Paper Kites/.test(text($(".audit-list"))),
+		"the published config and its game name",
+	);
 	const row = $$(".audit-list article").find((el) => text(el).includes("config.publish"));
-	assert.match(text(row), /admin_token.*config.publish.*demo/);
+	assert.match(text(row), /Admin token.*config.publish.*Paper Kites/);
 	$("summary", row)?.click();
 	assert.match(text($("pre", row)), /Audit screen test/);
-	await type("Actor", "nobody");
+	await type("Actor", quiet.id);
 	await click("Filter");
 	await until(() => /No audit entries/.test(text($(".audit-list"))), "filtered empty state");
+});
+
+// A member created by the admin token, who has set a password and signed in: returns their session cookie.
+let members = 0;
+async function member(role: string, games: string[] | "*", name = `Member ${++members}`) {
+	const email = `member${members}-${Date.now()}@example.com`;
+	const made = await server<{ id: string; link: string }>("/api/users", {
+		method: "POST",
+		body: { email, name, role, games },
+	});
+	await server(`/api/invites/${new URL(made.link).hash.split("/").at(-1)}`, { method: "POST", body: { password } });
+	const res = await handle(
+		new Request("http://x/api/login", { method: "POST", body: JSON.stringify({ email, password }) }),
+		env,
+	);
+	return { id: made.id, name, link: made.link, cookie: (res.headers.get("set-cookie") ?? "").split(";")[0] };
+}
+
+test("the audit page names a member, and the Actor select filters by them", async () => {
+	const editor = await member("editor", ["demo"], "Config editor");
+	const publish = await handle(
+		new Request("http://x/api/games/demo/config", {
+			method: "PUT",
+			headers: { cookie: editor.cookie },
+			body: JSON.stringify({ values: { speed: 3 }, note: "Named actor" }),
+		}),
+		env,
+	);
+	assert.equal(publish.status, 200);
+	await open("#/audit");
+	const row = await until(
+		() => $$(".audit-list article").find((el) => /· Config editor · config.publish · Paper Kites/.test(text(el))),
+		"a row by the member",
+	);
+	assert.match(text(row), /Config editor.*config.publish.*Paper Kites/);
+	assert.ok(!text(row).includes(editor.id));
+	await type("Actor", editor.id);
+	await click("Filter");
+	await until(() => lastRequest("/api/audit?").includes(`actor=${editor.id}`), "the filtered request");
+	await until(() => {
+		const rows = $$(".audit-list article");
+		return rows.length > 0 && rows.every((r) => text(r).includes("Config editor"));
+	}, "only that member's rows");
+});
+
+test("an admin limited to one game is not offered a new game", async () => {
+	const limited = await member("admin", ["demo"]);
+	await open("#/", { as: limited.cookie });
+	await until(() => $$(".gamecard").length === 1, "the one game");
+	assert.ok(!text().includes("Add a game"));
+	assert.equal(control("Add game"), undefined);
+});
+
+test("an admin sees an owner's row read-only", async () => {
+	await member("owner", "*", "The owner");
+	const admin = await member("admin", "*", "The admin");
+	await open("#/team", { as: admin.cookie });
+	const row = await until(() => $$("article").find((a) => text($("h2", a)) === "The owner"), "the owner's row");
+	assert.match(text(row), /owner · All games/);
+	assert.equal(control("Save access", row), undefined);
+	assert.equal(control("Disable", row), undefined);
+	assert.equal(control("Reset link", row), undefined);
+	assert.equal($("select", row), null);
+	const mine = $$("article").find((a) => text($("h2", a)) === "The admin");
+	assert.ok(control("Save access", mine));
+});
+
+test("an invite link that was already used shows the server's message", async () => {
+	const used = await member("viewer", ["demo"]);
+	await open(new URL(used.link).hash, { signedIn: false, shows: ".login" });
+	await type("Password", password);
+	await click("Set password");
+	await until(() => /This link has expired/.test(text($(".login [role=alert]"))), "the 410 message");
+	assert.ok(control("Back to sign in"));
+	assert.equal(location.hash, new URL(used.link).hash);
+});
+
+test("Load more fetches the next page of the audit log", async () => {
+	for (let i = 0; i < 52; i++)
+		await server("/api/games/demo/config", { method: "PUT", body: { values: { speed: i }, note: `Page ${i}` } });
+	await open("#/audit");
+	await until(() => $$(".audit-list article").length === 50, "the first page");
+	await click("Load more");
+	await until(() => $$(".audit-list article").length > 50, "the next page");
+	assert.match(lastRequest("/api/audit?"), /before=\d+/);
 });
 
 // --- games
