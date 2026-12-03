@@ -1,0 +1,92 @@
+// Deployment-wide history deliberately survives erasing a game. Phase 5 prunes it after 400 days.
+import type { Principal } from "./auth.ts";
+import { HttpError } from "./routes.ts";
+
+function clean(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(clean);
+	if (value !== null && typeof value === "object")
+		return Object.fromEntries(
+			Object.entries(value)
+				.filter(([key]) => key !== "password" && key !== "token" && !key.endsWith("_token") && !key.endsWith("_hash"))
+				.map(([key, value]) => [key, clean(value)]),
+		);
+	return value;
+}
+
+export async function audit(
+	db: D1Database,
+	p: Principal,
+	action: string,
+	game: string | null,
+	target: string | null,
+	detail?: Record<string, unknown>,
+): Promise<void> {
+	// ponytail: the audit write isn't in the same transaction as the change; a failed insert leaves a gap.
+	try {
+		let encoded: string | null = null;
+		if (detail !== undefined) {
+			const safe = clean(detail) as Record<string, unknown>;
+			encoded = JSON.stringify(safe);
+			if (new TextEncoder().encode(encoded).length > 2048)
+				encoded = JSON.stringify({
+					...Object.fromEntries(Object.entries(safe).filter(([, value]) => JSON.stringify(value).length <= 200)),
+					truncated: true,
+				});
+		}
+		await db
+			.prepare("INSERT INTO audit (ts, actor, actor_kind, game, action, target, detail) VALUES (?, ?, ?, ?, ?, ?, ?)")
+			.bind(Date.now(), p.kind === "admin_token" ? "admin_token" : p.id, p.kind, game, action, target, encoded)
+			.run();
+	} catch (e) {
+		console.error(JSON.stringify({ message: "audit error", action, error: String(e) }));
+	}
+}
+
+type Filters = { game?: string | null; actor?: string | null; before?: string | null; limit?: string | null };
+type Entry = {
+	id: number;
+	ts: number;
+	actor: string;
+	actor_kind: string;
+	game: string | null;
+	action: string;
+	target: string | null;
+	detail: string | null;
+};
+export async function listAudit(db: D1Database, p: Principal, filters: Filters) {
+	const limit = filters.limit ? Number(filters.limit) : 50;
+	const before = filters.before ? Number(filters.before) : null;
+	if (!Number.isSafeInteger(limit) || limit < 1)
+		throw new HttpError(400, "limit must be a positive integer, at most 200.");
+	if (before !== null && (!Number.isSafeInteger(before) || before < 1))
+		throw new HttpError(400, "before must be an audit entry id, a positive integer.");
+	const clauses: string[] = [];
+	const values: (string | number)[] = [];
+	if (p.kind !== "admin_token" && p.role !== "owner" && p.games !== "*") {
+		if (!p.games.length) return { entries: [], next: null };
+		clauses.push(`game IN (${p.games.map(() => "?").join(", ")})`);
+		values.push(...p.games);
+	}
+	for (const key of ["game", "actor"] as const)
+		if (filters[key]) {
+			clauses.push(`${key} = ?`);
+			values.push(filters[key]);
+		}
+	if (before !== null) {
+		clauses.push("id < ?");
+		values.push(before);
+	}
+	const size = Math.min(limit, 200);
+	const { results } = await db
+		.prepare(`SELECT id, ts, actor, actor_kind, game, action, target, detail FROM audit
+		${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""} ORDER BY id DESC LIMIT ?`)
+		.bind(...values, size + 1)
+		.all<Entry>();
+	return {
+		entries: results.slice(0, size).map((row) => ({
+			...row,
+			detail: row.detail === null ? null : (JSON.parse(row.detail) as Record<string, unknown>),
+		})),
+		next: results.length > size ? results[size - 1].id : null,
+	};
+}

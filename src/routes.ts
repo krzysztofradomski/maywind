@@ -1,5 +1,6 @@
 // One table names every API route and the action needed before its handler runs.
 import * as api from "./api.ts";
+import { audit, listAudit } from "./audit.ts";
 import { type Action, authenticate, can, type Principal, seesGame } from "./auth.ts";
 import { getProject, type Project } from "./db.ts";
 import * as team from "./team.ts";
@@ -36,13 +37,36 @@ export class HttpError extends Error {
 }
 
 export const ROUTES: Route[] = [
+	{
+		method: "GET",
+		path: "/audit",
+		need: "manage_team",
+		summary: "Read the audit log.",
+		handler: async (c) =>
+			api.json(
+				await listAudit(c.env.DB, c.p, {
+					game: c.url.searchParams.get("game"),
+					actor: c.url.searchParams.get("actor"),
+					before: c.url.searchParams.get("before"),
+					limit: c.url.searchParams.get("limit"),
+				}),
+			),
+	},
 	{ method: "GET", path: "/users", need: "manage_team", summary: "List team members.", handler: team.users },
-	{ method: "POST", path: "/users", need: "manage_team", summary: "Invite a team member.", handler: team.createUser },
+	{
+		method: "POST",
+		path: "/users",
+		need: "manage_team",
+		summary: "Invite a team member.",
+		audit: "member.invite",
+		handler: team.createUser,
+	},
 	{
 		method: "PATCH",
 		path: "/users/:user",
 		need: "manage_team",
 		summary: "Change a team member.",
+		audit: "member.update",
 		handler: team.updateUser,
 	},
 	{
@@ -50,6 +74,7 @@ export const ROUTES: Route[] = [
 		path: "/users/:user/reset",
 		need: "manage_team",
 		summary: "Create a password reset link.",
+		audit: "member.reset",
 		handler: team.resetUser,
 	},
 	{
@@ -60,25 +85,48 @@ export const ROUTES: Route[] = [
 		handler: team.acceptInvite,
 	},
 	{ method: "GET", path: "/tokens", need: "read", summary: "List API tokens.", handler: team.tokens },
-	{ method: "POST", path: "/tokens", need: "read", summary: "Create an API token.", handler: team.createToken },
+	{
+		method: "POST",
+		path: "/tokens",
+		need: "read",
+		summary: "Create an API token.",
+		audit: "token.create",
+		handler: team.createToken,
+	},
 	{
 		method: "DELETE",
 		path: "/tokens/:token",
 		need: "read",
 		summary: "Revoke an API token.",
+		audit: "token.revoke",
 		handler: team.revokeToken,
 	},
 	{ method: "POST", path: "/login", need: "public", summary: "Sign in.", handler: (c) => api.login(c) },
 	{ method: "POST", path: "/logout", need: "public", summary: "Sign out.", handler: () => api.logout() },
 	{ method: "GET", path: "/me", need: "read", summary: "Read the signed-in account.", handler: (c) => api.me(c) },
 	{ method: "GET", path: "/games", need: "read", summary: "List visible games.", handler: (c) => api.games(c) },
-	{ method: "POST", path: "/games", need: "manage_games", summary: "Add a game.", handler: (c) => api.createGame(c) },
-	{ method: "POST", path: "/demo", need: "manage_games", summary: "Load the demo game.", handler: (c) => api.demo(c) },
+	{
+		method: "POST",
+		path: "/games",
+		need: "manage_games",
+		summary: "Add a game.",
+		audit: "game.create",
+		handler: (c) => api.createGame(c),
+	},
+	{
+		method: "POST",
+		path: "/demo",
+		need: "manage_games",
+		summary: "Load the demo game.",
+		audit: "demo.load",
+		handler: (c) => api.demo(c),
+	},
 	{
 		method: "PATCH",
 		path: "/games/:game",
 		need: "manage_games",
 		summary: "Rename a game.",
+		audit: "game.rename",
 		handler: (c) => api.renameGame(c),
 	},
 	{
@@ -86,6 +134,7 @@ export const ROUTES: Route[] = [
 		path: "/games/:game",
 		need: "manage_games",
 		summary: "Delete a game.",
+		audit: "game.delete",
 		handler: (c) => api.deleteGame(c),
 	},
 	{
@@ -100,6 +149,7 @@ export const ROUTES: Route[] = [
 		path: "/games/:game/simulate",
 		need: "manage_games",
 		summary: "Send simulated demo players.",
+		audit: "demo.simulate",
 		handler: (c) => api.simulate(c),
 	},
 	{
@@ -114,6 +164,7 @@ export const ROUTES: Route[] = [
 		path: "/games/:game/dashboards/:dashboard",
 		need: "analyse",
 		summary: "Save a custom dashboard.",
+		audit: "dashboard.save",
 		handler: (c) => api.saveDashboard(c),
 	},
 	{
@@ -121,6 +172,7 @@ export const ROUTES: Route[] = [
 		path: "/games/:game/dashboards/:dashboard",
 		need: "analyse",
 		summary: "Delete a custom dashboard.",
+		audit: "dashboard.delete",
 		handler: (c) => api.deleteDashboard(c),
 	},
 	{
@@ -128,6 +180,7 @@ export const ROUTES: Route[] = [
 		path: "/games/:game/config",
 		need: "tune",
 		summary: "Publish remote config.",
+		audit: "config.publish",
 		handler: (c) => api.saveConfig(c),
 	},
 	{
@@ -142,6 +195,7 @@ export const ROUTES: Route[] = [
 		path: "/games/:game/experiments/:experiment",
 		need: "tune",
 		summary: "Delete an experiment.",
+		audit: "experiment.delete",
 		handler: (c) => api.deleteGameExperiment(c),
 	},
 	{
@@ -177,6 +231,7 @@ export const ROUTES: Route[] = [
 		path: "/games/:game/experiments",
 		need: "tune",
 		summary: "Save an experiment.",
+		audit: "experiment.save",
 		handler: (c) => api.saveGameExperiment(c),
 	},
 ];
@@ -228,5 +283,25 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 	if (p.kind === "api_token" && route.need === "manage_team" && req.method !== "GET")
 		throw new HttpError(403, "Manage members while signed in.");
 	if (!can(p, route.need, params.game)) throw new HttpError(403, "Your role can't do that.");
-	return route.handler({ req, env, url, p, params, game });
+	// Clone before the handler consumes the body; DELETE and reset requests may have no body.
+	const requestCopy = route.audit ? req.clone() : null;
+	const response = await route.handler({ req, env, url, p, params, game });
+	if (route.audit && response.status >= 200 && response.status < 300) {
+		const raw: unknown = await requestCopy?.json().catch(() => null);
+		const detail: Record<string, unknown> =
+			raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+		if (route.audit === "config.publish") {
+			const published: { version?: number } = await response.clone().json();
+			if (typeof published.version === "number") detail.version = published.version;
+		}
+		await audit(
+			env.DB,
+			p,
+			route.audit,
+			params.game ?? null,
+			params.user ?? params.token ?? params.dashboard ?? params.experiment ?? null,
+			detail,
+		);
+	}
+	return response;
 }

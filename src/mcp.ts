@@ -1,3 +1,4 @@
+import { audit } from "./audit.ts";
 // MCP server at POST /mcp (Streamable HTTP, JSON responses, stateless: no sessions, every request stands alone).
 // Tools are shaped around the jobs people ask an agent to do, not around tables or endpoints.
 
@@ -415,6 +416,7 @@ async function callTool(env: Env, name: string, args: Json, origin: string, prin
 					"A game with this idempotency_key already exists and you don't have access to it. Use a different idempotency_key.",
 				);
 			requireCreation();
+			await audit(env.DB, principal, "mcp.set_up_game", p.id, null, args);
 			const endpoint = env.INGEST_URL || origin;
 			return {
 				game: { id: p.id, name: p.name },
@@ -469,6 +471,7 @@ async function callTool(env: Env, name: string, args: Json, origin: string, prin
 			for (const k of remove) delete values[String(k)];
 			try {
 				const next = await publishConfig(env.DB, env.KEYS, game.id, values, str(args, "note"), expected);
+				await audit(env.DB, principal, "mcp.update_game_config", game.id, null, { ...args, version: next.version });
 				return {
 					game,
 					version: next.version,

@@ -1,5 +1,6 @@
 // Deployment-wide accounts and API tokens. Game data stays behind the game store.
 import { body, json } from "./api.ts";
+import { audit } from "./audit.ts";
 import { can, digest, hashPassword, parseGames, type Role, sessionResponse, userSession } from "./auth.ts";
 import { listProjects, randomHex } from "./db.ts";
 import { contains } from "./roles.ts";
@@ -199,6 +200,21 @@ export async function acceptInvite(c: PublicCtx) {
 		).bind(now, found.user_id, tokenHash, now),
 	]);
 	if (!changed.meta.changes) throw expired();
+	await audit(
+		c.env.DB,
+		{
+			kind: "user",
+			id: found.user_id,
+			name: name ?? "",
+			role: found.role,
+			games: parseGames(found.games) ?? [],
+			write: true,
+		},
+		"member.accept",
+		null,
+		found.user_id,
+		b,
+	);
 	// A later access change must invalidate this session, even if it races with signing the cookie.
 	return sessionResponse(c.url, await userSession(c.env, found.user_id, found.gen + 1));
 }
