@@ -121,6 +121,7 @@ describe("account storage", () => {
 		).run();
 		assert.deepEqual(await oneRow("SELECT * FROM invites"), {
 			token_hash: "invite-hash",
+			issued_by: null,
 			user_id: "u",
 			purpose: "invite",
 			expires_at: 100,

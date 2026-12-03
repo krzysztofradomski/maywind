@@ -33,7 +33,8 @@ async function games(c: RouteCtx, value: unknown, role: Role): Promise<"*" | str
 const storedGames = (value: "*" | string[]) => (value === "*" ? "*" : JSON.stringify(value));
 type User = { id: string; role: Role; games: string; gen: number; disabled_at: number | null };
 type StoredAccess = { role: Role; games: string };
-function contained(c: RouteCtx, target: StoredAccess): boolean {
+function contained(c: Pick<RouteCtx, "p">, target: StoredAccess): boolean {
+	if (c.p.kind === "admin_token" || c.p.role === "owner") return true;
 	const scope = parseGames(target.games);
 	return scope !== null && contains(c.p, { role: target.role, games: scope });
 }
@@ -60,12 +61,9 @@ async function link(c: RouteCtx, id: string, purpose: "invite" | "reset") {
 			id,
 			purpose,
 		),
-		c.env.DB.prepare("INSERT INTO invites (token_hash, user_id, purpose, expires_at) VALUES (?, ?, ?, ?)").bind(
-			await digest(token),
-			id,
-			purpose,
-			Date.now() + (purpose === "invite" ? 7 : 1) * DAY,
-		),
+		c.env.DB.prepare(
+			"INSERT INTO invites (token_hash, user_id, purpose, expires_at, issued_by) VALUES (?, ?, ?, ?, ?)",
+		).bind(await digest(token), id, purpose, Date.now() + (purpose === "invite" ? 7 : 1) * DAY, await creator(c)),
 	]);
 	return `${c.url.origin}/#/invite/${token}`;
 }
@@ -106,12 +104,29 @@ export async function updateUser(c: RouteCtx) {
 		throw new HttpError(400, "disabled must be true or false.");
 	const disabled = b.disabled === undefined ? current.disabled_at : b.disabled ? Date.now() : null;
 	// The enabled-owner check is part of the write so concurrent changes cannot remove the last owner.
-	const result =
-		await c.env.DB.prepare(`UPDATE users SET role = ?, games = ?, disabled_at = ?, gen = gen + 1 WHERE id = ? AND gen = ?
+	const [result] = await c.env.DB.batch([
+		c.env.DB.prepare(`UPDATE users SET role = ?, games = ?, disabled_at = ?, gen = gen + 1 WHERE id = ? AND gen = ?
 		AND (? OR role <> 'owner' OR disabled_at IS NOT NULL OR (? = 'owner' AND ? IS NULL)
-		OR EXISTS (SELECT 1 FROM users AS other WHERE other.role = 'owner' AND other.disabled_at IS NULL AND other.id <> users.id))`)
-			.bind(next, scope, disabled, current.id, current.gen, !!c.env.ADMIN_TOKEN, next, disabled)
-			.run();
+		OR EXISTS (SELECT 1 FROM users AS other WHERE other.role = 'owner' AND other.disabled_at IS NULL AND other.id <> users.id))`).bind(
+			next,
+			scope,
+			disabled,
+			current.id,
+			current.gen,
+			!!c.env.ADMIN_TOKEN,
+			next,
+			disabled,
+		),
+		// Only revoke after this generation's UPDATE succeeded, in the same transaction.
+		c.env.DB.prepare(`UPDATE invites SET used_at = ? WHERE used_at IS NULL AND (user_id = ? OR issued_by = ?)
+			AND EXISTS (SELECT 1 FROM users WHERE id = ? AND gen = ?)`).bind(
+			Date.now(),
+			current.id,
+			current.id,
+			current.id,
+			current.gen + 1,
+		),
+	]);
 	if (!result.meta.changes) {
 		const latest = await user(c);
 		if (latest.gen !== current.gen) throw new HttpError(409, "Reload the member and try again.");
@@ -120,6 +135,7 @@ export async function updateUser(c: RouteCtx) {
 	return json({ ok: true });
 }
 export async function resetUser(c: RouteCtx) {
+	if (c.p.kind === "api_token") throw new HttpError(403, "Reset links are issued while signed in.");
 	const current = await user(c);
 	currentAccess(c, current);
 	return json({ link: await link(c, current.id, "reset") });
@@ -130,21 +146,49 @@ export async function acceptInvite(c: PublicCtx) {
 	const name = b.name === undefined ? null : text(b.name, "name");
 	const tokenHash = await digest(c.params.token);
 	const found = await c.env.DB.prepare(
-		"SELECT user_id FROM invites WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? AND purpose IN ('invite', 'reset')",
+		`SELECT invites.user_id, invites.issued_by, users.role, users.games, users.gen FROM invites
+		JOIN users ON users.id = invites.user_id
+		WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? AND purpose IN ('invite', 'reset')`,
 	)
 		.bind(tokenHash, Date.now())
-		.first<{ user_id: string }>();
+		.first<StoredAccess & { user_id: string; issued_by: string | null; gen: number }>();
 	if (!found) throw expired();
+	let issuer: User | null = null;
+	if (found.issued_by !== null) {
+		issuer = await c.env.DB.prepare("SELECT id, role, games, gen, disabled_at FROM users WHERE id = ?")
+			.bind(found.issued_by)
+			.first<User>();
+		const scope = issuer ? parseGames(issuer.games) : null;
+		if (
+			!issuer ||
+			issuer.disabled_at !== null ||
+			(issuer.role !== "owner" && scope === null) ||
+			!contained(
+				{ p: { kind: "user", id: issuer.id, name: "", role: issuer.role, games: scope ?? [], write: true } },
+				found,
+			)
+		) {
+			await c.env.DB.prepare("UPDATE invites SET used_at = ? WHERE token_hash = ? AND used_at IS NULL")
+				.bind(Date.now(), tokenHash)
+				.run();
+			throw expired();
+		}
+	}
 	const { hash, salt } = await hashPassword(b.password);
 	const now = Date.now();
 	// D1 batches are transactions: claim the link and change the password together, including on concurrent use.
 	const [changed] = await c.env.DB.batch([
-		c.env.DB.prepare(`UPDATE users SET pw_hash = ?, pw_salt = ?, name = coalesce(?, name), gen = gen + 1 WHERE id = ? AND disabled_at IS NULL
+		c.env.DB.prepare(`UPDATE users SET pw_hash = ?, pw_salt = ?, name = coalesce(?, name), gen = gen + 1 WHERE id = ? AND gen = ? AND disabled_at IS NULL
+			AND (? IS NULL OR EXISTS (SELECT 1 FROM users AS issuer WHERE issuer.id = ? AND issuer.gen = ? AND issuer.disabled_at IS NULL))
 			AND EXISTS (SELECT 1 FROM invites WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?)`).bind(
 			hash,
 			salt,
 			name,
 			found.user_id,
+			found.gen,
+			found.issued_by,
+			found.issued_by,
+			issuer?.gen ?? null,
 			tokenHash,
 			now,
 		),
@@ -155,11 +199,8 @@ export async function acceptInvite(c: PublicCtx) {
 		).bind(now, found.user_id, tokenHash, now),
 	]);
 	if (!changed.meta.changes) throw expired();
-	const signed = await c.env.DB.prepare("SELECT gen FROM users WHERE id = ?")
-		.bind(found.user_id)
-		.first<{ gen: number }>();
-	if (!signed) throw expired();
-	return sessionResponse(c.url, await userSession(c.env, found.user_id, signed.gen));
+	// A later access change must invalidate this session, even if it races with signing the cookie.
+	return sessionResponse(c.url, await userSession(c.env, found.user_id, found.gen + 1));
 }
 // Resolve a member session or API token to the member whose access it uses.
 async function creator(c: RouteCtx): Promise<string | null> {

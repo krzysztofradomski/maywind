@@ -5,7 +5,7 @@ CREATE TABLE users (
   created_at INTEGER NOT NULL, disabled_at INTEGER
 );
 CREATE TABLE invites (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, purpose TEXT NOT NULL, -- invite | reset
-  expires_at INTEGER NOT NULL, used_at INTEGER);
+  expires_at INTEGER NOT NULL, used_at INTEGER, issued_by TEXT);
 CREATE TABLE api_tokens (id TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL, user_id TEXT,
   role TEXT NOT NULL, games TEXT NOT NULL, write INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL, last_used_day TEXT, expires_at INTEGER, revoked_at INTEGER);

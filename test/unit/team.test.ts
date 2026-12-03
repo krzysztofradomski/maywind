@@ -514,13 +514,13 @@ test("new reset links supersede older resets and acceptance consumes all unused 
 	);
 });
 
-test("a disabled member cannot consume a reset link", async () => {
+test("disabling a member permanently revokes its reset link", async () => {
 	const user = await member("viewer");
 	const reset = await api<{ link: string }>(`/users/${user.id}/reset`, { method: "POST" });
 	await api(`/users/${user.id}`, { method: "PATCH", body: { disabled: true } });
 	const response = await api(invitePath(reset.body.link), { method: "POST", token: null, body: { password } });
 	assert.equal(response.status, 410);
-	assert.equal(
+	assert.notEqual(
 		(
 			await oneRow<{ used_at: number | null }>(
 				"SELECT used_at FROM invites WHERE user_id = ? AND purpose = 'reset'",
@@ -532,7 +532,7 @@ test("a disabled member cannot consume a reset link", async () => {
 	await api(`/users/${user.id}`, { method: "PATCH", body: { disabled: false } });
 	assert.equal(
 		(await api(invitePath(reset.body.link), { method: "POST", token: null, body: { password } })).status,
-		200,
+		410,
 	);
 });
 
@@ -569,5 +569,203 @@ test("without an admin token the last enabled owner cannot be disabled or demote
 	} finally {
 		for (const other of others)
 			await env.DB.prepare("UPDATE users SET disabled_at = NULL WHERE id = ?").bind(other.id).run();
+	}
+});
+
+test("promoting an invited viewer revokes the scoped admin's old invite", async () => {
+	const owner = await member("owner");
+	const admin = await member("admin", ["A"]);
+	const invited = await api<Invitation>("/users", {
+		...admin,
+		method: "POST",
+		body: { email: `${crypto.randomUUID()}@example.test`, name: "Viewer", role: "viewer", games: ["A"] },
+	});
+	assert.equal(invited.status, 201);
+	assert.equal(
+		(await api(`/users/${invited.body.id}`, { ...owner, method: "PATCH", body: { role: "owner" } })).status,
+		200,
+	);
+	const response = await api(invitePath(invited.body.link), { method: "POST", token: null, body: { password } });
+	assert.equal(response.status, 410);
+	assert.deepEqual(response.body, { error: "This link has expired. Ask for a new one." });
+});
+
+test("changes to an issuer revoke held peer resets and invites for others", async () => {
+	const owner = await member("owner");
+	for (const body of [{ role: "viewer" }, { games: ["B"] }, { disabled: true }]) {
+		const issuer = await member("admin", ["A"]);
+		const peer = await member("admin", ["A"]);
+		const reset = await api<{ link: string }>(`/users/${peer.id}/reset`, { ...issuer, method: "POST" });
+		assert.equal(reset.status, 200);
+		const invited = await api<Invitation>("/users", {
+			...issuer,
+			method: "POST",
+			body: { email: `${crypto.randomUUID()}@example.test`, name: "Viewer", role: "viewer", games: ["A"] },
+		});
+		assert.equal(invited.status, 201);
+		assert.equal((await api(`/users/${issuer.id}`, { ...owner, method: "PATCH", body })).status, 200);
+		for (const link of [reset.body.link, invited.body.link]) {
+			const response = await api(invitePath(link), { method: "POST", token: null, body: { password } });
+			assert.equal(response.status, 410);
+			assert.deepEqual(response.body, { error: "This link has expired. Ask for a new one." });
+		}
+		assert.equal(
+			(
+				await oneRow<{ n: number }>(
+					"SELECT count(*) AS n FROM invites WHERE issued_by = ? AND used_at IS NULL",
+					issuer.id,
+				)
+			).n,
+			0,
+		);
+	}
+});
+
+test("acceptance checks the issuer's current existence, enabled state, role and games", async () => {
+	for (const change of ["role = 'viewer'", "games = '[\"B\"]'", "games = '{}'", "disabled_at = 1", "delete"]) {
+		const issuer = await member("admin", ["A"]);
+		const peer = await member("admin", ["A"]);
+		const reset = await api<{ link: string }>(`/users/${peer.id}/reset`, { ...issuer, method: "POST" });
+		assert.equal(reset.status, 200);
+		assert.equal(
+			(
+				await oneRow<{ issued_by: string }>(
+					"SELECT issued_by FROM invites WHERE user_id = ? AND purpose = 'reset'",
+					peer.id,
+				)
+			).issued_by,
+			issuer.id,
+		);
+		// Direct storage changes leave the link unused, exercising acceptance independently of PATCH revocation.
+		await env.DB.prepare(
+			change === "delete" ? "DELETE FROM users WHERE id = ?" : `UPDATE users SET ${change} WHERE id = ?`,
+		)
+			.bind(issuer.id)
+			.run();
+		const before = await oneRow("SELECT pw_hash, gen FROM users WHERE id = ?", peer.id);
+		const response = await api(invitePath(reset.body.link), { method: "POST", token: null, body: { password } });
+		assert.equal(response.status, 410);
+		assert.deepEqual(response.body, { error: "This link has expired. Ask for a new one." });
+		assert.deepEqual(await oneRow("SELECT pw_hash, gen FROM users WHERE id = ?", peer.id), before);
+		assert.notEqual(
+			(
+				await oneRow<{ used_at: number | null }>(
+					"SELECT used_at FROM invites WHERE user_id = ? AND purpose = 'reset'",
+					peer.id,
+				)
+			).used_at,
+			null,
+		);
+	}
+});
+
+test("admin-token links survive unrelated changes and owner issuers contain every game", async () => {
+	const issuer = await member("admin", ["A"]);
+	const target = await member("admin", ["B"]);
+	const reset = await api<{ link: string }>(`/users/${target.id}/reset`, { method: "POST" });
+	assert.equal(reset.status, 200);
+	assert.equal(
+		(
+			await oneRow<{ issued_by: string | null }>(
+				"SELECT issued_by FROM invites WHERE user_id = ? AND purpose = 'reset'",
+				target.id,
+			)
+		).issued_by,
+		null,
+	);
+	assert.equal((await api(`/users/${issuer.id}`, { method: "PATCH", body: { role: "viewer" } })).status, 200);
+	assert.equal(
+		(await api(invitePath(reset.body.link), { method: "POST", token: null, body: { password } })).status,
+		200,
+	);
+	const owner = await member("owner", ["A"]);
+	const owned = await api<{ link: string }>(`/users/${target.id}/reset`, { ...owner, method: "POST" });
+	assert.equal(owned.status, 200);
+	assert.equal(
+		(await api(invitePath(owned.body.link), { method: "POST", token: null, body: { password } })).status,
+		200,
+	);
+});
+
+test("API tokens cannot issue password reset links", async () => {
+	const target = await member("viewer", ["A"]);
+	const minted = await api<Minted>("/tokens", {
+		method: "POST",
+		body: { name: "Agent", role: "admin", games: ["A"], write: true },
+	});
+	assert.equal(minted.status, 201);
+	const response = await api(`/users/${target.id}/reset`, { token: minted.body.token, method: "POST" });
+	assert.equal(response.status, 403);
+	assert.deepEqual(response.body, { error: "Reset links are issued while signed in." });
+	assert.equal(
+		(
+			await oneRow<{ n: number }>(
+				"SELECT count(*) AS n FROM invites WHERE user_id = ? AND purpose = 'reset'",
+				target.id,
+			)
+		).n,
+		0,
+	);
+});
+
+test("owners and the admin token can repair malformed stored member scopes", async () => {
+	const owner = await member("owner");
+	for (const caller of [owner, {}]) {
+		const target = await member("viewer", ["A"]);
+		await env.DB.prepare("UPDATE users SET games = '{}' WHERE id = ?").bind(target.id).run();
+		assert.equal(
+			(await api(`/users/${target.id}`, { ...caller, method: "PATCH", body: { games: ["A"] } })).status,
+			200,
+		);
+		assert.equal((await oneRow<{ games: string }>("SELECT games FROM users WHERE id = ?", target.id)).games, '["A"]');
+	}
+});
+
+test("each member access change consumes both outstanding invites and resets", async () => {
+	for (const body of [{ role: "editor" }, { games: ["B"] }, { disabled: true }]) {
+		const target = await api<Invitation>("/users", {
+			method: "POST",
+			body: { email: `${crypto.randomUUID()}@example.test`, name: "Pending", role: "viewer", games: ["A"] },
+		});
+		assert.equal(target.status, 201);
+		const reset = await api<{ link: string }>(`/users/${target.body.id}/reset`, { method: "POST" });
+		assert.equal(reset.status, 200);
+		assert.equal((await api(`/users/${target.body.id}`, { method: "PATCH", body })).status, 200);
+		assert.equal(
+			(
+				await oneRow<{ n: number }>(
+					"SELECT count(*) AS n FROM invites WHERE user_id = ? AND used_at IS NULL",
+					target.body.id,
+				)
+			).n,
+			0,
+		);
+		for (const link of [target.body.link, reset.body.link]) {
+			const response = await api(invitePath(link), { method: "POST", token: null, body: { password } });
+			assert.equal(response.status, 410);
+			assert.deepEqual(response.body, { error: "This link has expired. Ask for a new one." });
+		}
+	}
+});
+
+test("acceptance compares the issuer with the target's current role and games", async () => {
+	for (const change of ["role = 'owner'", "games = '*'", "games = '[\"B\"]'", "games = '{}'"]) {
+		const issuer = await member("admin", ["A"]);
+		const target = await member("viewer", ["A"]);
+		const reset = await api<{ link: string }>(`/users/${target.id}/reset`, { ...issuer, method: "POST" });
+		assert.equal(reset.status, 200);
+		await env.DB.prepare(`UPDATE users SET ${change} WHERE id = ?`).bind(target.id).run();
+		const response = await api(invitePath(reset.body.link), { method: "POST", token: null, body: { password } });
+		assert.equal(response.status, 410);
+		assert.deepEqual(response.body, { error: "This link has expired. Ask for a new one." });
+		assert.notEqual(
+			(
+				await oneRow<{ used_at: number | null }>(
+					"SELECT used_at FROM invites WHERE user_id = ? AND purpose = 'reset'",
+					target.id,
+				)
+			).used_at,
+			null,
+		);
 	}
 });
