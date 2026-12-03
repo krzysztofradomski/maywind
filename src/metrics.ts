@@ -170,7 +170,8 @@ function toSeries(c: Ctx, unit: Unit, g: Grid, opts: { total: SeriesResult["tota
   const flat = series.flatMap((s) => s.values).filter((v): v is number => v !== null);
   const total = opts.overall !== undefined ? opts.overall
     : opts.total === "total" ? round(flat.reduce((n, v) => n + v, 0), unit)
-    : series.length === 1 ? round(sum(series[0]) / Math.max(1, days.length), unit) : null;
+    // An average of whole counts is not a whole count: a quiet game's 0.1 a day must not read as 0.
+    : series.length === 1 ? Math.round((sum(series[0]) / Math.max(1, days.length)) * (unit === "count" ? 10 : 100)) / (unit === "count" ? 10 : 100) : null;
   return { kind: "series", unit, days, series, total, totalLabel: opts.total, note };
 }
 

@@ -205,7 +205,7 @@ async function callTool(env: Env, name: string, args: Json, origin: string): Pro
     }
     case "search_errors": {
       const game = await resolveGame(env, args);
-      const text = str(args, "text", { max: 65 });
+      const text = str(args, "text");
       const c = { ...ctxFor(env, game.id, args), event: text };
       const errors = (await rows(c, "top_errors")).map((r) => ({ ...r, versions: String(r.versions ?? "").split(", "), platforms: String(r.platforms ?? "").split(", ") }));
       return {
@@ -316,7 +316,7 @@ export async function handleMcp(req: Request, env: Env, self: string): Promise<R
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: "maywind", title: "Maywind game analytics", version: "0.1.0" },
           instructions: "Maywind holds anonymous play data for the user's games. Start with get_game_report for any 'how is my game doing' question; " +
-            "use list_games if you don't know the game; search_errors for crashes; get_event_breakdown for one custom event; get_game_config and update_game_config to read and tune live settings; " +
+            "use list_games if you don't know the game; search_errors for crashes; get_metric for one number over time (metric event_count with an event name for one custom event); get_game_config and update_game_config to read and tune live settings; " +
             "set_up_game to add Maywind to a new game. All days are UTC. " + UNTRUSTED,
         },
       });

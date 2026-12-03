@@ -162,7 +162,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   const ctx = (): Ctx => {
     const dim = (p.get("dim") || null) as Dim | null;
     const event = p.get("event") || null;
-    if (event && event.length > 65) throw new HttpError(400, "event is too long.");
+    if (event && event.length > 200) throw new HttpError(400, "event is too long.");
     return { db: env.DB, id, f: filters(p), dim, event };
   };
 
