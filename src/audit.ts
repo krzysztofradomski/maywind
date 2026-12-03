@@ -25,13 +25,25 @@ export async function audit(
 	try {
 		let encoded: string | null = null;
 		if (detail !== undefined) {
-			const safe = clean(detail) as Record<string, unknown>;
-			encoded = JSON.stringify(safe);
-			if (new TextEncoder().encode(encoded).length > 2048)
-				encoded = JSON.stringify({
-					...Object.fromEntries(Object.entries(safe).filter(([, value]) => JSON.stringify(value).length <= 200)),
-					truncated: true,
-				});
+			let safe = clean(detail) as Record<string, unknown>;
+			// Published versions are metadata and must survive even the minimal truncation fallback.
+			const version =
+				(action === "config.publish" || action === "mcp.update_game_config") && typeof safe.version === "number"
+					? safe.version
+					: undefined;
+			if (version !== undefined) delete safe.version;
+			const bytes = (value: Record<string, unknown>) => new TextEncoder().encode(JSON.stringify(value)).length;
+			if (bytes(safe) > 2048) {
+				const kept: [string, unknown][] = [];
+				for (const [key, value] of Object.entries(safe)) {
+					if (JSON.stringify(value).length > 200) continue;
+					if (bytes(Object.fromEntries([...kept, [key, value]])) > 2048) break;
+					kept.push([key, value]);
+				}
+				safe = { ...Object.fromEntries(kept), truncated: true };
+				if (bytes(safe) > 2048) safe = { truncated: true };
+			}
+			encoded = JSON.stringify(version === undefined ? safe : { ...safe, version });
 		}
 		await db
 			.prepare("INSERT INTO audit (ts, actor, actor_kind, game, action, target, detail) VALUES (?, ?, ?, ?, ?, ?, ?)")
@@ -56,8 +68,7 @@ type Entry = {
 export async function listAudit(db: D1Database, p: Principal, filters: Filters) {
 	const limit = filters.limit ? Number(filters.limit) : 50;
 	const before = filters.before ? Number(filters.before) : null;
-	if (!Number.isSafeInteger(limit) || limit < 1)
-		throw new HttpError(400, "limit must be a positive integer, at most 200.");
+	if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new HttpError(400, "limit must be 1 to 200.");
 	if (before !== null && (!Number.isSafeInteger(before) || before < 1))
 		throw new HttpError(400, "before must be an audit entry id, a positive integer.");
 	const clauses: string[] = [];
@@ -76,7 +87,7 @@ export async function listAudit(db: D1Database, p: Principal, filters: Filters) 
 		clauses.push("id < ?");
 		values.push(before);
 	}
-	const size = Math.min(limit, 200);
+	const size = limit;
 	const { results } = await db
 		.prepare(`SELECT id, ts, actor, actor_kind, game, action, target, detail FROM audit
 		${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""} ORDER BY id DESC LIMIT ?`)

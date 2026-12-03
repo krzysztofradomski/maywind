@@ -416,7 +416,7 @@ async function callTool(env: Env, name: string, args: Json, origin: string, prin
 					"A game with this idempotency_key already exists and you don't have access to it. Use a different idempotency_key.",
 				);
 			requireCreation();
-			await audit(env.DB, principal, "mcp.set_up_game", p.id, null, args);
+			if (p.created) await audit(env.DB, principal, "mcp.set_up_game", p.id, null, args);
 			const endpoint = env.INGEST_URL || origin;
 			return {
 				game: { id: p.id, name: p.name },

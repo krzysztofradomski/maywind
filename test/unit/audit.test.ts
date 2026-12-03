@@ -74,7 +74,36 @@ test("audit helper redacts secrets, bounds detail, records actors and scopes pag
 			await assert.rejects(listAudit(db, admin, filters));
 		for (let i = 0; i < 201; i++) await audit(db, admin, "game.rename", "A", null);
 		assert.equal((await listAudit(db, admin, {})).entries.length, 50);
-		assert.equal((await listAudit(db, admin, { limit: "999" })).entries.length, 200);
+		assert.equal((await listAudit(db, admin, { limit: "200" })).entries.length, 200);
+		await assert.rejects(listAudit(db, admin, { limit: "201" }), { status: 400, message: "limit must be 1 to 200." });
+
+		await audit(db, admin, "config.publish", "A", null, {
+			version: 3,
+			first: "x".repeat(195),
+			large: "x".repeat(2100),
+			second: "é".repeat(95),
+			["x".repeat(1900)]: 0,
+			last: 1,
+		});
+		assert.deepEqual((await listAudit(db, admin, {})).entries[0].detail, {
+			first: "x".repeat(195),
+			second: "é".repeat(95),
+			truncated: true,
+			version: 3,
+		});
+		await audit(db, admin, "config.publish", "A", null, { version: 4, ["x".repeat(2040)]: 0, large: "x".repeat(2100) });
+		assert.deepEqual((await listAudit(db, admin, {})).entries[0].detail, { truncated: true, version: 4 });
+		await audit(db, admin, "config.publish", "A", null, {
+			...Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`junk${i}`, i])),
+			version: 5,
+		});
+		const padded = sqlite.prepare("SELECT detail FROM audit ORDER BY id DESC LIMIT 1").get();
+		assert.ok(padded);
+		assert.equal(typeof padded.detail, "string");
+		assert.ok(new TextEncoder().encode(String(padded.detail)).length <= 2048);
+		const paddedDetail = (await listAudit(db, admin, {})).entries[0].detail;
+		assert.equal(paddedDetail?.truncated, true);
+		assert.equal(paddedDetail?.version, 5);
 	} finally {
 		sqlite.close();
 	}
@@ -183,10 +212,10 @@ describe("audit log", () => {
 			},
 		});
 		const path = `/invites/${invited.body.link.split("/invite/")[1]}`;
-		assert.equal(
-			(await api(path, { method: "POST", token: null, body: { password: "long enough password" } })).status,
-			200,
-		);
+		const password = "long enough password";
+		assert.equal((await api(path, { method: "POST", token: null, body: { password } })).status, 200);
+		const raw = JSON.stringify((await env.DB.prepare("SELECT * FROM audit").all()).results);
+		assert.ok(!raw.includes(password));
 		const entry = (await rows())[0];
 		assert.equal(entry.action, "member.accept");
 		assert.equal(entry.actor, invited.body.id);
@@ -251,12 +280,52 @@ describe("audit log", () => {
 		const first = await api<Page>("/audit?game=A&actor=admin_token&limit=1");
 		assert.equal(first.body.entries.length, 1);
 		assert.equal(first.body.next, first.body.entries[0].id);
-		const second = await api<Page>(`/audit?game=A&actor=admin_token&before=${first.body.next}&limit=2000`);
+		const second = await api<Page>(`/audit?game=A&actor=admin_token&before=${first.body.next}&limit=200`);
 		assert.ok(
 			second.body.entries.every((e) => e.id < first.body.entries[0].id && e.game === "A" && e.actor === "admin_token"),
 		);
 		assert.equal((await api("/audit?before=bad")).status, 400);
 		assert.equal((await api("/audit?limit=0")).status, 400);
+		const oversized = await api<{ error: string }>("/audit?limit=201");
+		assert.equal(oversized.status, 400);
+		assert.equal(oversized.body.error, "limit must be 1 to 200.");
+	});
+
+	test("a config body with 5,000 short junk keys still stores a bounded audit row", async () => {
+		const before = (await rows())[0].id;
+		const result = await api<{ version: number }>("/games/A/config", {
+			method: "PUT",
+			body: { values: {}, ...Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`junk${i}`, i])) },
+		});
+		assert.equal(result.status, 200);
+		const entry = (await rows())[0];
+		assert.ok(entry.id > before);
+		assert.equal(entry.action, "config.publish");
+		assert.equal(entry.detail?.truncated, true);
+		assert.equal(entry.detail?.version, result.body.version);
+		const raw = await oneRow<{ detail: string }>("SELECT detail FROM audit WHERE id = ?", entry.id);
+		assert.ok(new TextEncoder().encode(raw.detail).length <= 2048);
+	});
+
+	test("a config response with invalid JSON keeps its successful response", async () => {
+		const route = ROUTES.find((r) => r.audit === "config.publish");
+		assert.ok(route);
+		const handler = mock.method(route, "handler", async () => new Response("published", { status: 202 }));
+		try {
+			const response = await handle(
+				new Request("http://x/api/games/A/config", {
+					method: "PUT",
+					headers: { authorization: "Bearer s3cret" },
+					body: JSON.stringify({ values: {} }),
+				}),
+				env,
+			);
+			assert.equal(response.status, 202);
+			assert.equal(await response.text(), "published");
+			assert.equal((await rows())[0].action, "config.publish");
+		} finally {
+			handler.mock.restore();
+		}
 	});
 
 	test("large details drop large values and retain small fields and version", async () => {

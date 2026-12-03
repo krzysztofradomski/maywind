@@ -206,11 +206,17 @@ test("mcp set_up_game is idempotent and the new key can ingest", async () => {
 	assert.match(first.key, /^pk_[0-9a-f]{36}$/);
 	assert.match(first.snippet, new RegExp(first.key));
 	assert.match(first.snippet, /http:\/\/x"/, "snippet points at this deployment");
+	const history = await api<{ entries: { action: string }[] }>(`/audit?game=${first.game.id}`);
+	assert.deepEqual(
+		history.body.entries.map((entry) => entry.action),
+		["mcp.set_up_game"],
+	);
 	const again = (await call<NewGame>("set_up_game", { name: "Renamed", idempotency_key: "github.com/me/lava-ladle" }))
 		.structuredContent;
 	assert.equal(again.created, false);
 	assert.equal(again.game.id, first.game.id);
 	assert.equal(again.key, first.key);
+	assert.deepEqual((await api(`/audit?game=${first.game.id}`)).body, history.body);
 	assert.equal((await post(batch({ key: first.key }))).status, 204);
 	assert.equal(await count(first.game.id), 1);
 	assert.match(

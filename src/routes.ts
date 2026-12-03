@@ -291,7 +291,10 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 		const detail: Record<string, unknown> =
 			raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
 		if (route.audit === "config.publish") {
-			const published: { version?: number } = await response.clone().json();
+			const published: { version?: number } = await response
+				.clone()
+				.json<{ version?: number }>()
+				.catch(() => ({}));
 			if (typeof published.version === "number") detail.version = published.version;
 		}
 		await audit(
