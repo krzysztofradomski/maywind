@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.85"
 description = "Maywind game analytics, remote config and A/B tests: the Rust SDK"
 repository = "https://github.com/krzysztofradomski/maywind"
+readme = "README.md"
 keywords = ["analytics", "gamedev", "remote-config", "ab-testing"]
 categories = ["game-development"]
 

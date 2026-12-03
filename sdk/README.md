@@ -1,0 +1,122 @@
+# Maywind SDKs
+
+Five SDKs send a game's events to your Maywind and bring its remote config and A/B tests back. They share one
+contract, so a game reports the same way whichever it uses.
+
+| SDK                        | For                                                             | Docs                                                             |
+| -------------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------- |
+| TypeScript (the reference) | Web games, itch.io, Capacitor (iOS, Android), Electron, Tauri   | this page                                                        |
+| Rust                       | Bevy, macroquad, Fyrox and custom engines on desktop and mobile | [rust/README.md](rust/README.md)                                 |
+| Swift                      | iOS, iPadOS, macOS, tvOS and visionOS games                     | [swift/README.md](swift/README.md)                               |
+| Godot                      | Godot 4.2+, every export target, the web included               | [godot/addons/maywind/README.md](godot/addons/maywind/README.md) |
+| C and C++                  | Custom engines, SDL, raylib; anything with a C FFI              | [cpp/README.md](cpp/README.md)                                   |
+
+## How they stay the same
+
+The TypeScript SDK (`maywind.ts`) is the reference, and the others are ports of it: the same calls, events, offline
+queue, sessions and A/B variant pick. Everything they share lives in `wire.ts`; `pnpm run contract` writes it to
+`contract.json` with worked cases (which events are refused, which variant an install gets, how a queue splits into
+batches) and a table of every call's name in every SDK. Each SDK's tests check themselves against that file, and a
+TypeScript test fails if the file is stale or a call has no row, so a change to the contract lands in every SDK in
+the same commit. A port may add what its platform needs (Rust's `pause` and `shutdown`) and leave out what it can't
+do (web vitals), but never adds an event type, field or rule of its own. The design and its reasons are in
+[NATIVE.md](NATIVE.md).
+
+What every SDK does the same way:
+
+- **Events** are queued, kept on disk, and sent in batches every 10 seconds and when the game goes to the background.
+  Up to 500 wait while offline (the oldest go first) and are retried at the next send or launch.
+- **An event the server would refuse** (a name with spaces, a zero `earn`, a currency that isn't three capital
+  letters, an empty error message) is dropped with a warning before it is queued, so it can't take its batch with it.
+  If the server refuses a batch anyway (a wrong key, a version with spaces), the SDK says why once.
+- **Sessions** start when the SDK starts and again after more than 5 minutes in the background.
+- **Remote config** is downloaded at start and cached, so the last values work offline. An A/B variant is picked on
+  the device from the install id, so an install keeps its variant without the server knowing who it is.
+- **Platform and runtime** are detected: the OS (`ios`, `android`, `windows`, `macos`, `linux`, `tvos`, `visionos`
+  or `other`) and whether the game runs in a `browser` or as an installed `app`. Only those words are sent.
+- **Privacy.** Each install gets a random id tied to no device or person. No IP address, user agent or device id is
+  read or sent. Players can opt out from inside the game; it is remembered and drops what was queued.
+
+**Choose the event address once.** Every shipped build sends to it, so it is permanent. Avoid `analytics`,
+`telemetry` or `track` in the hostname: ad blockers drop requests that contain them.
+
+## TypeScript
+
+One file with no dependencies, about 5 KB compressed. Download `maywind.js` (and `maywind.d.ts` for its types) from
+your admin's Setup page, or from `/sdk/maywind.js` on your deployment.
+
+```ts
+import * as maywind from "./maywind.js";
+
+maywind.init({
+	key: "pk_...", // the game's key (public, it ships in the game)
+	version: "1.0.0", // your game's version
+	endpoint: "https://your-maywind.example", // where you deployed Maywind
+});
+```
+
+### Options
+
+| Option          | Default                  | What it is                                                             |
+| --------------- | ------------------------ | ---------------------------------------------------------------------- |
+| `key`           | required                 | The game's public key, from the admin                                  |
+| `version`       | required                 | The game's version: letters, digits and `. _ + -`, up to 32 characters |
+| `endpoint`      | `https://in.maywind.app` | Your deployment                                                        |
+| `flushInterval` | `10000`                  | How often queued events are sent, in milliseconds                      |
+| `performance`   | `true`                   | Measure load time, web vitals and frame rate                           |
+
+`init` throws when `key` or `version` is missing, and does nothing the second time. Calls before `init` do nothing.
+
+### Events
+
+```ts
+maywind.progress("level-3", "start"); // "start" | "complete" | "fail", and an optional number
+maywind.progress("level-3", "complete", score);
+maywind.design("shop:open"); // a custom event, with an optional number
+maywind.design("boss:damage", 120);
+maywind.purchase("coin_pack", 1.99, "USD", "shop"); // real money: amount, ISO currency, where (optional)
+maywind.earn("coins", 50, "level_reward"); // in-game currency in, and from where (optional)
+maywind.spend("coins", 200, "powerup"); // and out, and on what (optional)
+maywind.ad("level_end", "show", { network: "admob", revenue: 0.01 }); // "show" | "click" | "reward" | "fail"
+maywind.error("Boss fight crashed", "critical"); // "info" | "warning" | "error" (default) | "critical"
+```
+
+Names (events, stages, items, currencies, placements) are letters, digits and `_ . : / -`, up to 64 characters.
+Error messages are free text, cut to 300 characters.
+
+### Remote config and A/B tests
+
+```ts
+const speed = maywind.config("level6_wind_speed", 1); // the value, or the fallback when it isn't set
+await maywind.ready; // resolves once the first download has finished or failed; never rejects
+const stop = maywind.onConfig(() => applySettings()); // whenever values arrive or change; stop() stops it
+maywind.variant("level6_difficulty"); // "control" | "easier" | null when the experiment isn't running
+```
+
+### Sending, opting out
+
+```ts
+await maywind.flush(); // send now; what fails stays queued
+maywind.optOut(true); // stop sending and drop the queue, remembered; optOut(false) starts again
+maywind.isOptedOut();
+```
+
+### What it does by itself
+
+- **Lifecycle.** Events are sent every 10 seconds, and with `navigator.sendBeacon` when the page is hidden or
+  closed. A session ends when the page is hidden; one hidden more than 5 minutes starts a new session when it shows.
+- **Storage.** The queue, the install id, the cached config and the opt-out are kept in `localStorage` (`mw_q`,
+  `mw_id`, `mw_cfg`, `mw_off`, `mw_ab`). Private browsing may lose them between visits.
+- **Performance.** Time to first byte, first and largest contentful paint, page load, interaction delay, layout
+  shift, frame rate and the share of slow frames (over 50 ms), sent when the page is hidden. A browser that can't
+  measure one of them sends the rest. They appear on the Performance dashboard.
+- **Detection.** The OS comes from the browser's client hint (`navigator.userAgentData.platform`) where there is one,
+  else from the user agent; Safari on an iPad says it is a Mac, and its touch screen gives it away. A page in
+  Capacitor's native shell, Electron or Tauri is an `app`; everything else is a `browser`.
+
+### Developing it
+
+`sdk/maywind.ts` imports `sdk/wire.ts`; the build (`node scripts/build.ts`) inlines it, so what ships is one file.
+Its tests are `test/unit/sdk.test.ts` (the built SDK in a pretend browser, against the real Worker) and
+`test/unit/contract.test.ts`; `pnpm run test:unit` runs them. After changing `wire.ts`, run `pnpm run contract` and
+bring the other SDKs along.

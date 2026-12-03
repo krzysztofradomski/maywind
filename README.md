@@ -15,6 +15,8 @@ It is one Cloudflare Worker with a D1 (SQLite) database. One deployment serves e
 
 ## Use the SDK
 
+The TypeScript SDK in short; its full docs, and what every SDK shares, are in [sdk/README.md](sdk/README.md).
+
 ```ts
 import * as maywind from "./maywind.js"; // download it from your admin's Setup page
 
@@ -52,7 +54,7 @@ Sessions start on `init` and after the game has been in the background for more 
 
 The TypeScript SDK above is the reference. The others are ports of it with the same calls, events, offline queue, sessions and A/B variant pick, checked against it by their tests (`sdk/contract.json`, written from `sdk/wire.ts`). Each detects the OS. A native game tells the Rust and C++ SDKs when it goes to the background (`pause`, `resume`) and when it quits (`shutdown`); Swift and Godot hear that from the app themselves. The design and its reasons are in [sdk/NATIVE.md](sdk/NATIVE.md).
 
-**Rust** (`sdk/rust`; Bevy, macroquad, Fyrox; Windows, macOS, Linux, iOS, Android):
+**[Rust](sdk/rust/README.md)** (`sdk/rust`; Bevy, macroquad, Fyrox; Windows, macOS, Linux, iOS, Android):
 
 ```rust
 maywind::init(maywind::Options { key: "pk_...".into(), version: "1.0.0".into(), endpoint: "https://your-maywind.example".into(), ..Default::default() })?;
@@ -61,7 +63,7 @@ let speed: f64 = maywind::config("level6_wind_speed", 1.0);
 maywind::shutdown(); // before exit
 ```
 
-**Swift** (Swift Package Manager, this repository's address; iOS 15, macOS 12, tvOS 15, visionOS 1; ships a privacy manifest):
+**[Swift](sdk/swift/README.md)** (Swift Package Manager, this repository's address; iOS 15, macOS 12, tvOS 15, visionOS 1; ships a privacy manifest):
 
 ```swift
 try Maywind.start(key: "pk_...", version: "1.0.0", endpoint: URL(string: "https://your-maywind.example")!)
@@ -69,7 +71,7 @@ Maywind.progress("level-3", .complete, value: 980)
 let speed = Maywind.config("level6_wind_speed", default: 1.0)
 ```
 
-**Godot 4.2+** (copy `sdk/godot/addons/maywind` into your project and enable the plugin; every export target, the web included):
+**[Godot 4.2+](sdk/godot/addons/maywind/README.md)** (copy `sdk/godot/addons/maywind` into your project and enable the plugin; every export target, the web included):
 
 ```gdscript
 Maywind.start({key = "pk_...", version = "1.0.0", endpoint = "https://your-maywind.example"})
@@ -77,7 +79,7 @@ Maywind.progress("level-3", "complete", 980)
 var speed = Maywind.config("level6_wind_speed", 1.0)
 ```
 
-**C and C++** (`sdk/cpp`: `maywind.h`, and the C++17 wrapper `maywind.hpp` over the Rust SDK, linked as a static library). Prebuilt libraries for Windows, macOS, Linux, iOS and Android are attached to each `sdk-v*` release; or build from source with cargo through CMake (`add_subdirectory(sdk/cpp)`, then link `maywind::maywind`):
+**[C and C++](sdk/cpp/README.md)** (`sdk/cpp`: `maywind.h`, and the C++17 wrapper `maywind.hpp` over the Rust SDK, linked as a static library). Prebuilt libraries for Windows, macOS, Linux, iOS and Android are attached to each `sdk-v*` release; or build from source with cargo through CMake (`add_subdirectory(sdk/cpp)`, then link `maywind::maywind`):
 
 ```cpp
 maywind::init("pk_...", "1.0.0", "https://your-maywind.example");

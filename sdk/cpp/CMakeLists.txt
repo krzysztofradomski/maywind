@@ -3,7 +3,7 @@
 #   - from a release archive: -DMAYWIND_LIBRARY=/path/to/libmaywind_c.a (or maywind_c.lib)
 #   - from source, which needs cargo: leave MAYWIND_LIBRARY empty and this file builds it.
 # In a game: add_subdirectory(path/to/sdk/cpp) then target_link_libraries(game PRIVATE maywind::maywind).
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.21) # 3.21: a MAYWIND_LIBRARY set before add_subdirectory survives the cache line
 # One macOS version for the Rust objects and the C++ link, so the linker has nothing to warn about.
 set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0 CACHE STRING "The oldest macOS to run on")
 project(maywind LANGUAGES C CXX)
