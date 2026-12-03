@@ -22,9 +22,9 @@ import {
 } from "./metrics.ts";
 import { asText } from "./validate.ts";
 
-// Kept for the MCP entry point until it consumes the principal in Task 3.
+// ponytail: interim until the route table checks roles; Task 3 removes it.
 export async function authorized(req: Request, env: Env): Promise<boolean> {
-	return (await authenticate(req, env)) !== null;
+	return (await authenticate(req, env))?.kind === "admin_token";
 }
 
 class HttpError extends Error {
@@ -134,6 +134,9 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
 	} else {
 		principal = await authenticate(req, env);
 		if (!principal) throw new HttpError(401, "Sign in with the admin token.");
+		// ponytail: interim until the route table checks roles; Task 3 removes it.
+		if (principal.kind !== "admin_token" && !(method === "GET" && path === "/me"))
+			throw new HttpError(403, "Your account can't use this yet.");
 		// Cookie-authenticated writes must come from this origin.
 		const from = req.headers.get("origin");
 		if (method !== "GET" && from && URL.parse(from)?.host !== url.host)

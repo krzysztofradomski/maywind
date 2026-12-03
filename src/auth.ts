@@ -72,15 +72,13 @@ function fresh(issued: string): boolean {
 	return /^\d+$/.test(issued) && age >= 0 && age < SESSION_SECONDS * 1000;
 }
 
-type User = {
+type SessionUser = {
 	id: string;
 	name: string;
 	role: Role;
 	games: string;
 	gen: number;
 	disabled_at: number | null;
-	pw_hash: string | null;
-	pw_salt: string | null;
 };
 type ApiToken = {
 	id: string;
@@ -88,6 +86,7 @@ type ApiToken = {
 	role: Role;
 	games: string;
 	write: number;
+	user_id: string | null;
 	last_used_day: string | null;
 	expires_at: number | null;
 	revoked_at: number | null;
@@ -98,9 +97,11 @@ function games(value: string): Principal["games"] {
 }
 
 export async function signIn(env: Env, email: string, password: string): Promise<{ cookie: string } | null> {
-	const user = await env.DB.prepare("SELECT * FROM users WHERE lower(trim(email)) = ?")
+	const user = await env.DB.prepare(
+		"SELECT id, gen, disabled_at, pw_hash, pw_salt FROM users WHERE lower(trim(email)) = ?",
+	)
 		.bind(email.trim().toLowerCase())
-		.first<User>();
+		.first<Pick<SessionUser, "id" | "gen" | "disabled_at"> & { pw_hash: string | null; pw_salt: string | null }>();
 	const matches = await checkPassword(password, user?.pw_hash ?? DUMMY_HASH, user?.pw_salt ?? DUMMY_SALT);
 	if (!user || !matches || !user.pw_hash || !user.pw_salt || user.disabled_at !== null || !env.ADMIN_TOKEN) return null;
 	return { cookie: await userSession(env, user.id, user.gen) };
@@ -111,30 +112,41 @@ export async function authenticate(req: Request, env: Env): Promise<Principal | 
 	if (header.startsWith("Bearer mw_")) {
 		const value = header.slice(7);
 		const hash = hex(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(value))));
-		const row = await env.DB.prepare("SELECT * FROM api_tokens WHERE hash = ?").bind(hash).first<ApiToken>();
-		if (
-			!row ||
-			!value.startsWith(`mw_${row.id}_`) ||
-			value.length <= `mw_${row.id}_`.length ||
-			row.revoked_at !== null ||
-			(row.expires_at !== null && row.expires_at <= Date.now())
+		const row = await env.DB.prepare(
+			"SELECT id, name, role, games, write, user_id, last_used_day, expires_at, revoked_at FROM api_tokens WHERE hash = ?",
 		)
-			return null;
-		const day = new Date().toISOString().slice(0, 10);
-		if (row.last_used_day !== day)
-			await env.DB.prepare(
-				"UPDATE api_tokens SET last_used_day = ? WHERE id = ? AND (last_used_day IS NULL OR last_used_day <> ?)",
+			.bind(hash)
+			.first<ApiToken>();
+		if (row) {
+			if (
+				!value.startsWith(`mw_${row.id}_`) ||
+				value.length <= `mw_${row.id}_`.length ||
+				row.revoked_at !== null ||
+				(row.expires_at !== null && row.expires_at <= Date.now())
 			)
-				.bind(day, row.id, day)
-				.run();
-		return {
-			kind: "api_token",
-			id: row.id,
-			name: row.name,
-			role: row.role,
-			games: games(row.games),
-			write: row.write === 1,
-		};
+				return null;
+			if (row.user_id !== null) {
+				const user = await env.DB.prepare("SELECT disabled_at FROM users WHERE id = ?")
+					.bind(row.user_id)
+					.first<{ disabled_at: number | null }>();
+				if (!user || user.disabled_at !== null) return null;
+			}
+			const day = new Date().toISOString().slice(0, 10);
+			if (row.last_used_day !== day)
+				await env.DB.prepare(
+					"UPDATE api_tokens SET last_used_day = ? WHERE id = ? AND (last_used_day IS NULL OR last_used_day <> ?)",
+				)
+					.bind(day, row.id, day)
+					.run();
+			return {
+				kind: "api_token",
+				id: row.id,
+				name: row.name,
+				role: row.role,
+				games: games(row.games),
+				write: row.write === 1,
+			};
+		}
 	}
 	const token = env.ADMIN_TOKEN;
 	if (!token) return null;
@@ -165,7 +177,9 @@ export async function authenticate(req: Request, env: Env): Promise<Principal | 
 		const [, id, gen, issued] = parts;
 		if (!/^\d+$/.test(gen) || !fresh(issued) || !(await same(cookie, await userSession(env, id, Number(gen), issued))))
 			return null;
-		const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(id).first<User>();
+		const user = await env.DB.prepare("SELECT id, name, role, games, gen, disabled_at FROM users WHERE id = ?")
+			.bind(id)
+			.first<SessionUser>();
 		if (!user || user.disabled_at !== null || user.gen !== Number(gen)) return null;
 		return { kind: "user", id: user.id, name: user.name, role: user.role, games: games(user.games), write: true };
 	}

@@ -338,6 +338,36 @@ test("a user signs in with email and password and gets their own role", async ()
 		demo_id: "demo",
 		features: {},
 	});
+	const refused = await api<Refusal>("/games", { token: null, headers: { cookie: cookie.split(";")[0] } });
+	assert.equal(refused.status, 403);
+	assert.equal(refused.body.error, "Your account can't use this yet.");
+	assert.equal(
+		(await api("/me", { method: "POST", token: null, headers: { cookie: cookie.split(";")[0] } })).status,
+		403,
+	);
+});
+
+test("API tokens can identify themselves but cannot access games, and stop working with their owner", async () => {
+	await account("token-owner");
+	const token = "mw_owned_secret";
+	const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))).toString("hex");
+	await env.DB.prepare(
+		"INSERT INTO api_tokens (id, hash, name, user_id, role, games, created_at) VALUES ('owned', ?, 'Agent', 'token-owner', 'owner', '*', 0)",
+	)
+		.bind(hash)
+		.run();
+	const me = await api<{ kind: string }>("/me", { token });
+	assert.equal(me.status, 200);
+	assert.equal(me.body.kind, "api_token");
+	const refused = await api<Refusal>("/games", { token });
+	assert.equal(refused.status, 403);
+	assert.equal(refused.body.error, "Your account can't use this yet.");
+	await env.DB.prepare("UPDATE users SET disabled_at = 0 WHERE id = 'token-owner'").run();
+	assert.equal((await api("/me", { token })).status, 401);
+	await env.DB.prepare("UPDATE users SET disabled_at = NULL WHERE id = 'token-owner'").run();
+	assert.equal((await api("/me", { token })).status, 200);
+	await env.DB.prepare("DELETE FROM users WHERE id = 'token-owner'").run();
+	assert.equal((await api("/me", { token })).status, 401);
 });
 
 test("bumping gen ends the user's sessions", async () => {

@@ -2,8 +2,9 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { userSession } from "../../src/auth.ts";
 import type { Summary } from "../../src/metrics.ts";
-import { api, batch, call, count, mcp, post, type Rpc, send, useWorker } from "../worker.ts";
+import { api, batch, call, count, env, mcp, post, type Rpc, send, useWorker } from "../worker.ts";
 
 // The parts of each reply these tests read.
 type Tool = {
@@ -29,6 +30,30 @@ test("mcp needs the admin token as a Bearer token", async () => {
 	assert.equal((await mcp("tools/list", {}, { token: null })).status, 401);
 	assert.equal((await mcp("tools/list", {}, { token: "wrong" })).status, 401);
 	assert.equal((await mcp("tools/list", {}, { headers: { origin: "https://evil.example" } })).status, 403);
+});
+
+test("mcp refuses API tokens and user sessions until roles are checked", async () => {
+	const token = "mw_mcp_secret";
+	const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))).toString("hex");
+	await env.DB.prepare(
+		"INSERT INTO api_tokens (id, hash, name, role, games, write, created_at) VALUES ('mcp', ?, 'Agent', 'owner', '*', 1, 0)",
+	)
+		.bind(hash)
+		.run();
+	assert.equal((await mcp("tools/list", {}, { token })).status, 401);
+	await env.DB.prepare(
+		"INSERT INTO users (id, email, name, role, created_at) VALUES ('mcp-user', 'mcp@example.test', 'Owner', 'owner', 0)",
+	).run();
+	assert.equal(
+		(
+			await mcp(
+				"tools/list",
+				{},
+				{ token: null, headers: { cookie: `mw_session=${await userSession(env, "mcp-user", 0)}` } },
+			)
+		).status,
+		401,
+	);
 });
 
 test("mcp initialize negotiates a version and lists job-shaped tools", async () => {

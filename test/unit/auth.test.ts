@@ -197,6 +197,19 @@ const owner: Principal = {
 	write: true,
 };
 
+test("an unmatched mw_ Bearer can be the admin token but never falls back to a cookie", async () => {
+	// This lookup only needs prepare/bind/first; no Worker listener is available in the sandbox.
+	const bindings = {
+		ADMIN_TOKEN: "mw_x",
+		DB: { prepare: () => ({ bind: () => ({ first: async () => null }) }) },
+	} as unknown as Env;
+	assert.deepEqual(await authenticate(request("Bearer mw_x"), bindings), owner);
+	assert.equal(
+		await authenticate(request("Bearer mw_wrong", await sessionValue(bindings.ADMIN_TOKEN)), bindings),
+		null,
+	);
+});
+
 test("admin credentials retain their principal and invalid headers never fall back to cookies", async () => {
 	// Admin authentication must never need a database or any other binding.
 	const env = { ADMIN_TOKEN: "s3cret" } as Env;
@@ -293,5 +306,6 @@ describe("authentication", () => {
 		assert.equal(await authenticate(request(`Bearer ${token}`), env), null);
 		await env.DB.prepare("UPDATE api_tokens SET expires_at = NULL, revoked_at = 0 WHERE id = 't1'").run();
 		assert.equal(await authenticate(request(`Bearer ${token}`), env), null);
+		assert.equal(await authenticate(request(`Bearer ${token}`), { ...env, ADMIN_TOKEN: token }), null);
 	});
 });
