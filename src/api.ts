@@ -24,7 +24,7 @@ import { can, canAddGames } from "./roles.ts";
 import { dispatch, HttpError, type PublicCtx, type RouteCtx } from "./routes.ts";
 import { asText } from "./validate.ts";
 
-const json = (data: unknown, init?: { status?: number; headers?: Record<string, string> }) =>
+export const json = (data: unknown, init?: { status?: number; headers?: Record<string, string> }) =>
 	Response.json(data, { ...init, headers: { "cache-control": "no-store", ...init?.headers } });
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -42,7 +42,7 @@ function filters(p: URLSearchParams): Filters {
 	return { from, to, platform, runtime, version: p.get("version") || null, country: p.get("country") || null };
 }
 
-async function body(req: Request): Promise<Record<string, unknown>> {
+export async function body(req: Request): Promise<Record<string, unknown>> {
 	try {
 		const b = await req.json();
 		if (b && typeof b === "object" && !Array.isArray(b)) return b as Record<string, unknown>;

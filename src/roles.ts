@@ -30,3 +30,14 @@ export function can(p: Principal, action: Action, gameId?: string): boolean {
 export function canAddGames(p: Principal): boolean {
 	return can(p, "manage_games") && (p.role === "owner" || p.games === "*");
 }
+
+const rank: Record<Role, number> = { owner: 4, admin: 3, editor: 2, viewer: 1 };
+
+export function contains(caller: Principal, target: { role: Role; games: "*" | string[] }): boolean {
+	return (
+		caller.kind === "admin_token" ||
+		caller.role === "owner" ||
+		(rank[target.role] <= rank[caller.role] &&
+			(caller.games === "*" || (target.games !== "*" && target.games.every((id) => caller.games.includes(id)))))
+	);
+}

@@ -1,9 +1,11 @@
-import type { Principal, Role } from "./roles.ts";
+import { contains, type Principal, type Role } from "./roles.ts";
 
 export { type Action, can, type Principal, type Role, seesGame } from "./roles.ts";
 
 const enc = new TextEncoder();
 const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+export const digest = async (value: string): Promise<string> =>
+	hex(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(value))));
 const validSalt = (salt: string) => /^[0-9a-f]{32}$/i.test(salt);
 
 export async function hashPassword(pw: string, salt?: string): Promise<{ hash: string; salt: string }> {
@@ -115,7 +117,7 @@ export async function authenticate(req: Request, env: Env): Promise<Principal | 
 	const header = req.headers.get("authorization") ?? "";
 	if (header.startsWith("Bearer mw_")) {
 		const value = header.slice(7);
-		const hash = hex(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(value))));
+		const hash = await digest(value);
 		const row = await env.DB.prepare(
 			"SELECT id, name, role, games, write, user_id, last_used_day, expires_at, revoked_at FROM api_tokens WHERE hash = ?",
 		)
@@ -129,14 +131,27 @@ export async function authenticate(req: Request, env: Env): Promise<Principal | 
 				(row.expires_at !== null && row.expires_at <= Date.now())
 			)
 				return null;
-			if (row.user_id !== null) {
-				const user = await env.DB.prepare("SELECT disabled_at FROM users WHERE id = ?")
-					.bind(row.user_id)
-					.first<{ disabled_at: number | null }>();
-				if (!user || user.disabled_at !== null) return null;
-			}
-			const scope = games(row.games);
+			let scope = games(row.games);
 			if (scope === null) return null;
+			let role = row.role;
+			if (row.user_id !== null) {
+				const user = await env.DB.prepare("SELECT role, games, disabled_at FROM users WHERE id = ?")
+					.bind(row.user_id)
+					.first<Pick<SessionUser, "role" | "games" | "disabled_at">>();
+				if (!user || user.disabled_at !== null) return null;
+				const userGames = games(user.games);
+				if (userGames === null) return null;
+				const creator: Principal = {
+					kind: "user",
+					id: row.user_id,
+					name: "",
+					role: user.role,
+					games: userGames,
+					write: true,
+				};
+				if (!contains(creator, { role, games: [] })) role = user.role;
+				scope = scope === "*" ? userGames : userGames === "*" ? scope : scope.filter((id) => userGames.includes(id));
+			}
 			const day = new Date().toISOString().slice(0, 10);
 			if (row.last_used_day !== day)
 				await env.DB.prepare(
@@ -148,7 +163,7 @@ export async function authenticate(req: Request, env: Env): Promise<Principal | 
 				kind: "api_token",
 				id: row.id,
 				name: row.name,
-				role: row.role,
+				role,
 				games: scope,
 				write: row.write === 1,
 			};

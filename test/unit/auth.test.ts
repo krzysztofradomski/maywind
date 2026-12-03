@@ -17,7 +17,7 @@ import {
 	userSession,
 } from "../../src/auth.ts";
 import { can as pureCan, seesGame as pureSeesGame } from "../../src/roles.ts";
-import { env, oneRow, useWorker } from "../worker.ts";
+import { api, env, oneRow, useWorker } from "../worker.ts";
 
 const p = (role: Role, games: "*" | string[] = "*", write = true): Principal => ({
 	kind: "user",
@@ -338,4 +338,35 @@ test("malformed stored game scopes fail authentication for users and API tokens"
 		assert.equal(await authenticate(request(undefined, await userSession(bindings, "scope", 0)), bindings), null);
 		assert.equal(await authenticate(request("Bearer mw_scope_secret"), bindings), null);
 	}
+});
+
+describe("tokens follow their creator's current access", () => {
+	useWorker();
+	test("narrowing a member limits older tokens and demotion refuses tune routes", async () => {
+		await env.DB.prepare(
+			"INSERT INTO users (id, email, name, role, games, created_at) VALUES ('creator', 'creator@example.test', 'Creator', 'admin', '*', 0)",
+		).run();
+		const token = "mw_narrow_secret";
+		const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))).toString("hex");
+		await env.DB.prepare(
+			"INSERT INTO api_tokens (id, hash, name, user_id, role, games, write, created_at) VALUES ('narrow', ?, 'Agent', 'creator', 'admin', '*', 1, 0)",
+		)
+			.bind(hash)
+			.run();
+		assert.equal((await authenticate(request(`Bearer ${token}`), env))?.role, "admin");
+		await env.DB.prepare("UPDATE users SET role = 'viewer', games = '[\"A\"]' WHERE id = 'creator'").run();
+		const principal = await authenticate(request(`Bearer ${token}`), env);
+		assert.equal(principal?.role, "viewer");
+		assert.deepEqual(principal?.games, ["A"]);
+		assert.equal((await api("/games/A/config", { method: "PUT", token, body: {} })).status, 403);
+		assert.equal((await api("/games/B/config", { token })).status, 404);
+		await env.DB.prepare("UPDATE api_tokens SET role = 'editor', games = '[\"A\",\"B\"]' WHERE id = 'narrow'").run();
+		await env.DB.prepare("UPDATE users SET role = 'admin', games = '[\"B\"]' WHERE id = 'creator'").run();
+		assert.equal((await authenticate(request(`Bearer ${token}`), env))?.role, "editor");
+		assert.deepEqual((await authenticate(request(`Bearer ${token}`), env))?.games, ["B"]);
+		await env.DB.prepare("UPDATE users SET games = '*' WHERE id = 'creator'").run();
+		assert.deepEqual((await authenticate(request(`Bearer ${token}`), env))?.games, ["A", "B"]);
+		await env.DB.prepare("UPDATE users SET games = '{}' WHERE id = 'creator'").run();
+		assert.equal(await authenticate(request(`Bearer ${token}`), env), null);
+	});
 });

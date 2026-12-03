@@ -18,3 +18,16 @@ test("adding games requires manage_games and access to every game, with the owne
 				assert.equal(roles.canAddGames(principal), write && (role === "owner" || (role === "admin" && games === "*")));
 			}
 });
+
+test("containing access compares role rank and the complete game scope", () => {
+	const caller: roles.Principal = { kind: "user", id: "u", name: "Admin", role: "admin", games: ["A"], write: true };
+	assert.equal(roles.contains(caller, { role: "viewer", games: ["A"] }), true);
+	assert.equal(roles.contains(caller, { role: "admin", games: [] }), true);
+	assert.equal(roles.contains(caller, { role: "viewer", games: ["B"] }), false);
+	assert.equal(roles.contains(caller, { role: "admin", games: "*" }), false);
+	assert.equal(roles.contains(caller, { role: "owner", games: ["A"] }), false);
+	assert.equal(roles.contains({ ...caller, games: "*" }, { role: "admin", games: ["B"] }), true);
+	assert.equal(roles.contains({ ...caller, games: "*" }, { role: "admin", games: "*" }), true);
+	assert.equal(roles.contains({ ...caller, role: "owner", games: [] }, { role: "owner", games: "*" }), true);
+	assert.equal(roles.contains({ ...caller, kind: "admin_token", games: [] }, { role: "owner", games: "*" }), true);
+});

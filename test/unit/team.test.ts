@@ -1,8 +1,8 @@
 // Organisation API: invitations, account changes and scoped API tokens.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Role, userSession } from "../../src/auth.ts";
-import { api, env, oneRow, useWorker } from "../worker.ts";
+import { hashPassword, type Role, userSession } from "../../src/auth.ts";
+import { api, env, handle, oneRow, useWorker } from "../worker.ts";
 
 useWorker();
 type Invitation = { id: string; link: string };
@@ -92,6 +92,7 @@ test("an admin can't demote an owner", async () => {
 	const owner = await member("owner");
 	const admin = await member("admin");
 	assert.equal((await api(`/users/${owner.id}`, { ...admin, method: "PATCH", body: { role: "viewer" } })).status, 403);
+	assert.equal((await oneRow<{ role: Role }>("SELECT role FROM users WHERE id = ?", owner.id)).role, "owner");
 });
 
 test("a revoked token stops at once", async () => {
@@ -206,7 +207,7 @@ test("expired links cannot set a password and link lifetimes use milliseconds", 
 	assert.ok(Math.abs(row.expires_at - Date.now() - 86400000) < 10000);
 });
 
-test("read-only creators cannot mint writable tokens and admin-created tokens have no member", async () => {
+test("API tokens cannot mint children and admin-created tokens have no member", async () => {
 	const mint = (body: Record<string, unknown>, token?: string) =>
 		api<Minted>("/tokens", { method: "POST", token, body });
 	const created = await mint({ name: "Read only", role: "admin", games: "*", write: false });
@@ -223,16 +224,228 @@ test("read-only creators cannot mint writable tokens and admin-created tokens ha
 		{ name: "Read only child", role: "viewer", games: ["A"], write: false, expires_days: 1 },
 		created.body.token,
 	);
-	assert.equal(allowed.status, 201);
+	assert.equal(allowed.status, 403);
+	assert.deepEqual(allowed.body, { error: "Create tokens while signed in." });
+	const expiring = await mint({ name: "Expiring", role: "viewer", games: ["A"], write: false, expires_days: 1 });
+	assert.equal(expiring.status, 201);
 	const row = await oneRow<{ hash: string; expires_at: number }>(
 		"SELECT hash, expires_at FROM api_tokens WHERE id = ?",
-		allowed.body.id,
+		expiring.body.id,
 	);
 	assert.equal(
 		row.hash,
-		Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(allowed.body.token))).toString("hex"),
+		Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(expiring.body.token))).toString("hex"),
 	);
 	assert.ok(Math.abs(row.expires_at - Date.now() - 86400000) < 10000);
 	const listed = await api<{ tokens: Record<string, unknown>[] }>("/tokens");
 	assert.ok(listed.body.tokens.every((t) => !("hash" in t)));
+});
+
+test("a scoped admin cannot widen itself, grant all games, or reset an unscoped admin", async () => {
+	const admin = await member("admin", ["A"]);
+	const unscoped = await member("admin");
+	for (const body of [{ games: "*" }, { role: "viewer" }]) {
+		const response = await api(`/users/${admin.id}`, { ...admin, method: "PATCH", body });
+		assert.equal(response.status, 403);
+		assert.deepEqual(response.body, { error: "You can't change your own access." });
+	}
+	const created = await api("/users", {
+		...admin,
+		method: "POST",
+		body: { email: `${crypto.randomUUID()}@example.test`, name: "Admin", role: "admin", games: "*" },
+	});
+	assert.equal(created.status, 403);
+	assert.deepEqual(created.body, { error: "You can't give more access than you have." });
+	for (const [path, method, body] of [
+		[`/users/${unscoped.id}/reset`, "POST", {}],
+		[`/users/${unscoped.id}`, "PATCH", { games: ["A"] }],
+		[`/users/${unscoped.id}`, "PATCH", { disabled: true }],
+	] as const) {
+		const response = await api(path, { ...admin, method, body });
+		assert.equal(response.status, 403);
+		assert.deepEqual(response.body, { error: "You can't change a member with more access than you have." });
+	}
+	const viewer = await api<Invitation>("/users", {
+		...admin,
+		method: "POST",
+		body: { email: `${crypto.randomUUID()}@example.test`, name: "Viewer", role: "viewer", games: ["A"] },
+	});
+	assert.equal(viewer.status, 201);
+	assert.equal(
+		(await api(`/users/${viewer.body.id}`, { ...admin, method: "PATCH", body: { games: "*" } })).status,
+		403,
+	);
+	assert.equal((await api(`/users/${admin.id}`, { ...admin, method: "PATCH", body: { disabled: true } })).status, 200);
+});
+
+test("an admin cannot create, reset or disable an owner", async () => {
+	const admin = await member("admin");
+	const owner = await member("owner");
+	assert.equal(
+		(
+			await api("/users", {
+				...admin,
+				method: "POST",
+				body: {
+					email: `${crypto.randomUUID()}@example.test`,
+					name: "Owner",
+					role: "owner",
+					games: "*",
+				},
+			})
+		).status,
+		403,
+	);
+	assert.equal((await api(`/users/${owner.id}/reset`, { ...admin, method: "POST" })).status, 403);
+	assert.equal((await api(`/users/${owner.id}`, { ...admin, method: "PATCH", body: { disabled: true } })).status, 403);
+	assert.equal(
+		(await oneRow<{ disabled_at: number | null }>("SELECT disabled_at FROM users WHERE id = ?", owner.id)).disabled_at,
+		null,
+	);
+});
+
+test("scope is checked before game existence for member and token grants", async () => {
+	const id = crypto.randomUUID();
+	const email = `${id}@example.test`;
+	const { hash, salt } = await hashPassword(password);
+	await env.DB.prepare(
+		"INSERT INTO users (id, email, name, role, games, pw_hash, pw_salt, created_at) VALUES (?, ?, 'Admin', 'admin', ?, ?, ?, 0)",
+	)
+		.bind(id, email, JSON.stringify(["A", "visible-missing"]), hash, salt)
+		.run();
+	const login = await api("/login", { method: "POST", token: null, body: { email, password } });
+	assert.equal(login.status, 200);
+	const admin = { id, token: null, headers: { cookie: login.headers.get("set-cookie")!.split(";")[0] } };
+	const viewer = await member("viewer", ["A"]);
+	for (const games of [["B"], ["missing"], ["visible-missing", "B"]]) {
+		for (const [path, method, body] of [
+			["/users", "POST", { email: `${crypto.randomUUID()}@example.test`, name: "Viewer", role: "viewer", games }],
+			[`/users/${viewer.id}`, "PATCH", { games }],
+			["/tokens", "POST", { name: "Agent", role: "viewer", games, write: false }],
+		] as const) {
+			const response = await api(path, { ...admin, method, body });
+			assert.equal(response.status, 403);
+			assert.deepEqual(response.body, { error: "You can't give more access than you have." });
+		}
+	}
+	for (const path of ["/users", "/tokens", `/users/${viewer.id}`]) {
+		const response = await api(path, {
+			...admin,
+			method: path.startsWith("/users/") ? "PATCH" : "POST",
+			body: {
+				email: `${crypto.randomUUID()}@example.test`,
+				name: "Visible",
+				role: "viewer",
+				games: ["visible-missing"],
+				write: false,
+			},
+		});
+		assert.equal(response.status, 400);
+		assert.deepEqual(response.body, { error: "Choose existing game ids." });
+	}
+});
+
+test("revoking another member's token requires containing its owner's current access", async () => {
+	const admin = await member("admin", ["A"]);
+	const user = await member("admin");
+	const minted = await api<Minted>("/tokens", {
+		...user,
+		method: "POST",
+		body: { name: "Agent", role: "viewer", games: ["A"], write: false },
+	});
+	assert.equal(minted.status, 201);
+	assert.equal((await api(`/tokens/${minted.body.id}`, { ...admin, method: "DELETE" })).status, 403);
+	assert.equal(
+		(await oneRow<{ revoked_at: number | null }>("SELECT revoked_at FROM api_tokens WHERE id = ?", minted.body.id))
+			.revoked_at,
+		null,
+	);
+	assert.equal((await api(`/users/${user.id}`, { method: "PATCH", body: { games: ["A"] } })).status, 200);
+	assert.equal((await api(`/tokens/${minted.body.id}`, { ...admin, method: "DELETE" })).status, 200);
+	const unowned = await api<Minted>("/tokens", {
+		method: "POST",
+		body: { name: "Deployment", role: "viewer", games: ["A"], write: false },
+	});
+	assert.equal((await api(`/tokens/${unowned.body.id}`, { ...admin, method: "DELETE" })).status, 403);
+});
+
+test("new reset links supersede older resets and acceptance consumes all unused links", async () => {
+	const created = await api<Invitation>("/users", {
+		method: "POST",
+		body: { email: `${crypto.randomUUID()}@example.test`, name: "Pending", role: "viewer", games: "*" },
+	});
+	const first = await api<{ link: string }>(`/users/${created.body.id}/reset`, { method: "POST" });
+	const second = await api<{ link: string }>(`/users/${created.body.id}/reset`, { method: "POST" });
+	const call = (link: string) => api(invitePath(link), { method: "POST", token: null, body: { password } });
+	assert.equal((await call(first.body.link)).status, 410);
+	assert.equal((await call(second.body.link)).status, 200);
+	assert.equal((await call(first.body.link)).status, 410);
+	assert.equal((await call(created.body.link)).status, 410);
+	assert.equal(
+		(
+			await oneRow<{ n: number }>(
+				"SELECT count(*) AS n FROM invites WHERE user_id = ? AND used_at IS NULL",
+				created.body.id,
+			)
+		).n,
+		0,
+	);
+});
+
+test("a disabled member cannot consume a reset link", async () => {
+	const user = await member("viewer");
+	const reset = await api<{ link: string }>(`/users/${user.id}/reset`, { method: "POST" });
+	await api(`/users/${user.id}`, { method: "PATCH", body: { disabled: true } });
+	const response = await api(invitePath(reset.body.link), { method: "POST", token: null, body: { password } });
+	assert.equal(response.status, 410);
+	assert.equal(
+		(
+			await oneRow<{ used_at: number | null }>(
+				"SELECT used_at FROM invites WHERE user_id = ? AND purpose = 'reset'",
+				user.id,
+			)
+		).used_at,
+		null,
+	);
+	await api(`/users/${user.id}`, { method: "PATCH", body: { disabled: false } });
+	assert.equal(
+		(await api(invitePath(reset.body.link), { method: "POST", token: null, body: { password } })).status,
+		200,
+	);
+});
+
+test("without an admin token the last enabled owner cannot be disabled or demoted", async () => {
+	const owner = await member("owner");
+	const minted = await api<Minted>("/tokens", {
+		...owner,
+		method: "POST",
+		body: { name: "Owner", role: "owner", games: "*", write: true },
+	});
+	const { results: others } = await env.DB.prepare(
+		"SELECT id FROM users WHERE role = 'owner' AND disabled_at IS NULL AND id <> ?",
+	)
+		.bind(owner.id)
+		.all<{ id: string }>();
+	await env.DB.prepare("UPDATE users SET disabled_at = 1 WHERE role = 'owner' AND id <> ?").bind(owner.id).run();
+	try {
+		for (const body of [{ disabled: true }, { role: "viewer" }]) {
+			const response = await handle(
+				new Request(`http://x/api/users/${owner.id}`, {
+					method: "PATCH",
+					headers: { authorization: `Bearer ${minted.body.token}` },
+					body: JSON.stringify(body),
+				}),
+				{ ...env, ADMIN_TOKEN: "" },
+			);
+			assert.equal(response.status, 409);
+			assert.deepEqual(await response.json(), { error: "Keep at least one enabled owner." });
+		}
+		assert.deepEqual(await oneRow("SELECT role, disabled_at FROM users WHERE id = ?", owner.id), {
+			role: "owner",
+			disabled_at: null,
+		});
+	} finally {
+		for (const other of others)
+			await env.DB.prepare("UPDATE users SET disabled_at = NULL WHERE id = ?").bind(other.id).run();
+	}
 });

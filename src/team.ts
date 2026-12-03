@@ -1,27 +1,13 @@
 // Deployment-wide accounts and API tokens. Game data stays behind the game store.
-import { can, hashPassword, type Role, sessionResponse, userSession } from "./auth.ts";
+import { body, json } from "./api.ts";
+import { can, digest, hashPassword, type Role, sessionResponse, userSession } from "./auth.ts";
 import { listProjects, randomHex } from "./db.ts";
+import { contains } from "./roles.ts";
 import { HttpError, type PublicCtx, type RouteCtx } from "./routes.ts";
 
-const json = (value: unknown, status = 200) =>
-	Response.json(value, { status, headers: { "cache-control": "no-store" } });
 const DAY = 86400000;
-const rank: Record<Role, number> = { owner: 4, admin: 3, editor: 2, viewer: 1 };
 const expired = () => new HttpError(410, "This link has expired. Ask for a new one.");
-const digest = async (value: string) =>
-	Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))), (b) =>
-		b.toString(16).padStart(2, "0"),
-	).join("");
 
-async function body(req: Request): Promise<Record<string, unknown>> {
-	try {
-		const value: unknown = await req.json();
-		if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
-	} catch {
-		/* fall through */
-	}
-	throw new HttpError(400, "Send a JSON object.");
-}
 function text(value: unknown, field: string): string {
 	if (typeof value !== "string" || !value.trim() || value.length > 200)
 		throw new HttpError(400, `Send ${field} as text, up to 200 characters.`);
@@ -32,20 +18,26 @@ function role(value: unknown): Role {
 		throw new HttpError(400, "role must be owner, admin, editor or viewer.");
 	return value;
 }
-async function games(c: RouteCtx, value: unknown): Promise<"*" | string[]> {
-	if (value === "*") return value;
-	if (!Array.isArray(value) || value.length > 200 || !value.every((id): id is string => typeof id === "string"))
+async function games(c: RouteCtx, value: unknown, role: Role): Promise<"*" | string[]> {
+	if (
+		value !== "*" &&
+		(!Array.isArray(value) || value.length > 200 || !value.every((id): id is string => typeof id === "string"))
+	)
 		throw new HttpError(400, 'games must be "*" or an array of up to 200 existing game ids.');
+	if (!contains(c.p, { role, games: value })) throw new HttpError(403, "You can't give more access than you have.");
+	if (value === "*") return value;
 	const known = new Set((await listProjects(c.env.DB)).map((g) => g.id));
 	if (!value.every((id) => known.has(id))) throw new HttpError(400, "Choose existing game ids.");
 	return value;
 }
 const storedGames = (value: "*" | string[]) => (value === "*" ? "*" : JSON.stringify(value));
-function ownerChange(c: RouteCtx, current?: Role, next?: Role) {
-	if (c.p.role !== "owner" && (current === "owner" || next === "owner"))
-		throw new HttpError(403, "Only an owner can change an owner or make another owner.");
-}
 type User = { id: string; role: Role; games: string; gen: number; disabled_at: number | null };
+function currentAccess(c: RouteCtx, current: User) {
+	if (
+		!contains(c.p, { role: current.role, games: current.games === "*" ? "*" : (JSON.parse(current.games) as string[]) })
+	)
+		throw new HttpError(403, "You can't change a member with more access than you have.");
+}
 async function user(c: RouteCtx): Promise<User> {
 	const found = await c.env.DB.prepare("SELECT id, role, games, gen, disabled_at FROM users WHERE id = ?")
 		.bind(c.params.user)
@@ -55,9 +47,19 @@ async function user(c: RouteCtx): Promise<User> {
 }
 async function link(c: RouteCtx, id: string, purpose: "invite" | "reset") {
 	const token = randomHex(24);
-	await c.env.DB.prepare("INSERT INTO invites (token_hash, user_id, purpose, expires_at) VALUES (?, ?, ?, ?)")
-		.bind(await digest(token), id, purpose, Date.now() + (purpose === "invite" ? 7 : 1) * DAY)
-		.run();
+	await c.env.DB.batch([
+		c.env.DB.prepare("UPDATE invites SET used_at = ? WHERE user_id = ? AND purpose = ? AND used_at IS NULL").bind(
+			Date.now(),
+			id,
+			purpose,
+		),
+		c.env.DB.prepare("INSERT INTO invites (token_hash, user_id, purpose, expires_at) VALUES (?, ?, ?, ?)").bind(
+			await digest(token),
+			id,
+			purpose,
+			Date.now() + (purpose === "invite" ? 7 : 1) * DAY,
+		),
+	]);
 	return `${c.url.origin}/#/invite/${token}`;
 }
 export async function users(c: RouteCtx) {
@@ -72,8 +74,7 @@ export async function createUser(c: RouteCtx) {
 	if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, "Send a valid email address.");
 	const name = text(b.name, "name");
 	const next = role(b.role);
-	ownerChange(c, undefined, next);
-	const scope = storedGames(await games(c, b.games));
+	const scope = storedGames(await games(c, b.games, next));
 	const id = `u_${randomHex(8)}`;
 	const result = await c.env.DB.prepare(
 		"INSERT INTO users (id, email, name, role, games, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(email) DO NOTHING",
@@ -81,14 +82,16 @@ export async function createUser(c: RouteCtx) {
 		.bind(id, email, name, next, scope, Date.now())
 		.run();
 	if (!result.meta.changes) throw new HttpError(409, "Someone with that email is already a member.");
-	return json({ id, link: await link(c, id, "invite") }, 201);
+	return json({ id, link: await link(c, id, "invite") }, { status: 201 });
 }
 export async function updateUser(c: RouteCtx) {
 	const b = await body(c.req);
 	const current = await user(c);
 	const next = b.role === undefined ? current.role : role(b.role);
-	ownerChange(c, current.role, next);
-	const scope = b.games === undefined ? current.games : storedGames(await games(c, b.games));
+	if (c.p.kind === "user" && c.p.id === current.id && (b.role !== undefined || b.games !== undefined))
+		throw new HttpError(403, "You can't change your own access.");
+	currentAccess(c, current);
+	const scope = b.games === undefined ? current.games : storedGames(await games(c, b.games, next));
 	if (b.disabled !== undefined && typeof b.disabled !== "boolean")
 		throw new HttpError(400, "disabled must be true or false.");
 	const disabled = b.disabled === undefined ? current.disabled_at : b.disabled ? Date.now() : null;
@@ -99,13 +102,16 @@ export async function updateUser(c: RouteCtx) {
 		OR EXISTS (SELECT 1 FROM users AS other WHERE other.role = 'owner' AND other.disabled_at IS NULL AND other.id <> users.id))`)
 			.bind(next, scope, disabled, current.id, current.gen, !!c.env.ADMIN_TOKEN, next, disabled)
 			.run();
-	if (!result.meta.changes)
-		throw new HttpError(409, "Keep an enabled owner, or set an admin token. Reload the member and try again.");
+	if (!result.meta.changes) {
+		const latest = await user(c);
+		if (latest.gen !== current.gen) throw new HttpError(409, "Reload the member and try again.");
+		throw new HttpError(409, "Keep at least one enabled owner.");
+	}
 	return json({ ok: true });
 }
 export async function resetUser(c: RouteCtx) {
 	const current = await user(c);
-	ownerChange(c, current.role);
+	currentAccess(c, current);
 	return json({ link: await link(c, current.id, "reset") });
 }
 export async function acceptInvite(c: PublicCtx) {
@@ -133,8 +139,10 @@ export async function acceptInvite(c: PublicCtx) {
 			now,
 		),
 		c.env.DB.prepare(
-			"UPDATE invites SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND EXISTS (SELECT 1 FROM users WHERE id = invites.user_id AND disabled_at IS NULL)",
-		).bind(now, tokenHash),
+			`UPDATE invites SET used_at = ? WHERE user_id = ? AND used_at IS NULL
+			AND EXISTS (SELECT 1 FROM users WHERE id = invites.user_id AND disabled_at IS NULL)
+			AND EXISTS (SELECT 1 FROM invites AS accepted WHERE accepted.token_hash = ? AND accepted.used_at IS NULL AND accepted.expires_at > ?)`,
+		).bind(now, found.user_id, tokenHash, now),
 	]);
 	if (!changed.meta.changes) throw expired();
 	const signed = await c.env.DB.prepare("SELECT gen FROM users WHERE id = ?")
@@ -166,15 +174,15 @@ export async function tokens(c: RouteCtx) {
 	return json({ tokens: (await query.all()).results });
 }
 export async function createToken(c: RouteCtx) {
+	if (c.p.kind === "api_token") throw new HttpError(403, "Create tokens while signed in.");
 	const b = await body(c.req);
 	const name = text(b.name, "name");
 	const next = role(b.role);
-	const scope = await games(c, b.games);
+	if (!contains(c.p, { role: next, games: [] }))
+		throw new HttpError(403, "A token can't have more than your own role.");
+	const scope = await games(c, b.games, next);
 	if (typeof b.write !== "boolean") throw new HttpError(400, "write must be true or false.");
 	if (c.p.kind !== "admin_token") {
-		if (rank[next] > rank[c.p.role]) throw new HttpError(403, "A token can't have more than your own role.");
-		if (c.p.games !== "*" && (scope === "*" || !scope.every((id) => c.p.games.includes(id))))
-			throw new HttpError(403, "A token can't see games outside your own scope.");
 		if (b.write && !c.p.write) throw new HttpError(403, "A read-only token can't create a writable token.");
 	}
 	if (
@@ -202,7 +210,7 @@ export async function createToken(c: RouteCtx) {
 			typeof b.expires_days === "number" ? Date.now() + b.expires_days * DAY : null,
 		)
 		.run();
-	return json({ id, token }, 201);
+	return json({ id, token }, { status: 201 });
 }
 export async function revokeToken(c: RouteCtx) {
 	const found = await c.env.DB.prepare("SELECT user_id FROM api_tokens WHERE id = ?")
@@ -211,6 +219,16 @@ export async function revokeToken(c: RouteCtx) {
 	if (!found) throw new HttpError(404, "No such token.");
 	if (!can(c.p, "manage_team") && (found.user_id === null || found.user_id !== (await creator(c))))
 		throw new HttpError(403, "Only the token's owner or a team manager can revoke it.");
+	if (found.user_id === null || found.user_id !== (await creator(c))) {
+		if (c.p.kind !== "admin_token" && c.p.role !== "owner") {
+			if (found.user_id === null) throw new HttpError(403, "You can't change a member with more access than you have.");
+			const owner = await c.env.DB.prepare("SELECT id, role, games, gen, disabled_at FROM users WHERE id = ?")
+				.bind(found.user_id)
+				.first<User>();
+			if (!owner) throw new HttpError(403, "You can't change a member with more access than you have.");
+			currentAccess(c, owner);
+		}
+	}
 	await c.env.DB.prepare("UPDATE api_tokens SET revoked_at = coalesce(revoked_at, ?) WHERE id = ?")
 		.bind(Date.now(), c.params.token)
 		.run();

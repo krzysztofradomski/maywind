@@ -86,7 +86,7 @@ for (const route of ROUTES) {
 			// These routes have no :game: creation needs all games, and demo writes target DEMO_ID.
 			const allowed =
 				role === "read-only token"
-					? need === "read"
+					? need === "read" && !(route.method === "POST" && route.path === "/tokens")
 					: route.method === "POST" && route.path === "/games"
 						? canAddGames(principal)
 						: can(principal, need, route.path === "/demo" ? DEMO_ID : "A");
