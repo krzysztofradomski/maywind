@@ -5,13 +5,13 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { Window } from "happy-dom";
+import { type HTMLElement as PageElement, Window } from "happy-dom";
 import { getPlatformProxy } from "wrangler";
 import { handle } from "../worker.ts";
 
-let proxy, env;
+let proxy: Awaited<ReturnType<typeof getPlatformProxy<Env>>>, env: Env;
 before(async () => {
-	proxy = await getPlatformProxy({ configPath: "wrangler.jsonc", persist: false });
+	proxy = await getPlatformProxy<Env>({ configPath: "wrangler.jsonc", persist: false });
 	env = { ...proxy.env, ADMIN_TOKEN: "s3cret", INGEST_URL: "" };
 	const sql = readdirSync("migrations")
 		.sort()
@@ -31,8 +31,6 @@ before(async () => {
 });
 after(() => proxy?.dispose());
 
-// The tests replace browser globals with small fakes, which do not have the real ones' full types.
-const g = globalThis as any;
 test("each button on the example page sends what it says, and opting out stops it", async () => {
 	const html = readFileSync("example/index.html", "utf8");
 	const w = new Window({ url: "http://x/example/" });
@@ -42,20 +40,31 @@ test("each button on the example page sends what it says, and opting out stops i
 	const script = readFileSync("public/example/main.js", "utf8");
 	assert.match(script, /import \* as maywind from "\/sdk\/maywind\.js";/, "the page loads the SDK this Maywind serves");
 
-	const real = { fetch: g.fetch, setInterval: g.setInterval };
-	const pending = new Set();
-	for (const k of ["window", "document", "location", "localStorage"])
-		Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: w[k] });
-	g.addEventListener = w.addEventListener.bind(w);
-	Object.defineProperty(globalThis, "navigator", { configurable: true, writable: true, value: {} });
-	g.setInterval = () => 0;
-	g.fetch = (url: unknown, init: RequestInit = {}) => {
-		const u = new URL(String(url), "http://x");
-		const p = handle(new Request(`http://x${u.pathname}${u.search}`, { method: init.method, body: init.body }), env);
-		pending.add(p);
-		p.finally(() => pending.delete(p));
-		return p;
+	const real = { fetch: globalThis.fetch, setInterval: globalThis.setInterval };
+	const pending = new Set<Promise<Response>>();
+	// The page's own window, document, address and storage stand in for the browser's, with no timers and with
+	// requests going to the Worker.
+	const fromPage = {
+		window: w,
+		document: w.document,
+		location: w.location,
+		localStorage: w.localStorage,
+		navigator: {},
 	};
+	for (const [name, value] of Object.entries(fromPage))
+		Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+	Object.assign(globalThis, {
+		addEventListener: w.addEventListener.bind(w),
+		setInterval: () => 0,
+		fetch: (url: string | URL, init: RequestInit = {}) => {
+			const u = new URL(String(url), "http://x");
+			const p = handle(new Request(`http://x${u.pathname}${u.search}`, { method: init.method, body: init.body }), env);
+			pending.add(p);
+			const forget = () => pending.delete(p);
+			void p.then(forget, forget);
+			return p;
+		},
+	});
 	const drain = async () => {
 		for (let i = 0; i < 4; i++) {
 			await new Promise((r) => setImmediate(r));
@@ -68,12 +77,15 @@ test("each button on the example page sends what it says, and opting out stops i
 		const file = "test/.build/page.mjs";
 		writeFileSync(
 			file,
-			script.replace('"/sdk/maywind.js"', JSON.stringify(`${pathToFileURL(resolve("public/sdk/maywind.js"))}?example`)),
+			script.replace(
+				'"/sdk/maywind.js"',
+				JSON.stringify(`${pathToFileURL(resolve("public/sdk/maywind.js")).href}?example`),
+			),
 		);
-		await import(`${pathToFileURL(resolve(file))}?${Date.now()}`);
+		await import(`${pathToFileURL(resolve(file)).href}?${Date.now()}`);
 		await drain();
 
-		const $ = (id: string) => w.document.getElementById(id) as any;
+		const $ = (id: string) => w.document.getElementById(id) as PageElement;
 		assert.equal($("opt").textContent, "Opt out");
 		assert.match(
 			$("log").textContent,
@@ -89,7 +101,7 @@ test("each button on the example page sends what it says, and opting out stops i
 		const rows = (
 			await env.DB.prepare(
 				"SELECT type, name, status, value, item, currency, version FROM events WHERE project_id = 'demo' ORDER BY ts, rowid",
-			).all()
+			).all<{ type: string; name: string | null; status: string | null; value: number | null; version: string }>()
 		).results;
 		assert.deepEqual(
 			rows.map((r) => [r.type, r.name, r.status, r.value]),
@@ -111,13 +123,12 @@ test("each button on the example page sends what it says, and opting out stops i
 		$("flush").click();
 		await drain();
 		const count = async () =>
-			(await env.DB.prepare("SELECT COUNT(*) AS n FROM events WHERE project_id = 'demo'").first()).n;
+			(await env.DB.prepare("SELECT COUNT(*) AS n FROM events WHERE project_id = 'demo'").first<{ n: number }>())?.n;
 		assert.equal(await count(), rows.length, "nothing is sent while opted out");
 		$("opt").click();
 		assert.equal($("opt").textContent, "Opt out");
 	} finally {
-		g.fetch = real.fetch;
-		g.setInterval = real.setInterval;
+		Object.assign(globalThis, real);
 		await w.happyDOM.close();
 	}
 });

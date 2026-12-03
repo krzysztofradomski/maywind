@@ -4,20 +4,20 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 import { getPlatformProxy } from "wrangler";
-import { handle } from "../worker.ts";
+import type { Options } from "../../sdk/maywind.ts";
+import { type Created, handle } from "../worker.ts";
 
-// The tests replace browser globals with small fakes, which do not have the real ones' full types.
-const g = globalThis as any;
+type Sdk = typeof import("../../sdk/maywind.ts");
 const ENDPOINT = "https://mw.test";
-const realFetch = g.fetch,
-	realSetInterval = g.setInterval,
+const realFetch = globalThis.fetch,
+	realSetInterval = globalThis.setInterval,
 	realWarn = console.warn;
-let proxy,
-	env,
+let proxy: Awaited<ReturnType<typeof getPlatformProxy<Env>>>,
+	env: Env,
 	n = 0;
 
 before(async () => {
-	proxy = await getPlatformProxy({ configPath: "wrangler.jsonc", persist: false });
+	proxy = await getPlatformProxy<Env>({ configPath: "wrangler.jsonc", persist: false });
 	env = { ...proxy.env, ADMIN_TOKEN: "s3cret", INGEST_URL: "" };
 	const sql = readdirSync("migrations")
 		.sort()
@@ -33,47 +33,70 @@ before(async () => {
 after(() => proxy?.dispose());
 
 // --- the pretend browser: storage, page events, the network and the clock's interval
+// Each fake has only the members the SDK uses. They are put on globalThis with Object.assign, which takes them
+// as they are; the tests keep their own typed handles (page, net) to drive them.
 
-let net, page, warnings;
-function browser(storage = {}) {
+type Page = {
+	storage: Map<string, string>;
+	on: Record<string, () => void>;
+	intervals: (() => void)[];
+	document: { visibilityState: "visible" | "hidden"; addEventListener(type: string, f: () => void): void };
+};
+// One request the SDK made to /v1/e: how it was sent, what it carried, and what the Worker answered.
+type Post = {
+	path: string;
+	via: "fetch" | "beacon";
+	body: { events: { type: string; value?: number }[]; ab?: Record<string, string> };
+	status: number;
+};
+type Net = {
+	mode: "online" | "offline" | number;
+	posts: Post[];
+	pending: Set<Promise<unknown>>;
+	hold: Promise<void> | null;
+};
+type Outgoing = { method?: string; body?: string | Blob };
+
+let net: Net, page: Page, warnings: string[];
+function browser(storage: Record<string, string> = {}) {
 	const kept = new Map(Object.entries(storage));
-	page = { storage: kept, on: {}, intervals: [] };
-	g.localStorage = {
-		getItem: (k) => kept.get(k) ?? null,
-		setItem: (k, v) => kept.set(k, String(v)),
-		removeItem: (k) => kept.delete(k),
+	const on: Page["on"] = {};
+	const listen = (type: string, f: () => void) => {
+		on[type] = f;
 	};
-	g.document = {
-		visibilityState: "visible",
-		addEventListener: (t, f) => {
-			page.on[t] = f;
+	page = { storage: kept, on, intervals: [], document: { visibilityState: "visible", addEventListener: listen } };
+	Object.assign(globalThis, {
+		localStorage: {
+			getItem: (k: string) => kept.get(k) ?? null,
+			setItem: (k: string, v: unknown) => kept.set(k, String(v)),
+			removeItem: (k: string) => kept.delete(k),
 		},
-	};
-	g.addEventListener = (t, f) => {
-		page.on[t] = f;
-	};
-	g.setInterval = (f) => {
-		page.intervals.push(f);
-		return 0;
-	}; // a real one would keep the test process alive
+		document: page.document,
+		addEventListener: listen,
+		// A real interval would keep the test process alive.
+		setInterval: (f: () => void) => {
+			page.intervals.push(f);
+			return 0;
+		},
+	});
 }
 const hide = () => {
-	g.document.visibilityState = "hidden";
+	page.document.visibilityState = "hidden";
 	page.on.visibilitychange();
 };
 const show = () => {
-	g.document.visibilityState = "visible";
+	page.document.visibilityState = "visible";
 	page.on.visibilitychange();
 };
 
 beforeEach(() => {
 	net = { mode: "online", posts: [], pending: new Set(), hold: null };
 	warnings = [];
-	console.warn = (...a) => warnings.push(a.join(" "));
-	const deliver = async (path, init, via) => {
+	console.warn = (...a: unknown[]) => warnings.push(a.join(" "));
+	const deliver = async (path: string, init: Outgoing, via: Post["via"]) => {
 		if (net.mode === "offline") throw new TypeError("Failed to fetch");
 		const body = typeof init.body === "string" ? init.body : await init.body?.text();
-		const post = { path, via, body: body ? JSON.parse(body) : null, status: 0 };
+		const post: Post = { path, via, body: body ? JSON.parse(body) : { events: [] }, status: 0 };
 		if (path === "/v1/e") net.posts.push(post);
 		if (net.hold) await net.hold;
 		const res =
@@ -83,7 +106,7 @@ beforeEach(() => {
 		post.status = res.status;
 		return res;
 	};
-	const tracked = (p) => {
+	const tracked = <T>(p: Promise<T>) => {
 		net.pending.add(p);
 		p.then(
 			() => net.pending.delete(p),
@@ -91,15 +114,17 @@ beforeEach(() => {
 		);
 		return p;
 	};
-	g.fetch = (url, init = {}) =>
-		String(url).startsWith(ENDPOINT)
-			? tracked(deliver(String(url).slice(ENDPOINT.length), init, "fetch"))
-			: realFetch(url, init);
+	Object.assign(globalThis, {
+		fetch: (url: string | URL, init: Outgoing = {}) =>
+			String(url).startsWith(ENDPOINT)
+				? tracked(deliver(String(url).slice(ENDPOINT.length), init, "fetch"))
+				: realFetch(url, init),
+	});
 	Object.defineProperty(globalThis, "navigator", {
 		configurable: true,
 		writable: true,
 		value: {
-			sendBeacon: (url, blob) => {
+			sendBeacon: (url: string, blob: Blob) => {
 				tracked(deliver(String(url).slice(ENDPOINT.length), { method: "POST", body: blob }, "beacon")).catch(() => {});
 				return true;
 			},
@@ -108,10 +133,9 @@ beforeEach(() => {
 	browser();
 });
 afterEach(() => {
-	g.fetch = realFetch;
-	g.setInterval = realSetInterval;
+	Object.assign(globalThis, { fetch: realFetch, setInterval: realSetInterval });
 	console.warn = realWarn;
-	delete g.Capacitor;
+	Reflect.deleteProperty(globalThis, "Capacitor");
 });
 
 // Lets everything the SDK started (config download, sends) finish.
@@ -121,29 +145,42 @@ async function drain() {
 		while (net.pending.size) await Promise.allSettled(net.pending);
 	}
 }
-// A fresh copy of the SDK, as after a page load. Storage survives unless a new browser() is made.
-const load = () => import(`../../public/sdk/maywind.js?${++n}`);
-const adminApi = async (path, method = "GET", body) => {
+// A fresh copy of the built SDK, as after a page load; its types are the source's. Storage survives unless a
+// new browser() is made.
+const load = (): Promise<Sdk> => import(`../../public/sdk/maywind.js?${++n}`);
+const adminApi = async <T>(path: string, method = "GET", body?: unknown) => {
 	const res = await handle(
 		new Request(`http://x/api${path}`, {
 			method,
-			body: body && JSON.stringify(body),
+			body: body === undefined ? undefined : JSON.stringify(body),
 			headers: { authorization: "Bearer s3cret" },
 		}),
 		env,
 	);
-	return res.json();
+	return res.json<T>();
 };
-const newGame = () => adminApi("/games", "POST", { name: `SDK ${++n}` });
-const stored = async (id) =>
+const newGame = () => adminApi<Created>("/games", "POST", { name: `SDK ${++n}` });
+type Stored = {
+	type: string;
+	name: string | null;
+	status: string | null;
+	value: number | null;
+	item: string | null;
+	currency: string | null;
+	session_id: string;
+	install_id: string;
+	version: string;
+	platform: string;
+};
+const stored = async (id: string) =>
 	(
 		await env.DB.prepare(
 			"SELECT type, name, status, value, item, currency, session_id, install_id, version, platform FROM events WHERE project_id = ? ORDER BY ts, rowid",
 		)
 			.bind(id)
-			.all()
+			.all<Stored>()
 	).results;
-async function start(game, over = {}) {
+async function start(game: Created, over: Partial<Options> = {}) {
 	const sdk = await load();
 	sdk.init({ key: game.key, version: "1.2.3", endpoint: `${ENDPOINT}/`, ...over });
 	await drain();
@@ -181,7 +218,7 @@ test("every kind of event the SDK sends is stored by the Worker", async () => {
 	assert.ok(
 		rows.every((r) => r.version === "1.2.3" && r.platform === "web" && r.install_id === page.storage.get("mw_id")),
 	);
-	assert.match(page.storage.get("mw_id"), /^[0-9a-f]{32}$/);
+	assert.match(page.storage.get("mw_id") ?? "", /^[0-9a-f]{32}$/);
 	assert.ok(net.posts.every((p) => p.status === 204));
 	assert.equal(page.storage.get("mw_q"), "[]", "nothing is left queued");
 });
@@ -191,7 +228,7 @@ test("init needs a key and a version, runs once, and detects Capacitor", async (
 	const sdk = await load();
 	assert.throws(() => sdk.init({ key: "", version: "1" }), /key and version/);
 	sdk.design("too-early"); // before init: ignored
-	g.Capacitor = { getPlatform: () => "ios" };
+	Object.assign(globalThis, { Capacitor: { getPlatform: () => "ios" } });
 	sdk.init({ key: game.key, version: "1.0.0", endpoint: ENDPOINT });
 	sdk.init({ key: "pk_other", version: "9.9.9", endpoint: ENDPOINT }); // ignored
 	await drain();
@@ -212,10 +249,14 @@ test("an event the server would refuse is dropped by the SDK, so it cannot take 
 	sdk.purchase("pack", -1, "USD");
 	sdk.error("");
 	sdk.error(" \n\t");
+	// A game written in plain JavaScript can pass anything, so these three are wrong on purpose.
+	// @ts-expect-error not a progress status
 	sdk.progress("level-1", "won");
+	// @ts-expect-error not an ad action
 	sdk.ad("level_end", "skip");
 	sdk.design("bad name!");
 	sdk.design("x", Infinity);
+	// @ts-expect-error a value must be a number
 	sdk.design("x", "5");
 	sdk.earn("coins", 5, "bad item!");
 	sdk.design("kept");
@@ -238,12 +279,12 @@ test("a failed send keeps the events, across a restart, until the server takes t
 	const first = await start(game);
 	first.design("while-offline");
 	await first.flush();
-	assert.equal(JSON.parse(page.storage.get("mw_q")).length, 2, "queued on disk");
+	assert.equal(JSON.parse(page.storage.get("mw_q") ?? "[]").length, 2, "queued on disk");
 	net.mode = 503;
 	await first.flush();
 	net.mode = 429;
 	await first.flush();
-	assert.equal(JSON.parse(page.storage.get("mw_q")).length, 2, "a busy server is retried, not given up on");
+	assert.equal(JSON.parse(page.storage.get("mw_q") ?? "[]").length, 2, "a busy server is retried, not given up on");
 
 	net.mode = "online";
 	await start(game); // the next launch
@@ -274,7 +315,7 @@ test("a long queue goes out in batches of 100 and never grows past 500", async (
 	net.mode = "offline";
 	const sdk = await start(game);
 	for (let i = 0; i < 600; i++) sdk.design("tick", i);
-	assert.equal(JSON.parse(page.storage.get("mw_q")).length, 500);
+	assert.equal(JSON.parse(page.storage.get("mw_q") ?? "[]").length, 500);
 	net.mode = "online";
 	await sdk.flush();
 	assert.deepEqual(
@@ -283,7 +324,7 @@ test("a long queue goes out in batches of 100 and never grows past 500", async (
 	);
 	const rows = await stored(game.id);
 	assert.equal(rows.length, 500);
-	assert.deepEqual([rows[0].value, rows.at(-1).value], [100, 599], "the oldest are the ones dropped");
+	assert.deepEqual([rows[0].value, rows.at(-1)?.value], [100, 599], "the oldest are the ones dropped");
 });
 
 // --- consent
@@ -329,7 +370,7 @@ test("damaged saved state does not stop the game from starting", async () => {
 		{ mw_q: "{broken" },
 		{ mw_cfg: "{broken" },
 		{ mw_cfg: '{"v":1,"values":{},"experiments":[{"id":"e","variants":[]}]}' },
-	]) {
+	] as Record<string, string>[]) {
 		browser(storage);
 		const sdk = await load();
 		assert.doesNotThrow(
@@ -348,7 +389,7 @@ test("storage that refuses to work (private mode) still lets events through", as
 	const no = () => {
 		throw new Error("denied");
 	};
-	g.localStorage = { getItem: no, setItem: no, removeItem: no };
+	Object.assign(globalThis, { localStorage: { getItem: no, setItem: no, removeItem: no } });
 	const sdk = await load();
 	sdk.init({ key: game.key, version: "1.0.0", endpoint: ENDPOINT });
 	sdk.design("ok");
@@ -372,7 +413,7 @@ test("going to the background ends the session with its length; coming back afte
 	await drain();
 	const beacon = net.posts.find((p) => p.via === "beacon");
 	assert.deepEqual(
-		beacon.body.events.map((e) => [e.type, e.value]),
+		beacon?.body.events.map((e) => [e.type, e.value]),
 		[
 			["design", undefined],
 			["session_end", 30000],
@@ -395,15 +436,15 @@ test("going to the background ends the session with its length; coming back afte
 	);
 	const sessions = [...new Set(rows.map((r) => r.session_id))];
 	assert.equal(sessions.length, 2);
-	assert.equal(rows.find((r) => r.name === "back-soon").session_id, sessions[0]);
-	assert.equal(rows.at(-1).session_id, sessions[1]);
+	assert.equal(rows.find((r) => r.name === "back-soon")?.session_id, sessions[0]);
+	assert.equal(rows.at(-1)?.session_id, sessions[1]);
 });
 
 test("events already on their way are not sent a second time when the page is hidden", async () => {
 	const game = await newGame();
 	const sdk = await start(game);
-	let release;
-	net.hold = new Promise((r) => {
+	let release = () => {};
+	net.hold = new Promise<void>((r) => {
 		release = r;
 	});
 	sdk.design("in-flight");
@@ -439,7 +480,7 @@ test("a page that is closing sends through a keepalive request when the beacon i
 	sdk.design("last-words");
 	page.on.pagehide();
 	await drain();
-	assert.equal(net.posts.at(-1).via, "fetch");
+	assert.equal(net.posts.at(-1)?.via, "fetch");
 	assert.ok((await stored(game.id)).some((r) => r.name === "last-words"));
 });
 
@@ -474,7 +515,7 @@ test("remote config values arrive, an install stays in its variant, and the vari
 	assert.equal(calls, 1);
 	stop();
 	const mine = sdk.variant("pace");
-	assert.ok(["control", "fast"].includes(mine));
+	assert.ok(["control", "fast"].includes(mine ?? ""));
 	assert.equal(sdk.config("speed", 1), mine === "fast" ? 3 : 2, "a variant's values override the base config");
 	assert.equal(sdk.config("greeting", ""), "hi");
 	assert.equal(sdk.config("missing", "fallback"), "fallback");
@@ -535,49 +576,54 @@ test("variants are handed out by weight", async () => {
 // The browser's measuring tools, faked: observers the test can feed entries to, and frames it can run by hand.
 function browserPerformance({
 	types = ["largest-contentful-paint", "paint", "layout-shift", "event"],
-	navigation = { responseStart: 180.4, loadEventEnd: 1250 },
+	navigation = { responseStart: 180.4, loadEventEnd: 1250 } as { responseStart: number; loadEventEnd: number } | null,
 } = {}) {
 	const real = {
-		PO: g.PerformanceObserver,
-		entries: performance.getEntriesByType,
-		raf: g.requestAnimationFrame,
+		PO: globalThis.PerformanceObserver,
+		entries: performance.getEntriesByType.bind(performance),
+		raf: globalThis.requestAnimationFrame as typeof requestAnimationFrame | undefined,
 	};
-	const observers: Record<string, { cb: (list: unknown) => void; options: { type: string; buffered?: boolean } }> = {};
-	let next = null;
-	g.PerformanceObserver = class {
-		static supportedEntryTypes = types;
-		cb: (list: unknown) => void;
-		constructor(cb) {
-			this.cb = cb;
-		}
-		observe(o) {
-			observers[o.type] = { cb: this.cb, options: o };
-		}
-	};
-	g.performance.getEntriesByType = (type) => (type === "navigation" && navigation ? [navigation] : []);
-	g.requestAnimationFrame = (cb) => {
-		next = cb;
-		return 1;
-	};
+	type Seen = { type: string; buffered?: boolean };
+	const observers: Record<string, { cb: (list: { getEntries(): object[] }) => void; options: Seen }> = {};
+	let next: ((time: number) => void) | null = null;
+	Object.assign(globalThis, {
+		PerformanceObserver: class {
+			static supportedEntryTypes = types;
+			cb: (list: { getEntries(): object[] }) => void;
+			constructor(cb: (list: { getEntries(): object[] }) => void) {
+				this.cb = cb;
+			}
+			observe(o: Seen) {
+				observers[o.type] = { cb: this.cb, options: o };
+			}
+		},
+		requestAnimationFrame: (cb: (time: number) => void) => {
+			next = cb;
+			return 1;
+		},
+	});
+	Object.assign(performance, {
+		getEntriesByType: (type: string) => (type === "navigation" && navigation ? [navigation] : []),
+	});
 	return {
 		observers,
-		emit: (type, ...entries) => observers[type].cb({ getEntries: () => entries }),
-		frames: (...times) => {
+		emit: (type: string, ...entries: object[]) => observers[type].cb({ getEntries: () => entries }),
+		frames: (...times: number[]) => {
 			for (const t of times) {
 				const cb = next;
 				next = null;
-				cb(t);
+				cb?.(t);
 			}
 		},
 		restore: () => {
-			g.PerformanceObserver = real.PO;
-			performance.getEntriesByType = real.entries;
-			if (real.raf) g.requestAnimationFrame = real.raf;
-			else delete g.requestAnimationFrame;
+			Object.assign(globalThis, { PerformanceObserver: real.PO });
+			Object.assign(performance, { getEntriesByType: real.entries });
+			if (real.raf) Object.assign(globalThis, { requestAnimationFrame: real.raf });
+			else Reflect.deleteProperty(globalThis, "requestAnimationFrame");
 		},
 	};
 }
-const perfRows = async (id) =>
+const perfRows = async (id: string) =>
 	Object.fromEntries((await stored(id)).filter((r) => r.type === "perf").map((r) => [r.name, r.value]));
 
 test("web vitals and frame rate are measured by the browser and sent once, when the page is first hidden", async () => {

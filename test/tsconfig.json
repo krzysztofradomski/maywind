@@ -1,12 +1,13 @@
 {
-	// Type checks for the tests and the project's scripts, which Node runs as they are (it strips the types).
+	// Type checks, in strict mode, for the tests and the project's scripts, which Node runs as they are (it
+	// strips the types).
 	"compilerOptions": {
 		"target": "es2024",
 		"module": "esnext",
 		"moduleResolution": "bundler",
 		"lib": ["es2024", "dom", "dom.iterable"],
 		"types": ["node"],
-		"strict": false,
+		"strict": true,
 		"noEmit": true,
 		"allowImportingTsExtensions": true,
 		"skipLibCheck": true,

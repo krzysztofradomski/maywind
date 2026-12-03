@@ -2,35 +2,51 @@
 
 import assert from "node:assert/strict";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
-import { after, afterEach, before, test } from "node:test";
+import { after, afterEach, before, type TestContext, test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { Window } from "happy-dom";
+import {
+	type HTMLAnchorElement as PageAnchor,
+	type HTMLButtonElement as PageButton,
+	type Document as PageDocument,
+	type HTMLElement as PageElement,
+	type HTMLInputElement as PageInput,
+	type Element as PageNode,
+	Window,
+} from "happy-dom";
+import type { ComponentChild } from "preact";
 import { build } from "vite";
 import { getPlatformProxy } from "wrangler";
-import { fmt } from "../../admin/src/lib.ts";
-import { METRIC } from "../../src/catalogue.ts";
+import { type App, type Dashboard, fmt, type Game, type GameListItem } from "../../admin/src/lib.ts";
+import { METRIC, type Unit } from "../../src/catalogue.ts";
+import type { Experiment } from "../../src/config.ts";
 import { DEMO_PARTS } from "../../src/demo.ts";
-import { handle } from "../worker.ts";
+import type { Insight, SeriesResult, Summary } from "../../src/metrics.ts";
+import { type Created, handle, type Served } from "../worker.ts";
 
-// The tests replace browser globals with small fakes, which do not have the real ones' full types.
-const g = globalThis as any;
+// What the tests read from the Worker's replies.
+type Games = { games: GameListItem[] };
+type Overview = Summary & { insights: Insight[] };
+type Boards = { dashboards: Dashboard[] };
+type Tests = { experiments: (Experiment & { results: { variant: string; installs: number }[] })[] };
+
 const OUT = "test/.build";
-let proxy,
-	env,
-	win,
+let proxy: Awaited<ReturnType<typeof getPlatformProxy<Env>>>,
+	env: Env,
+	win: Window,
+	opened = false,
 	session = "",
 	jar = "",
-	requests = [],
+	requests: string[] = [],
 	copied = "",
-	downloads = [],
+	downloads: string[] = [],
 	n = 0,
-	charts,
-	preact;
+	charts: typeof import("./parts.ts"),
+	preact: typeof import("preact");
 
 // --- the Worker, with the demo game loaded
 
 before(async () => {
-	proxy = await getPlatformProxy({ configPath: "wrangler.jsonc", persist: false });
+	proxy = await getPlatformProxy<Env>({ configPath: "wrangler.jsonc", persist: false });
 	env = { ...proxy.env, ADMIN_TOKEN: "s3cret", INGEST_URL: "" };
 	const sql = readdirSync("migrations")
 		.sort()
@@ -48,11 +64,11 @@ before(async () => {
 		new Request("http://x/api/login", { method: "POST", body: JSON.stringify({ token: "s3cret" }) }),
 		env,
 	);
-	session = signIn.headers.get("set-cookie").split(";")[0];
+	session = (signIn.headers.get("set-cookie") ?? "").split(";")[0];
 
 	// The app as the build makes it, except that preact stays outside the bundle so tests share its one copy.
 	mkdirSync(OUT, { recursive: true });
-	const bundle = (entry, file) =>
+	const bundle = (entry: string, file: string) =>
 		build({
 			configFile: false,
 			logLevel: "silent",
@@ -77,18 +93,19 @@ after(async () => {
 });
 
 // Straight to the Worker as the admin token holder: for setting things up and for checking what the app did.
-async function server(path: string, { method = "GET", body }: { method?: string; body?: unknown } = {}): Promise<any> {
+// T is the shape of the JSON the test goes on to read.
+async function server<T = unknown>(path: string, { method = "GET", body }: { method?: string; body?: unknown } = {}) {
 	const res = await handle(
 		new Request(`http://x${path}`, {
 			method,
-			body: body && JSON.stringify(body),
+			body: body === undefined ? undefined : JSON.stringify(body),
 			headers: { authorization: "Bearer s3cret" },
 		}),
 		env,
 	);
-	return res.json();
+	return res.json<T>();
 }
-const ingest = (key, install, events) =>
+const ingest = (key: string, install: string, events: object[]) =>
 	handle(
 		new Request("http://x/v1/e", {
 			method: "POST",
@@ -106,6 +123,7 @@ const ingest = (key, install, events) =>
 
 // --- the browser
 
+// What the app reads from globalThis and the test DOM provides.
 const GLOBALS = [
 	"window",
 	"document",
@@ -123,40 +141,30 @@ const GLOBALS = [
 	"matchMedia",
 	"devicePixelRatio",
 ];
-const saved = {};
+const saved: Record<string, PropertyDescriptor | undefined> = {};
+const realFetch = globalThis.fetch;
 
 function openBrowser(hash = "#/") {
 	win = new Window({ url: `http://x/${hash}` });
+	opened = true;
 	win.document.body.innerHTML = '<div id="app"></div>';
 	for (const k of GLOBALS) {
 		saved[k] = Object.getOwnPropertyDescriptor(globalThis, k);
-		Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: win[k] });
+		Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: Reflect.get(win, k) });
 	}
-	for (const k of ["addEventListener", "removeEventListener", "dispatchEvent"]) globalThis[k] = win[k].bind(win);
 	Object.defineProperty(globalThis, "navigator", {
 		configurable: true,
 		writable: true,
 		value: {
 			clipboard: {
-				writeText: async (t) => {
+				writeText: async (t: string) => {
 					copied = t;
 				},
 			},
 		},
 	});
-	// No layout engine: every measured element is 900 wide and canvases draw nowhere. Frames do arrive (Preact runs
-	// effects after one), so the wind field animates into the void until its page is left.
-	g.ResizeObserver = class {
-		cb: (entries: unknown[]) => void;
-		constructor(cb) {
-			this.cb = cb;
-		}
-		observe() {
-			this.cb([{ contentRect: { width: 900, height: 300 } }]);
-		}
-		disconnect() {}
-	};
-	const ink = new Proxy(
+	// A drawing surface that accepts every call and every setting, and draws nowhere.
+	const ink: Record<string | symbol, unknown> = new Proxy<Record<string | symbol, unknown>>(
 		{},
 		{
 			get: (t, k) => t[k] ?? (() => ink),
@@ -166,12 +174,11 @@ function openBrowser(hash = "#/") {
 			},
 		},
 	);
-	win.HTMLCanvasElement.prototype.getContext = () => ink;
-	g.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 2);
-	g.cancelAnimationFrame = (id) => clearTimeout(id);
-	g.confirm = () => true;
+	Object.defineProperty(win.HTMLCanvasElement.prototype, "getContext", { value: () => ink });
+	// A download link records its file name; any other link is followed as usual.
+	// oxlint-disable-next-line typescript/unbound-method -- called below with the link itself as `this`
 	const follow = win.HTMLAnchorElement.prototype.click;
-	win.HTMLAnchorElement.prototype.click = function () {
+	win.HTMLAnchorElement.prototype.click = function (this: PageAnchor) {
 		if (this.download) downloads.push(this.download);
 		else follow.call(this);
 	};
@@ -179,34 +186,68 @@ function openBrowser(hash = "#/") {
 	requests = [];
 	copied = "";
 	downloads = [];
-	// Requests go to the Worker, with the session cookie a browser would keep.
-	g.fetch = async (url: unknown, init: RequestInit = {}) => {
-		const u = new URL(String(url), "http://x");
-		requests.push(`${init.method ?? "GET"} ${u.pathname}${u.search}`);
-		const headers = new Headers(init.headers);
-		if (jar) headers.set("cookie", jar);
-		const res = await handle(
-			new Request(`http://x${u.pathname}${u.search}`, { method: init.method, body: init.body, headers }),
-			env,
-		);
-		const cookie = res.headers.get("set-cookie");
-		if (cookie) jar = cookie.split(";")[0];
-		return res;
-	};
+	Object.assign(globalThis, {
+		addEventListener: win.addEventListener.bind(win),
+		removeEventListener: win.removeEventListener.bind(win),
+		dispatchEvent: win.dispatchEvent.bind(win),
+		// No layout engine: every measured element is 900 wide. Frames do arrive (Preact runs effects after one),
+		// so the wind field animates into the void until its page is left.
+		ResizeObserver: class {
+			cb: (entries: { contentRect: { width: number; height: number } }[]) => void;
+			constructor(cb: (entries: { contentRect: { width: number; height: number } }[]) => void) {
+				this.cb = cb;
+			}
+			observe() {
+				this.cb([{ contentRect: { width: 900, height: 300 } }]);
+			}
+			disconnect() {}
+		},
+		requestAnimationFrame: (cb: (time: number) => void) => setTimeout(() => cb(performance.now()), 2),
+		cancelAnimationFrame: (id: NodeJS.Timeout) => clearTimeout(id),
+		confirm: () => true,
+		// Requests go to the Worker, with the session cookie a browser would keep.
+		fetch: async (url: string | URL, init: RequestInit = {}) => {
+			const u = new URL(String(url), "http://x");
+			requests.push(`${init.method ?? "GET"} ${u.pathname}${u.search}`);
+			const headers = new Headers(init.headers);
+			if (jar) headers.set("cookie", jar);
+			const res = await handle(
+				new Request(`http://x${u.pathname}${u.search}`, { method: init.method, body: init.body, headers }),
+				env,
+			);
+			const cookie = res.headers.get("set-cookie");
+			if (cookie) jar = cookie.split(";")[0];
+			return res;
+		},
+	});
 }
-const realFetch = g.fetch;
+// Where the app is drawn. Preact is typed for a browser's elements and the test DOM has its own types for the
+// same thing, so this one place says they are the same.
+const appRoot = () => win.document.getElementById("app") as unknown as Element;
 afterEach(async () => {
-	if (!win) return;
-	if (preact) preact.render(null, win.document.getElementById("app")); // unmount: clears the app's timers
+	if (!opened) return;
+	if (preact) preact.render(null, appRoot()); // unmount: clears the app's timers
 	await new Promise((r) => setTimeout(r, 0));
 	await win.happyDOM.close();
 	for (const k of GLOBALS) {
-		if (saved[k]) Object.defineProperty(globalThis, k, saved[k]);
-		else delete globalThis[k];
+		const was = saved[k];
+		if (was) Object.defineProperty(globalThis, k, was);
+		else Reflect.deleteProperty(globalThis, k);
 	}
-	g.fetch = realFetch;
-	win = null;
+	Object.assign(globalThis, { fetch: realFetch });
+	opened = false;
 });
+
+// Collects the files the app offers for download, in place of the browser's own blob addresses. The swap is
+// undone when the test ends.
+function downloadedFiles(t: TestContext) {
+	const blobs: Blob[] = [];
+	t.mock.method(URL, "createObjectURL", (b: Blob) => {
+		blobs.push(b);
+		return "blob:test";
+	});
+	return blobs;
+}
 
 // Opens the app at a page. Signed in already unless told otherwise.
 async function open(hash = "#/", { signedIn = true } = {}) {
@@ -214,23 +255,26 @@ async function open(hash = "#/", { signedIn = true } = {}) {
 	preact = await import("preact");
 	if (signedIn) jar = session;
 	n += 1; // a new address each time, so every test gets a fresh copy of the app
-	await import(`${pathToFileURL(`${OUT}/app.mjs`)}?${n}`);
+	await import(`${pathToFileURL(`${OUT}/app.mjs`).href}?${n}`);
 	await until(() => $(signedIn ? ".shell" : ".login"), "the app to start");
 }
 
 // --- finding and using what is on screen
+// Looking something up never throws: a missing element is null, and null has no text and no children. A test
+// that needs the element to be there waits for it with until(), which does throw, saying what it waited for.
 
-const $ = (sel, root = win.document) => root.querySelector(sel);
-const $$ = (sel, root = win.document) => [...root.querySelectorAll(sel)];
-const text = (el = win.document.body) => el.textContent.replace(/\s+/g, " ").trim();
+type Scope = PageNode | PageDocument | null | undefined;
+const $ = (sel: string, root: Scope = win.document) => (root?.querySelector(sel) ?? null) as PageElement | null;
+const $$ = (sel: string, root: Scope = win.document) => [...(root?.querySelectorAll(sel) ?? [])] as PageElement[];
+const text = (el: Scope = win.document.body) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
 const tick = (ms = 12) => new Promise((r) => setTimeout(r, ms));
 // A page's own after-render work (loading saved values into its form) runs a frame after it appears. A person
 // cannot type inside that frame, so a test waits it out before using a form.
 const settled = () => tick(60);
-async function until(fn, what, ms = 4000) {
+async function until<T>(fn: () => T | null | undefined | false, what: string, ms = 4000): Promise<T> {
 	const end = Date.now() + ms;
 	for (;;) {
-		let got;
+		let got: T | null | undefined | false;
 		try {
 			got = fn();
 		} catch {
@@ -242,7 +286,7 @@ async function until(fn, what, ms = 4000) {
 	}
 }
 // A button or link by what it says, its title or its accessible name.
-const control = (label, root = win.document) =>
+const control = (label: string, root: Scope = win.document) =>
 	$$("button, a, [role=option]", root).find(
 		(b) =>
 			text(b) === label ||
@@ -250,18 +294,18 @@ const control = (label, root = win.document) =>
 			b.getAttribute("aria-label") === label ||
 			($("b", b) && text($("b", b)) === label),
 	);
-const click = async (label: string, root?) => {
+const click = async (label: string, root?: Scope) => {
 	(await until(() => control(label, root), `"${label}"`)).click();
 	await tick();
 };
-const field = (label, root = win.document) =>
-	$$("input, textarea, select", root).find(
+const field = (label: string, root: Scope = win.document) =>
+	($$("input, textarea, select", root) as PageInput[]).find(
 		(i) =>
 			i.getAttribute("aria-label") === label ||
 			i.placeholder === label ||
-			text(i.closest("label") ?? i).startsWith(label),
+			text((i.closest("label") as PageElement | null) ?? i).startsWith(label),
 	);
-async function type(label: string, value: string, root?) {
+async function type(label: string, value: string, root?: Scope) {
 	const el = await until(() => field(label, root), `the field "${label}"`);
 	el.value = value;
 	el.dispatchEvent(
@@ -269,13 +313,13 @@ async function type(label: string, value: string, root?) {
 	);
 	await tick();
 }
-const widget = (title) => $$("section.cell").find((s) => text($("h3", s)) === title);
-const loaded = (title) =>
+const widget = (title: string) => $$("section.cell").find((s) => text($("h3", s)) === title);
+const loaded = (title: string) =>
 	until(() => {
 		const w = widget(title);
 		return w && !$(".empty:empty", w) && ($("svg, table, .empty", $(".wbody", w)) ? w : null);
 	}, `the widget "${title}"`);
-const lastRequest = (part) => requests.filter((r) => r.includes(part)).at(-1);
+const lastRequest = (part: string) => requests.filter((r) => r.includes(part)).at(-1) ?? "";
 
 // --- signing in
 
@@ -314,8 +358,8 @@ test("adding a game opens its setup page with its key; a test event from there i
 	await click("Add game");
 	await until(() => /^#\/g\/p_[0-9a-f]+\/setup$/.test(location.hash), "the setup page");
 	await until(() => /Set up Kite Runner/.test(text($(".head"))), "the game's name");
-	const game = (await server("/api/games")).games.find((g) => g.name === "Kite Runner");
-	const key = (await server(`/api/games/${game.id}`)).public_key;
+	const game = (await server<Games>("/api/games")).games.find((g) => g.name === "Kite Runner");
+	const key = (await server<Game>(`/api/games/${game?.id}`)).public_key ?? "";
 	assert.ok(
 		$$(".codeblock").some((c) => text(c).includes(`key: "${key}"`)),
 		"the snippet carries this game's key",
@@ -334,27 +378,27 @@ test("adding a game opens its setup page with its key; a test event from there i
 });
 
 test("a game is renamed from setup, and deleted only after its name is typed", async () => {
-	const { id } = await server("/api/games", { method: "POST", body: { name: "Old Name" } });
+	const { id } = await server<Created>("/api/games", { method: "POST", body: { name: "Old Name" } });
 	await open(`#/g/${id}/setup`);
 	await until(() => /Set up Old Name/.test(text()), "the setup page");
 	await settled();
-	const rename = () => control("Rename");
-	assert.equal(rename().disabled, true, "nothing to rename yet");
+	const rename = () => control("Rename") as PageButton | undefined;
+	assert.equal(rename()?.disabled, true, "nothing to rename yet");
 	await type("Name", "New Name");
-	assert.equal(rename().disabled, false);
+	assert.equal(rename()?.disabled, false);
 	await click("Rename");
 	await until(() => text($(".gamepick")) === "New Name", "the new name in the sidebar");
 
-	const del = () => control("Delete game");
-	assert.equal(del().disabled, true);
+	const del = () => control("Delete game") as PageButton | undefined;
+	assert.equal(del()?.disabled, true);
 	await type("Type “New Name” to confirm", "New Nam");
-	assert.equal(del().disabled, true, "a near miss is not enough");
+	assert.equal(del()?.disabled, true, "a near miss is not enough");
 	await type("Type “New Name” to confirm", "New Name");
 	await click("Delete game");
 	await until(() => location.hash === "#/", "the games list");
 	await until(() => !/New Name/.test(text($(".games"))), "the game to be gone");
 	assert.equal(
-		(await server("/api/games")).games.some((g) => g.id === id),
+		(await server<Games>("/api/games")).games.some((g) => g.id === id),
 		false,
 	);
 });
@@ -374,13 +418,13 @@ test("a game, page or dashboard that does not exist says so and offers a way bac
 
 test("the overview shows the numbers the API gives, a finding as its headline, and its charts", async () => {
 	await open("#/g/demo/overview");
-	const s = await server("/api/games/demo/summary");
+	const s = await server<Overview>("/api/games/demo/summary");
 	await until(() => text($(".hero h2")) === s.insights[0].title, "the headline finding");
 	assert.deepEqual(
 		$$(".findings li b").map(text),
 		s.insights.slice(1).map((f) => f.title),
 	);
-	const kpi = (label) => $$(".kpi").find((k) => text($("span", k)) === label);
+	const kpi = (label: string) => $$(".kpi").find((k) => text($("span", k)) === label);
 	for (const [label, key, unit] of [
 		["Active installs", "active_installs", "count"],
 		["New installs", "new_installs", "count"],
@@ -388,16 +432,16 @@ test("the overview shows the numbers the API gives, a finding as its headline, a
 		["Average session", "session_length", "seconds"],
 		["Revenue", "revenue", "money"],
 		["Error-free sessions", "error_free_sessions", "percent"],
-	] as [string, string, Parameters<typeof fmt>[1]][]) {
+	] as [string, keyof Summary["current"], Parameters<typeof fmt>[1]][]) {
 		assert.equal(text($("b", kpi(label))), fmt(s.current[key], unit, s.currency, true), label);
 	}
 	assert.match(text(kpi("Active installs")), /% vs before/);
 	assert.match(text(kpi("Day 1 retention")), /pts vs before/, "rates compare in points");
 
 	const dau = await loaded("Daily active installs");
-	const api = await server("/api/games/demo/metrics/dau");
+	const api = await server<SeriesResult>("/api/games/demo/metrics/dau");
 	assert.equal(text($(".big", dau)), `${fmt(api.total, "count")}avg per day`);
-	assert.equal($(".wbody svg", dau).getAttribute("aria-label"), "Daily active installs");
+	assert.equal($(".wbody svg", dau)?.getAttribute("aria-label"), "Daily active installs");
 	assert.equal($(".legend", dau), null, "one series needs no legend");
 	assert.ok($$(".flag text", dau).length >= 1, "release days are flagged");
 
@@ -408,7 +452,7 @@ test("the overview shows the numbers the API gives, a finding as its headline, a
 		"two or more series get a legend",
 	);
 	const colours = Object.fromEntries(
-		$$(".legend span", byPlatform).map((sp) => [text(sp), $("i", sp).style.background]),
+		$$(".legend span", byPlatform).map((sp) => [text(sp), $("i", sp)?.style.background]),
 	);
 	const versions = await loaded("Version adoption");
 	assert.equal($$(".flag", versions).length, 0, "a chart split by version does not also flag versions");
@@ -420,7 +464,7 @@ test("the overview shows the numbers the API gives, a finding as its headline, a
 	location.hash = "#/g/demo/d/audience";
 	const active = await loaded("Active installs by platform");
 	for (const sp of $$(".legend span", active))
-		assert.equal($("i", sp).style.background, colours[text(sp)], `${text(sp)} keeps its colour`);
+		assert.equal($("i", sp)?.style.background, colours[text(sp)], `${text(sp)} keeps its colour`);
 });
 
 test("filters refetch for the chosen period and platform, and comparing adds the period before", async () => {
@@ -429,12 +473,12 @@ test("filters refetch for the chosen period and platform, and comparing adds the
 	await click("7 days");
 	const weekAgo = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
 	await until(() => lastRequest("/summary").includes(`from=${weekAgo}`), "a request for the last 7 days");
-	const week = await server(`/api/games/demo/summary?${lastRequest("/summary").split("?")[1]}`);
+	const week = await server<Overview>(`/api/games/demo/summary?${lastRequest("/summary").split("?")[1]}`);
 	await until(
 		() => text($$(".kpi b")[0]) === fmt(week.current.active_installs, "count", "USD", true),
 		"the 7-day figure",
 	);
-	assert.equal(control("7 days").getAttribute("aria-pressed"), "true");
+	assert.equal(control("7 days")?.getAttribute("aria-pressed"), "true");
 	assert.equal(
 		new URLSearchParams(lastRequest("/metrics/dau?").split("?")[1]).get("from"),
 		weekAgo,
@@ -443,11 +487,11 @@ test("filters refetch for the chosen period and platform, and comparing adds the
 
 	await type("Platform", "ios");
 	await until(() => lastRequest("/summary")?.includes("platform=ios"), "a request for iOS only");
-	const ios = await server(`/api/games/demo/summary?${lastRequest("/summary").split("?")[1]}`);
+	const ios = await server<Overview>(`/api/games/demo/summary?${lastRequest("/summary").split("?")[1]}`);
 	await until(() => text($$(".kpi b")[0]) === fmt(ios.current.active_installs, "count", "USD", true), "the iOS figure");
 	assert.ok(ios.current.active_installs < week.current.active_installs);
 
-	const compare = $(".switch input");
+	const compare = await until(() => $(".switch input") as PageInput | null, "the compare switch");
 	compare.checked = true;
 	compare.dispatchEvent(new win.Event("change", { bubbles: true }));
 	const dau = await until(() => {
@@ -461,7 +505,7 @@ test("filters refetch for the chosen period and platform, and comparing adds the
 	await type("From", "2026-11-01");
 	await until(() => lastRequest("/summary")?.includes("from=2026-11-01"), "a request for the chosen dates");
 	assert.equal(
-		control("7 days").getAttribute("aria-pressed"),
+		control("7 days")?.getAttribute("aria-pressed"),
 		"false",
 		"a custom range is no longer one of the presets",
 	);
@@ -469,7 +513,7 @@ test("filters refetch for the chosen period and platform, and comparing adds the
 
 // --- widgets
 
-test("a widget explains itself, turns into a table, and downloads as CSV", async () => {
+test("a widget explains itself, turns into a table, and downloads as CSV", async (t) => {
 	await open("#/g/demo/overview");
 	const w = await loaded("Daily active installs");
 	await click("What is this?", w);
@@ -480,17 +524,8 @@ test("a widget explains itself, turns into a table, and downloads as CSV", async
 	assert.equal($$("tbody tr", w).length, 30);
 	assert.equal(text($("tbody td", w)), new Date().toISOString().slice(0, 10), "newest day first");
 
-	const blobs = [];
-	const make = URL.createObjectURL;
-	URL.createObjectURL = (b) => {
-		blobs.push(b);
-		return "blob:test";
-	};
-	try {
-		await click("Download CSV", w);
-	} finally {
-		URL.createObjectURL = make;
-	}
+	const blobs = downloadedFiles(t);
+	await click("Download CSV", w);
 	assert.deepEqual(downloads, ["dau.csv"]);
 	const lines = (await blobs[0].text()).split("\n");
 	assert.equal(lines[0], "Day,Daily active installs");
@@ -501,14 +536,14 @@ test("a chart's tooltip lists every series, and the arrow keys move it", async (
 	await open("#/g/demo/overview");
 	const w = await loaded("New installs by platform");
 	const svg = $(".wbody svg", w);
-	const key = (k) => {
-		svg.dispatchEvent(new win.KeyboardEvent("keydown", { key: k, bubbles: true }));
+	const key = (k: string) => {
+		svg?.dispatchEvent(new win.KeyboardEvent("keydown", { key: k, bubbles: true }));
 		return tick();
 	};
 	assert.equal($(".tip", w), null);
 	await key("ArrowRight");
-	const days = (await server("/api/games/demo/metrics/new_installs?dim=platform")).days;
-	const label = (d) =>
+	const days = (await server<SeriesResult>("/api/games/demo/metrics/new_installs?dim=platform")).days;
+	const label = (d: string) =>
 		new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 	assert.equal(text($(".tip h4", w)), label(days[0]));
 	assert.deepEqual($$(".tip em", w).map(text).sort(), ["android", "ios", "steam", "web"]);
@@ -531,7 +566,8 @@ test("a built-in dashboard is duplicated, edited, saved and deleted", async () =
 	const id = location.hash.split("/").at(-1);
 	await until(() => text($(".head h1")) === "Quality (mine)", "the copy's name");
 	assert.ok(control("Quality (mine)", $(".side")), "it is in the sidebar");
-	const before = (await server("/api/games/demo/dashboards")).dashboards.find((d) => d.id === id);
+	const before = (await server<Boards>("/api/games/demo/dashboards")).dashboards.find((d) => d.id === id);
+	assert.ok(before, "the copy is saved");
 
 	await click("Edit");
 	await type("Dashboard name", "Crashes");
@@ -559,7 +595,8 @@ test("a built-in dashboard is duplicated, edited, saved and deleted", async () =
 	await click("Save dashboard");
 	await until(() => text($(".head h1")) === "Crashes", "the saved name");
 
-	const after = (await server("/api/games/demo/dashboards")).dashboards.find((d) => d.id === id);
+	const after = (await server<Boards>("/api/games/demo/dashboards")).dashboards.find((d) => d.id === id);
+	assert.ok(after, "the dashboard is still there");
 	assert.equal(after.name, "Crashes");
 	assert.equal(after.layout.length, before.layout.length);
 	assert.deepEqual(after.layout.at(-1), {
@@ -583,7 +620,7 @@ test("a built-in dashboard is duplicated, edited, saved and deleted", async () =
 	await click("Delete");
 	await until(() => location.hash === "#/g/demo/overview", "the overview");
 	assert.equal(
-		(await server("/api/games/demo/dashboards")).dashboards.some((d) => d.id === id),
+		(await server<Boards>("/api/games/demo/dashboards")).dashboards.some((d) => d.id === id),
 		false,
 	);
 });
@@ -602,7 +639,10 @@ test("a new dashboard opens empty, ready for its first chart; cancelling an edit
 	await click("Add to dashboard", drawer);
 	await click("Cancel");
 	assert.match(text(), /An empty dashboard/);
-	assert.deepEqual((await server("/api/games/demo/dashboards")).dashboards.find((d) => d.id === id).layout, []);
+	assert.deepEqual(
+		(await server<Boards>("/api/games/demo/dashboards")).dashboards.find((d) => d.id === id)?.layout,
+		[],
+	);
 	await server(`/api/games/demo/dashboards/${id}`, { method: "DELETE" });
 });
 
@@ -610,14 +650,18 @@ test("the Performance dashboard shows web vitals in milliseconds and seconds, an
 	await open("#/g/demo/d/performance");
 	assert.equal(text($(".side [aria-current=page]")), "Performance");
 	const lcp = await loaded("Largest contentful paint");
-	const api = await server("/api/games/demo/metrics/lcp");
-	assert.ok(api.total > 500 && api.total < 10000, `a believable demo LCP, got ${api.total}`);
+	const api = await server<SeriesResult>("/api/games/demo/metrics/lcp");
+	const lcpTotal = api.total ?? 0;
+	assert.ok(lcpTotal > 500 && lcpTotal < 10000, `a believable demo LCP, got ${api.total}`);
 	assert.equal(text($(".big", lcp)), `${fmt(api.total, "ms")}overall`);
 	assert.match(text($(".big", lcp)), / s| ms/);
 	await click("What is this?", lcp);
 	assert.match(text($(".about", lcp)), /75th percentile|three in four/);
 	const fps = await loaded("Frame rate");
-	assert.equal(text($(".big", fps)), `${fmt((await server("/api/games/demo/metrics/fps")).total, "number")}overall`);
+	assert.equal(
+		text($(".big", fps)),
+		`${fmt((await server<SeriesResult>("/api/games/demo/metrics/fps")).total, "number")}overall`,
+	);
 	const split = await loaded("Largest contentful paint by platform");
 	assert.deepEqual($$(".legend span", split).map(text).sort(), ["android", "ios", "steam", "web"]);
 });
@@ -625,8 +669,8 @@ test("the Performance dashboard shows web vitals in milliseconds and seconds, an
 // --- remote config and A/B tests
 
 test("remote config: settings are added, checked, published, removed and restored", async () => {
-	const { id, key } = await server("/api/games", { method: "POST", body: { name: "Tuned" } });
-	const live = async () => (await (await handle(new Request(`http://x/v1/c?k=${key}`), env)).json()).values;
+	const { id, key } = await server<Created>("/api/games", { method: "POST", body: { name: "Tuned" } });
+	const live = async () => (await (await handle(new Request(`http://x/v1/c?k=${key}`), env)).json<Served>()).values;
 	await open(`#/g/${id}/config`);
 	await until(() => /Nothing published yet/.test(text()), "the empty config");
 	await settled();
@@ -666,7 +710,7 @@ test("remote config: settings are added, checked, published, removed and restore
 
 test("A/B tests: results show per group, and a test is drafted, started, stopped and deleted", async () => {
 	await open("#/g/demo/tests");
-	const demo = (await server("/api/games/demo/experiments")).experiments[0];
+	const demo = (await server<Tests>("/api/games/demo/experiments")).experiments[0];
 	const panel = await until(() => $$(".panel").find((p) => text($("h2", p)) === demo.name), "the demo's test");
 	assert.deepEqual(
 		$$("tbody tr td:first-child", panel).map(text),
@@ -695,7 +739,7 @@ test("A/B tests: results show per group, and a test is drafted, started, stopped
 	assert.match(text(mine()), /kite = 2/);
 	assert.match(text(mine()), /the normal settings/);
 	const running = async () =>
-		(await (await handle(new Request("http://x/v1/c?k=pk_demo"), env)).json()).experiments.map((e) => e.id);
+		(await (await handle(new Request("http://x/v1/c?k=pk_demo"), env)).json<Served>()).experiments.map((e) => e.id);
 	assert.equal((await running()).includes("kite_size"), false);
 	await click("Start", mine());
 	await until(() => /Running for/.test(text(mine())), "it to start");
@@ -705,7 +749,7 @@ test("A/B tests: results show per group, and a test is drafted, started, stopped
 	await click("Delete", mine());
 	await until(() => !mine(), "it to be gone");
 	assert.equal(
-		(await server("/api/games/demo/experiments")).experiments.some((e) => e.id === "kite_size"),
+		(await server<Tests>("/api/games/demo/experiments")).experiments.some((e) => e.id === "kite_size"),
 		false,
 	);
 });
@@ -713,7 +757,7 @@ test("A/B tests: results show per group, and a test is drafted, started, stopped
 // --- live
 
 test("the live page shows who is playing and describes each event as it arrives", async () => {
-	const { id, key } = await server("/api/games", { method: "POST", body: { name: "Live One" } });
+	const { id, key } = await server<Created>("/api/games", { method: "POST", body: { name: "Live One" } });
 	await ingest(key, "install-live1", [
 		{ type: "session_start" },
 		{ type: "progress", name: "level-1", status: "start" },
@@ -738,7 +782,7 @@ test("the live page shows who is playing and describes each event as it arrives"
 		"error: Boss crashed",
 		"shop:open",
 	]);
-	const kpi = (label) =>
+	const kpi = (label: string) =>
 		text(
 			$(
 				"b",
@@ -761,7 +805,7 @@ test("the live page shows who is playing and describes each event as it arrives"
 test("the command palette finds pages, dashboards, metrics and games, and Enter goes there", async () => {
 	await open("#/g/demo/overview");
 	await loaded("Daily active installs");
-	const press = (key, init = {}) => {
+	const press = (key: string, init = {}) => {
 		win.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true, ...init }));
 		return tick();
 	};
@@ -778,11 +822,11 @@ test("the command palette finds pages, dashboards, metrics and games, and Enter 
 	assert.match(text(palette), /Nothing matches/);
 	await type("Go to a dashboard, a game, a metric…", "retention", palette);
 	const input = $("input", palette);
-	const keyIn = (key) => {
-		input.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true }));
+	const keyIn = (key: string) => {
+		input?.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true }));
 		return tick();
 	};
-	assert.equal($("[aria-selected=true]", palette).textContent, "RetentionDashboard");
+	assert.equal($("[aria-selected=true]", palette)?.textContent, "RetentionDashboard");
 	await keyIn("ArrowDown");
 	await keyIn("ArrowUp");
 	await keyIn("Enter");
@@ -793,16 +837,16 @@ test("the command palette finds pages, dashboards, metrics and games, and Enter 
 
 	await press("k", { ctrlKey: true });
 	await until(() => $(".palette"), "the palette again");
-	$("input", $(".palette")).dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+	$("input", $(".palette"))?.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 	await until(() => !$(".palette"), "it to close on Escape");
 });
 
 test("the sidebar switches games and marks the current page; the theme toggle is remembered", async () => {
-	const { id } = await server("/api/games", { method: "POST", body: { name: "Second Game" } });
+	const { id } = await server<Created>("/api/games", { method: "POST", body: { name: "Second Game" } });
 	await open("#/g/demo/d/retention");
 	await until(() => text($(".gamepick")) === "Paper Kites (demo)", "the game's name");
 	assert.equal(text($(".side [aria-current=page]")), "Retention");
-	$(".gamepick").click();
+	$(".gamepick")?.click();
 	await click("Second Game", await until(() => $(".menu"), "the game menu"));
 	await until(() => location.hash === `#/g/${id}/overview`, "the other game");
 	await until(() => /Waiting for the first player/.test(text($(".hero"))), "its empty overview");
@@ -820,15 +864,14 @@ test("the sidebar switches games and marks the current page; the theme toggle is
 
 // --- the chart components on their own
 
-async function mount(render) {
+async function mount(render: (c: typeof charts, h: typeof preact.h) => ComponentChild) {
 	openBrowser();
 	jar = session;
 	preact = await import("preact");
-	charts = await import(`${pathToFileURL(`${OUT}/parts.mjs`)}`);
-	const root = win.document.getElementById("app");
-	preact.render(render(charts, preact.h), root);
+	charts = await import(pathToFileURL(`${OUT}/parts.mjs`).href);
+	preact.render(render(charts, preact.h), appRoot());
 	await settled();
-	return root;
+	return win.document.getElementById("app") as PageElement;
 }
 
 test("TimeChart: axis, gaps, bars, flags and what happens with nothing to draw", async () => {
@@ -887,13 +930,14 @@ test("TimeChart: axis, gaps, bars, flags and what happens with nothing to draw",
 		"a rate's axis runs to 100%",
 	);
 	assert.match(
-		$("path[stroke]", line).getAttribute("d"),
+		$("path[stroke]", line)?.getAttribute("d") ?? "",
 		/^M[\d.]+,[\d.]+M[\d.]+,[\d.]+$/,
 		"a missing day breaks the line instead of drawing through zero",
 	);
 	assert.equal(text($(".flag text", line)), "1.1.0");
-	assert.equal($("svg", line).getAttribute("role"), "img");
+	assert.equal($("svg", line)?.getAttribute("role"), "img");
 	const chart = $("svg", line);
+	assert.ok(chart);
 	assert.ok(
 		[chart.tabIndex, chart.getAttribute("tabindex"), chart.getAttribute("tabIndex")].some((v) => String(v) === "0"),
 		"reachable by keyboard",
@@ -943,7 +987,7 @@ test("FunnelStream, CohortHeatmap, DataTable, Spark and Delta", async () => {
 			{ day: "2026-12-02", size: 10, values: [100, null] },
 		],
 	};
-	const columns = [
+	const columns: { key: string; title: string; unit: Unit | "text" }[] = [
 		{ key: "name", title: "Item", unit: "text" },
 		{ key: "n", title: "Sold", unit: "count" },
 		{ key: "rev", title: "Revenue", unit: "money" },
@@ -1011,14 +1055,14 @@ test("FunnelStream, CohortHeatmap, DataTable, Spark and Delta", async () => {
 	$$("th", t)[0].click();
 	await tick();
 	assert.deepEqual(firstColumn(), ["kite", "hat", "bell"], "text sorts by letter");
-	assert.equal(text($$("tbody tr", t).at(-1).children[2]), "–", "a missing value is a dash");
+	assert.equal(text($$("tbody tr", t).at(-1)?.children[2]), "–", "a missing value is a dash");
 	assert.match(text($("#notable", root)), /Nothing here for this period/);
 
-	assert.equal($("#spark polyline", root).getAttribute("points"), "2,23 52,13 102,3");
+	assert.equal($("#spark polyline", root)?.getAttribute("points"), "2,23 52,13 102,3");
 	assert.deepEqual(
 		["d1", "d2", "d3", "d4", "d5", "d6"].map((id) => [
 			text($(`#${id}`, root)),
-			$(`#${id} .delta`, root).className.trim(),
+			$(`#${id} .delta`, root)?.className.trim(),
 		]),
 		[
 			["20% vs before", "delta good"],
@@ -1032,9 +1076,37 @@ test("FunnelStream, CohortHeatmap, DataTable, Spark and Delta", async () => {
 });
 
 test("a widget for an unknown metric, a failed request and an empty period each say what happened", async () => {
-	const app = {
-		game: { id: "demo", meta: { money: [], versions: [] } },
+	// The app's shared state as a widget sees it: the demo game, the last 7 days, and nothing else going on.
+	const nothing = () => {};
+	const app: App = {
+		games: [],
+		reloadGames: nothing,
+		game: {
+			id: "demo",
+			name: "Paper Kites (demo)",
+			public_key: null,
+			ingest_url: "",
+			meta: {
+				platforms: [],
+				countries: [],
+				events: [],
+				stages: [],
+				currencies: [],
+				money: [],
+				versions: [],
+				first_day: null,
+				installs: 0,
+			},
+		},
+		reloadGame: nothing,
 		filters: { days: 7, platform: "", version: "", country: "", compare: false },
+		setFilters: nothing,
+		dashboards: [],
+		reloadDashboards: nothing,
+		demoId: "demo",
+		go: nothing,
+		theme: "light",
+		toggleTheme: nothing,
 	};
 	const root = await mount((c, h) =>
 		h(
@@ -1050,28 +1122,19 @@ test("a widget for an unknown metric, a failed request and an empty period each 
 	await until(() => /Nothing recorded for this period for “never:sent”/.test(text(root)), "the empty state");
 });
 
-test("CSV export quotes what needs quoting and disarms spreadsheet formulas", async () => {
-	await mount((_c, h) => h("div"));
-	const blobs = [];
-	const make = URL.createObjectURL;
-	URL.createObjectURL = (b) => {
-		blobs.push(b);
-		return "blob:test";
-	};
-	try {
-		charts.csv(
-			["Message", "Count"],
-			[
-				['=HYPERLINK("http://evil")', 3],
-				["plain, with a comma", null],
-				["+1", -2],
-				['say "hi"', 0],
-			],
-			"errors",
-		);
-	} finally {
-		URL.createObjectURL = make;
-	}
+test("CSV export quotes what needs quoting and disarms spreadsheet formulas", async (t) => {
+	await mount((_c, h) => h("div", null));
+	const blobs = downloadedFiles(t);
+	charts.csv(
+		["Message", "Count"],
+		[
+			['=HYPERLINK("http://evil")', 3],
+			["plain, with a comma", null],
+			["+1", -2],
+			['say "hi"', 0],
+		],
+		"errors",
+	);
 	assert.deepEqual(downloads, ["errors.csv"]);
 	assert.deepEqual((await blobs[0].text()).split("\n"), [
 		"Message,Count",

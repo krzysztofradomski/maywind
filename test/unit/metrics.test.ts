@@ -2,24 +2,28 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { Game } from "../../admin/src/lib.ts";
 import { METRICS } from "../../src/catalogue.ts";
 import { DEMO_PARTS } from "../../src/demo.ts";
-import { api, batch, now, post, send, useWorker } from "../worker.ts";
+import type { Insight, live, SeriesResult, Summary, TableResult } from "../../src/metrics.ts";
+import { api, batch, type Created, now, post, send, useWorker } from "../worker.ts";
+
+type Live = Awaited<ReturnType<typeof live>>;
 
 useWorker({ seed: true });
 
 test("metrics for one game never include another game's data", async () => {
-	const a = (await api("/games/A/metrics/top_errors")).body;
+	const a = (await api<TableResult>("/games/A/metrics/top_errors")).body;
 	assert.equal(
 		a.rows.some((r) => r.message === "only-in-B"),
 		false,
 	);
-	const b = (await api("/games/B/metrics/top_errors")).body;
+	const b = (await api<TableResult>("/games/B/metrics/top_errors")).body;
 	assert.deepEqual(
 		b.rows.map((r) => r.message),
 		["only-in-B"],
 	);
-	const events = (await api("/games/A/metrics/top_events")).body;
+	const events = (await api<TableResult>("/games/A/metrics/top_events")).body;
 	assert.equal(
 		events.rows.some((r) => r.name === "b-secret"),
 		false,
@@ -34,9 +38,9 @@ test("the demo game seeds and every metric runs with every breakdown", async () 
 	for (const part of [0, DEMO_PARTS - 1])
 		assert.equal((await api("/demo", { method: "POST", body: { part } })).status, 200);
 	assert.equal((await api("/games/A/simulate", { method: "POST" })).status, 400);
-	const before = (await api("/games/demo")).body.meta;
-	assert.ok((await api("/games/demo/simulate", { method: "POST" })).body.events > 50);
-	const after = (await api("/games/demo")).body.meta;
+	const before = (await api<Game>("/games/demo")).body.meta;
+	assert.ok((await api<{ events: number }>("/games/demo/simulate", { method: "POST" })).body.events > 50);
+	const after = (await api<Game>("/games/demo")).body.meta;
 	assert.deepEqual(
 		after.versions.map((v) => [v.version, v.first_day]),
 		before.versions.map((v) => [v.version, v.first_day]),
@@ -47,7 +51,7 @@ test("the demo game seeds and every metric runs with every breakdown", async () 
 	for (const m of METRICS) {
 		for (const dim of [null, ...(m.dims ?? [])]) {
 			const qs = new URLSearchParams({ ...(dim ? { dim } : {}), ...(m.event === "custom" ? { event: "shop:*" } : {}) });
-			const res = await api(`/games/demo/metrics/${m.id}?${qs}`);
+			const res = await api<SeriesResult>(`/games/demo/metrics/${m.id}?${qs}`);
 			assert.equal(res.status, 200, `${m.id} by ${dim}: ${JSON.stringify(res.body)}`);
 			assert.equal(res.body.kind, m.kind, m.id);
 			if (m.kind === "series") {
@@ -63,41 +67,47 @@ test("the demo game seeds and every metric runs with every breakdown", async () 
 			}
 		}
 	}
-	const dau = (await api("/games/demo/metrics/dau")).body;
+	// The demo game has data for all of these, so the numbers are read as numbers; a gap would fail the comparison.
+	type Filled = { total: number; series: { values: number[] }[] };
+	const dau = (await api<Filled>("/games/demo/metrics/dau")).body;
 	assert.ok(dau.total > 20, "demo has daily players");
-	const curve = (await api("/games/demo/metrics/retention_curve")).body.series[0].values;
+	const curve = (await api<Filled>("/games/demo/metrics/retention_curve")).body.series[0].values;
 	assert.equal(curve[0], 100);
-	assert.ok(curve[1] > 15 && curve[1] < 80 && curve[7] < curve[1], `retention decays: ${curve.slice(0, 8)}`);
-	const funnel = (await api("/games/demo/metrics/funnel")).body.rows;
+	assert.ok(curve[1] > 15 && curve[1] < 80 && curve[7] < curve[1], `retention decays: ${curve.slice(0, 8).join(", ")}`);
+	const funnel = (await api<{ rows: { stage: string; reached: number }[] }>("/games/demo/metrics/funnel")).body.rows;
 	assert.equal(funnel[0].stage, "level-01");
 	assert.ok(funnel[0].reached >= funnel[3].reached);
-	const ios = (await api("/games/demo/metrics/dau?platform=ios")).body;
+	const ios = (await api<Filled>("/games/demo/metrics/dau?platform=ios")).body;
 	assert.ok(ios.total < dau.total, "filters narrow the result");
 
-	const s = (await api("/games/demo/summary")).body;
-	assert.ok(s.current.active_installs > 0 && s.current.sessions > 0 && s.current.d1 > 0);
+	const s = (await api<Summary & { insights: Insight[] }>("/games/demo/summary")).body;
+	assert.ok(s.current.active_installs > 0 && s.current.sessions > 0 && (s.current.d1 ?? 0) > 0);
 	assert.equal(s.dau_by_day.length, 30);
 	assert.ok(Array.isArray(s.insights) && s.insights.length >= 1);
 	assert.ok(s.insights.every((i) => i.title && i.detail && i.dashboard));
 
-	const g = (await api("/games/demo")).body;
+	const g = (await api<Game>("/games/demo")).body;
 	assert.ok(g.meta.versions.length >= 3 && g.meta.events.includes("shop:buy") && g.meta.stages.includes("level-01"));
-	const lv = (await api("/games/demo/live")).body;
+	const lv = (await api<Live>("/games/demo/live")).body;
 	assert.equal(lv.per_minute.length, 30);
 	assert.ok(
-		lv.events.every((e) => e.ts <= lv.now),
+		lv.events.every((e) => Number(e.ts) <= lv.now),
 		"nothing from the future",
 	);
-	const ex = (await api("/games/demo/experiments")).body.experiments[0];
+	const ex = (await api<{ experiments: { results: { variant: string }[] }[] }>("/games/demo/experiments")).body
+		.experiments[0];
 	assert.deepEqual(
 		ex.results.map((r) => r.variant),
 		["control", "easier"],
 	);
-	assert.equal((await (await send("/v1/c?k=pk_demo")).json()).values.daily_reward_coins, 150);
+	assert.equal(
+		(await (await send("/v1/c?k=pk_demo")).json<{ values: Record<string, unknown> }>()).values.daily_reward_coins,
+		150,
+	);
 });
 
 test("a tiny known game gives exact headline numbers", async () => {
-	const { id, key } = (await api("/games", { method: "POST", body: { name: "Exact" } })).body;
+	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Exact" } })).body;
 	const t1 = Date.now(),
 		t0 = Math.max(t1 - 4000, t1 - (t1 % 86400000)); // both today (UTC)
 	await post(
@@ -114,7 +124,7 @@ test("a tiny known game gives exact headline numbers", async () => {
 		}),
 	);
 	await post(batch({ key, install: "install-x2", session: "session-x2", events: [{ type: "session_start", ts: t1 }] }));
-	const { current, previous, currency } = (await api(`/games/${id}/summary`)).body;
+	const { current, previous, currency } = (await api<Summary>(`/games/${id}/summary`)).body;
 	assert.equal(currency, "USD");
 	assert.deepEqual(current, {
 		active_installs: 2,
@@ -152,7 +162,7 @@ test("a tiny known game gives exact headline numbers", async () => {
 });
 
 test("each Overview headline is the total of that metric's own chart", async () => {
-	const pairs = {
+	const pairs: Partial<Record<keyof Summary["current"], string>> = {
 		dau: "dau",
 		new_installs: "new_installs",
 		sessions: "sessions",
@@ -167,19 +177,20 @@ test("each Overview headline is the total of that metric's own chart", async () 
 		events: "events_total",
 	};
 	for (const game of ["demo", "A"]) {
-		const { current } = (await api(`/games/${game}/summary`)).body;
-		for (const [key, metric] of Object.entries(pairs)) {
-			assert.equal(current[key], (await api(`/games/${game}/metrics/${metric}`)).body.total, `${game}: ${key}`);
+		const { current } = (await api<Summary>(`/games/${game}/summary`)).body;
+		for (const [key, metric] of Object.entries(pairs) as [keyof Summary["current"], string][]) {
+			const chart = (await api<SeriesResult>(`/games/${game}/metrics/${metric}`)).body;
+			assert.equal(current[key], chart.total, `${game}: ${key}`);
 		}
 	}
 	// A handful of installs is too few to call a retention rate, on the Overview and on the chart alike.
-	assert.equal((await api("/games/A/metrics/d1")).body.total, null);
+	assert.equal((await api<SeriesResult>("/games/A/metrics/d1")).body.total, null);
 });
 
 test("web vitals are the 75th percentile, per day and over the period; frame rate is the average", async () => {
-	const { id, key } = (await api("/games", { method: "POST", body: { name: "Vitals" } })).body;
+	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Vitals" } })).body;
 	const yesterday = now - 86400000;
-	const perf = (install, platform, ts, values) =>
+	const perf = (install: string, platform: string, ts: number, values: Record<string, number>) =>
 		post(
 			batch({
 				key,
@@ -194,7 +205,8 @@ test("web vitals are the 75th percentile, per day and over the period; frame rat
 	await perf("install-v3", "ios", now, { lcp: 3000, fps: 30, slow_frames: 10, cls: 0.3 });
 	await perf("install-v4", "ios", now, { lcp: 4000, fps: 20, slow_frames: 30, cls: 0.02 });
 	await perf("install-v5", "web", yesterday, { lcp: 9000 });
-	const m = async (metric, query = "") => (await api(`/games/${id}/metrics/${metric}${query}`)).body;
+	const m = async (metric: string, query = "") =>
+		(await api<SeriesResult>(`/games/${id}/metrics/${metric}${query}`)).body;
 
 	const lcp = await m("lcp");
 	assert.deepEqual([lcp.unit, lcp.totalLabel], ["ms", "overall"]);
@@ -221,7 +233,7 @@ test("web vitals are the 75th percentile, per day and over the period; frame rat
 		assert.equal((await m(metric)).total, null, `${metric}: nothing measured yet`);
 
 	// Measurements are not gameplay: they stay out of the live feed, but the session they came from still counts.
-	const feed = (await api(`/games/${id}/live`)).body;
+	const feed = (await api<Live>(`/games/${id}/live`)).body;
 	assert.equal(
 		feed.events.some((e) => e.type === "perf"),
 		false,

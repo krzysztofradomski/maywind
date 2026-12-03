@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { Window } from "happy-dom";
+import { type HTMLElement as PageElement, Window } from "happy-dom";
 
 const html = readFileSync("site/index.html", "utf8");
 const page = () => {
@@ -25,7 +25,7 @@ test("every file the landing page uses is in site/, and nothing is loaded from a
 			el.getAttribute("href"),
 			...(el.getAttribute("srcset") ?? "").split(",").map((s) => s.trim().split(" ")[0]),
 		])
-		.filter(Boolean);
+		.filter((url): url is string => Boolean(url));
 	const fromCss = [...html.matchAll(/url\(["']?([^)"']+)["']?\)/g)].map((m) => m[1]);
 	assert.ok(loaded.length >= 3, "the page has a script, a stylesheet or font, and images");
 	for (const url of [...loaded, ...fromCss]) {
@@ -44,7 +44,7 @@ test("in-page links land somewhere, images are described and sized, and the page
 	const w = page(),
 		d = w.document;
 	for (const a of d.querySelectorAll('a[href^="#"]')) {
-		const id = a.getAttribute("href").slice(1);
+		const id = a.getAttribute("href")?.slice(1);
 		if (id) assert.ok(d.getElementById(id), `#${id} has nothing to scroll to`);
 	}
 	for (const id of ["see", "tune", "run"]) assert.ok(d.getElementById(id), `section #${id}`);
@@ -75,7 +75,8 @@ test("addresses shown to developers avoid the words ad blockers match", () => {
 test("the hero script labels a lane per level and marks the one where players drop", async () => {
 	const w = new Window({ url: "https://maywind.app/" });
 	w.document.body.innerHTML = '<canvas id="wind"></canvas><div id="lanes"></div>';
-	const ink = new Proxy(
+	// A drawing surface that accepts every call and every setting, and draws nowhere.
+	const ink: Record<string | symbol, unknown> = new Proxy<Record<string | symbol, unknown>>(
 		{},
 		{
 			get: (t, k) => t[k] ?? (() => ink),
@@ -85,7 +86,7 @@ test("the hero script labels a lane per level and marks the one where players dr
 			},
 		},
 	);
-	w.HTMLCanvasElement.prototype.getContext = (() => ink) as any;
+	Object.defineProperty(w.HTMLCanvasElement.prototype, "getContext", { value: () => ink });
 	const globals = {
 		document: w.document,
 		getComputedStyle: w.getComputedStyle.bind(w),
@@ -101,8 +102,9 @@ test("the hero script labels a lane per level and marks the one where players dr
 		setInterval: () => assert.fail("no timers when motion is reduced"),
 		setTimeout: () => assert.fail("no timers when motion is reduced"),
 	};
+	// oxlint-disable-next-line typescript/no-implied-eval -- runs the built landing script as a browser would, with these globals
 	new Function(...Object.keys(globals), readFileSync("site/hero.js", "utf8"))(...Object.values(globals));
-	const lanes = [...w.document.querySelectorAll("#lanes .lane")];
+	const lanes = [...w.document.querySelectorAll("#lanes .lane")] as PageElement[];
 	assert.deepEqual(
 		lanes.map((l) => l.textContent),
 		[
@@ -118,11 +120,11 @@ test("the hero script labels a lane per level and marks the one where players dr
 		],
 	);
 	assert.deepEqual(
-		lanes.filter((l) => l.querySelector("b.drop")).map((l) => l.querySelector("span").textContent),
+		lanes.filter((l) => l.querySelector("b.drop")).map((l) => l.querySelector("span")?.textContent),
 		["Level 7"],
 		"the drop after level 6 is marked",
 	);
-	const tops = lanes.map((l) => parseFloat((l as any).style.top));
+	const tops = lanes.map((l) => parseFloat(l.style.top));
 	assert.ok(
 		tops.every((t, i) => i === 0 || t < tops[i - 1]),
 		"later levels sit higher",

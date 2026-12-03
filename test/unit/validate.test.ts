@@ -96,8 +96,8 @@ test("validate keeps only known fields and strips control characters from error 
 		now,
 	);
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: the test is that these are gone
-	assert.doesNotMatch(e.rows[0].name, /[\n\u0000\u2028]/);
-	assert.equal(e.rows[0].name.length, 300);
+	assert.doesNotMatch(e.rows[0].name ?? "", /[\n\u0000\u2028]/);
+	assert.equal(e.rows[0].name?.length, 300);
 });
 
 test("the SDK and the Worker judge an event by the same rule", () => {

@@ -3,7 +3,24 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { api, batch, count, env, handle, post, send, useWorker } from "../worker.ts";
+import type { Dashboard } from "../../admin/src/lib.ts";
+import type { Experiment } from "../../src/config.ts";
+import {
+	api,
+	batch,
+	type Created,
+	count,
+	env,
+	handle,
+	post,
+	type Refusal,
+	type Rpc,
+	send,
+	useWorker,
+} from "../worker.ts";
+
+const dashboards = async (game: string) =>
+	(await api<{ dashboards: Dashboard[] }>(`/games/${game}/dashboards`)).body.dashboards;
 
 useWorker({ seed: true });
 
@@ -15,7 +32,7 @@ test("sign-in tries are limited per address", async () => {
 			body: { token: "wrong" },
 			headers: { "cf-connecting-ip": "203.0.113.9" },
 		});
-	const statuses = [];
+	const statuses: number[] = [];
 	for (let i = 0; i < 12; i++) statuses.push((await guess()).status);
 	assert.deepEqual([...new Set(statuses)], [401, 429]);
 	assert.equal(statuses.filter((s) => s === 401).length, 10);
@@ -27,7 +44,7 @@ test("the admin API needs the token; signing in sets a cookie that works", async
 	assert.equal((await api("/login", { method: "POST", token: null, body: { token: "wrong" } })).status, 401);
 	const login = await api("/login", { method: "POST", token: null, body: { token: "s3cret" } });
 	assert.equal(login.status, 200);
-	const cookie = login.headers.get("set-cookie");
+	const cookie = login.headers.get("set-cookie") ?? "";
 	assert.match(cookie, /HttpOnly/);
 	assert.match(cookie, /SameSite=Strict/);
 	assert.doesNotMatch(cookie, /s3cret/);
@@ -56,13 +73,14 @@ test("the admin API needs the token; signing in sets a cookie that works", async
 });
 
 test("games can be created, renamed and deleted, and a new key ingests", async () => {
-	const made = await api("/games", { method: "POST", body: { name: "Kite Runner" } });
+	const made = await api<Created>("/games", { method: "POST", body: { name: "Kite Runner" } });
 	assert.equal(made.status, 201);
 	assert.match(made.body.key, /^pk_[0-9a-f]{36}$/);
 	assert.equal((await post(batch({ key: made.body.key, install: "install-kite" }))).status, 204);
 	assert.equal(await count(made.body.id), 1);
 	assert.equal(
-		(await api(`/games/${made.body.id}`, { method: "PATCH", body: { name: "Kite Runner 2" } })).body.name,
+		(await api<{ name: string }>(`/games/${made.body.id}`, { method: "PATCH", body: { name: "Kite Runner 2" } })).body
+			.name,
 		"Kite Runner 2",
 	);
 	assert.equal((await api(`/games/${made.body.id}`, { method: "DELETE", body: { confirm: "wrong" } })).status, 400);
@@ -87,18 +105,19 @@ test("custom dashboards are saved per game", async () => {
 		400,
 	);
 	assert.deepEqual(
-		(await api("/games/A/dashboards")).body.dashboards.map((d) => [d.id, d.name, d.layout.length]),
+		(await dashboards("A")).map((d) => [d.id, d.name, d.layout.length]),
 		[["mine", "Mine", 2]],
 	);
-	assert.deepEqual((await api("/games/B/dashboards")).body.dashboards, []);
+	assert.deepEqual(await dashboards("B"), []);
 	await api("/games/A/dashboards/mine", { method: "DELETE" });
-	assert.deepEqual((await api("/games/A/dashboards")).body.dashboards, []);
+	assert.deepEqual(await dashboards("A"), []);
 });
 
 test("signing out clears the cookie, Basic auth carries the token, and a body that is not JSON is refused", async () => {
 	const out = await api("/logout", { method: "POST", token: null });
-	assert.match(out.headers.get("set-cookie"), /mw_session=;.*Max-Age=0/);
-	const basic = (password) => send("/api/me", { headers: { authorization: `Basic ${btoa(`anyone:${password}`)}` } });
+	assert.match(out.headers.get("set-cookie") ?? "", /mw_session=;.*Max-Age=0/);
+	const basic = (password: string) =>
+		send("/api/me", { headers: { authorization: `Basic ${btoa(`anyone:${password}`)}` } });
 	assert.equal((await basic("s3cret")).status, 200);
 	assert.equal((await basic("wrong")).status, 401);
 	assert.equal((await send("/api/me", { headers: { authorization: "Basic %%%" } })).status, 401);
@@ -108,20 +127,19 @@ test("signing out clears the cookie, Basic auth carries the token, and a body th
 		headers: { authorization: "Bearer s3cret" },
 	});
 	assert.equal(notJson.status, 400);
-	assert.match((await notJson.json()).error, /JSON object/);
+	assert.match((await notJson.json<Refusal>()).error, /JSON object/);
 	assert.equal((await api("/games", { method: "POST", body: ["x"] })).status, 400);
 	assert.equal((await api("/nowhere")).status, 404);
 });
 
 test("an unexpected failure answers plainly and leaks nothing, to the admin and to an agent", async () => {
-	const broken = {
-		...env,
-		DB: {
-			prepare() {
-				throw new Error("SECRET internals: table events at 10.0.0.7");
-			},
+	// A database that fails on first use stands in for the real one; it has none of its other methods.
+	const failing = {
+		prepare() {
+			throw new Error("SECRET internals: table events at 10.0.0.7");
 		},
 	};
+	const broken: Env = { ...env, DB: failing as unknown as D1Database };
 	const realError = console.error;
 	console.error = () => {};
 	try {
@@ -144,9 +162,9 @@ test("an unexpected failure answers plainly and leaks nothing, to the admin and 
 			}),
 			broken,
 		);
-		const reply = await rpc.json();
+		const reply = await rpc.json<Rpc<unknown>>();
 		assert.equal(reply.id, 7);
-		assert.equal(reply.error.code, -32603);
+		assert.equal(reply.error?.code, -32603);
 		assert.doesNotMatch(JSON.stringify(reply), /SECRET|10\.0\.0\.7/);
 	} finally {
 		console.error = realError;
@@ -172,15 +190,15 @@ test("the admin page carries no inline script, and ships a content policy that w
 
 test("a name that is not text is refused, never stored as [object Object]", async () => {
 	for (const name of [{}, ["Kite"], true, null]) {
-		const made = await api("/games", { method: "POST", body: { name } });
+		const made = await api<Refusal>("/games", { method: "POST", body: { name } });
 		assert.equal(made.status, 400, `a name of ${JSON.stringify(name)}`);
 		assert.match(made.body.error, /Give the game a name/);
 	}
 	assert.equal((await api("/games/A", { method: "PATCH", body: { name: { toString: 1 } } })).status, 400);
 	const board = await api("/games/A/dashboards/odd", { method: "PUT", body: { name: {}, layout: [] } });
 	assert.equal(board.status, 200);
-	const saved = (await api("/games/A/dashboards")).body.dashboards.find((d) => d.id === "odd");
-	assert.equal(saved.name, "Untitled");
+	const saved = (await dashboards("A")).find((d) => d.id === "odd");
+	assert.equal(saved?.name, "Untitled");
 	const exp = {
 		id: "odd_goal",
 		variants: [
@@ -188,11 +206,13 @@ test("a name that is not text is refused, never stored as [object Object]", asyn
 			{ name: "b", weight: 1 },
 		],
 	};
-	const bad = await api("/games/A/experiments", { method: "PUT", body: { ...exp, name: {}, goal: {} } });
+	const bad = await api<Refusal>("/games/A/experiments", { method: "PUT", body: { ...exp, name: {}, goal: {} } });
 	assert.equal(bad.status, 400);
 	assert.match(bad.body.error, /Goal must be a custom event name/);
 	const ok = await api("/games/A/experiments", { method: "PUT", body: { ...exp, name: {} } });
 	assert.equal(ok.status, 200);
-	const stored = (await api("/games/A/experiments")).body.experiments.find((e) => e.id === "odd_goal");
-	assert.equal(stored.name, "odd_goal", "a name that is not text falls back to the id");
+	const stored = (await api<{ experiments: Experiment[] }>("/games/A/experiments")).body.experiments.find(
+		(e) => e.id === "odd_goal",
+	);
+	assert.equal(stored?.name, "odd_goal", "a name that is not text falls back to the id");
 });

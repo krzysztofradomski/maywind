@@ -4,12 +4,12 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 
-export function wrangler(...args) {
+export function wrangler(...args: string[]) {
 	return execFileSync("pnpm", ["exec", "wrangler", ...args], { encoding: "utf8", env: { ...process.env, CI: "1" } });
 }
 
 export function createProject(
-	name,
+	name: string,
 	{
 		remote = false,
 		id = `p_${randomBytes(6).toString("hex")}`,

@@ -195,7 +195,7 @@ New behaviour is written test first, and a bug fix comes with a test that failed
 | Biome                                          | Formatting (tabs, 120 columns) of code, styles, Markdown and the HTML pages; import order; its recommended lint rules             | `biome.jsonc`                                                |
 | oxlint                                         | Correctness rules that need the types: a promise nobody awaits, an object turned into text, a method used without its object      | `.oxlintrc.json`                                             |
 | knip                                           | Files, exports and dependencies nothing uses                                                                                      | `knip.jsonc`                                                 |
-| TypeScript (`pnpm run typecheck`)              | The Worker, the admin app, and the tests and scripts (the last two without strict mode)                                           | `tsconfig.json`, `admin/tsconfig.json`, `test/tsconfig.json` |
+| TypeScript (`pnpm run typecheck`)              | The Worker, the admin app, and the tests and scripts (all in strict mode)                                                         | `tsconfig.json`, `admin/tsconfig.json`, `test/tsconfig.json` |
 | actionlint, zizmor (`pnpm run lint:workflows`) | The pipeline's own files: mistakes and security problems. Runs in the pipeline; locally it needs `brew install actionlint zizmor` | `.github/workflows/test.yml`                                 |
 
 A pre-commit hook (`.githooks/pre-commit`) runs `pnpm run lint` and `pnpm run typecheck` before each commit. `pnpm install` switches it on in a fresh clone; `git commit --no-verify` skips it once.

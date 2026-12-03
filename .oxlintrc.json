@@ -12,23 +12,9 @@
 	},
 	"overrides": [
 		{
-			// Tests are plain JavaScript run by node:test, so several type-based rules have nothing to go on.
-			"files": ["test/**", "scripts/**", "vite.config.ts"],
-			"rules": {
-				// Needs strict null checks, which test/tsconfig.json leaves off for plain JavaScript.
-				"typescript/no-useless-default-assignment": "off",
-				// test() returns a promise the runner collects itself.
-				"typescript/no-floating-promises": "off",
-				// Without types every value is "possibly an object".
-				"typescript/no-base-to-string": "off",
-				"typescript/restrict-template-expressions": "off",
-				// Tests save a browser function, replace it, and put the saved one back.
-				"typescript/unbound-method": "off",
-				// Lists of words are sorted alphabetically, which is what sort() does.
-				"typescript/require-array-sort-compare": "off",
-				// site.test.ts runs the built landing script the way a browser would.
-				"typescript/no-implied-eval": "off"
-			}
+			// node:test's test() returns a promise that the runner collects itself, so it is never awaited.
+			"files": ["test/**"],
+			"rules": { "typescript/no-floating-promises": "off" }
 		}
 	],
 	"ignorePatterns": ["worker-configuration.d.ts"]

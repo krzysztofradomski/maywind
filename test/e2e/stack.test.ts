@@ -2,37 +2,38 @@
 // settings in wrangler.jsonc), talked to over HTTP as a browser, a game and an AI agent would.
 
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import type { Game } from "../../admin/src/lib.ts";
+import type { Summary, TableResult } from "../../src/metrics.ts";
+import type { Created, Rpc, ToolResult } from "../worker.ts";
 
 const TOKEN = "e2e-token";
-let server,
-	base,
+let server: ChildProcess | undefined,
+	base = "",
 	log = "";
 
 const freePort = () =>
-	new Promise((done) => {
+	new Promise<number>((done) => {
 		const s = createServer().listen(0, "127.0.0.1", () => {
 			const { port } = s.address() as import("node:net").AddressInfo;
 			s.close(() => done(port));
 		});
 	});
 
-import type { Reply } from "../worker.ts";
-
-const get = (path: string, init?: RequestInit): Promise<Reply> =>
-	fetch(`${base}${path}`, { redirect: "manual", ...init });
-const admin = async (path: string, { method = "GET", body }: { method?: string; body?: unknown } = {}) => {
+const get = (path: string, init?: RequestInit) => fetch(`${base}${path}`, { redirect: "manual", ...init });
+// The admin API as the token holder. T is the shape of the JSON the test goes on to read.
+const admin = async <T = unknown>(path: string, { method = "GET", body }: { method?: string; body?: unknown } = {}) => {
 	const res = await get(`/api${path}`, {
 		method,
-		body: body && JSON.stringify(body),
+		body: body === undefined ? undefined : JSON.stringify(body),
 		headers: { authorization: `Bearer ${TOKEN}` },
 	});
-	return { status: res.status, body: await res.json() };
+	return { status: res.status, body: await res.json<T>() };
 };
 
 before(async () => {
@@ -65,10 +66,10 @@ before(async () => {
 		],
 		{ stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1" }, detached: true },
 	);
-	server.stdout.on("data", (d) => {
+	server.stdout?.on("data", (d) => {
 		log += d;
 	});
-	server.stderr.on("data", (d) => {
+	server.stderr?.on("data", (d) => {
 		log += d;
 	});
 	for (let i = 0; ; i++) {
@@ -130,7 +131,7 @@ test("the admin API turns away strangers and lets the token holder in, by header
 	assert.equal((await admin("/me")).status, 200);
 	const login = await get("/api/login", { method: "POST", body: JSON.stringify({ token: TOKEN }) });
 	assert.equal(login.status, 200);
-	const cookie = login.headers.get("set-cookie");
+	const cookie = login.headers.get("set-cookie") ?? "";
 	assert.match(cookie, /^mw_session=\d+\.[0-9a-f]{64}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=2592000$/);
 	assert.equal((await get("/api/games", { headers: { cookie: cookie.split(";")[0] } })).status, 200);
 	assert.equal(
@@ -148,9 +149,9 @@ test("the admin API turns away strangers and lets the token holder in, by header
 });
 
 test("a game's events travel from the public endpoint into its numbers, and its remote config comes back", async () => {
-	const { body: game } = await admin("/games", { method: "POST", body: { name: "End to End" } });
+	const { body: game } = await admin<Created>("/games", { method: "POST", body: { name: "End to End" } });
 	const now = Date.now();
-	const send = (events, origin = "https://some-game.example") =>
+	const send = (events: object[], origin = "https://some-game.example") =>
 		get("/v1/e", {
 			method: "POST",
 			headers: { "content-type": "text/plain", origin },
@@ -200,17 +201,17 @@ test("a game's events travel from the public endpoint into its numbers, and its 
 	assert.equal((await get("/v1/e", { method: "POST", body: "x".repeat(70000) })).status, 413);
 	assert.equal((await get("/v1/e")).status, 405);
 
-	const { body: summary } = await admin(`/games/${game.id}/summary`);
+	const { body: summary } = await admin<Summary>(`/games/${game.id}/summary`);
 	assert.deepEqual(
 		[summary.current.events, summary.current.active_installs, summary.current.revenue, summary.currency],
 		[3, 1, 2.5, "USD"],
 	);
-	const { body: funnel } = await admin(`/games/${game.id}/metrics/funnel`);
+	const { body: funnel } = await admin<TableResult>(`/games/${game.id}/metrics/funnel`);
 	assert.deepEqual(
 		funnel.rows.map((r) => [r.stage, r.reached, r.completed]),
 		[["level-1", 1, 1]],
 	);
-	const { body: stored } = await admin(`/games/${game.id}`);
+	const { body: stored } = await admin<Game>(`/games/${game.id}`);
 	assert.equal(stored.meta.installs, 1);
 
 	assert.equal(
@@ -220,7 +221,7 @@ test("a game's events travel from the public endpoint into its numbers, and its 
 	);
 	const config = await get(`/v1/c?k=${game.key}`);
 	assert.deepEqual(await config.json(), { v: 1, values: { speed: 2 }, experiments: [] });
-	assert.match(config.headers.get("cache-control"), /max-age=60/);
+	assert.match(config.headers.get("cache-control") ?? "", /max-age=60/);
 
 	assert.equal((await admin(`/games/${game.id}`, { method: "DELETE", body: { confirm: "End to End" } })).status, 200);
 	assert.equal((await admin(`/games/${game.id}`)).status, 404);
@@ -228,21 +229,24 @@ test("a game's events travel from the public endpoint into its numbers, and its 
 
 test("the demo game loads through the API and an AI agent can ask about it over MCP", async () => {
 	for (let part = 0, done = false; !done; part++)
-		({ done } = (await admin("/demo", { method: "POST", body: { part } })).body);
-	const rpc = async (method, params = {}) =>
+		({ done } = (await admin<{ done: boolean }>("/demo", { method: "POST", body: { part } })).body);
+	const rpc = async <T>(method: string, params = {}) =>
 		await (
 			await get("/mcp", {
 				method: "POST",
 				headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
 				body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
 			})
-		).json();
+		).json<Rpc<T>>();
 	assert.equal((await get("/mcp", { method: "POST", body: "{}" })).status, 401);
-	assert.equal((await rpc("initialize", { protocolVersion: "2025-06-18" })).result.serverInfo.name, "maywind");
-	assert.equal((await rpc("tools/list")).result.tools.length, 7);
-	const report = (await rpc("tools/call", { name: "get_game_report", arguments: { game: "demo", days: 30 } })).result
-		.structuredContent;
-	const { body: summary } = await admin("/games/demo/summary");
+	const hello = await rpc<{ serverInfo: { name: string } }>("initialize", { protocolVersion: "2025-06-18" });
+	assert.equal(hello.result.serverInfo.name, "maywind");
+	assert.equal((await rpc<{ tools: unknown[] }>("tools/list")).result.tools.length, 7);
+	type Report = { totals: Summary["current"]; funnel: unknown[]; findings: unknown[] };
+	const report = (
+		await rpc<ToolResult<Report>>("tools/call", { name: "get_game_report", arguments: { game: "demo", days: 30 } })
+	).result.structuredContent;
+	const { body: summary } = await admin<Summary>("/games/demo/summary");
 	assert.deepEqual(report.totals, summary.current, "the agent and the admin read the same numbers");
 	assert.ok(report.totals.active_installs > 500 && report.funnel.length >= 10 && report.findings.length >= 1);
 });

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MAX_BODY_BYTES } from "../../src/validate.ts";
-import { api, batch, count, env, handle, now, post, send, today, useWorker } from "../worker.ts";
+import { api, batch, type Created, count, env, handle, now, oneRow, post, send, today, useWorker } from "../worker.ts";
 
 useWorker({ seed: false });
 
@@ -37,32 +37,27 @@ test("a known key writes rows, the install and its A/B assignment under its proj
 	assert.equal((await post(batch({ ab: { speed_test: "fast" } }))).status, 204);
 	assert.equal(await count("A"), before + 1);
 	assert.equal(await count("B"), 0);
-	const inst = await env.DB.prepare("SELECT * FROM install_log WHERE install_id = 'install-0001'").first();
+	const inst = await oneRow("SELECT * FROM install_log WHERE install_id = 'install-0001'");
 	assert.deepEqual([inst.project_id, inst.first_day, inst.platform], ["A", today, "web"]);
-	const asg = await env.DB.prepare(
-		"SELECT project_id, variant FROM assignments WHERE experiment = 'speed_test'",
-	).first();
+	const asg = await oneRow("SELECT project_id, variant FROM assignments WHERE experiment = 'speed_test'");
 	assert.deepEqual(asg, { project_id: "A", variant: "fast" });
 	// the first variant reported wins
 	await post(batch({ ab: { speed_test: "slow" } }));
-	assert.equal(
-		(await env.DB.prepare("SELECT variant FROM assignments WHERE experiment = 'speed_test'").first()).variant,
-		"fast",
-	);
+	assert.equal((await oneRow("SELECT variant FROM assignments WHERE experiment = 'speed_test'")).variant, "fast");
 });
 
 test("an older offline event moves the install's first day back", async () => {
 	await post(batch({ install: "install-late", session: "session-late" }, {}));
 	await post(batch({ install: "install-late", session: "session-old1" }, { ts: now - 3 * 86400000 }));
-	const row = await env.DB.prepare("SELECT first_day FROM install_log WHERE install_id = 'install-late'").first();
+	const row = await oneRow("SELECT first_day FROM install_log WHERE install_id = 'install-late'");
 	assert.equal(row.first_day, new Date(now - 3 * 86400000).toISOString().slice(0, 10));
 });
 
 test("an unknown key is rejected and writes nothing", async () => {
-	const total = (await env.DB.prepare("SELECT COUNT(*) AS n FROM events").first()).n;
+	const total = (await oneRow<{ n: number }>("SELECT COUNT(*) AS n FROM events")).n;
 	assert.equal((await post(batch({ key: "pk_missing" }))).status, 403);
 	assert.equal((await send("/v1/c?k=pk_missing")).status, 403);
-	assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM events").first()).n, total);
+	assert.equal((await oneRow("SELECT COUNT(*) AS n FROM events")).n, total);
 });
 
 test("the project comes from the key, not the payload", async () => {
@@ -77,14 +72,14 @@ test("the project comes from the key, not the payload", async () => {
 		).status,
 		204,
 	);
-	const row = await env.DB.prepare("SELECT project_id FROM events WHERE name = 'only-in-B'").first();
+	const row = await oneRow("SELECT project_id FROM events WHERE name = 'only-in-B'");
 	assert.equal(row.project_id, "B");
 });
 
 test("a rate-limited key gets 429 and writes nothing; country is kept only when it is a real code", async () => {
-	const { id, key } = (await api("/games", { method: "POST", body: { name: "Edges" } })).body;
+	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Edges" } })).body;
 	const limited = { ...env, LIMITER: { limit: async () => ({ success: false }) } };
-	const req = (b: unknown, cf?: { country: string }) =>
+	const req = (b: unknown, cf?: { country?: string }) =>
 		Object.assign(new Request("http://x/v1/e", { method: "POST", body: JSON.stringify(b) }), cf ? { cf } : {});
 	assert.equal((await handle(req(batch({ key })), limited)).status, 429);
 	assert.equal(await count(id), 0);
@@ -94,14 +89,14 @@ test("a rate-limited key gets 429 and writes nothing; country is kept only when 
 		["install-xx01", "XX"],
 		["install-low1", "de"],
 		["install-none", undefined],
-	]) {
+	] as [string, string | undefined][]) {
 		assert.equal((await handle(req(batch({ key, install }), { country }), env)).status, 204);
 	}
 	const { results } = await env.DB.prepare(
 		"SELECT install_id, country FROM install_log WHERE project_id = ? ORDER BY install_id",
 	)
 		.bind(id)
-		.all();
+		.all<{ install_id: string; country: string | null }>();
 	assert.deepEqual(
 		results.map((r) => [r.install_id, r.country]),
 		[

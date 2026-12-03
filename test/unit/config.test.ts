@@ -2,24 +2,32 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { api, batch, call, env, post, send, useWorker } from "../worker.ts";
+import type { Experiment } from "../../src/config.ts";
+import { api, batch, type Created, call, oneRow, post, type Refusal, type Served, send, useWorker } from "../worker.ts";
+
+type Config = { version: number; values: Record<string, unknown>; history: { version: number; note: string | null }[] };
+type Tested = Experiment & { results: { variant: string; installs: number; goal: { n: number; of: number } | null }[] };
+const served = async (key: string) => (await send(`/v1/c?k=${key}`)).json<Served>();
 
 useWorker({ seed: true });
 
 test("remote config is versioned, guarded against overwrites, and served to the game by key", async () => {
-	const empty = await (await send("/v1/c?k=pk_a")).json();
+	const empty = await served("pk_a");
 	assert.deepEqual(empty, { v: 0, values: {}, experiments: [] });
-	const v1 = await api("/games/A/config", {
+	const v1 = await api<Config>("/games/A/config", {
 		method: "PUT",
 		body: { values: { speed: 1, title: "Hi" }, note: "first", expected_version: 0 },
 	});
 	assert.equal(v1.body.version, 1);
-	const stale = await api("/games/A/config", { method: "PUT", body: { values: { speed: 2 }, expected_version: 0 } });
+	const stale = await api<Refusal>("/games/A/config", {
+		method: "PUT",
+		body: { values: { speed: 2 }, expected_version: 0 },
+	});
 	assert.equal(stale.status, 400);
 	assert.match(stale.body.error, /version 1/);
 	assert.equal((await api("/games/A/config", { method: "PUT", body: { values: { "bad key": 1 } } })).status, 400);
 	await api("/games/A/config", { method: "PUT", body: { values: { speed: 2, title: "Hi" }, expected_version: 1 } });
-	const got = (await api("/games/A/config")).body;
+	const got = (await api<Config>("/games/A/config")).body;
 	assert.equal(got.version, 2);
 	assert.deepEqual(
 		got.history.map((h) => h.version),
@@ -29,7 +37,7 @@ test("remote config is versioned, guarded against overwrites, and served to the 
 	const res = await send("/v1/c?k=pk_a");
 	assert.equal(res.headers.get("access-control-allow-origin"), "*");
 	assert.deepEqual(await res.json(), { v: 2, values: { speed: 2, title: "Hi" }, experiments: [] });
-	assert.deepEqual((await (await send("/v1/c?k=pk_b")).json()).values, {}, "game B has its own config");
+	assert.deepEqual((await served("pk_b")).values, {}, "game B has its own config");
 });
 
 test("running experiments are published to the game and results are counted per variant", async () => {
@@ -48,24 +56,24 @@ test("running experiments are published to the game and results are counted per 
 		(await api("/games/A/experiments", { method: "PUT", body: { ...exp, variants: [exp.variants[0]] } })).status,
 		400,
 	);
-	const live = await (await send("/v1/c?k=pk_a")).json();
+	const live = await served("pk_a");
 	assert.deepEqual(live.experiments, [{ id: "speed_test", variants: exp.variants }]);
 
 	await post(
 		batch({ install: "install-0001", session: "session-0002" }, { type: "design", name: "shop:buy", value: 5 }),
 	);
-	const { experiments } = (await api("/games/A/experiments")).body;
+	const { experiments } = (await api<{ experiments: Tested[] }>("/games/A/experiments")).body;
 	const fast = experiments[0].results.find((r) => r.variant === "fast");
-	assert.equal(fast.installs, 1);
-	assert.deepEqual(fast.goal, { n: 1, of: 1 });
+	assert.equal(fast?.installs, 1);
+	assert.deepEqual(fast?.goal, { n: 1, of: 1 });
 
 	await api("/games/A/experiments", { method: "PUT", body: { ...exp, status: "stopped" } });
-	assert.deepEqual((await (await send("/v1/c?k=pk_a")).json()).experiments, []);
+	assert.deepEqual((await served("pk_a")).experiments, []);
 });
 
 test("a game runs at most ten experiments at once, the most one batch may report", async () => {
-	const { id, key } = (await api("/games", { method: "POST", body: { name: "Many tests" } })).body;
-	const exp = (n, status = "running") => ({
+	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Many tests" } })).body;
+	const exp = (n: number, status = "running") => ({
 		id: `exp-${n}`,
 		status,
 		variants: [
@@ -75,7 +83,7 @@ test("a game runs at most ten experiments at once, the most one batch may report
 	});
 	for (let n = 1; n <= 10; n++)
 		assert.equal((await api(`/games/${id}/experiments`, { method: "PUT", body: exp(n) })).status, 200);
-	const eleventh = await api(`/games/${id}/experiments`, { method: "PUT", body: exp(11) });
+	const eleventh = await api<Refusal>(`/games/${id}/experiments`, { method: "PUT", body: exp(11) });
 	assert.equal(eleventh.status, 400);
 	assert.match(eleventh.body.error, /10 experiments.*Stop one/);
 	assert.equal(
@@ -88,7 +96,7 @@ test("a game runs at most ten experiments at once, the most one batch may report
 		200,
 		"saving one that already runs is fine",
 	);
-	const live = await (await send(`/v1/c?k=${key}`)).json();
+	const live = await served(key);
 	assert.equal(live.experiments.length, 10);
 	// What the SDK would report for all of them is a batch the Worker takes.
 	const ab = Object.fromEntries(live.experiments.map((e) => [e.id, "a"]));
@@ -96,7 +104,7 @@ test("a game runs at most ten experiments at once, the most one batch may report
 });
 
 test("deleting an experiment removes its assignments and stops publishing it", async () => {
-	const { id, key } = (await api("/games", { method: "POST", body: { name: "One test" } })).body;
+	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "One test" } })).body;
 	await api(`/games/${id}/experiments`, {
 		method: "PUT",
 		body: {
@@ -111,35 +119,42 @@ test("deleting an experiment removes its assignments and stops publishing it", a
 	await post(batch({ key, ab: { pace: "a" } }));
 	const left = async () =>
 		(
-			await env.DB.prepare(
+			await oneRow<{ n: number }>(
 				"SELECT (SELECT COUNT(*) FROM assignments WHERE project_id = ?1) + (SELECT COUNT(*) FROM experiments WHERE project_id = ?1) AS n",
+				id,
 			)
-				.bind(id)
-				.first()
 		).n;
 	assert.equal(await left(), 2);
 	assert.equal((await api(`/games/${id}/experiments/pace`, { method: "DELETE" })).status, 200);
 	assert.equal(await left(), 0);
-	assert.deepEqual((await (await send(`/v1/c?k=${key}`)).json()).experiments, []);
+	assert.deepEqual((await served(key)).experiments, []);
 });
 
 test("config and experiment input is checked, and each refusal says what to fix", async () => {
-	const { id } = (await api("/games", { method: "POST", body: { name: "Checks" } })).body;
-	const config = async (values) => (await api(`/games/${id}/config`, { method: "PUT", body: { values } })).body.error;
+	const { id } = (await api<Created>("/games", { method: "POST", body: { name: "Checks" } })).body;
+	const config = async (values: unknown) =>
+		(await api<Refusal>(`/games/${id}/config`, { method: "PUT", body: { values } })).body.error;
 	assert.match(await config([1, 2]), /object of key\/value pairs/);
 	assert.match(await config(null), /object of key\/value pairs/);
 	assert.match(await config({ "two words": 1 }), /Bad config key "two words"/);
 	assert.match(await config({ big: "x".repeat(33000) }), /larger than 32 KB/);
-	const noted = (await api(`/games/${id}/config`, { method: "PUT", body: { values: { a: 1 }, note: "n".repeat(500) } }))
-		.body;
-	assert.equal(noted.history[0].note.length, 200, "a long note is cut, not refused");
+	const noted = (
+		await api<Config>(`/games/${id}/config`, { method: "PUT", body: { values: { a: 1 }, note: "n".repeat(500) } })
+	).body;
+	assert.equal(noted.history[0].note?.length, 200, "a long note is cut, not refused");
 
 	const two = [
 		{ name: "a", weight: 1 },
 		{ name: "b", weight: 1 },
 	];
-	const experiment = async (over) =>
-		(await api(`/games/${id}/experiments`, { method: "PUT", body: { id: "exp", variants: two, ...over } })).body.error;
+	// The refusal's message, or undefined when the experiment was saved.
+	const experiment = async (over: Record<string, unknown>) =>
+		(
+			await api<Partial<Refusal>>(`/games/${id}/experiments`, {
+				method: "PUT",
+				body: { id: "exp", variants: two, ...over },
+			})
+		).body.error ?? "";
 	assert.match(await experiment({ id: "has space" }), /Experiment id uses/);
 	assert.match(await experiment({ status: "paused" }), /draft, running or stopped/);
 	assert.match(await experiment({ goal: "not a name!" }), /Goal must be a custom event name/);
@@ -152,15 +167,16 @@ test("config and experiment input is checked, and each refusal says what to fix"
 		/Bad config key/,
 	);
 	assert.match(await experiment({ variants: [two[0], null] }), /Variant names use/);
-	assert.equal(await experiment({ goal: "shop:*" }), undefined, "a prefix goal is fine");
-	const saved = (await api(`/games/${id}/experiments`)).body.experiments[0];
+	assert.equal(await experiment({ goal: "shop:*" }), "", "a prefix goal is fine");
+	const saved = (await api<{ experiments: Tested[] }>(`/games/${id}/experiments`)).body.experiments[0];
 	assert.deepEqual(
 		[saved.status, saved.name, saved.goal, saved.started_at],
 		["draft", "exp", "shop:*", null],
 		"defaults: a draft named after its id",
 	);
 
-	const tune = async (args) => (await call("update_game_config", { game: id, ...args })).content[0].text;
+	const tune = async (args: Record<string, unknown>) =>
+		(await call("update_game_config", { game: id, ...args })).content[0].text;
 	assert.match(await tune({ expected_version: 1, set: "wind=1" }), /"set" must be an object/);
 	assert.match(await tune({ expected_version: 1, remove: "wind" }), /"set" must be an object/);
 	assert.match(await tune({ expected_version: 1 }), /Nothing to change/);

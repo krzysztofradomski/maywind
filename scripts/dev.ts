@@ -11,7 +11,8 @@ const PORT = 8787;
 if (!existsSync(".dev.vars")) writeFileSync(".dev.vars", "ADMIN_TOKEN=dev\n");
 const token = readFileSync(".dev.vars", "utf8").match(/^ADMIN_TOKEN=(\S+)/m)?.[1] ?? "dev";
 
-const run = (cmd, args) => spawn(cmd, args, { stdio: "inherit" }).on("exit", (code) => process.exit(code ?? 1));
+const run = (cmd: string, args: (string | number)[]) =>
+	spawn(cmd, args.map(String), { stdio: "inherit" }).on("exit", (code) => process.exit(code ?? 1));
 run("node", ["scripts/build.ts", "--watch"]);
 while (!existsSync("public/assets/main.js")) await new Promise((r) => setTimeout(r, 200));
 wrangler("d1", "migrations", "apply", "DB", "--local");
