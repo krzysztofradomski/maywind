@@ -10,6 +10,7 @@ import {
 	DUMMY_SALT,
 	hashPassword,
 	type Principal,
+	parseGames,
 	type Role,
 	seesGame,
 	sessionValue,
@@ -308,6 +309,13 @@ describe("authentication", () => {
 		assert.equal(await authenticate(request(`Bearer ${token}`), env), null);
 		assert.equal(await authenticate(request(`Bearer ${token}`), { ...env, ADMIN_TOKEN: token }), null);
 	});
+});
+
+test("stored game scope parsing accepts only a wildcard or a string array", () => {
+	assert.equal(parseGames("*"), "*");
+	assert.deepEqual(parseGames("[]"), []);
+	assert.deepEqual(parseGames('["A", "B"]'), ["A", "B"]);
+	for (const value of ["broken", "null", "{}", '"A"', "[1]", '["A", null]']) assert.equal(parseGames(value), null);
 });
 
 test("malformed stored game scopes fail authentication for users and API tokens", async () => {

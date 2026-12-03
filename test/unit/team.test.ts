@@ -278,6 +278,128 @@ test("a scoped admin cannot widen itself, grant all games, or reset an unscoped 
 	assert.equal((await api(`/users/${admin.id}`, { ...admin, method: "PATCH", body: { disabled: true } })).status, 200);
 });
 
+test("role-only changes must keep the final grant within the caller's access", async () => {
+	for (const scope of [["A"], "*"] as const) {
+		const admin = await member("admin", scope === "*" ? "*" : [...scope]);
+		for (const rank of ["viewer", "editor"] as const) {
+			const target = await member(rank, ["A"]);
+			const before = await oneRow("SELECT role, games, gen, disabled_at FROM users WHERE id = ?", target.id);
+			for (const body of [{ role: "owner" }, { role: "owner", disabled: true }]) {
+				const response = await api(`/users/${target.id}`, { ...admin, method: "PATCH", body });
+				assert.equal(response.status, 403);
+				assert.deepEqual(response.body, { error: "You can't give more access than you have." });
+				assert.deepEqual(
+					await oneRow("SELECT role, games, gen, disabled_at FROM users WHERE id = ?", target.id),
+					before,
+				);
+			}
+		}
+	}
+});
+
+test("a scoped admin can promote a contained viewer to admin without sending games", async () => {
+	const admin = await member("admin", ["A"]);
+	const viewer = await member("viewer", ["A"]);
+	assert.equal((await api(`/users/${viewer.id}`, { ...admin, method: "PATCH", body: { role: "admin" } })).status, 200);
+	assert.deepEqual(await oneRow("SELECT role, games FROM users WHERE id = ?", viewer.id), {
+		role: "admin",
+		games: '["A"]',
+	});
+});
+
+test("owners and the admin token can promote another member to owner", async () => {
+	const owner = await member("owner", ["A"]);
+	for (const caller of [owner, {}]) {
+		const viewer = await member("viewer", ["A"]);
+		assert.equal(
+			(await api(`/users/${viewer.id}`, { ...caller, method: "PATCH", body: { role: "owner" } })).status,
+			200,
+		);
+		assert.equal((await oneRow<{ role: Role }>("SELECT role FROM users WHERE id = ?", viewer.id)).role, "owner");
+	}
+});
+
+test("malformed stored member scopes are refused without writing or throwing", async () => {
+	const admin = await member("admin", ["A"]);
+	const target = await member("viewer", ["A"]);
+	for (const games of ["{}", "broken", "null", "[1]"]) {
+		await env.DB.prepare("UPDATE users SET games = ? WHERE id = ?").bind(games, target.id).run();
+		const before = await oneRow("SELECT role, games, gen, disabled_at FROM users WHERE id = ?", target.id);
+		for (const [path, method, body] of [
+			[`/users/${target.id}`, "PATCH", { role: "admin" }],
+			[`/users/${target.id}`, "PATCH", { games: ["A"] }],
+			[`/users/${target.id}`, "PATCH", { disabled: true }],
+			[`/users/${target.id}/reset`, "POST", {}],
+		] as const) {
+			const response = await api(path, { ...admin, method, body });
+			assert.equal(response.status, 403);
+			assert.deepEqual(response.body, { error: "You can't change a member with more access than you have." });
+			assert.deepEqual(await oneRow("SELECT role, games, gen, disabled_at FROM users WHERE id = ?", target.id), before);
+		}
+	}
+});
+
+test("a member's own API token cannot change its owner's role or games", async () => {
+	const admin = await member("admin", ["A"]);
+	const minted = await api<Minted>("/tokens", {
+		...admin,
+		method: "POST",
+		body: { name: "Own token", role: "admin", games: ["A"], write: true },
+	});
+	assert.equal(minted.status, 201);
+	const before = await oneRow("SELECT role, games, gen FROM users WHERE id = ?", admin.id);
+	for (const body of [{ role: "viewer" }, { games: "*" }, { games: ["A"] }]) {
+		const response = await api(`/users/${admin.id}`, { token: minted.body.token, method: "PATCH", body });
+		assert.equal(response.status, 403);
+		assert.deepEqual(response.body, { error: "You can't change your own access." });
+		assert.deepEqual(await oneRow("SELECT role, games, gen FROM users WHERE id = ?", admin.id), before);
+	}
+});
+
+test("scoped lists include only contained members and tokens", async () => {
+	const admin = await member("admin", ["A"]);
+	const visible = await member("viewer", ["A"]);
+	const hidden = await member("admin");
+	const otherGame = await member("viewer", ["B"]);
+	const owner = await member("owner", ["A"]);
+	const malformed = await member("viewer", ["A"]);
+	await env.DB.prepare("UPDATE users SET games = '{}' WHERE id = ?").bind(malformed.id).run();
+	const listed = await api<{ users: { id: string }[] }>("/users", admin);
+	assert.equal(listed.status, 200);
+	for (const id of [admin.id, visible.id]) assert.ok(listed.body.users.some((u) => u.id === id));
+	for (const id of [hidden.id, otherGame.id, owner.id, malformed.id])
+		assert.ok(!listed.body.users.some((u) => u.id === id));
+	const ids: string[] = [];
+	for (const [role, games] of [
+		["viewer", ["A"]],
+		["admin", "*"],
+		["viewer", ["B"]],
+		["owner", ["A"]],
+	] as const) {
+		const minted = await api<Minted>("/tokens", {
+			method: "POST",
+			body: { name: "Listed", role, games, write: false },
+		});
+		assert.equal(minted.status, 201);
+		ids.push(minted.body.id);
+	}
+	const bad = await api<Minted>("/tokens", {
+		method: "POST",
+		body: { name: "Malformed", role: "viewer", games: ["A"], write: false },
+	});
+	await env.DB.prepare("UPDATE api_tokens SET games = '{}' WHERE id = ?").bind(bad.body.id).run();
+	const tokens = await api<{ tokens: { id: string }[] }>("/tokens", admin);
+	assert.equal(tokens.status, 200);
+	assert.ok(tokens.body.tokens.some((t) => t.id === ids[0]));
+	for (const id of [...ids.slice(1), bad.body.id]) assert.ok(!tokens.body.tokens.some((t) => t.id === id));
+	for (const caller of [owner, hidden, {}]) {
+		const users = await api<{ users: { id: string }[] }>("/users", caller);
+		assert.ok(users.body.users.some((u) => u.id === otherGame.id));
+		const allTokens = await api<{ tokens: { id: string }[] }>("/tokens", caller);
+		assert.ok(ids.every((id) => allTokens.body.tokens.some((t) => t.id === id)));
+	}
+});
+
 test("an admin cannot create, reset or disable an owner", async () => {
 	const admin = await member("admin");
 	const owner = await member("owner");
@@ -417,7 +539,7 @@ test("a disabled member cannot consume a reset link", async () => {
 test("without an admin token the last enabled owner cannot be disabled or demoted", async () => {
 	const owner = await member("owner");
 	const minted = await api<Minted>("/tokens", {
-		...owner,
+		// An unowned owner token exercises the last-owner guard independently of self-access checks.
 		method: "POST",
 		body: { name: "Owner", role: "owner", games: "*", write: true },
 	});

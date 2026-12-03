@@ -1,6 +1,6 @@
 // Deployment-wide accounts and API tokens. Game data stays behind the game store.
 import { body, json } from "./api.ts";
-import { can, digest, hashPassword, type Role, sessionResponse, userSession } from "./auth.ts";
+import { can, digest, hashPassword, parseGames, type Role, sessionResponse, userSession } from "./auth.ts";
 import { listProjects, randomHex } from "./db.ts";
 import { contains } from "./roles.ts";
 import { HttpError, type PublicCtx, type RouteCtx } from "./routes.ts";
@@ -32,11 +32,18 @@ async function games(c: RouteCtx, value: unknown, role: Role): Promise<"*" | str
 }
 const storedGames = (value: "*" | string[]) => (value === "*" ? "*" : JSON.stringify(value));
 type User = { id: string; role: Role; games: string; gen: number; disabled_at: number | null };
+type StoredAccess = { role: Role; games: string };
+function contained(c: RouteCtx, target: StoredAccess): boolean {
+	const scope = parseGames(target.games);
+	return scope !== null && contains(c.p, { role: target.role, games: scope });
+}
+function visibleAccess<T extends StoredAccess>(c: RouteCtx, rows: T[]): T[] {
+	return c.p.kind === "admin_token" || c.p.role === "owner" || c.p.games === "*"
+		? rows
+		: rows.filter((row) => contained(c, row));
+}
 function currentAccess(c: RouteCtx, current: User) {
-	if (
-		!contains(c.p, { role: current.role, games: current.games === "*" ? "*" : (JSON.parse(current.games) as string[]) })
-	)
-		throw new HttpError(403, "You can't change a member with more access than you have.");
+	if (!contained(c, current)) throw new HttpError(403, "You can't change a member with more access than you have.");
 }
 async function user(c: RouteCtx): Promise<User> {
 	const found = await c.env.DB.prepare("SELECT id, role, games, gen, disabled_at FROM users WHERE id = ?")
@@ -65,8 +72,8 @@ async function link(c: RouteCtx, id: string, purpose: "invite" | "reset") {
 export async function users(c: RouteCtx) {
 	const { results } = await c.env.DB.prepare(
 		"SELECT id, email, name, role, games, gen, created_at, disabled_at FROM users ORDER BY created_at, id",
-	).all();
-	return json({ users: results });
+	).all<User>();
+	return json({ users: visibleAccess(c, results) });
 }
 export async function createUser(c: RouteCtx) {
 	const b = await body(c.req);
@@ -88,10 +95,13 @@ export async function updateUser(c: RouteCtx) {
 	const b = await body(c.req);
 	const current = await user(c);
 	const next = b.role === undefined ? current.role : role(b.role);
-	if (c.p.kind === "user" && c.p.id === current.id && (b.role !== undefined || b.games !== undefined))
+	const changingAccess = b.role !== undefined || b.games !== undefined;
+	if (changingAccess && (await creator(c)) === current.id)
 		throw new HttpError(403, "You can't change your own access.");
 	currentAccess(c, current);
 	const scope = b.games === undefined ? current.games : storedGames(await games(c, b.games, next));
+	if (changingAccess && !contained(c, { role: next, games: scope }))
+		throw new HttpError(403, "You can't give more access than you have.");
 	if (b.disabled !== undefined && typeof b.disabled !== "boolean")
 		throw new HttpError(400, "disabled must be true or false.");
 	const disabled = b.disabled === undefined ? current.disabled_at : b.disabled ? Date.now() : null;
@@ -151,7 +161,7 @@ export async function acceptInvite(c: PublicCtx) {
 	if (!signed) throw expired();
 	return sessionResponse(c.url, await userSession(c.env, found.user_id, signed.gen));
 }
-// Tokens minted through a member's API token retain that member as their owner.
+// Resolve a member session or API token to the member whose access it uses.
 async function creator(c: RouteCtx): Promise<string | null> {
 	if (c.p.kind === "user") return c.p.id;
 	if (c.p.kind === "api_token")
@@ -171,7 +181,7 @@ export async function tokens(c: RouteCtx) {
 	const query = all
 		? c.env.DB.prepare(`${sql} ORDER BY created_at, id`)
 		: c.env.DB.prepare(`${sql} WHERE user_id = ? ORDER BY created_at, id`).bind(await creator(c));
-	return json({ tokens: (await query.all()).results });
+	return json({ tokens: visibleAccess(c, (await query.all<StoredAccess & { id: string }>()).results) });
 }
 export async function createToken(c: RouteCtx) {
 	if (c.p.kind === "api_token") throw new HttpError(403, "Create tokens while signed in.");

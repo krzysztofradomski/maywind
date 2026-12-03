@@ -94,7 +94,7 @@ type ApiToken = {
 	revoked_at: number | null;
 };
 
-function games(value: string): Principal["games"] | null {
+export function parseGames(value: string): Principal["games"] | null {
 	if (value === "*") return "*";
 	try {
 		const parsed: unknown = JSON.parse(value);
@@ -131,7 +131,7 @@ export async function authenticate(req: Request, env: Env): Promise<Principal | 
 				(row.expires_at !== null && row.expires_at <= Date.now())
 			)
 				return null;
-			let scope = games(row.games);
+			let scope = parseGames(row.games);
 			if (scope === null) return null;
 			let role = row.role;
 			if (row.user_id !== null) {
@@ -139,7 +139,7 @@ export async function authenticate(req: Request, env: Env): Promise<Principal | 
 					.bind(row.user_id)
 					.first<Pick<SessionUser, "role" | "games" | "disabled_at">>();
 				if (!user || user.disabled_at !== null) return null;
-				const userGames = games(user.games);
+				const userGames = parseGames(user.games);
 				if (userGames === null) return null;
 				const creator: Principal = {
 					kind: "user",
@@ -202,7 +202,7 @@ export async function authenticate(req: Request, env: Env): Promise<Principal | 
 			.bind(id)
 			.first<SessionUser>();
 		if (!user || user.disabled_at !== null || user.gen !== Number(gen)) return null;
-		const scope = games(user.games);
+		const scope = parseGames(user.games);
 		if (scope === null) return null;
 		return { kind: "user", id: user.id, name: user.name, role: user.role, games: scope, write: true };
 	}
