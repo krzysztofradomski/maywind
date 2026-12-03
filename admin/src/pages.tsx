@@ -115,7 +115,7 @@ export function Overview() {
 	const playing = live.data?.active_installs ?? 0;
 	useEffect(() => {
 		if (!canvas.current) return;
-		const w = wind(canvas.current, 26);
+		const w = wind(canvas.current, 26, 14);
 		return () => w.stop();
 	}, []);
 	if (!game) return null;

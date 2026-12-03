@@ -287,7 +287,10 @@
 		}
 
 		section {
-			padding: clamp(72px, 10vw, 128px) 0;
+			--pad: clamp(72px, 10vw, 128px);
+			padding: var(--pad) 0;
+			/* A link to a section lands on its heading, not on the padding above it. */
+			scroll-margin-top: calc(40px - var(--pad));
 		}
 		section + section {
 			border-top: 1px solid var(--line);
@@ -325,15 +328,12 @@
 			object-fit: cover;
 			object-position: left top;
 		}
-		.split {
-			display: grid;
-			grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-			gap: clamp(28px, 5vw, 64px);
-			align-items: center;
+		/* A wide table of small numbers: on a narrow screen it keeps a readable size and scrolls sideways. */
+		.shot.wide {
+			overflow-x: auto;
 		}
-		.split .stack {
-			display: grid;
-			gap: 18px;
+		.shot.wide img {
+			min-width: 720px;
 		}
 		pre {
 			margin: 0;
@@ -392,8 +392,7 @@
 				display: none;
 			}
 			.trio,
-			.plans,
-			.split {
+			.plans {
 				grid-template-columns: 1fr;
 			}
 			.hero::after {
@@ -484,7 +483,7 @@
 							src="shots/overview.webp"
 							width="2880"
 							height="1800"
-							alt="The Maywind overview: a headline saying players are up 71 percent, findings about retention, a hard level and errors, and key numbers with their change against the period before."
+							alt="The Maywind overview: a headline saying players are up 73 percent over ribbons of colour blowing across the top, findings about retention, a hard level and errors, and key numbers with their change against the period before."
 						>
 					</div>
 					<div class="trio">
@@ -542,34 +541,54 @@
 			</section>
 
 			<section id="tune">
-				<div class="wrap split">
-					<div class="stack">
+				<div class="wrap">
+					<div class="intro">
 						<h2>Change the game without shipping a build.</h2>
 						<p>
-							Level 6 too hard? Put its difficulty in remote config, change the number in Maywind, and players get it
-							the next time they launch. No store review. Every version is kept, so a bad change is one click to undo.
+							Level 6 too hard? Make it easier for half your players and see which half comes back. No new build, no
+							store review, and the answer is on one screen.
 						</p>
-						<p>
-							Not sure which value is right? Run an A/B test and Maywind tells you which group came back more. Or ask
-							your AI agent: an MCP server is built in, so Claude, ChatGPT or Cursor can read the numbers and change the
-							config for you.
-						</p>
-						<pre><span class="c">// in the game</span>
-const speed = maywind.config("level6_wind_speed", 1);
-
-<span class="c">// which test group? "control" or "easier"</span>
-maywind.variant("level6_difficulty");</pre>
 					</div>
-					<div class="stack">
-						<div class="shot">
-							<img
-								src="shots/tests.webp"
-								width="2264"
-								height="474"
-								alt="An A/B test asking whether level 6 is too hard: the easier group returned the next day more often, marked 99 percent sure."
-								loading="lazy"
-							>
-						</div>
+					<div class="shot wide">
+						<img
+							src="shots/tests.webp"
+							width="2264"
+							height="474"
+							alt="An A/B test asking whether level 6 is too hard: the easier group returned the next day more often, marked 99 percent sure."
+							loading="lazy"
+						>
+					</div>
+					<div class="trio">
+						<article>
+							<pre><span class="c">// in the game</span>
+const speed = maywind.config(
+  "level6_wind_speed", 1
+);</pre>
+							<h3>A number you can change</h3>
+							<p>
+								Put a level's difficulty in remote config. Change the number in Maywind and players get it the next time
+								they launch. Every version is kept, so a bad change is one click to undo.
+							</p>
+						</article>
+						<article>
+							<pre><span class="c">// "control" or "easier"</span>
+const group = maywind.variant(
+  "level6_difficulty"
+);</pre>
+							<h3>A test that picks the winner</h3>
+							<p>
+								Not sure which value is right? Give some players the other one. Maywind tells you which group came back
+								more, and how sure it is.
+							</p>
+						</article>
+						<article>
+							<pre><span class="c">// to Claude, ChatGPT or Cursor</span>
+Is level 6 too hard? Give the
+easier setting to everyone if
+that group came back more.</pre>
+							<h3>Or ask your AI agent</h3>
+							<p>An MCP server is built in, so your agent can read the numbers and change the config for you.</p>
+						</article>
 					</div>
 				</div>
 			</section>

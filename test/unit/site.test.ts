@@ -64,6 +64,41 @@ test("in-page links land somewhere, images are described and sized, and the page
 	await w.happyDOM.close();
 });
 
+test("a link to a section lands on its heading, not on the empty padding above it", () => {
+	const rule = html.match(/\n\t\tsection \{([^}]*)\}/)?.[1] ?? "";
+	assert.match(rule, /--pad:\s*clamp\(/, "the section's padding has a name");
+	assert.match(rule, /padding:\s*var\(--pad\) 0;/, "and is used for the space above and below");
+	// The link scrolls to the section's top edge plus this margin: the padding is taken back, less a little air.
+	assert.match(rule, /scroll-margin-top:\s*calc\(\d+px - var\(--pad\)\);/);
+});
+
+test("the tuning section shows its screenshot across the page, with one card per way to tune", async () => {
+	const w = page(),
+		d = w.document;
+	// The A/B test table is wide and full of small numbers: in a column of a split layout nobody could read it.
+	const shot = d.querySelector('#tune .wrap > .shot img[src="shots/tests.webp"]');
+	assert.ok(shot, "the screenshot is a direct child of the section, as wide as the page allows");
+	assert.ok(d.querySelector("#tune .wrap > .intro h2"), "under the section's heading");
+	const cards = [...d.querySelectorAll("#tune .trio article")];
+	assert.deepEqual(
+		cards.map((c) => c.querySelector("h3")?.textContent),
+		["A number you can change", "A test that picks the winner", "Or ask your AI agent"],
+	);
+	for (const c of cards) {
+		assert.ok(c.querySelector("pre")?.textContent.trim(), "each card shows what you type");
+		assert.ok(c.querySelector("p")?.textContent.trim(), "and says what it does");
+	}
+	const lines = cards.map((c) => c.querySelector("pre")?.textContent.trim().split("\n") ?? []);
+	assert.deepEqual(
+		lines.map((l) => l.length),
+		[4, 4, 4],
+		"the three snippets are the same height",
+	);
+	for (const l of lines.flat()) assert.ok(l.length <= 32, `“${l}” is too long for a third of the page`);
+	assert.doesNotMatch(html, /\.split\b|\.stack\b/, "the old two-column layout's styles are gone");
+	await w.happyDOM.close();
+});
+
 test("addresses shown to developers avoid the words ad blockers match", () => {
 	const urls = [...html.matchAll(/https?:\/\/[^\s"'<>)]+/g)]
 		.map((m) => m[0])
