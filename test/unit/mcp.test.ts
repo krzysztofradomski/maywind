@@ -121,7 +121,9 @@ test("mcp errors tell the agent what to do next", async () => {
 	const days = await call("get_game_report", { game: "A", days: "a week" });
 	assert.match(days.content[0].text, /whole number from 1 to 365.*Example/);
 	const platform = await call("search_errors", { game: "A", platform: "switch" });
-	assert.match(platform.content[0].text, /web, ios, android, steam/);
+	assert.match(platform.content[0].text, /ios, android, windows, macos, linux, tvos, visionos, other/);
+	const runtime = await call("search_errors", { game: "A", runtime: "native" });
+	assert.match(runtime.content[0].text, /"runtime" must be one of browser, app, got "native"/);
 	const event = await call("get_metric", { game: "B", metric: "event_count", event: "nope" });
 	assert.match(event.content[0].text, /names that exist: b-secret/);
 	const metric = await call("get_metric", { game: "B", metric: "fun" });
@@ -131,7 +133,7 @@ test("mcp errors tell the agent what to do next", async () => {
 	const invented = await call("search_errors", { game_id: "A", query: "x" });
 	assert.match(
 		invented.content[0].text,
-		/Unknown arguments "game_id", "query". search_errors takes: game, text, days, platform, version/,
+		/Unknown arguments "game_id", "query". search_errors takes: game, text, days, platform, runtime, version/,
 	);
 	const missing = await mcp("tools/call", { name: "drop_tables", arguments: {} });
 	assert.equal(missing.body.error?.code, -32602);
@@ -160,7 +162,7 @@ test("mcp search_errors and get_metric filter by text and prefix", async () => {
 	).structuredContent;
 	assert.deepEqual(
 		ev.series.map((s) => s.key),
-		["web"],
+		["windows"],
 	);
 	assert.ok(ev.total >= 1);
 	// An event that exists is never reported missing, whatever the metric's total looks like.

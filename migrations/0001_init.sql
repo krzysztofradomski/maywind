@@ -9,7 +9,8 @@ CREATE TABLE events (
   project_id TEXT NOT NULL,
   install_id TEXT NOT NULL,  -- random per install, not tied to a device or person
   session_id TEXT NOT NULL,
-  platform TEXT NOT NULL,    -- web | ios | android | steam
+  platform TEXT NOT NULL,    -- the OS: ios | android | windows | macos | linux | tvos | visionos | other
+  runtime TEXT NOT NULL,     -- browser | app
   version TEXT NOT NULL,     -- game version
   type TEXT NOT NULL,        -- session_start | session_end | progress | design | error
   name TEXT,                 -- stage, custom event name or error message

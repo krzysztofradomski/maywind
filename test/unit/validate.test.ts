@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { PLATFORMS, problem, STATUS } from "../../sdk/wire.ts";
+import { PLATFORMS, problem, RUNTIMES, STATUS } from "../../sdk/wire.ts";
 import { MAX_EVENTS, validate } from "../../src/validate.ts";
 import { batch, now } from "../worker.ts";
 
@@ -41,6 +41,10 @@ test("validate rejects bad payloads", () => {
 		[],
 		"x",
 		batch({ platform: "xbox" }),
+		batch({ platform: "web" }), // a runtime, not an OS
+		batch({ platform: "steam" }), // a store, not an OS
+		batch({ runtime: "native" }),
+		batch({ runtime: undefined }),
 		batch({ install: "short" }),
 		batch({ install: "has spaces in it" }),
 		batch({ version: "" }),
@@ -77,6 +81,7 @@ test("validate keeps only known fields and strips control characters from error 
 		"item",
 		"name",
 		"platform",
+		"runtime",
 		"session_id",
 		"status",
 		"ts",
@@ -124,6 +129,8 @@ test("the SDK and the Worker judge an event by the same rule", () => {
 
 test("the SDK and the Worker read the wire format from one file, and the built SDK is self-contained", () => {
 	for (const platform of PLATFORMS) assert.equal(typeof validate(batch({ platform })), "object", platform);
+	for (const runtime of RUNTIMES) assert.equal(typeof validate(batch({ runtime })), "object", runtime);
+	assert.equal(accepted(batch({ platform: "macos", runtime: "app" })).rows[0].runtime, "app");
 	for (const [type, statuses] of Object.entries(STATUS)) {
 		for (const status of statuses)
 			assert.equal(typeof validate(batch({}, { type, name: "x", status, value: 1 })), "object", `${type} ${status}`);

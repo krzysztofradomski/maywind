@@ -116,7 +116,14 @@ function Shell({ viewer }: { viewer: boolean }) {
 	const me = useApi<{ demo_id: string }>("/me");
 	const gameApi = useApi<Game>(gameId ? `/games/${gameId}` : null);
 	const dash = useApi<{ dashboards: Dashboard[] }>(gameId ? `/games/${gameId}/dashboards` : null);
-	const [filters, setF] = useState<Filters>({ days: 30, platform: "", version: "", country: "", compare: false });
+	const [filters, setF] = useState<Filters>({
+		days: 30,
+		platform: "",
+		runtime: "",
+		version: "",
+		country: "",
+		compare: false,
+	});
 	const [theme, setTheme] = useState(document.documentElement.dataset.theme ?? "light");
 	const [palette, setPalette] = useState(false);
 	const [picking, setPicking] = useState(false);
@@ -137,7 +144,7 @@ function Shell({ viewer }: { viewer: boolean }) {
 	}, []);
 	// Filters belong to a game: a version or country from one game means nothing in another.
 	useEffect(() => {
-		setF((f) => ({ ...f, platform: "", version: "", country: "" }));
+		setF((f) => ({ ...f, platform: "", runtime: "", version: "", country: "" }));
 		setPicking(false);
 	}, [gameId]);
 	useEffect(() => {

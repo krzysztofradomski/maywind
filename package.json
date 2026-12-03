@@ -23,6 +23,7 @@
 		"deploy:site": "node scripts/build.ts && wrangler deploy -c wrangler.site.jsonc",
 		"types": "wrangler types --strict-vars=false",
 		"create-project": "node scripts/create-project.ts",
+		"contract": "node scripts/contract.ts",
 		"coverage": "pnpm run build && c8 node --test \"test/unit/*.test.ts\" \"test/e2e/*.test.ts\" && c8 check-coverage --config hot-paths.c8.json"
 	},
 	"devDependencies": {

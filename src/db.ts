@@ -3,7 +3,7 @@
 //   eraseProject   removes a project everywhere     setUpGame     creates one
 //
 // Reading. Each query sees pre-filtered views of ONE project:
-//   ev      = its events          inst    = its installs (first-seen day, platform, version, country)
+//   ev      = its events          inst    = its installs (first-seen day, platform, runtime, version, country)
 //   asg     = its A/B assignments project = its row
 // and may not name the real tables, so a query cannot read another tenant's rows even if it forgets a WHERE.
 // Values go in by name: write :since in the SQL and pass { since }. The store numbers the slots itself, so no query
@@ -84,6 +84,7 @@ export type EventRow = {
 	install_id: string;
 	session_id: string;
 	platform: string;
+	runtime: string;
 	version: string;
 	type: string;
 	name: string | null;
@@ -127,7 +128,7 @@ function inserts(db: D1Database, into: string, tail: string, rows: Value[][], in
 }
 
 // Appends events for one project, in one transaction, and keeps what follows from them in step: each install's first
-// day (and the platform, version and country it started on) and its A/B assignments. A project that does not exist
+// day (and the platform, runtime, version and country it started on) and its A/B assignments. A project that does not exist
 // gets nothing written.
 // `generated` is for rows this Worker made up itself (the demo game), where thousands must fit in a few statements:
 // their values are written into the SQL text. Never set it for anything a client sent: those stay bound parameters.
@@ -148,13 +149,14 @@ export async function append(
 	await db.batch([
 		...inserts(
 			db,
-			"events (project_id, install_id, session_id, platform, version, type, name, status, value, item, currency, country, ts, day)",
+			"events (project_id, install_id, session_id, platform, runtime, version, type, name, status, value, item, currency, country, ts, day)",
 			"",
 			events.map((e) => [
 				projectId,
 				e.install_id,
 				e.session_id,
 				e.platform,
+				e.runtime,
 				e.version,
 				e.type,
 				e.name,
@@ -170,9 +172,9 @@ export async function append(
 		),
 		...inserts(
 			db,
-			"install_log (project_id, install_id, first_day, platform, version, country)",
+			"install_log (project_id, install_id, first_day, platform, runtime, version, country)",
 			"ON CONFLICT DO UPDATE SET first_day = MIN(first_day, excluded.first_day), country = COALESCE(country, excluded.country)",
-			[...firsts.values()].map((e) => [projectId, e.install_id, e.day, e.platform, e.version, e.country]),
+			[...firsts.values()].map((e) => [projectId, e.install_id, e.day, e.platform, e.runtime, e.version, e.country]),
 			inline,
 		),
 		...inserts(

@@ -52,11 +52,107 @@ jobs:
           gunzip -c "$RUNNER_TEMP/$CELLD_FILE" > .celld/bin/celld
           chmod +x .celld/bin/celld
           .celld/bin/celld --version
+      # The other SDKs' smoke programs run in the end-to-end tests (test/e2e/native.test.ts): cargo, swift and cmake
+      # come with the runner image; Godot is installed here.
+      - uses: ./.github/actions/godot # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the newer $/ form
       - name: Build, type checks, unit and end-to-end tests, coverage minimums
         run: pnpm run coverage
         env:
           # On pull requests the celld test must run, not skip; on pushes to main it skips.
           MAYWIND_REQUIRE_CELLD: ${{ github.event_name == 'pull_request' }}
+          # Every SDK's end-to-end test must run, not skip.
+          MAYWIND_REQUIRE_NATIVE: "true"
+
+  # The Rust SDK, and the C ABI over it that the C++ SDK links: formatting, lint, tests, and 75% of lines and functions
+  # covered (stable Rust can't measure branches).
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          rustup component add rustfmt clippy llvm-tools-preview
+          cargo install cargo-llvm-cov --version 0.9.2 --locked
+      - name: Formatting and lint
+        run: |
+          cargo fmt --manifest-path sdk/rust/Cargo.toml --check
+          cargo fmt --manifest-path sdk/cpp/Cargo.toml --check
+          cargo clippy --manifest-path sdk/rust/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --manifest-path sdk/cpp/Cargo.toml -- -D warnings
+      - name: Tests and coverage
+        working-directory: sdk/rust
+        run: cargo llvm-cov --fail-under-lines 75 --fail-under-functions 75 --ignore-filename-regex 'src/tests\.rs'
+
+  # The Swift SDK on Linux (the UIKit and AppKit parts are compiled out): tests, and 75% of lines and functions of
+  # Maywind.swift covered. The Apple platforms are built in the `apple` job.
+  swift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Tests and coverage
+        run: |
+          swift test --enable-code-coverage
+          jq -e '[.data[0].files[] | select(.filename | contains("Sources/Maywind/"))
+            | .summary.lines.percent >= 75 and .summary.functions.percent >= 75] | all' "$(swift test --show-codecov-path)"
+
+  # The Godot SDK: formatting, lint and its tests in a headless Godot. GDScript has no coverage tool, so its coverage
+  # isn't measured.
+  godot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/godot # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the newer $/ form
+      - name: Formatting and lint
+        working-directory: sdk/godot
+        run: |
+          pipx install gdtoolkit==4.5.0
+          gdformat --check -l 120 .
+          gdlint .
+      - name: Tests
+        run: |
+          godot --headless --path sdk/godot --import
+          godot --headless --path sdk/godot -s test/run.gd
+
+  # The C++ SDK: the C ABI built by cargo through CMake, the binding tests, and the C header compiled as C.
+  cpp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build and test
+        run: |
+          cmake -S sdk/cpp -B sdk/cpp/build -DMAYWIND_TESTS=ON
+          cmake --build sdk/cpp/build
+          ctest --test-dir sdk/cpp/build --output-on-failure
+
+  # The Swift SDK on Apple's platforms: the tests on macOS, and builds for iOS, tvOS and visionOS. On pushes to main
+  # only: macOS runners are slower to get and cost more.
+  apple:
+    if: github.event_name == 'push'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Tests on macOS
+        run: swift test
+      - name: Builds for iOS, tvOS and visionOS
+        run: |
+          for platform in iOS tvOS visionOS; do
+            xcodebuild -scheme Maywind -destination "generic/platform=$platform" -derivedDataPath .build/xcode build -quiet
+          done
 
   # Checks the workflow files themselves: actionlint for mistakes, zizmor for security problems.
   # Locally: `pnpm run lint:workflows` (needs `brew install actionlint zizmor`).

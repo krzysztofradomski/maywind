@@ -4,7 +4,7 @@ import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import { DIM_LABEL, METRIC, type MetricDef, type Unit } from "../../src/catalogue.ts";
 import { CohortHeatmap, DataTable, type Flag, FunnelStream, type Line, Spark, TimeChart } from "./charts.tsx";
-import { addDays, csv, fmt, platformColor, query, range, seriesName, useApi, useApp, type WidgetSpec } from "./lib.ts";
+import { addDays, csv, entityColor, fmt, query, range, seriesName, useApi, useApp, type WidgetSpec } from "./lib.ts";
 
 const PATHS: Record<string, string> = {
 	info: "M12 16v-5m0-3h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
@@ -191,7 +191,7 @@ export function Widget({
 	const title = widgetTitle(spec, def);
 	const currency = game?.meta.money[0] ?? "USD";
 	const viz = asRows ? "table" : (spec.viz ?? defaultViz(def, spec));
-	const colorFor = (key: string) => (spec.dim === "platform" ? platformColor(key) : undefined);
+	const colorFor = (key: string) => entityColor(spec.dim, key);
 
 	let body: ComponentChildren = null,
 		big: ComponentChildren = null,

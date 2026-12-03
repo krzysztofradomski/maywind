@@ -1,7 +1,7 @@
 // MCP server at POST /mcp (Streamable HTTP, JSON responses, stateless: no sessions, every request stands alone).
 // Tools are shaped around the jobs people ask an agent to do, not around tables or endpoints.
 
-import { isPlatform, PLATFORMS } from "../sdk/wire.ts";
+import { isPlatform, isRuntime, PLATFORMS, RUNTIMES } from "../sdk/wire.ts";
 import { type Dim, GROUPS, METRIC, METRICS } from "./catalogue.ts";
 import { ConfigError, getConfig, publishConfig } from "./config.ts";
 import { listProjects, projectQuery, setUpGame } from "./db.ts";
@@ -42,13 +42,24 @@ const daysArg = {
 	default: 30,
 	description: "How many days back from today (UTC), including today.",
 };
-const platformArg = { type: "string", enum: PLATFORMS, description: "Only this platform. Omit for all." };
+const platformArg = { type: "string", enum: PLATFORMS, description: "Only this platform (the OS). Omit for all." };
+const runtimeArg = {
+	type: "string",
+	enum: RUNTIMES,
+	description: "Only players in a web browser, or only installed apps. Omit for both.",
+};
 const versionArg = {
 	type: "string",
 	description: 'Only this game version, exactly as the game reports it, e.g. "1.0.1". Omit for all.',
 };
 const countryArg = { type: "string", description: 'Only this country, as a two-letter code, e.g. "DE". Omit for all.' };
-const filterProps = { days: daysArg, platform: platformArg, version: versionArg, country: countryArg };
+const filterProps = {
+	days: daysArg,
+	platform: platformArg,
+	runtime: runtimeArg,
+	version: versionArg,
+	country: countryArg,
+};
 const METRIC_LIST = GROUPS.map(
 	(g) =>
 		`${g}: ${METRICS.filter((m) => m.group === g)
@@ -125,7 +136,7 @@ const TOOLS = [
 				metric: { type: "string", enum: METRICS.map((m) => m.id) },
 				breakdown: {
 					type: "string",
-					enum: ["platform", "version", "country", "name", "status", "item"],
+					enum: ["platform", "runtime", "version", "country", "name", "status", "item"],
 					description: "Split the metric by this. Omit for one line.",
 				},
 				event: {
@@ -234,6 +245,9 @@ function ctxFor(env: Env, id: string, args: Json): Ctx & { days: number } {
 		throw new ToolError(
 			`"platform" must be one of ${PLATFORMS.join(", ")}, got "${platform}". Omit it for all platforms.`,
 		);
+	const runtime = str(args, "runtime");
+	if (runtime && !isRuntime(runtime))
+		throw new ToolError(`"runtime" must be one of ${RUNTIMES.join(", ")}, got "${runtime}". Omit it for both.`);
 	const country = str(args, "country");
 	if (country && !/^[A-Z]{2}$/.test(country))
 		throw new ToolError(`"country" must be a two-letter code in capitals, e.g. "DE", got "${country}".`);
@@ -244,12 +258,12 @@ function ctxFor(env: Env, id: string, args: Json): Ctx & { days: number } {
 		id,
 		days,
 		memo: new Map(),
-		f: { from: addDays(to, -(days - 1)), to, platform, version: str(args, "version", { max: 32 }), country },
+		f: { from: addDays(to, -(days - 1)), to, platform, runtime, version: str(args, "version", { max: 32 }), country },
 	};
 }
 const shown = (c: Ctx) => ({
 	range: { from: c.f.from, to: c.f.to, timezone: "UTC" },
-	filter: { platform: c.f.platform, version: c.f.version, country: c.f.country },
+	filter: { platform: c.f.platform, runtime: c.f.runtime, version: c.f.version, country: c.f.country },
 });
 const rows = async (c: Ctx, metric: string) => ((await runMetric(c, metric)) as TableResult).rows;
 
@@ -406,7 +420,7 @@ async function callTool(env: Env, name: string, args: Json, origin: string): Pro
 				next_steps: [
 					`Download ${endpoint}/sdk/maywind.js into the game and call maywind.init once at startup.`,
 					"Send progress(stage, 'start' | 'complete' | 'fail') for each level or stage.",
-					"From Electron builds pass platform: 'steam' to init; web, iOS and Android are detected.",
+					"The OS, and whether the game runs in a browser or as an installed app, are detected. For native games there are Rust, Swift, Godot and C++ SDKs (see the README).",
 					"Play once, then call get_game_report for this game to confirm events arrive.",
 				],
 			};

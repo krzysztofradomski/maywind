@@ -762,7 +762,8 @@ export function SetupPage() {
 				key: game.public_key,
 				install: `test-${hex()}`,
 				session: `test-${hex()}`,
-				platform: "web",
+				platform: "other", // a test from the admin, not a player
+				runtime: "browser",
 				version: "0.0.0",
 				events: [
 					{ type: "session_start", ts: Date.now() },
@@ -788,7 +789,15 @@ export function SetupPage() {
 							<div class="stack">
 								<b>Copy the SDK into your game</b>
 								<span class="muted">
-									One file, no dependencies, about 4 KB compressed. It works on the web, in Capacitor and in Electron.
+									One file, no dependencies, about 5 KB compressed. It works on the web, in Capacitor, Electron and
+									Tauri.
+								</span>
+								<span class="muted">
+									A native game?{" "}
+									<a href="https://github.com/krzysztofradomski/maywind#other-sdks" target="_blank" rel="noreferrer">
+										There are SDKs for Rust, Swift, Godot and C++
+									</a>
+									, with the same calls.
 								</span>
 								<div class="row">
 									<a class="btn" href="/sdk/maywind.js" download>

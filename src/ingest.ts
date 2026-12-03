@@ -3,6 +3,7 @@
 //   GET  /v1/c?k=<key>  the game's remote config and running experiments
 // IP addresses and user agents are never read. Country is Cloudflare's two-letter edge lookup or, off Cloudflare
 // (celld), the x-client-country header your TLS proxy sets from its own GeoIP lookup.
+import { PATHS } from "../sdk/wire.ts";
 import { liveConfig } from "./config.ts";
 import { append } from "./db.ts";
 import { DEMO_ID } from "./demo.ts";
@@ -105,7 +106,7 @@ async function config(url: URL, env: Env): Promise<Response> {
 
 export async function handleIngest(req: Request, env: Env, url: URL): Promise<Response> {
 	if (req.method === "OPTIONS") return reply(204);
-	if (url.pathname === "/v1/e") return req.method === "POST" ? events(req, env) : reply(405, "method not allowed");
-	if (url.pathname === "/v1/c") return req.method === "GET" ? config(url, env) : reply(405, "method not allowed");
+	if (url.pathname === PATHS.events) return req.method === "POST" ? events(req, env) : reply(405, "method not allowed");
+	if (url.pathname === PATHS.config) return req.method === "GET" ? config(url, env) : reply(405, "method not allowed");
 	return reply(404, "not found");
 }

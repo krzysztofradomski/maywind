@@ -144,8 +144,22 @@ export const SERIES = [
 	"var(--s7)",
 	"var(--s8)",
 ];
-const PLATFORM_COLOR: Record<string, string> = { web: SERIES[0], ios: SERIES[1], android: SERIES[2], steam: SERIES[3] };
+// The OSes take seven of the eight colours; "other" is grey. A runtime is another kind of thing, never in the same
+// chart as a platform, so it reuses the first two.
+const PLATFORM_COLOR: Record<string, string> = {
+	ios: SERIES[0],
+	android: SERIES[1],
+	windows: SERIES[2],
+	macos: SERIES[3],
+	linux: SERIES[4],
+	tvos: SERIES[5],
+	visionos: SERIES[6],
+};
+const RUNTIME_COLOR: Record<string, string> = { browser: SERIES[0], app: SERIES[1] };
 export const platformColor = (p: string) => PLATFORM_COLOR[p] ?? "var(--ink-3)";
+/** The colour a breakdown's group keeps everywhere, for the breakdowns whose groups have one. */
+export const entityColor = (dim: string | null | undefined, key: string) =>
+	dim === "platform" ? platformColor(key) : dim === "runtime" ? (RUNTIME_COLOR[key] ?? "var(--ink-3)") : undefined;
 export const seriesName = (key: string, fallback: string) => (key === "all" ? fallback : key);
 
 // --- app state
@@ -157,6 +171,7 @@ export type Game = {
 	ingest_url: string;
 	meta: {
 		platforms: string[];
+		runtimes: string[];
 		countries: string[];
 		events: string[];
 		stages: string[];
@@ -173,6 +188,7 @@ export type Filters = {
 	from?: string;
 	to?: string;
 	platform: string;
+	runtime: string;
 	version: string;
 	country: string;
 	compare: boolean;
@@ -214,8 +230,8 @@ export function range(f: Filters): { from: string; to: string } {
 
 export function query(f: Filters, extra: Record<string, string | null | undefined> = {}): string {
 	const p = new URLSearchParams(range(f));
-	for (const [k, v] of Object.entries({ platform: f.platform, version: f.version, country: f.country, ...extra }))
-		if (v) p.set(k, v);
+	const segments = { platform: f.platform, runtime: f.runtime, version: f.version, country: f.country };
+	for (const [k, v] of Object.entries({ ...segments, ...extra })) if (v) p.set(k, v);
 	return p.toString();
 }
 

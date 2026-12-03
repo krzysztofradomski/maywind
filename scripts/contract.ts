@@ -1,0 +1,232 @@
+// Writes sdk/contract.json: the TS SDK's contract (sdk/wire.ts) in a form the other SDKs can read. The Rust, Swift,
+// Godot and C++ tests load it and fail when they disagree with any value or case in it, so a change to the contract
+// can't land in the TS SDK alone.
+//   node scripts/contract.ts      (pnpm run contract)
+// The cases' inputs are written here; their expected answers are the TS SDK's own, computed when the file is written.
+
+import { writeFileSync } from "node:fs";
+import {
+	DEFAULT_ENDPOINT,
+	EVENT_TYPES,
+	type Experiment,
+	FLUSH_INTERVAL_MS,
+	leadingRun,
+	MAX_EVENTS,
+	MAX_EXPERIMENTS,
+	MAX_MESSAGE,
+	MAX_QUEUE,
+	NAME,
+	NAMED,
+	NEW_SESSION_AFTER_MS,
+	PATHS,
+	PLATFORMS,
+	problem,
+	RUNTIMES,
+	STATUS,
+	STORAGE,
+	variantFor,
+} from "../sdk/wire.ts";
+
+type Event = { type: string; name?: string; status?: string; value?: number; item?: string; currency?: string };
+
+// One event per branch of problem(), and the edges of each rule. (NaN and infinity can't be written in JSON: each
+// SDK tests those in its own unit tests.)
+const EVENTS: Event[] = [
+	{ type: "session_start" },
+	{ type: "session_end", value: 1200 },
+	{ type: "teleport" },
+	{ type: "" },
+	{ type: "design", name: "shop:open" },
+	{ type: "design", name: "boss:damage", value: 120 },
+	{ type: "design", name: "a.b_c:d/e-f" },
+	{ type: "design", name: "x".repeat(64) },
+	{ type: "design", name: "x".repeat(65) },
+	{ type: "design", name: "" },
+	{ type: "design", name: "bad name!" },
+	{ type: "design", name: "zażółć" },
+	{ type: "design" },
+	{ type: "design", name: "x", item: "fine_item" },
+	{ type: "design", name: "x", item: "bad item!" },
+	{ type: "design", name: "x", value: -3.5 },
+	{ type: "progress", name: "level-1", status: "start" },
+	{ type: "progress", name: "level-1", status: "complete", value: 980 },
+	{ type: "progress", name: "level-1", status: "fail" },
+	{ type: "progress", name: "level-1", status: "won" },
+	{ type: "progress", name: "level-1" },
+	{ type: "business", name: "coin_pack", value: 1.99, currency: "USD", item: "shop" },
+	{ type: "business", name: "coin_pack", value: 0, currency: "EUR" },
+	{ type: "business", name: "coin_pack", value: -1, currency: "USD" },
+	{ type: "business", name: "coin_pack", currency: "USD" },
+	{ type: "business", name: "coin_pack", value: 1, currency: "usd" },
+	{ type: "business", name: "coin_pack", value: 1, currency: "DOLLARS" },
+	{ type: "business", name: "coin_pack", value: 1 },
+	{ type: "resource", name: "coins", status: "source", value: 50, item: "level_reward" },
+	{ type: "resource", name: "coins", status: "sink", value: 200, item: "powerup" },
+	{ type: "resource", name: "coins", status: "source", value: 0 },
+	{ type: "resource", name: "coins", status: "sink", value: -5 },
+	{ type: "resource", name: "coins", status: "sink" },
+	{ type: "resource", name: "coins", status: "gift", value: 5 },
+	{ type: "ad", name: "level_end", status: "show", value: 0.01, item: "admob" },
+	{ type: "ad", name: "level_end", status: "reward" },
+	{ type: "ad", name: "level_end", status: "skip" },
+	{ type: "error", name: "Boss fight crashed" },
+	{ type: "error", name: "Boss fight crashed", status: "critical" },
+	{ type: "error", name: "Boss fight crashed", status: "fatal" },
+	{ type: "error", name: "" },
+	{ type: "error", name: " \n\t" },
+	{ type: "error", name: "has spaces and symbols! (fine for errors)" },
+	{ type: "error" },
+	{ type: "perf", name: "fps", value: 59.9 },
+	{ type: "perf", name: "fps", value: 0 },
+	{ type: "perf", name: "fps", value: -1 },
+	{ type: "perf", name: "fps" },
+];
+
+const INSTALLS = [
+	"0f3a9c2e7b1d4a6f8e2c0b9d7a5f3e1c",
+	"a1b2c3d4e5f60718293a4b5c6d7e8f90",
+	"ffffffffffffffffffffffffffffffff",
+];
+const EXPERIMENTS: Experiment[] = [
+	{
+		id: "level6_difficulty",
+		variants: [
+			{ name: "control", weight: 50 },
+			{ name: "easier", weight: 50 },
+		],
+	},
+	{
+		id: "shop_layout",
+		variants: [
+			{ name: "grid", weight: 1 },
+			{ name: "list", weight: 1 },
+			{ name: "carousel", weight: 1 },
+		],
+	},
+	{
+		id: "rollout",
+		variants: [
+			{ name: "off", weight: 90 },
+			{ name: "on", weight: 10 },
+		],
+	},
+	{
+		id: "nobody_yet",
+		variants: [
+			{ name: "first", weight: 0 },
+			{ name: "second", weight: 0 },
+		],
+	},
+];
+
+// Queues as runs of [session, version, how many events]; expected: the sizes of the batches they are sent in.
+const QUEUES: [string, string, number][][] = [
+	[["s1", "1.0.0", 3]],
+	[["s1", "1.0.0", MAX_EVENTS]],
+	[["s1", "1.0.0", 250]],
+	[
+		["s1", "1.0.0", 2],
+		["s2", "1.0.0", 3],
+	],
+	[
+		["s1", "1.0.0", 2],
+		["s1", "1.0.1", 1],
+	],
+	[
+		["s1", "1.0.0", 1],
+		["s2", "1.0.0", 1],
+		["s1", "1.0.0", 1],
+	],
+];
+
+const batchSizes = (runs: [string, string, number][]) => {
+	let queue = runs.flatMap(([s, v, n]) => Array.from({ length: n }, () => ({ s, v })));
+	const sizes: number[] = [];
+	while (queue.length) {
+		const n = leadingRun(queue);
+		sizes.push(n);
+		queue = queue.slice(n);
+	}
+	return sizes;
+};
+
+/** The calls each SDK has, by its own name. `-` where an SDK has none; a call the TS SDK lacks says why. */
+export const API: { ts: string; rust: string; swift: string; godot: string; cpp: string; why?: string }[] = [
+	{ ts: "init", rust: "init", swift: "start", godot: "start", cpp: "init" },
+	{ ts: "ready", rust: "wait_ready", swift: "ready", godot: "config_ready", cpp: "wait_ready" },
+	{ ts: "config", rust: "config", swift: "config", godot: "config", cpp: "config" },
+	{ ts: "onConfig", rust: "on_config", swift: "onConfig", godot: "config_changed", cpp: "on_config" },
+	{ ts: "variant", rust: "variant", swift: "variant", godot: "variant", cpp: "variant" },
+	{ ts: "flush", rust: "flush", swift: "flush", godot: "flush", cpp: "flush" },
+	{ ts: "progress", rust: "progress", swift: "progress", godot: "progress", cpp: "progress" },
+	{ ts: "design", rust: "design", swift: "design", godot: "design", cpp: "design" },
+	{ ts: "purchase", rust: "purchase", swift: "purchase", godot: "purchase", cpp: "purchase" },
+	{ ts: "earn", rust: "earn", swift: "earn", godot: "earn", cpp: "earn" },
+	{ ts: "spend", rust: "spend", swift: "spend", godot: "spend", cpp: "spend" },
+	{ ts: "ad", rust: "ad", swift: "ad", godot: "ad", cpp: "ad" },
+	{ ts: "error", rust: "error", swift: "error", godot: "error", cpp: "error" },
+	{ ts: "optOut", rust: "opt_out", swift: "optOut", godot: "opt_out", cpp: "opt_out" },
+	{ ts: "isOptedOut", rust: "is_opted_out", swift: "isOptedOut", godot: "is_opted_out", cpp: "is_opted_out" },
+	{
+		ts: "-",
+		rust: "pause",
+		swift: "-",
+		godot: "-",
+		cpp: "pause",
+		why: "the page's visibility tells the TS SDK; Swift and Godot hear the app's lifecycle themselves",
+	},
+	{ ts: "-", rust: "resume", swift: "-", godot: "-", cpp: "resume", why: "as pause" },
+	{
+		ts: "-",
+		rust: "shutdown",
+		swift: "-",
+		godot: "-",
+		cpp: "shutdown",
+		why: "pagehide and sendBeacon send the last events from a page; Swift and Godot hear the app quit",
+	},
+	{
+		ts: "-",
+		rust: "frame",
+		swift: "-",
+		godot: "-",
+		cpp: "frame",
+		why: "requestAnimationFrame counts a page's frames; Swift uses CADisplayLink, Godot its own _process",
+	},
+];
+
+/** Each port's test that calls every function the API table gives it. A port joins this list when it lands. */
+export const PORT_API_TESTS: Partial<Record<"rust" | "swift" | "godot" | "cpp", string>> = {
+	rust: "sdk/rust/tests/api.rs",
+	swift: "sdk/swift/Tests/MaywindTests/APITests.swift",
+	godot: "sdk/godot/test/api_test.gd",
+	cpp: "sdk/cpp/tests/api.cpp",
+};
+
+export function contract() {
+	return {
+		note: "Written by scripts/contract.ts from sdk/wire.ts. Don't edit it: change sdk/wire.ts and run `pnpm run contract`.",
+		defaultEndpoint: DEFAULT_ENDPOINT,
+		paths: PATHS,
+		platforms: [...PLATFORMS],
+		runtimes: [...RUNTIMES],
+		eventTypes: EVENT_TYPES,
+		named: NAMED,
+		status: STATUS,
+		name: NAME.source,
+		maxEvents: MAX_EVENTS,
+		maxExperiments: MAX_EXPERIMENTS,
+		maxQueue: MAX_QUEUE,
+		maxMessage: MAX_MESSAGE,
+		flushIntervalMs: FLUSH_INTERVAL_MS,
+		newSessionAfterMs: NEW_SESSION_AFTER_MS,
+		storage: STORAGE,
+		problem: EVENTS.map((event) => ({ event, expect: problem(event) })),
+		assign: INSTALLS.flatMap((install) =>
+			EXPERIMENTS.map((experiment) => ({ install, experiment, expect: variantFor(install, experiment) })),
+		),
+		batches: QUEUES.map((queue) => ({ queue, expect: batchSizes(queue) })),
+		api: API,
+	};
+}
+
+if (import.meta.main) writeFileSync("sdk/contract.json", `${JSON.stringify(contract(), null, "\t")}\n`);

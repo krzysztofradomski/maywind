@@ -26,11 +26,20 @@ const pick = <T>(r: () => number, items: [T, number][]): T => {
 	return items[0][0];
 };
 
-const PLATFORMS: [string, number][] = [
-	["web", 45],
-	["ios", 28],
-	["steam", 15],
-	["android", 12],
+// Where the demo's players are: the OS and whether they play in a browser (itch.io) or an installed app (the App
+// Store, Google Play, Steam, the Steam Deck).
+const WHERE: [[string, string], number][] = [
+	[["windows", "browser"], 20],
+	[["macos", "browser"], 8],
+	[["android", "browser"], 7],
+	[["ios", "browser"], 6],
+	[["linux", "browser"], 2],
+	[["other", "browser"], 2],
+	[["ios", "app"], 28],
+	[["android", "app"], 12],
+	[["windows", "app"], 10],
+	[["linux", "app"], 3],
+	[["macos", "app"], 2],
 ];
 const COUNTRIES: [string, number][] = [
 	["US", 28],
@@ -50,7 +59,9 @@ const COUNTRIES: [string, number][] = [
 	["SE", 2],
 	["MX", 2],
 ];
-const RETURN: Record<string, number> = { web: 0.36, ios: 0.47, steam: 0.52, android: 0.4 };
+// How likely a player is to come back: browser players least, desktop app players (Steam) most.
+const returns = (p: Player) =>
+	p.runtime === "browser" ? 0.36 : p.platform === "ios" ? 0.47 : p.platform === "android" ? 0.4 : 0.52;
 const WIN = [0.97, 0.95, 0.93, 0.9, 0.87, 0.34, 0.86, 0.84, 0.82, 0.8, 0.78, 0.76];
 const PACKS: [[string, number], number][] = [
 	[["coin_pack_small", 1.99], 60],
@@ -69,6 +80,7 @@ const firstDayWeight = (d: number) =>
 type Player = {
 	id: string;
 	platform: string;
+	runtime: string;
 	country: string;
 	level: number;
 	coins: number;
@@ -106,6 +118,7 @@ function session(
 			install_id: p.id,
 			session_id: sid,
 			platform: p.platform,
+			runtime: p.runtime,
 			version,
 			type,
 			name,
@@ -180,7 +193,7 @@ function session(
 	// Android is the slow platform, and 1.1.0's iOS rendering bug shows up as dropped frames until 1.1.1.
 	const m = rng(t0 % 2147483647);
 	if (m() < 0.34) {
-		const slow = p.platform === "android" ? 1.7 : p.platform === "web" ? 1.15 : 1;
+		const slow = p.platform === "android" ? 1.7 : p.runtime === "browser" ? 1.15 : 1;
 		const janky = version === "1.1.0" && p.platform === "ios";
 		const fps = Math.max(12, (janky ? 34 : 58) - m() * m() * (janky ? 18 : 22) * slow);
 		const perf: [string, number][] = [
@@ -198,6 +211,7 @@ function session(
 				install_id: p.id,
 				session_id: sid,
 				platform: p.platform,
+				runtime: p.runtime,
 				version,
 				type: "perf",
 				name,
@@ -229,9 +243,11 @@ export async function seedDemo(env: Env, part: number) {
 
 	for (let j = 0; j < PER_PART; j++) {
 		const firstDay = pick(r, weights);
+		const [platform, runtime] = pick(r, WHERE);
 		const p: Player = {
 			id: `demo${String(part).padStart(2, "0")}${String(j).padStart(4, "0")}`,
-			platform: pick(r, PLATFORMS),
+			platform,
+			runtime,
 			country: pick(r, COUNTRIES),
 			level: 1,
 			coins: 0,
@@ -246,7 +262,7 @@ export async function seedDemo(env: Env, part: number) {
 			const version = versionOn(d);
 			const boost = (version.startsWith("1.1") ? 1.18 : 1) * (p.variant === "easier" ? 1.1 : 1) * p.mood;
 			if (p.quit) break;
-			if (n > 0 && r() > Math.min(0.9, RETURN[p.platform] * n ** -0.52 * boost)) continue;
+			if (n > 0 && r() > Math.min(0.9, returns(p) * n ** -0.52 * boost)) continue;
 			const dayStart = start + d * DAY;
 			const dayEnd = Math.min(dayStart + DAY, now) - 1;
 			// A day's sessions in time order, each starting after the one before has ended.
@@ -316,17 +332,19 @@ export async function simulateLive(env: Env) {
 	const r = rng(now % 2147483647);
 	const rows: EventRow[] = [];
 	// Returning players: installs the demo already has, so nothing is added to its history or its new-install cohorts.
-	const known = await projectQuery<{ install_id: string; platform: string; country: string | null }>(
+	const known = await projectQuery<{ install_id: string; platform: string; runtime: string; country: string | null }>(
 		env.DB,
 		DEMO_ID,
-		"SELECT install_id, platform, country FROM inst WHERE first_day < :recent ORDER BY RANDOM() LIMIT 22",
+		"SELECT install_id, platform, runtime, country FROM inst WHERE first_day < :recent ORDER BY RANDOM() LIMIT 22",
 		{ recent: new Date(now - 2 * DAY).toISOString().slice(0, 10) },
 	);
 	for (let j = 0; j < 22; j++) {
 		const who = known[j];
+		const [platform, runtime] = who ? [who.platform, who.runtime] : pick(r, WHERE);
 		const p: Player = {
 			id: who?.install_id ?? `live${now.toString(36)}${String(j).padStart(2, "0")}`,
-			platform: who?.platform ?? pick(r, PLATFORMS),
+			platform,
+			runtime,
 			country: who?.country ?? pick(r, COUNTRIES),
 			level: 1 + Math.floor(r() * r() * 9),
 			coins: Math.floor(r() * 600),

@@ -21,7 +21,7 @@ import { wind } from "./wind.ts";
 function FilterBar() {
 	const { filters, setFilters, game, viewer } = useApp();
 	const custom = !!(filters.from && filters.to);
-	const select = (key: "platform" | "version" | "country", label: string, options: string[]) =>
+	const select = (key: "platform" | "runtime" | "version" | "country", label: string, options: string[]) =>
 		options.length > 1 && (
 			<select
 				class={`select${filters[key] ? " on" : ""}`}
@@ -79,6 +79,7 @@ function FilterBar() {
 				</>
 			)}
 			{game && select("platform", "Platform", game.meta.platforms)}
+			{game && !viewer && select("runtime", "Runtime", game.meta.runtimes)}
 			{game && !viewer && select("version", "Version", game.meta.versions.map((v) => v.version).reverse())}
 			{game && !viewer && select("country", "Country", game.meta.countries)}
 			<label class="switch">
@@ -594,7 +595,7 @@ export function LivePage() {
 	const [busy, setBusy] = useState(false);
 	const funnel = useApi<{ rows: { stage: string }[] }>(
 		game &&
-			`/games/${game.id}/metrics/funnel?${query({ days: 30, platform: "", version: "", country: "", compare: false })}`,
+			`/games/${game.id}/metrics/funnel?${query({ days: 30, platform: "", runtime: "", version: "", country: "", compare: false })}`,
 	);
 	const stages = useMemo(() => (funnel.data?.rows.map((r) => r.stage) ?? []).slice(0, 14), [funnel.data]);
 	const lanes = useRef<string[]>([]);

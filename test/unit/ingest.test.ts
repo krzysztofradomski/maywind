@@ -38,7 +38,7 @@ test("a known key writes rows, the install and its A/B assignment under its proj
 	assert.equal(await count("A"), before + 1);
 	assert.equal(await count("B"), 0);
 	const inst = await oneRow("SELECT * FROM install_log WHERE install_id = 'install-0001'");
-	assert.deepEqual([inst.project_id, inst.first_day, inst.platform], ["A", today, "web"]);
+	assert.deepEqual([inst.project_id, inst.first_day, inst.platform, inst.runtime], ["A", today, "windows", "browser"]);
 	const asg = await oneRow("SELECT project_id, variant FROM assignments WHERE experiment = 'speed_test'");
 	assert.deepEqual(asg, { project_id: "A", variant: "fast" });
 	// the first variant reported wins

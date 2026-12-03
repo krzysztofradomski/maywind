@@ -187,6 +187,29 @@ test("each Overview headline is the total of that metric's own chart", async () 
 	assert.equal((await api<SeriesResult>("/games/A/metrics/d1")).body.total, null);
 });
 
+test("runtime splits and filters the metrics as platform does, and the game lists its runtimes", async () => {
+	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Runtimes" } })).body;
+	const play = (install: string, platform: string, runtime: string) =>
+		post(batch({ key, install, session: `session-${install}`, platform, runtime }, { ts: now }));
+	await play("install-r1", "windows", "browser");
+	await play("install-r2", "windows", "app");
+	await play("install-r3", "ios", "app");
+	const last = async (metric: string, query: string) =>
+		Object.fromEntries(
+			(await api<SeriesResult>(`/games/${id}/metrics/${metric}${query}`)).body.series.map((s) => [
+				s.key,
+				s.values.at(-1),
+			]),
+		);
+	assert.deepEqual(await last("dau", "?dim=runtime"), { app: 2, browser: 1 });
+	assert.deepEqual(await last("new_installs", "?dim=runtime"), { app: 2, browser: 1 }, "installs keep their runtime");
+	assert.deepEqual(Object.values(await last("dau", "?runtime=app")), [2]);
+	assert.deepEqual(Object.values(await last("dau", "?runtime=app&platform=windows")), [1]);
+	assert.equal((await api(`/games/${id}/metrics/dau?runtime=native`)).status, 400);
+	const game = (await api<{ meta: { runtimes: string[] } }>(`/games/${id}`)).body;
+	assert.deepEqual(game.meta.runtimes.sort(), ["app", "browser"]);
+});
+
 test("web vitals are the 75th percentile, per day and over the period; frame rate is the average", async () => {
 	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Vitals" } })).body;
 	const yesterday = now - 86400000;
@@ -200,11 +223,11 @@ test("web vitals are the 75th percentile, per day and over the period; frame rat
 				events: Object.entries(values).map(([name, value]) => ({ type: "perf", name, value, ts })),
 			}),
 		);
-	await perf("install-v1", "web", now, { lcp: 1000, fps: 60, slow_frames: 1, cls: 0 });
-	await perf("install-v2", "web", now, { lcp: 2000, fps: 50, slow_frames: 3, cls: 0.1 });
+	await perf("install-v1", "windows", now, { lcp: 1000, fps: 60, slow_frames: 1, cls: 0 });
+	await perf("install-v2", "windows", now, { lcp: 2000, fps: 50, slow_frames: 3, cls: 0.1 });
 	await perf("install-v3", "ios", now, { lcp: 3000, fps: 30, slow_frames: 10, cls: 0.3 });
 	await perf("install-v4", "ios", now, { lcp: 4000, fps: 20, slow_frames: 30, cls: 0.02 });
-	await perf("install-v5", "web", yesterday, { lcp: 9000 });
+	await perf("install-v5", "windows", yesterday, { lcp: 9000 });
 	const m = async (metric: string, query = "") =>
 		(await api<SeriesResult>(`/games/${id}/metrics/${metric}${query}`)).body;
 
@@ -222,7 +245,7 @@ test("web vitals are the 75th percentile, per day and over the period; frame rat
 		"the period's own 75th percentile (of 1000, 2000, 3000, 4000, 9000), not an average of the days",
 	);
 	const byPlatform = Object.fromEntries((await m("lcp", "?dim=platform")).series.map((s) => [s.key, s.values.at(-1)]));
-	assert.deepEqual(byPlatform, { web: 2000, ios: 4000 });
+	assert.deepEqual(byPlatform, { windows: 2000, ios: 4000 });
 	assert.equal((await m("lcp", "?platform=ios")).total, 4000);
 	assert.equal((await m("cls")).total, 0.1);
 

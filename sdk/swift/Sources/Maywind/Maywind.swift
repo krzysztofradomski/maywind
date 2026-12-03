@@ -1,0 +1,825 @@
+// Maywind for Swift: game analytics, remote config and A/B tests, for a Maywind server you run yourself.
+//
+// A port of the TypeScript SDK (sdk/maywind.ts), which is the reference: the same calls, events, queue, sessions and
+// variant pick. The tests check it against sdk/contract.json, which is written from the TS SDK.
+//
+//   try Maywind.start(key: "pk_...", version: "1.0.0", endpoint: URL(string: "https://your-maywind.example")!)
+//
+//   Maywind.progress("level-3", .complete, value: 980)
+//   Maywind.design("shop:open")
+//   Maywind.purchase("coin_pack", amount: 1.99, currency: "USD")
+//   Maywind.earn("coins", 50, from: "level_reward")
+//   Maywind.spend("coins", 200, on: "powerup")
+//   Maywind.ad("level_end", .show, network: "admob", revenue: 0.01)
+//   Maywind.error("Boss fight crashed", severity: .critical)
+//
+//   await Maywind.ready()                                          // the first config download, or its failure
+//   let speed = Maywind.config("level6_wind_speed", default: 1.0)  // the default if missing or another type
+//   Maywind.onConfig { applySettings() }                           // on the main queue
+//   Maywind.variant("level6_difficulty")                           // nil when not running
+//   Maywind.optOut(true)
+//
+// The platform (ios, macos, tvos, visionos) and the runtime (app) are detected; an iPad game on a Mac is macos. The
+// app's lifecycle ends sessions and sends events by itself, and on iOS, tvOS and visionOS a CADisplayLink measures
+// frame rate (`performance: false` turns that off).
+
+import Foundation
+
+#if canImport(FoundationNetworking)
+	import FoundationNetworking
+#endif
+#if canImport(UIKit)
+	import UIKit
+#elseif canImport(AppKit)
+	import AppKit
+#endif
+
+// MARK: - The public API
+
+public enum Maywind {
+	/// Where the player is in a stage or level.
+	public enum Progress: String, Sendable { case start, complete, fail }
+	/// What happened with an ad.
+	public enum AdAction: String, Sendable { case show, click, reward, fail }
+	/// How bad an error is.
+	public enum Severity: String, Sendable { case info, warning, error, critical }
+
+	/// Why `start` could not start.
+	public enum StartError: Error {
+		case missingKeyOrVersion
+		case dataDirectory(any Error)
+	}
+
+	/// A function `onConfig` runs. Call `stop` to stop it running.
+	public struct ConfigListener: Sendable {
+		let id: Int
+		public func stop() { shared.value?.removeListener(id) }
+	}
+
+	static let shared = Locked<Core?>(nil)
+
+	/// Starts the SDK: a session, the remote config download, and sending every 10 seconds. Runs once; later calls do
+	/// nothing. `dataDirectory` is where the queue, the install id and the cached config are kept (default:
+	/// Application Support/maywind/<key>).
+	public static func start(
+		key: String,
+		version: String,
+		endpoint: URL = Contract.defaultEndpoint,
+		performance: Bool = true,
+		dataDirectory: URL? = nil
+	) throws {
+		try shared.update { current in
+			guard current == nil else { return }
+			let core = try Core(key: key, version: version, endpoint: endpoint, directory: dataDirectory)
+			core.run()
+			Lifecycle.watch(core, performance: performance)
+			current = core
+		}
+	}
+
+	/// Returns once the first remote config download has finished or failed. Never throws.
+	public static func ready() async {
+		await shared.value?.ready()
+	}
+
+	/// A remote config value, or `fallback` when the key isn't set, nothing has been downloaded yet, or the value is
+	/// not a `T`.
+	public static func config<T: Decodable>(_ key: String, default fallback: T) -> T {
+		shared.value?.config(key, as: T.self) ?? fallback
+	}
+
+	/// Runs `f` on the main queue whenever config values arrive or change.
+	@discardableResult
+	public static func onConfig(_ f: @escaping @Sendable () -> Void) -> ConfigListener {
+		ConfigListener(id: shared.value?.addListener(f) ?? 0)
+	}
+
+	/// The A/B variant this install is in, or nil when the experiment isn't running.
+	public static func variant(_ experiment: String) -> String? {
+		shared.value?.locked { $0.assigned[experiment] }
+	}
+
+	/// Sends queued events now. Failed sends stay queued and are retried later.
+	public static func flush() async {
+		await shared.value?.flush()
+	}
+
+	/// Progress through a stage or level. `value` is optional: a score, or seconds taken.
+	public static func progress(_ stage: String, _ status: Progress, value: Double? = nil) {
+		push(Event("progress", name: stage, status: status.rawValue, value: value))
+	}
+
+	/// A custom event, such as `design("shop:open")` or `design("boss:damage", value: 120)`. Names: letters, digits and
+	/// `_ . : / -`, up to 64 characters.
+	public static func design(_ name: String, value: Double? = nil) {
+		push(Event("design", name: name, value: value))
+	}
+
+	/// A real-money purchase. `amount` is in whole currency units (1.99), `currency` an ISO code ("USD"). `place` is
+	/// optional: "shop", "level_fail".
+	public static func purchase(_ item: String, amount: Double, currency: String, place: String? = nil) {
+		push(Event("business", name: item, value: amount, item: place, currency: currency.uppercased()))
+	}
+
+	/// In-game currency given to the player, such as `earn("coins", 50, from: "level_reward")`.
+	public static func earn(_ currency: String, _ amount: Double, from: String? = nil) {
+		push(Event("resource", name: currency, status: "source", value: amount, item: from))
+	}
+
+	/// In-game currency the player spent, such as `spend("coins", 200, on: "powerup")`.
+	public static func spend(_ currency: String, _ amount: Double, on: String? = nil) {
+		push(Event("resource", name: currency, status: "sink", value: amount, item: on))
+	}
+
+	/// An ad event. `revenue` is optional, in your main currency, if the ad network reports it.
+	public static func ad(_ placement: String, _ action: AdAction, network: String? = nil, revenue: Double? = nil) {
+		push(Event("ad", name: placement, status: action.rawValue, value: revenue, item: network))
+	}
+
+	/// An error, cut to 300 characters. It is written to disk at once, so a crash right after doesn't lose it.
+	public static func error(_ message: String, severity: Severity = .error) {
+		guard let core = shared.value else { return }
+		core.push(Event("error", name: String(message.prefix(Contract.maxMessage)), status: severity.rawValue))
+		core.save()
+	}
+
+	/// `true`: stop sending and drop queued events, remembered across launches. `false`: start again.
+	public static func optOut(_ off: Bool = true) {
+		shared.value?.optOut(off)
+	}
+
+	/// Whether the player has opted out.
+	public static func isOptedOut() -> Bool {
+		shared.value?.locked { $0.optedOut } ?? false
+	}
+
+	static func push(_ e: Event) {
+		shared.value?.push(e)
+	}
+}
+
+// MARK: - The contract (sdk/wire.ts). The tests check every value here against sdk/contract.json.
+
+public enum Contract {
+	public static let defaultEndpoint = URL(string: "https://in.maywind.app")!
+	static let eventsPath = "/v1/e"
+	static let configPath = "/v1/c"
+	static let runtime = "app"
+	static let maxEvents = 100
+	static let maxQueue = 500
+	static let maxMessage = 300
+	static let flushInterval: TimeInterval = 10
+	static let newSessionAfterMs: Int64 = 5 * 60 * 1000
+	static let eventTypes = [
+		"session_start", "session_end", "progress", "design", "error", "business", "resource", "ad", "perf",
+	]
+	static let named = ["progress", "design", "business", "resource", "ad", "perf"]
+	static let status: [String: [String]] = [
+		"progress": ["start", "complete", "fail"],
+		"resource": ["source", "sink"],
+		"ad": ["show", "click", "reward", "fail"],
+		"error": ["info", "warning", "error", "critical"],
+	]
+	static let queueFile = "mw_q"
+	static let installFile = "mw_id"
+	static let optOutFile = "mw_off"
+	static let configFile = "mw_cfg"
+	static let abFile = "mw_ab"
+
+	/// The OS this runs on, as the contract names it: where it runs, not what it was built for.
+	static var platform: String {
+		#if os(iOS)
+			#if targetEnvironment(macCatalyst)
+				return "macos"
+			#else
+				// An iPad app installed on an Apple-silicon Mac: the player is at a Mac.
+				return ProcessInfo.processInfo.isiOSAppOnMac ? "macos" : "ios"
+			#endif
+		#elseif os(macOS)
+			return "macos"
+		#elseif os(tvOS)
+			return "tvos"
+		#elseif os(visionOS)
+			return "visionos"
+		#elseif os(Linux)
+			return "linux"
+		#elseif os(Windows)
+			return "windows"
+		#elseif os(Android)
+			return "android"
+		#else
+			return "other"
+		#endif
+	}
+}
+
+/// A value guarded by a lock, for state that every thread may touch.
+final class Locked<T>: @unchecked Sendable {  // unchecked: `value` is only read and written while `lock` is held
+	private let lock = NSLock()
+	private var stored: T
+	init(_ value: T) { stored = value }
+	var value: T { lock.withLock { stored } }
+	func update<R>(_ f: (inout T) throws -> R) rethrows -> R {
+		lock.lock()
+		defer { lock.unlock() }
+		return try f(&stored)
+	}
+}
+
+// MARK: - Events
+
+struct Event: Codable, Equatable, Sendable {
+	var type: String
+	var name: String?
+	var status: String?
+	var value: Double?
+	var item: String?
+	var currency: String?
+	var ts: Int64 = 0
+	// The session and version it happened in: kept in the queue, left out of what is sent.
+	var s: String?
+	var v: String?
+
+	init(
+		_ type: String, name: String? = nil, status: String? = nil, value: Double? = nil, item: String? = nil,
+		currency: String? = nil
+	) {
+		self.type = type
+		self.name = name
+		self.status = status
+		self.value = value
+		self.item = item
+		self.currency = currency
+	}
+}
+
+/// Names of events, stages, items and experiments: letters, digits and `_ . : / -`, 1 to 64 characters.
+func isName(_ s: String) -> Bool {
+	(1...64).contains(s.utf8.count)
+		&& s.utf8.allSatisfy { b in
+			(b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || "_.:/-".utf8.contains(b)
+		}
+}
+
+/// Control characters and line separators, which never belong in an error message.
+func isControl(_ c: Unicode.Scalar) -> Bool {
+	c.value <= 0x1F || (0x7F...0x9F).contains(c.value) || c.value == 0x2028 || c.value == 0x2029
+}
+
+/// Why the server would refuse this event, or nil when it is fine: `problem()` in sdk/wire.ts. The server refuses a
+/// whole batch for one bad event, so the SDK drops such an event before queueing it.
+func problem(_ e: Event) -> String? {
+	let type = e.type
+	if !Contract.eventTypes.contains(type) { return "bad event type" }
+	if let v = e.value, !v.isFinite { return "bad value" }
+	if let item = e.item, !isName(item) { return "bad item" }
+	if Contract.named.contains(type), !(e.name.map(isName) ?? false) { return "bad name" }
+	if let allowed = Contract.status[type] {
+		// An error with no status is an "error".
+		let ok = (type == "error" && e.status == nil) || (e.status.map(allowed.contains) ?? false)
+		if !ok { return "bad status" }
+	}
+	// JS's trim also takes the byte order mark.
+	let blank = { (s: String) in
+		s.unicodeScalars.allSatisfy { isControl($0) || $0.properties.isWhitespace || $0.value == 0xFEFF }
+	}
+	if type == "error", e.name.map(blank) ?? true { return "bad error message" }
+	if type == "business" {
+		guard let v = e.value, v >= 0 else { return "business needs a value >= 0" }
+		let iso = { (c: String) in c.utf8.count == 3 && c.utf8.allSatisfy { $0 >= 65 && $0 <= 90 } }
+		if !(e.currency.map(iso) ?? false) { return "business needs an ISO 4217 currency" }
+	}
+	if type == "resource", !((e.value ?? 0) > 0) { return "resource needs a value > 0" }
+	if type == "perf", !((e.value ?? -1) >= 0) { return "perf needs a value >= 0" }
+	return nil
+}
+
+/// How many events from the front of the queue go in the next batch: the leading run with one session and one version
+/// (the server takes one of each per batch), at most 100.
+func leadingRun(_ queue: [(String, String)]) -> Int {
+	guard let first = queue.first else { return 0 }
+	return queue.prefix(Contract.maxEvents).prefix { $0 == first }.count
+}
+
+// MARK: - Remote config and A/B variants
+
+/// Any JSON value: what remote config holds.
+enum JSON: Codable, Equatable, Sendable {
+	case null
+	case bool(Bool)
+	case number(Double)
+	case string(String)
+	case array([JSON])
+	case object([String: JSON])
+
+	init(from decoder: any Decoder) throws {
+		let c = try decoder.singleValueContainer()
+		if c.decodeNil() {
+			self = .null
+		} else if let b = try? c.decode(Bool.self) {
+			self = .bool(b)
+		} else if let n = try? c.decode(Double.self) {
+			self = .number(n)
+		} else if let s = try? c.decode(String.self) {
+			self = .string(s)
+		} else if let a = try? c.decode([JSON].self) {
+			self = .array(a)
+		} else {
+			self = .object(try c.decode([String: JSON].self))
+		}
+	}
+
+	func encode(to encoder: any Encoder) throws {
+		var c = encoder.singleValueContainer()
+		switch self {
+		case .null: try c.encodeNil()
+		case .bool(let b): try c.encode(b)
+		case .number(let n): try c.encode(n)
+		case .string(let s): try c.encode(s)
+		case .array(let a): try c.encode(a)
+		case .object(let o): try c.encode(o)
+		}
+	}
+}
+
+struct Remote: Decodable {
+	var values: [String: JSON]?
+	var experiments: [Experiment]?
+}
+
+struct Experiment: Decodable {
+	var id: String
+	var variants: [Variant]
+}
+
+struct Variant: Decodable {
+	var name: String
+	var weight: Double
+	var values: [String: JSON]?
+}
+
+/// FNV-1a: a stable hash, so an install always lands in the same variant without the server knowing who it is.
+// ponytail: over UTF-8 bytes where the TS SDK hashes UTF-16 code units. Install and experiment ids are ASCII, where the
+// two are the same; the contract's assign cases catch any difference.
+func fnv1a(_ s: String) -> UInt32 {
+	s.utf8.reduce(2_166_136_261 as UInt32) { h, b in (h ^ UInt32(b)) &* 16_777_619 }
+}
+
+/// The variant an install gets: a point on the weights, picked by the hash of install and experiment.
+func variantFor(_ install: String, _ exp: Experiment) -> Variant? {
+	let total = exp.variants.reduce(0) { $0 + $1.weight }
+	var x = (Double(fnv1a("\(install):\(exp.id)")) / 4_294_967_296) * total
+	return exp.variants.first {
+		x -= $0.weight
+		return x < 0
+	} ?? exp.variants.first
+}
+
+// MARK: - The SDK's state
+
+/// Frame rate since the game last went to the background.
+struct Frames {
+	var n = 0
+	var slow = 0
+	var ms = 0.0
+	var last: Double?
+
+	mutating func tick(_ seconds: Double) {
+		if let last {
+			let dt = (seconds - last) * 1000
+			n += 1
+			ms += dt
+			if dt > 50 { slow += 1 }
+		}
+		last = seconds
+	}
+}
+
+struct State {
+	var queue: [(id: Int, e: Event)] = []
+	var nextId = 0
+	var session = ""
+	var sessionStart: Int64 = 0
+	var pausedAt: Int64?
+	var optedOut = false
+	var values: [String: JSON] = [:]
+	var assigned: [String: String] = [:]
+	var frames = Frames()
+	var warned = false
+	var dirty = false
+	var loaded = false
+	var waiters: [CheckedContinuation<Void, Never>] = []
+	var listeners: [(Int, @Sendable () -> Void)] = []
+}
+
+func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+
+func randomId() -> String {
+	var g = SystemRandomNumberGenerator()
+	return (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255, using: &g)) }.joined()
+}
+
+/// Waits for a request on the SDK's own queue, where blocking is the point: one send at a time, in order.
+final class Reply: @unchecked Sendable {  // unchecked: written once by the session before `done` is signalled
+	var status = 0
+	var data = Data()
+	let done = DispatchSemaphore(value: 0)
+}
+
+final class Core: @unchecked Sendable {  // unchecked: `state` is only touched while `lock` is held
+	let key: String
+	let version: String
+	let endpoint: URL
+	let dir: URL
+	let install: String
+	let session: URLSession
+	/// Where sends and the timer run, one thing at a time.
+	let queue = DispatchQueue(label: "app.maywind.sdk")
+	/// Where `onConfig` functions run.
+	let callbacks: DispatchQueue
+	private let lock = NSLock()
+	private var state = State()
+	private var timer: DispatchSourceTimer?
+
+	init(
+		key: String, version: String, endpoint: URL, directory: URL?, session: URLSession = .shared,
+		callbacks: DispatchQueue = .main
+	) throws {
+		guard !key.isEmpty, !version.isEmpty else { throw Maywind.StartError.missingKeyOrVersion }
+		self.key = key
+		self.version = version
+		self.endpoint = endpoint
+		self.session = session
+		self.callbacks = callbacks
+		let fm = FileManager.default
+		// ponytail: tvOS keeps no Application Support between launches, so there the folder is Caches, which the
+		// system may empty; a lost queue there costs unsent events, nothing more.
+		#if os(tvOS)
+			let base = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+		#else
+			let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+		#endif
+		let safe = key.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
+		dir = directory ?? base.appendingPathComponent("maywind").appendingPathComponent(safe)
+		do {
+			try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+		} catch {
+			throw Maywind.StartError.dataDirectory(error)
+		}
+		let saved = Core.read(dir, Contract.installFile)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+		install = saved.isEmpty ? randomId() : saved
+		if saved.isEmpty { Core.write(dir, Contract.installFile, install) }
+		// A damaged queue is dropped: starting empty beats not starting.
+		let queued =
+			Core.read(dir, Contract.queueFile).flatMap { try? JSONDecoder().decode([Event].self, from: Data($0.utf8)) }
+			?? []
+		state.queue = queued.enumerated().map { (id: $0.offset, e: $0.element) }
+		state.nextId = queued.count
+		state.optedOut = Core.read(dir, Contract.optOutFile) == "1"
+		if let cached = Core.read(dir, Contract.configFile),
+			let remote = try? JSONDecoder().decode(Remote.self, from: Data(cached.utf8))
+		{
+			apply(remote)
+		}
+		locked { startSession(&$0) }
+	}
+
+	func locked<R>(_ f: (inout State) -> R) -> R {
+		lock.lock()
+		defer { lock.unlock() }
+		return f(&state)
+	}
+
+	static func read(_ dir: URL, _ name: String) -> String? {
+		try? String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8)
+	}
+
+	/// Atomic: a crash mid-write never leaves a damaged file.
+	static func write(_ dir: URL, _ name: String, _ text: String) {
+		try? Data(text.utf8).write(to: dir.appendingPathComponent(name), options: .atomic)
+	}
+
+	/// The config download, then a send every 10 seconds.
+	func run(every interval: TimeInterval = Contract.flushInterval) {
+		queue.async {
+			self.loadConfig()
+			self.send(wait: 30)
+		}
+		let t = DispatchSource.makeTimerSource(queue: queue)
+		t.schedule(deadline: .now() + interval, repeating: interval)
+		t.setEventHandler { [weak self] in
+			self?.send(wait: 30)
+			self?.save()
+		}
+		t.resume()
+		timer = t
+	}
+
+	func push(_ e: Event) {
+		locked { push(&$0, e) }
+	}
+
+	private func push(_ st: inout State, _ event: Event) {
+		guard !st.optedOut else { return }
+		if let why = problem(event) {
+			print("maywind: dropped a \(event.type) event: \(why)")
+			return
+		}
+		var e = event
+		e.ts = nowMs()
+		e.s = st.session
+		e.v = version
+		st.queue.append((id: st.nextId, e: e))
+		st.nextId += 1
+		if st.queue.count > Contract.maxQueue { st.queue.removeFirst(st.queue.count - Contract.maxQueue) }
+		st.dirty = true
+	}
+
+	private func startSession(_ st: inout State) {
+		st.session = randomId()
+		st.sessionStart = nowMs()
+		push(&st, Event("session_start"))
+	}
+
+	func save() {
+		let text: String? = locked { st in
+			guard st.dirty else { return nil }
+			st.dirty = false
+			let data = try? JSONEncoder().encode(st.queue.map(\.e))
+			return data.map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+		}
+		if let text { Core.write(dir, Contract.queueFile, text) }
+	}
+
+	// MARK: config
+
+	func ready() async {
+		await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+			let now: Bool = locked { st in
+				if st.loaded { return true }
+				st.waiters.append(c)
+				return false
+			}
+			if now { c.resume() }
+		}
+	}
+
+	func config<T: Decodable>(_ key: String, as: T.Type) -> T? {
+		guard let v = locked({ $0.values[key] }), let data = try? JSONEncoder().encode(v) else { return nil }
+		return try? JSONDecoder().decode(T.self, from: data)
+	}
+
+	func addListener(_ f: @escaping @Sendable () -> Void) -> Int {
+		locked { st in
+			let id = (st.listeners.last?.0 ?? 0) + 1
+			st.listeners.append((id, f))
+			return id
+		}
+	}
+
+	func removeListener(_ id: Int) {
+		locked { $0.listeners.removeAll { $0.0 == id } }
+	}
+
+	private func request(_ req: URLRequest) -> Reply? {
+		let reply = Reply()
+		var failed = false
+		let task = session.dataTask(with: req) { data, res, err in
+			if err == nil, let http = res as? HTTPURLResponse {
+				reply.status = http.statusCode
+				reply.data = data ?? Data()
+			}
+			reply.done.signal()
+		}
+		task.resume()
+		reply.done.wait()
+		failed = reply.status == 0
+		return failed ? nil : reply
+	}
+
+	func loadConfig() {
+		var url = URLComponents(url: endpoint.appendingPathComponent(Contract.configPath), resolvingAgainstBaseURL: false)
+		url?.queryItems = [URLQueryItem(name: "k", value: key)]
+		if let u = url?.url, let reply = request(URLRequest(url: u, timeoutInterval: 30)), reply.status == 200,
+			let remote = try? JSONDecoder().decode(Remote.self, from: reply.data)
+		{
+			Core.write(dir, Contract.configFile, String(decoding: reply.data, as: UTF8.self))
+			apply(remote)
+		}
+		// Offline: the cached copy stays.
+		let waiters = locked { st in
+			st.loaded = true
+			defer { st.waiters = [] }
+			return st.waiters
+		}
+		for w in waiters { w.resume() }
+	}
+
+	func apply(_ r: Remote) {
+		let listeners = locked { st in
+			st.values = r.values ?? [:]
+			st.assigned = [:]
+			for exp in r.experiments ?? [] {
+				guard let v = variantFor(install, exp) else { continue }
+				st.assigned[exp.id] = v.name
+				st.values.merge(v.values ?? [:]) { _, new in new }
+			}
+			return st.listeners.map(\.1)
+		}
+		for f in listeners { callbacks.async(execute: f) }
+	}
+
+	// MARK: sending
+
+	struct Batch: Encodable {
+		var key: String
+		var install: String
+		var session: String
+		var platform: String
+		var runtime: String
+		var version: String
+		var events: [Event]
+		var ab: [String: String]?
+	}
+
+	func flush() async {
+		await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+			queue.async {
+				self.send(wait: 30)
+				c.resume()
+			}
+		}
+	}
+
+	/// Sends the queue, a batch at a time, until it is empty or a send fails. A batch the server refuses for good (4xx)
+	/// is dropped; one it can't take now (5xx, 429, offline) stays for the next try. Runs on `queue`.
+	func send(wait: TimeInterval) {
+		let encoder = JSONEncoder()
+		encoder.outputFormatting = .sortedKeys
+		while true {
+			let next: (ids: [Int], body: Data, ab: String?)? = locked { st in
+				guard !st.optedOut, let first = st.queue.first?.e else { return nil }
+				let n = leadingRun(st.queue.map { ($0.e.s ?? "", $0.e.v ?? "") })
+				let ab = (try? encoder.encode(st.assigned)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+				let report = ab != "{}" && Core.read(dir, Contract.abFile) != ab
+				let events = st.queue.prefix(n).map {
+					var e = $0.e
+					e.s = nil
+					e.v = nil
+					return e
+				}
+				let batch = Batch(
+					key: key, install: install, session: first.s ?? "", platform: Contract.platform,
+					runtime: Contract.runtime, version: first.v ?? "", events: events, ab: report ? st.assigned : nil)
+				guard let body = try? encoder.encode(batch) else { return nil }
+				return (st.queue.prefix(n).map(\.id), body, report ? ab : nil)
+			}
+			guard let next else { return }
+			var req = URLRequest(url: endpoint.appendingPathComponent(Contract.eventsPath), timeoutInterval: wait)
+			req.httpMethod = "POST"
+			req.setValue("text/plain", forHTTPHeaderField: "content-type")
+			req.httpBody = next.body
+			guard let reply = request(req), reply.status < 500, reply.status != 429 else { return }  // retry later
+			let ok = (200..<300).contains(reply.status)
+			let warn: Bool = locked { st in
+				// Sent, or refused for good. Matched by id: events may have been dropped from the front meanwhile.
+				st.queue.removeAll { next.ids.contains($0.id) }
+				st.dirty = true
+				defer { if !ok { st.warned = true } }
+				return !ok && !st.warned
+			}
+			// A refusal is nearly always a setup mistake (wrong key, odd version string): say so once.
+			if warn { print("maywind: the server refused events: \(String(decoding: reply.data, as: UTF8.self))") }
+			if ok, let ab = next.ab { Core.write(dir, Contract.abFile, ab) }
+			save()
+		}
+	}
+
+	// MARK: opting out and the app's lifecycle
+
+	func optOut(_ off: Bool) {
+		locked { st in
+			if off {
+				st.optedOut = true
+				st.queue = []
+				Core.write(dir, Contract.optOutFile, "1")
+				try? FileManager.default.removeItem(at: dir.appendingPathComponent(Contract.queueFile))
+			} else if st.optedOut {
+				st.optedOut = false
+				try? FileManager.default.removeItem(at: dir.appendingPathComponent(Contract.optOutFile))
+				startSession(&st)
+			}
+		}
+	}
+
+	func frame(at seconds: Double) {
+		locked { $0.frames.tick(seconds) }
+	}
+
+	/// The game went to the background: the session's end and its frame rate, queued and saved.
+	func hidden() {
+		locked { st in
+			guard st.pausedAt == nil else { return }
+			let now = nowMs()
+			st.pausedAt = now
+			let f = st.frames
+			st.frames = Frames()
+			// Frame rate over the stretch the game was in front, once there is about a second of it.
+			if f.n >= 60 {
+				let round = { (x: Double) in (x * 1000).rounded() / 1000 }
+				push(&st, Event("perf", name: "fps", value: round(Double(f.n) * 1000 / f.ms)))
+				push(&st, Event("perf", name: "slow_frames", value: round(Double(f.slow) / Double(f.n) * 100)))
+			}
+			push(&st, Event("session_end", value: Double(now - st.sessionStart)))
+		}
+		save()
+	}
+
+	/// The game is back. After more than 5 minutes away, a new session starts.
+	func shown() {
+		locked { st in
+			guard let at = st.pausedAt else { return }
+			st.pausedAt = nil
+			if nowMs() - at > Contract.newSessionAfterMs { startSession(&st) }
+		}
+	}
+
+	/// Sends what is queued, waiting at most `seconds` (also for a send already under way).
+	func sendNow(within seconds: TimeInterval) {
+		let done = DispatchSemaphore(value: 0)
+		queue.async {
+			self.send(wait: seconds)
+			done.signal()
+		}
+		_ = done.wait(timeout: .now() + seconds)
+		save()
+	}
+}
+
+// MARK: - The app's lifecycle and frame rate
+
+@MainActor
+enum Lifecycle {
+	nonisolated static func watch(_ core: Core, performance: Bool) {
+		DispatchQueue.main.async {
+			MainActor.assumeIsolated { observe(core, performance: performance) }
+		}
+	}
+
+	static func observe(_ core: Core, performance: Bool) {
+		let center = NotificationCenter.default
+		let on = { (name: Notification.Name, f: @escaping @Sendable () -> Void) in
+			_ = center.addObserver(forName: name, object: nil, queue: .main) { _ in f() }
+		}
+		#if canImport(UIKit)
+			on(UIApplication.didEnterBackgroundNotification) {
+				core.hidden()
+				// Time to finish sending once the app is in the background.
+				MainActor.assumeIsolated {
+					let id = Locked(UIBackgroundTaskIdentifier.invalid)
+					id.update { $0 = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(id.value) } }
+					core.queue.async {
+						core.send(wait: 25)
+						DispatchQueue.main.async {
+							MainActor.assumeIsolated { UIApplication.shared.endBackgroundTask(id.value) }
+						}
+					}
+				}
+			}
+			on(UIApplication.willEnterForegroundNotification) { core.shown() }
+			on(UIApplication.willTerminateNotification) {
+				core.hidden()
+				core.sendNow(within: 2)
+			}
+			if performance { FrameClock.start(core) }
+		#elseif canImport(AppKit)
+			on(NSApplication.didResignActiveNotification) {
+				core.hidden()
+				core.queue.async { core.send(wait: 30) }
+			}
+			on(NSApplication.didBecomeActiveNotification) { core.shown() }
+			on(NSApplication.willTerminateNotification) {
+				core.hidden()
+				core.sendNow(within: 2)
+			}
+		#endif
+	}
+}
+
+#if canImport(UIKit)
+	/// Counts the frames the screen shows while the game is in front.
+	@MainActor
+	final class FrameClock: NSObject {
+		static var running: FrameClock?
+		let core: Core
+		init(_ core: Core) { self.core = core }
+
+		static func start(_ core: Core) {
+			let clock = FrameClock(core)
+			CADisplayLink(target: clock, selector: #selector(tick)).add(to: .main, forMode: .common)
+			running = clock
+		}
+
+		@objc func tick(_ link: CADisplayLink) { core.frame(at: link.timestamp) }
+	}
+#endif

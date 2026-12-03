@@ -37,7 +37,7 @@ export function demoKey(path: string, today: string): { file: string; key: strin
 	const p = url.searchParams;
 	const from = p.get("from");
 	const to = p.get("to");
-	if (!from || !to || p.get("version") || p.get("country")) return null;
+	if (!from || !to || p.get("runtime") || p.get("version") || p.get("country")) return null;
 	const span = Math.round((Date.parse(to) - Date.parse(from)) / DAY) + 1;
 	const back = Math.round((Date.parse(today) - Date.parse(to)) / DAY);
 	// Either the period ending today, or the one just before it (what "compare" asks for).

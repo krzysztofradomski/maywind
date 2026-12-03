@@ -1,0 +1,4 @@
+# gdlint settings for the Godot addon: 120 columns, as Biome uses for the rest of the repository.
+max-line-length: 120
+# problem() mirrors problem() in sdk/wire.ts: one early return per rule, as there.
+max-returns: 15

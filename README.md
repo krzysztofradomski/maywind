@@ -1,13 +1,13 @@
 # Maywind
 
-Open game analytics you run yourself, with remote config and A/B tests. Built for indie games on the web, itch.io, iOS and Android (Capacitor) and desktop (Electron/Steam).
+Open game analytics you run yourself, with remote config and A/B tests. Built for indie games on the web, itch.io, iOS and Android (Capacitor) and desktop (Electron/Steam), and for native games through SDKs for Rust, Swift, Godot and C++.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/krzysztofradomski/maywind)
 
 - **Admin app.** An overview that says in plain words what changed, eight default dashboards, a live view, and custom dashboards you build from 47 metrics.
 - **Remote config and A/B tests.** Change a number in the admin and players get it on their next launch, with no new build.
 - **MCP server.** Claude, ChatGPT, Cursor and other agents can answer "where do players quit?" and tune the config.
-- **SDK.** One TypeScript file, no dependencies, about 4 KB compressed.
+- **SDK.** One TypeScript file, no dependencies, about 5 KB compressed.
 
 It is one Cloudflare Worker with a D1 (SQLite) database. One deployment serves every game you make.
 
@@ -22,7 +22,6 @@ maywind.init({
 	key: "pk_...", // the game's key (public, it ships in the game)
 	version: "1.0.0", // your game version
 	endpoint: "https://your-maywind.example", // where you deployed Maywind
-	// platform: "steam",                   // web, ios and android are detected; pass "steam" from Electron builds
 });
 
 maywind.progress("level-3", "start");
@@ -41,11 +40,51 @@ maywind.variant("level6_difficulty"); // "control" | "easier" | null
 maywind.optOut(true); // stops sending and deletes queued events; remembered
 ```
 
+**Where it runs is detected.** The platform is the OS (`ios`, `android`, `windows`, `macos`, `linux`, `tvos`, `visionos` or `other`) and the runtime is `browser` or `app` (Electron, Capacitor and Tauri builds are apps). An iPad's Safari counts as `ios`. Only the one word is sent; the Worker never sees the user agent.
+
 **Performance is measured for you.** In a browser, the SDK also records how fast the game loaded (time to first byte, first and largest contentful paint, page load), how it responded (interaction delay, layout shift) and how smoothly it ran (frame rate, share of slow frames), and sends them when the page is hidden. They appear on the Performance dashboard, timings as the 75th percentile. A browser that cannot measure one of them sends the rest. Turn it off with `init({ ..., performance: false })`.
 
 Sessions start on `init` and after the game has been in the background for more than 5 minutes. Events are queued in `localStorage`, sent every 10 seconds and when the page is hidden or closed, and kept for retry while offline (up to 500 events). Remote config is cached, so the last known values work offline. An event the server would refuse (a zero or negative `earn`, a currency that is not three letters, an empty error message, a name with spaces) is dropped by the SDK with a console warning, so it cannot take the rest of its batch with it. If the server refuses a batch anyway (wrong key, a version string with spaces), the SDK logs the reason once.
 
 **Choose the event address once.** Every shipped build sends to it, so it is permanent. Avoid `analytics`, `telemetry` or `track` in the hostname: ad blockers drop requests that contain them.
+
+## Other SDKs
+
+The TypeScript SDK above is the reference. The others are ports of it with the same calls, events, offline queue, sessions and A/B variant pick, checked against it by their tests (`sdk/contract.json`, written from `sdk/wire.ts`). Each detects the OS. A native game tells the Rust and C++ SDKs when it goes to the background (`pause`, `resume`) and when it quits (`shutdown`); Swift and Godot hear that from the app themselves. The design and its reasons are in [sdk/NATIVE.md](sdk/NATIVE.md).
+
+**Rust** (`sdk/rust`; Bevy, macroquad, Fyrox; Windows, macOS, Linux, iOS, Android):
+
+```rust
+maywind::init(maywind::Options { key: "pk_...".into(), version: "1.0.0".into(), endpoint: "https://your-maywind.example".into(), ..Default::default() })?;
+maywind::progress("level-3", maywind::Progress::Complete, Some(980.0));
+let speed: f64 = maywind::config("level6_wind_speed", 1.0);
+maywind::shutdown(); // before exit
+```
+
+**Swift** (Swift Package Manager, this repository's address; iOS 15, macOS 12, tvOS 15, visionOS 1; ships a privacy manifest):
+
+```swift
+try Maywind.start(key: "pk_...", version: "1.0.0", endpoint: URL(string: "https://your-maywind.example")!)
+Maywind.progress("level-3", .complete, value: 980)
+let speed = Maywind.config("level6_wind_speed", default: 1.0)
+```
+
+**Godot 4.2+** (copy `sdk/godot/addons/maywind` into your project and enable the plugin; every export target, the web included):
+
+```gdscript
+Maywind.start({key = "pk_...", version = "1.0.0", endpoint = "https://your-maywind.example"})
+Maywind.progress("level-3", "complete", 980)
+var speed = Maywind.config("level6_wind_speed", 1.0)
+```
+
+**C and C++** (`sdk/cpp`: `maywind.h`, and the C++17 wrapper `maywind.hpp` over the Rust SDK, linked as a static library). Prebuilt libraries for Windows, macOS, Linux, iOS and Android are attached to each `sdk-v*` release; or build from source with cargo through CMake (`add_subdirectory(sdk/cpp)`, then link `maywind::maywind`):
+
+```cpp
+maywind::init("pk_...", "1.0.0", "https://your-maywind.example");
+maywind::progress("level-3", maywind::Progress::Complete, 980);
+double speed = maywind::config("level6_wind_speed", 1.0);
+maywind::shutdown(); // before exit
+```
 
 ## Run it locally
 
@@ -163,7 +202,11 @@ Retention is strict: an install counts for day N only if it played exactly N day
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `src/index.ts`                              | The Worker: routes `/v1/*` (games), `/api/*` (admin), `/mcp`, and serves the admin app                                                                                         |
 | `src/ingest.ts`, `src/validate.ts`          | The event endpoint and remote config download; what is accepted and stored                                                                                                     |
-| `sdk/wire.ts`                               | The wire format: names, platforms, statuses, batch size and the one rule for whether an event is acceptable, shared by the SDK and the Worker                                  |
+| `sdk/wire.ts`                               | The SDK contract: the wire format, the shared limits and storage names, the one rule for whether an event is acceptable and the variant pick, shared by the SDK and the Worker |
+| `scripts/contract.ts`, `sdk/contract.json`  | The contract written out for the SDKs that can't import TypeScript (`pnpm run contract`), with cases and the table of each SDK's calls                                         |
+| `sdk/rust/`, `sdk/cpp/`                     | The Rust SDK, and its C ABI with the C and C++ headers and CMake build. `.github/workflows/sdk-release.yml` builds the static libraries on `sdk-v*` tags                       |
+| `sdk/swift/`, `Package.swift`               | The Swift SDK. The package manifest sits at the root, where SwiftPM looks for it                                                                                               |
+| `sdk/godot/`                                | The Godot addon (`addons/maywind`), with the project its tests and smoke program run in                                                                                        |
 | `src/db.ts`                                 | The game store: `projectQuery` (the only way event data is read; queries see views already filtered to one game and may not name the real tables), `append` and `eraseProject` |
 | `src/catalogue.ts`, `src/metrics.ts`        | The KPI catalogue and the queries behind it, plus summary, findings and the live feed                                                                                          |
 | `src/config.ts`                             | Remote config versions and A/B tests                                                                                                                                           |
@@ -194,6 +237,7 @@ Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm r
 | `config.test.ts`                                | Remote config and A/B tests                                                                                                       |
 | `api.test.ts`, `mcp.test.ts`                    | The admin API and sign-in; the MCP server                                                                                         |
 | `sdk.test.ts`                                   | The built SDK in a pretend browser                                                                                                |
+| `contract.test.ts`                              | `sdk/contract.json` is up to date, its cases are the TS SDK's answers, and every SDK's API test calls every call it should        |
 | `admin.test.ts`                                 | The admin app's helpers and built-in dashboards                                                                                   |
 | `site.test.ts`                                  | The landing page                                                                                                                  |
 | `scripts.test.ts`                               | What the build writes and what `create-project` does                                                                              |
@@ -207,6 +251,9 @@ Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm r
 | `admin-app.test.ts`                                                    | The whole admin app in a DOM, driving the real Worker: every screen and the charts                                                                                              |
 | `example.test.ts`                                                      | The SDK example page: its buttons, through the built SDK, into the Worker                                                                                                       |
 | `celld.test.ts`                                                        | The built project on a real `celld dev` node: pages, sign-in limits, events in with a country, config out. Skipped without celld, except on pull requests, where CI installs it |
+| `native.test.ts`                                                       | The Rust, Swift, Godot and C++ SDKs: each one's smoke program, built with its own toolchain, against the Worker over HTTP. A missing toolchain skips its port, except in CI     |
+
+The other SDKs have their own tests beside them, checked against `sdk/contract.json` and run by their own CI jobs: `cargo test` in `sdk/rust`, `swift test` at the root, `godot --headless --path sdk/godot -s test/run.gd`, and `ctest` after a CMake build of `sdk/cpp` with `-DMAYWIND_TESTS=ON`. The Rust and Swift jobs hold `lib.rs` and `Maywind.swift` to 75% of lines and functions (neither toolchain measures branches on stable); GDScript has no coverage tool, so the Godot addon's coverage isn't measured.
 
 `test/worker.ts` is the shared setup for the Worker's tests.
 
@@ -244,7 +291,8 @@ Installed with pnpm, with these rules in `pnpm-workspace.yaml`: a release is not
 	"key": "pk_...",
 	"install": "9fb1a80c728f529fbe14c077520877d0",
 	"session": "3c0e9d1f2a7b4c58b6e1d0a9f8e7c6b5",
-	"platform": "web",
+	"platform": "windows",
+	"runtime": "browser",
 	"version": "1.0.0",
 	"ab": { "level6_difficulty": "easier" },
 	"events": [
@@ -253,6 +301,8 @@ Installed with pnpm, with these rules in `pnpm-workspace.yaml`: a release is not
 	]
 }
 ```
+
+`platform` is the OS (`ios`, `android`, `windows`, `macos`, `linux`, `tvos`, `visionos` or `other`) and `runtime` is `browser` or `app`; the SDKs detect both.
 
 Types: `session_start`, `session_end`, `progress`, `design`, `business`, `resource`, `ad`, `error`, `perf` (a measurement: `name` such as `lcp` or `fps`, and a `value`). Up to 100 events per batch; timestamps up to 30 days old are accepted. Any invalid event rejects the whole batch with `400`, so the SDK checks names before queueing.
 

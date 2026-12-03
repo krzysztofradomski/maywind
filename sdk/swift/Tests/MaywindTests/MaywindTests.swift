@@ -1,0 +1,336 @@
+// The package against sdk/contract.json (written from the TS SDK), then its behaviour against a fake server: what it
+// sends, keeps, retries, drops and remembers.
+
+import Foundation
+import Testing
+
+@testable import Maywind
+
+#if canImport(FoundationNetworking)
+	import FoundationNetworking
+#endif
+
+// nonisolated(unsafe): read only, never written after it loads.
+nonisolated(unsafe) let contract: [String: Any] = {
+	let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+		.appendingPathComponent("../../../contract.json").standardized
+	let data = try! Data(contentsOf: url)
+	return try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+}()
+
+/// An event as the contract writes it.
+func event(_ json: [String: Any]) -> Event {
+	Event(
+		json["type"] as! String, name: json["name"] as? String, status: json["status"] as? String,
+		value: (json["value"] as? NSNumber)?.doubleValue, item: json["item"] as? String,
+		currency: json["currency"] as? String)
+}
+
+// MARK: - The contract
+
+@Test func theConstantsAreTheContracts() {
+	#expect(contract["defaultEndpoint"] as? String == Contract.defaultEndpoint.absoluteString)
+	let paths = contract["paths"] as! [String: String]
+	#expect(paths["events"] == Contract.eventsPath)
+	#expect(paths["config"] == Contract.configPath)
+	#expect(contract["maxEvents"] as? Int == Contract.maxEvents)
+	#expect(contract["maxQueue"] as? Int == Contract.maxQueue)
+	#expect(contract["maxMessage"] as? Int == Contract.maxMessage)
+	#expect(contract["flushIntervalMs"] as? Double == Contract.flushInterval * 1000)
+	#expect((contract["newSessionAfterMs"] as? NSNumber)?.int64Value == Contract.newSessionAfterMs)
+	#expect(contract["eventTypes"] as? [String] == Contract.eventTypes)
+	#expect(contract["named"] as? [String] == Contract.named)
+	#expect(contract["status"] as? [String: [String]] == Contract.status)
+	let storage = contract["storage"] as! [String: String]
+	#expect(
+		[storage["queue"], storage["install"], storage["optOut"], storage["config"], storage["ab"]]
+			== [Contract.queueFile, Contract.installFile, Contract.optOutFile, Contract.configFile, Contract.abFile])
+	#expect((contract["platforms"] as! [String]).contains(Contract.platform))
+	#expect((contract["runtimes"] as! [String]).contains(Contract.runtime))
+}
+
+@Test func itJudgesEveryEventAsTheTSSDKDoes() {
+	let cases = contract["problem"] as! [[String: Any]]
+	#expect(cases.count >= 30)
+	for c in cases {
+		#expect(problem(event(c["event"] as! [String: Any])) == c["expect"] as? String, "\(c["event"]!)")
+	}
+	// What JSON can't carry.
+	for v in [Double.nan, .infinity, -.infinity] {
+		#expect(problem(Event("design", name: "x", value: v)) == "bad value")
+	}
+	#expect(problem(Event("error", name: "\u{FEFF}\u{2028}")) == "bad error message")
+}
+
+@Test func itPicksTheVariantTheTSSDKPicks() throws {
+	for c in contract["assign"] as! [[String: Any]] {
+		let data = try JSONSerialization.data(withJSONObject: c["experiment"]!)
+		let exp = try JSONDecoder().decode(Experiment.self, from: data)
+		#expect(variantFor(c["install"] as! String, exp)?.name == c["expect"] as? String, "\(c)")
+	}
+}
+
+@Test func itSplitsAQueueIntoTheBatchesTheTSSDKSends() {
+	for c in contract["batches"] as! [[String: Any]] {
+		var queue: [(String, String)] = []
+		for run in c["queue"] as! [[Any]] {
+			queue += Array(repeating: (run[0] as! String, run[1] as! String), count: run[2] as! Int)
+		}
+		var sizes: [Int] = []
+		while !queue.isEmpty {
+			let n = leadingRun(queue)
+			sizes.append(n)
+			queue.removeFirst(n)
+		}
+		#expect(sizes == c["expect"] as! [Int], "\(c["queue"]!)")
+	}
+}
+
+// MARK: - A fake Maywind
+
+/// One fake server per test, found by the host name the test gives its endpoint.
+final class Fake: @unchecked Sendable {  // unchecked: its fields are only touched inside `lock`
+	static let all = Locked<[String: Fake]>([:])
+	let host = "t\(UUID().uuidString.prefix(8).lowercased()).test"
+	private let lock = NSLock()
+	private var _status = 204
+	private var _config = #"{"v":0,"values":{},"experiments":[]}"#
+	private var _posts: [[String: Any]] = []
+	var offline = false
+
+	init() { Fake.all.update { $0[host] = self } }
+
+	var endpoint: URL { URL(string: "http://\(host)/")! }
+	var status: Int {
+		get { lock.withLock { _status } }
+		set { lock.withLock { _status = newValue } }
+	}
+	var config: String {
+		get { lock.withLock { _config } }
+		set { lock.withLock { _config = newValue } }
+	}
+	var posts: [[String: Any]] { lock.withLock { _posts } }
+	/// Each event sent: its type and name.
+	var sent: [String] {
+		posts.flatMap { ($0["events"] as! [[String: Any]]).map { "\($0["type"]!):\($0["name"] as? String ?? "")" } }
+	}
+
+	func answer(_ path: String, _ body: Data) -> (Int, Data) {
+		lock.withLock {
+			if path.hasPrefix(Contract.configPath) { return (200, Data(_config.utf8)) }
+			_posts.append(try! JSONSerialization.jsonObject(with: body) as! [String: Any])
+			return (_status, _status == 204 ? Data() : Data(#"{"error":"bad key"}"#.utf8))
+		}
+	}
+
+	func session() -> URLSession {
+		let config = URLSessionConfiguration.ephemeral
+		config.protocolClasses = [FakeProtocol.self]
+		return URLSession(configuration: config)
+	}
+}
+
+final class FakeProtocol: URLProtocol, @unchecked Sendable {
+	override class func canInit(with request: URLRequest) -> Bool { true }
+	override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+	override func stopLoading() {}
+
+	override func startLoading() {
+		let url = request.url!
+		let fake = Fake.all.value[url.host ?? ""]!
+		if fake.offline {
+			client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+			return
+		}
+		var body = request.httpBody ?? Data()
+		if let stream = request.httpBodyStream {
+			stream.open()
+			var buffer = [UInt8](repeating: 0, count: 65536)
+			while stream.hasBytesAvailable {
+				let n = stream.read(&buffer, maxLength: buffer.count)
+				if n <= 0 { break }
+				body.append(buffer, count: n)
+			}
+			stream.close()
+		}
+		let (status, data) = fake.answer(url.path, body)
+		let res = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!
+		client?.urlProtocol(self, didReceive: res, cacheStoragePolicy: .notAllowed)
+		client?.urlProtocol(self, didLoad: data)
+		client?.urlProtocolDidFinishLoading(self)
+	}
+}
+
+func tempDir() -> URL {
+	FileManager.default.temporaryDirectory.appendingPathComponent("maywind-swift-\(UUID().uuidString)")
+}
+
+/// An SDK with no timer: the test sends when it wants to. Listeners run on `callbacks`.
+func open(_ fake: Fake, _ dir: URL, callbacks: DispatchQueue = DispatchQueue(label: "test")) throws -> Core {
+	try Core(
+		key: "pk_test", version: "1.2.3", endpoint: fake.endpoint, directory: dir, session: fake.session(),
+		callbacks: callbacks)
+}
+
+func kinds(_ core: Core) -> [String] { core.locked { $0.queue.map(\.e.type) } }
+
+// MARK: - Behaviour
+
+@Test func everyKindOfEventIsSentInOneBatchWithWhereItRan() throws {
+	let fake = Fake()
+	let dir = tempDir()
+	let core = try open(fake, dir)
+	core.push(Event("progress", name: "level-1", status: "complete", value: 120))
+	core.push(Event("design", name: "shop:open"))
+	core.send(wait: 5)
+	#expect(fake.posts.count == 1)
+	let b = fake.posts[0]
+	#expect(b["key"] as? String == "pk_test")
+	#expect(b["version"] as? String == "1.2.3")
+	#expect(b["platform"] as? String == Contract.platform)
+	#expect(b["runtime"] as? String == "app")
+	#expect((b["install"] as? String)?.count == 32)
+	#expect(b["install"] as? String == Core.read(dir, Contract.installFile))
+	#expect(fake.sent == ["session_start:", "progress:level-1", "design:shop:open"])
+	let e = (b["events"] as! [[String: Any]])[1]
+	#expect(e["s"] == nil && e["v"] == nil, "the queue's own fields stay home")
+	#expect((e["ts"] as! NSNumber).int64Value > 1_700_000_000_000)
+	#expect(kinds(core).isEmpty)
+	#expect(Core.read(dir, Contract.queueFile) == "[]")
+}
+
+@Test func anEventTheServerWouldRefuseIsDroppedBeforeItIsQueued() throws {
+	let core = try open(Fake(), tempDir())
+	core.push(Event("resource", name: "coins", status: "source", value: 0))
+	core.push(Event("design", name: "bad name!"))
+	core.push(Event("design", name: "x", value: .nan))
+	#expect(kinds(core) == ["session_start"])
+}
+
+@Test func offlineOrBusyKeepsTheQueueForTheNextLaunchAndARefusalDropsIt() throws {
+	let fake = Fake()
+	let dir = tempDir()
+	fake.status = 503
+	let core = try open(fake, dir)
+	core.push(Event("design", name: "kept"))
+	core.send(wait: 5)
+	core.save()
+	#expect(kinds(core).count == 2, "kept after a 503")
+
+	fake.status = 204
+	let again = try open(fake, dir)  // the next launch
+	#expect(kinds(again) == ["session_start", "design", "session_start"])
+	again.send(wait: 5)
+	#expect(fake.posts.count == 1 + 2, "one refused try, then one batch per session")
+
+	fake.status = 400
+	again.push(Event("design", name: "refused"))
+	again.send(wait: 5)
+	#expect(kinds(again).isEmpty, "a 4xx is final")
+	#expect(again.locked { $0.warned })
+
+	fake.offline = true
+	again.push(Event("design", name: "offline"))
+	again.send(wait: 5)
+	#expect(kinds(again) == ["design"], "offline: kept")
+}
+
+@Test func theQueueKeepsTheNewest500AndSends100AtATime() throws {
+	let fake = Fake()
+	let core = try open(fake, tempDir())
+	for i in 0..<(Contract.maxQueue + 10) { core.push(Event("design", name: "e\(i)")) }
+	#expect(core.locked { $0.queue.count } == Contract.maxQueue)
+	#expect(core.locked { $0.queue[0].e.name } == "e10", "the oldest went first")
+	core.send(wait: 5)
+	#expect(fake.posts.map { ($0["events"] as! [Any]).count } == [100, 100, 100, 100, 100])
+}
+
+@Test func optingOutStopsEverythingAndIsRemembered() throws {
+	let fake = Fake()
+	let dir = tempDir()
+	let core = try open(fake, dir)
+	core.optOut(true)
+	core.push(Event("design", name: "ignored"))
+	core.send(wait: 5)
+	#expect(fake.posts.isEmpty)
+	#expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent(Contract.queueFile).path))
+	let again = try open(fake, dir)
+	#expect(again.locked { $0.optedOut })
+	#expect(kinds(again).isEmpty, "no session for a player who opted out")
+	again.optOut(false)
+	#expect(kinds(again) == ["session_start"])
+}
+
+@Test func remoteConfigValuesVariantsAndListeners() async throws {
+	let fake = Fake()
+	let dir = tempDir()
+	fake.config = #"""
+		{"v":3,"values":{"speed":2.5,"title":"Hi","on":true},"experiments":[{"id":"level6","variants":[
+		{"name":"control","weight":0,"values":{}},{"name":"easier","weight":1,"values":{"speed":1.5}}]}]}
+		"""#
+	let callbacks = DispatchQueue(label: "test")
+	let core = try open(fake, dir, callbacks: callbacks)
+	let calls = Locked(0)
+	_ = core.addListener { calls.update { $0 += 1 } }
+	core.loadConfig()
+	await core.ready()
+	callbacks.sync {}
+	#expect(calls.value == 1)
+	#expect(core.config("speed", as: Double.self) == 1.5, "the variant's values win")
+	#expect(core.config("title", as: String.self) == "Hi")
+	#expect(core.config("speed", as: Int.self) == nil, "1.5 is not an Int")
+	#expect(core.config("on", as: Bool.self) == true)
+	#expect(core.config("title", as: Bool.self) == nil)
+	#expect(core.locked { $0.assigned["level6"] } == "easier")
+
+	// The variant is reported once, and again only when it changes.
+	core.send(wait: 5)
+	core.push(Event("design", name: "later"))
+	core.send(wait: 5)
+	#expect((fake.posts[0]["ab"] as? [String: String]) == ["level6": "easier"])
+	#expect(fake.posts[1]["ab"] == nil)
+
+	// Offline at the next launch: the cached copy.
+	fake.config = "not json"
+	let again = try open(fake, dir)
+	again.loadConfig()
+	#expect(again.config("speed", as: Double.self) == 1.5)
+}
+
+@Test func goingToTheBackgroundEndsTheSessionWithItsFrameRateAndALongBreakStartsANewOne() throws {
+	let core = try open(Fake(), tempDir())
+	for i in 0...90 {
+		// 60 frames of 16 ms and 30 of 100 ms
+		core.frame(at: Double(i <= 60 ? i * 16 : 960 + (i - 60) * 100) / 1000)
+	}
+	core.hidden()
+	core.hidden()  // twice is once
+	let e = core.locked { $0.queue.map { ($0.e.type, $0.e.name, $0.e.value) } }
+	#expect(e.count == 4)
+	#expect(e[1].0 == "perf" && e[1].1 == "fps" && e[1].2 == 22.727, "90 frames in 3960 ms")
+	#expect(e[2].1 == "slow_frames" && e[2].2 == 33.333)
+	#expect(e[3].0 == "session_end")
+	let session = core.locked { $0.session }
+	core.shown()
+	#expect(core.locked { $0.session } == session, "back within 5 minutes: the same session")
+	core.hidden()
+	core.locked { $0.pausedAt = nowMs() - Contract.newSessionAfterMs - 1 }
+	core.shown()
+	#expect(core.locked { $0.session } != session)
+	#expect(kinds(core).last == "session_start")
+}
+
+@Test func quittingSendsWhatIsQueued() throws {
+	let fake = Fake()
+	let core = try open(fake, tempDir())
+	core.push(Event("design", name: "last"))
+	core.hidden()
+	core.sendNow(within: 2)
+	#expect(fake.sent == ["session_start:", "design:last", "session_end:"])
+}
+
+@Test func startNeedsAKeyAndAVersion() {
+	#expect(throws: Maywind.StartError.self) {
+		try Core(key: "", version: "1", endpoint: Contract.defaultEndpoint, directory: tempDir())
+	}
+}

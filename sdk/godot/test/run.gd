@@ -1,0 +1,299 @@
+## The addon against sdk/contract.json (written from the TS SDK), then its behaviour against a fake server. Runs in a
+## headless Godot and exits 1 on any failure:
+##   godot --headless --path sdk/godot -s test/run.gd
+extends SceneTree
+
+const SDK := preload("res://addons/maywind/maywind.gd")
+const Fake := preload("res://test/fake.gd")
+const ApiTest := preload("res://test/api_test.gd")
+
+var failures := 0
+var _current := ""
+var _contract: Dictionary
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func check(ok: bool, what: String) -> void:
+	if not ok:
+		failures += 1
+		printerr("FAIL %s: %s" % [_current, what])
+
+
+func _test(test_name: String) -> void:
+	_current = test_name
+	print("- " + test_name)
+
+
+func _run() -> void:
+	var path := ProjectSettings.globalize_path("res://").path_join("../contract.json").simplify_path()
+	_contract = JSON.parse_string(FileAccess.get_file_as_string(path))
+	_test("the constants are the contract's")
+	_constants()
+	_test("it judges every event as the TS SDK does")
+	_problems()
+	_test("it picks the variant the TS SDK picks")
+	_assign()
+	_test("it splits a queue into the batches the TS SDK sends")
+	_batches()
+	_test("every kind of event is sent in one batch with where it ran")
+	await _sends()
+	_test("an event the server would refuse is dropped before it is queued")
+	await _drops()
+	_test("offline or busy keeps the queue for the next launch, and a refusal drops it")
+	await _retries()
+	_test("the queue keeps the newest 500 and sends 100 at a time")
+	await _limits()
+	_test("opting out stops everything and is remembered")
+	await _opt_out()
+	_test("remote config values, variants and signals")
+	await _config()
+	_test("going to the background ends the session with its frame rate")
+	await _sessions()
+	_test("every call in the API table")
+	await ApiTest.new().run(self)
+	print("%d failed" % failures if failures else "all passed")
+	quit(1 if failures else 0)
+
+
+# --- helpers
+
+
+func _dir() -> String:
+	return "user://test-%d" % Time.get_ticks_usec()
+
+
+## A started SDK talking to `fake`, once its config download and first send are done.
+func _open(fake: Node, dir: String) -> Node:
+	var sdk: Node = SDK.new()
+	root.add_child(sdk)
+	sdk.start({key = "pk_test", version = "1.2.3", endpoint = fake.endpoint + "/", dir = dir, flush_interval = 3600})
+	await _settle(sdk)
+	return sdk
+
+
+func _settle(sdk: Node) -> void:
+	while not sdk.config_loaded or sdk._sending:
+		await process_frame
+
+
+func _fake() -> Node:
+	var fake: Node = Fake.new()
+	root.add_child(fake)
+	return fake
+
+
+func _kinds(sdk: Node) -> Array:
+	return sdk._queue.map(func(e): return e.type)
+
+
+# --- the contract
+
+
+func _constants() -> void:
+	var c := _contract
+	check(c.defaultEndpoint == SDK.DEFAULT_ENDPOINT, "default endpoint")
+	check(c.paths.events == SDK.EVENTS_PATH and c.paths.config == SDK.CONFIG_PATH, "paths")
+	check(c.maxEvents == SDK.MAX_EVENTS and c.maxQueue == SDK.MAX_QUEUE, "limits")
+	check(c.maxMessage == SDK.MAX_MESSAGE, "message length")
+	check(c.flushIntervalMs == SDK.FLUSH_INTERVAL_MS, "flush interval")
+	check(c.newSessionAfterMs == SDK.NEW_SESSION_AFTER_MS, "session timeout")
+	check(c.eventTypes == SDK.EVENT_TYPES and c.named == SDK.NAMED, "event types")
+	check(c.status == SDK.STATUS, "statuses")
+	check(c.storage == SDK.STORAGE, "storage names")
+	check(c.platforms.has(SDK.detect_platform()), "the platform is one of the contract's")
+	check(c.runtimes.has("app") and c.runtimes.has("browser"), "runtimes")
+
+
+func _problems() -> void:
+	var cases: Array = _contract.problem
+	check(cases.size() >= 30, "a case per rule")
+	var sdk: Node = SDK.new()
+	for c in cases:
+		var got: String = sdk.problem(c.event)
+		check(got == (c.expect if c.expect != null else ""), "%s: %s" % [c.event, got])
+	# What JSON can't carry.
+	for v in [NAN, INF, -INF]:
+		check(sdk.problem({type = "design", name = "x", value = v}) == "bad value", "not a finite number")
+	check(sdk.problem({type = "error", name = "﻿ "}) == "bad error message", "blank")
+	sdk.free()
+
+
+func _assign() -> void:
+	for c in _contract.assign:
+		var got = SDK.variant_for(c.install, c.experiment)
+		check(got != null and got.name == c.expect, str(c))
+
+
+func _batches() -> void:
+	for c in _contract.batches:
+		var queue := []
+		for run in c.queue:
+			for i in int(run[2]):
+				queue.append({s = run[0], v = run[1]})
+		var sizes := []
+		while not queue.is_empty():
+			var n := SDK.leading_run(queue)
+			sizes.append(n)
+			queue = queue.slice(n)
+		check(sizes == c.expect.map(func(x): return int(x)), "%s: %s" % [c.queue, sizes])
+
+
+# --- behaviour
+
+
+func _sends() -> void:
+	var fake := _fake()
+	var dir := _dir()
+	var sdk := await _open(fake, dir)
+	sdk.progress("level-1", "complete", 120)
+	sdk.design("shop:open")
+	await sdk.flush()
+	var posts: Array = fake.posts
+	check(posts.size() == 2, "one batch for the startup's session_start, one for the rest: %d" % posts.size())
+	var b: Dictionary = posts[-1]
+	check(b.key == "pk_test" and b.version == "1.2.3", "key and version")
+	check(b.platform == SDK.detect_platform() and b.runtime == "app", "where it ran")
+	check(b.install.length() == 32 and b.install == FileAccess.get_file_as_string(dir.path_join("mw_id")), "install")
+	check(fake.sent == ["session_start:", "progress:level-1", "design:shop:open"], str(fake.sent))
+	check(not b.events[1].has("s") and not b.events[1].has("v"), "the queue's own fields stay home")
+	check(sdk._queue.is_empty(), "nothing left")
+	check(FileAccess.get_file_as_string(dir.path_join("mw_q")) == "[]", "the saved queue is empty")
+	sdk.queue_free()
+	fake.queue_free()
+
+
+func _drops() -> void:
+	var fake := _fake()
+	fake.status = 503
+	var sdk := await _open(fake, _dir())
+	sdk.earn("coins", 0, "level_reward")
+	sdk.design("bad name!")
+	sdk.ad("level_end", "skip")
+	check(_kinds(sdk) == ["session_start"], str(_kinds(sdk)))
+	sdk.queue_free()
+	fake.queue_free()
+
+
+func _retries() -> void:
+	var fake := _fake()
+	var dir := _dir()
+	fake.status = 503
+	var sdk := await _open(fake, dir)
+	sdk.design("kept")
+	await sdk.flush()
+	sdk._save()
+	check(_kinds(sdk).size() == 2, "kept after a 503")
+	sdk.queue_free()
+
+	fake.status = 204
+	var again := await _open(fake, dir)  # the next launch: it sends at start
+	check(again._queue.is_empty(), "sent at the next launch")
+	var last: Array = fake.bodies.slice(-2)
+	check(last.size() == 2 and last[0] != last[1], "one batch per session")
+	for body in last:  # Read back from disk, the times are floats; they must still go as whole milliseconds.
+		check(RegEx.create_from_string('"ts":\\d+[,}]').search(body) != null, "whole ms: " + body)
+	fake.status = 400
+	again.design("refused")
+	await again.flush()
+	check(again._queue.is_empty(), "a 4xx is final")
+	check(again._warned, "warned once")
+	again.queue_free()
+
+	var nowhere: Node = SDK.new()
+	root.add_child(nowhere)
+	nowhere.start(
+		{key = "pk_test", version = "1", endpoint = "http://127.0.0.1:9", dir = _dir(), flush_interval = 3600}
+	)
+	await _settle(nowhere)
+	check(_kinds(nowhere) == ["session_start"], "offline: kept")
+	nowhere.queue_free()
+	fake.queue_free()
+
+
+func _limits() -> void:
+	var fake := _fake()
+	var sdk := await _open(fake, _dir())
+	for i in SDK.MAX_QUEUE + 10:
+		sdk.design("e%d" % i)
+	check(sdk._queue.size() == SDK.MAX_QUEUE, "500 kept")
+	check(sdk._queue[0].name == "e10", "the oldest went first")
+	var before: int = fake.bodies.size()
+	await sdk.flush()
+	var sizes: Array = fake.posts.slice(before).map(func(p): return p.events.size())
+	check(sizes == [100, 100, 100, 100, 100], str(sizes))
+	sdk.queue_free()
+	fake.queue_free()
+
+
+func _opt_out() -> void:
+	var fake := _fake()
+	var dir := _dir()
+	var sdk := await _open(fake, dir)
+	var before: int = fake.bodies.size()
+	sdk.opt_out(true)
+	sdk.design("ignored")
+	await sdk.flush()
+	check(fake.bodies.size() == before, "nothing sent")
+	check(not FileAccess.file_exists(dir.path_join("mw_q")), "the saved queue is gone")
+	sdk.queue_free()
+	var again: Node = SDK.new()
+	root.add_child(again)
+	again.start({key = "pk_test", version = "1", endpoint = fake.endpoint, dir = dir, flush_interval = 3600})
+	check(again.is_opted_out() and _kinds(again).is_empty(), "remembered, and no session")
+	again.opt_out(false)
+	check(_kinds(again) == ["session_start"], "back on")
+	again.queue_free()
+	fake.queue_free()
+
+
+func _config() -> void:
+	var fake := _fake()
+	var dir := _dir()
+	fake.config_text = (
+		'{"v":3,"values":{"speed":2.5,"title":"Hi","lives":3},"experiments":[{"id":"level6","variants":['
+		+ '{"name":"control","weight":0,"values":{}},{"name":"easier","weight":1,"values":{"speed":1.5}}]}]}'
+	)
+	var sdk := await _open(fake, dir)
+	check(sdk.config("speed", 1.0) == 1.5, "the variant's values win")
+	check(sdk.config("title", "") == "Hi", "a string")
+	check(sdk.config("lives", 1) == 3 and typeof(sdk.config("lives", 1)) == TYPE_INT, "a whole number as an int")
+	check(sdk.config("speed", 1) == 1, "1.5 is not an int")
+	check(sdk.config("title", false) == false, "a string is not a bool")
+	check(sdk.variant("level6") == "easier", "the variant")
+	check(fake.posts[0].ab == {"level6": "easier"}, "the variant is reported")
+	sdk.design("later")
+	await sdk.flush()
+	check(not fake.posts[-1].has("ab"), "once")
+	sdk.queue_free()
+
+	fake.config_text = "not json"
+	var again := await _open(fake, dir)
+	check(again.config("speed", 1.0) == 1.5, "offline at the next launch: the cached copy")
+	again.queue_free()
+	fake.queue_free()
+
+
+func _sessions() -> void:
+	var fake := _fake()
+	fake.status = 503
+	var sdk := await _open(fake, _dir())
+	sdk._frames = {"n": 90, "slow": 30, "ms": 3960.0}
+	sdk._hidden()
+	sdk._hidden()  # twice is once
+	var q: Array = sdk._queue
+	check(q.size() == 4, str(_kinds(sdk)))
+	check(q[1].name == "fps" and is_equal_approx(q[1].value, 22.727), "90 frames in 3960 ms: %s" % q[1].value)
+	check(q[2].name == "slow_frames" and is_equal_approx(q[2].value, 33.333), "a third slow: %s" % q[2].value)
+	check(q[3].type == "session_end", "the session's end")
+	var session: String = sdk._session
+	sdk._shown()
+	check(sdk._session == session, "back within 5 minutes: the same session")
+	sdk._hidden()
+	sdk._paused_at -= SDK.NEW_SESSION_AFTER_MS + 1
+	sdk._shown()
+	check(sdk._session != session and _kinds(sdk)[-1] == "session_start", "a new session after a long break")
+	sdk.queue_free()
+	fake.queue_free()

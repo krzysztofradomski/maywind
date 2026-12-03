@@ -1,6 +1,6 @@
 // Admin JSON API under /api, used by the admin app. Everything here needs the admin token.
 
-import { isPlatform, PLATFORMS } from "../sdk/wire.ts";
+import { isPlatform, isRuntime, PLATFORMS, RUNTIMES } from "../sdk/wire.ts";
 import { type Dim, METRIC } from "./catalogue.ts";
 import { ConfigError, deleteExperiment, getConfig, listExperiments, publishConfig, saveExperiment } from "./config.ts";
 import { eraseProject, getProject, listProjects, projectQuery, randomHex, renameProject, setUpGame } from "./db.ts";
@@ -94,7 +94,9 @@ function filters(p: URLSearchParams): Filters {
 	if (Date.parse(to) - Date.parse(from) > 366 * 86400000) throw new HttpError(400, "The range can be at most a year.");
 	const platform = p.get("platform") || null;
 	if (platform && !isPlatform(platform)) throw new HttpError(400, `platform must be one of ${PLATFORMS.join(", ")}.`);
-	return { from, to, platform, version: p.get("version") || null, country: p.get("country") || null };
+	const runtime = p.get("runtime") || null;
+	if (runtime && !isRuntime(runtime)) throw new HttpError(400, `runtime must be one of ${RUNTIMES.join(", ")}.`);
+	return { from, to, platform, runtime, version: p.get("version") || null, country: p.get("country") || null };
 }
 
 async function body(req: Request): Promise<Record<string, unknown>> {

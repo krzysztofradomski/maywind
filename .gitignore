@@ -15,3 +15,17 @@ admin/public/demo-data/
 .celld/
 wrangler.celld.json
 wrangler.celld-dev.json
+
+# Rust builds
+sdk/rust/target/
+
+# Swift builds
+.build/
+.swiftpm/
+
+# Godot builds
+sdk/godot/.godot/
+
+# C++ builds
+sdk/cpp/build/
+sdk/cpp/target/

@@ -1,10 +1,33 @@
-// The wire format: what a game sends to POST /v1/e. The SDK builds it and the Worker checks it, and both read the
-// rules from this file (the SDK build inlines it; src/validate.ts imports it).
-// Shipped games send this shape for good: only ever add to it, or add /v2.
+// The SDK contract: what a game sends to POST /v1/e, and the rules every SDK follows to build it. The TS SDK and the
+// Worker read it from this file (the SDK build inlines it; src/validate.ts imports it). The other SDKs (Rust, Swift,
+// Godot, C++) can't import TypeScript: scripts/contract.ts writes it to sdk/contract.json, and their tests check
+// themselves against that. Change a rule here, run `pnpm run contract`, and bring every SDK along in the same commit.
+// Once games ship, they send this shape for good: from then on only ever add to it, or add /v2.
 
-export const PLATFORMS = ["web", "ios", "android", "steam"] as const;
+/** Where the SDKs send events and fetch remote config, under the game's endpoint. */
+export const PATHS = { events: "/v1/e", config: "/v1/c" } as const;
+/** The endpoint when a game passes none. */
+export const DEFAULT_ENDPOINT = "https://in.maywind.app";
+
+/** The OS an install runs on, detected by the SDK. `other` for any OS not listed, so its events still count. */
+export const PLATFORMS = ["ios", "android", "windows", "macos", "linux", "tvos", "visionos", "other"] as const;
 export type Platform = (typeof PLATFORMS)[number];
 export const isPlatform = (p: unknown): p is Platform => (PLATFORMS as readonly unknown[]).includes(p);
+/** How the game reached the player: a web page, or anything installed (native, Electron, Capacitor, Tauri). */
+export const RUNTIMES = ["browser", "app"] as const;
+export type Runtime = (typeof RUNTIMES)[number];
+export const isRuntime = (r: unknown): r is Runtime => (RUNTIMES as readonly unknown[]).includes(r);
+
+/** How many events an SDK keeps while it can't send; the oldest go first. */
+export const MAX_QUEUE = 500;
+/** How often an SDK sends what it has queued, in milliseconds. */
+export const FLUSH_INTERVAL_MS = 10_000;
+/** Back after this long in the background, the game starts a new session. */
+export const NEW_SESSION_AFTER_MS = 5 * 60 * 1000;
+/** Error messages are cut to this many characters. */
+export const MAX_MESSAGE = 300;
+/** What an SDK keeps between launches, under these names: localStorage keys on the web, file names elsewhere. */
+export const STORAGE = { queue: "mw_q", install: "mw_id", optOut: "mw_off", config: "mw_cfg", ab: "mw_ab" } as const;
 
 /** Names of events, stages, items and experiments: letters, digits and _ . : / - up to 64 characters. */
 export const NAME = /^[A-Za-z0-9_.:/-]{1,64}$/;
@@ -26,7 +49,17 @@ export type Severity = (typeof STATUS.error)[number];
 // Characters that never belong in an error message: control characters and line separators.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what this finds
 export const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
-const TYPES = ["session_start", "session_end", "progress", "design", "error", "business", "resource", "ad", "perf"];
+export const EVENT_TYPES = [
+	"session_start",
+	"session_end",
+	"progress",
+	"design",
+	"error",
+	"business",
+	"resource",
+	"ad",
+	"perf",
+];
 /** The event types that carry a name. An error carries a message instead; session events carry neither. */
 export const NAMED = ["progress", "design", "business", "resource", "ad", "perf"];
 
@@ -41,7 +74,7 @@ export const problem = (e: {
 	currency?: unknown;
 }): string | null => {
 	const { type, name, status, value, item, currency } = e;
-	if (typeof type !== "string" || !TYPES.includes(type)) return "bad event type";
+	if (typeof type !== "string" || !EVENT_TYPES.includes(type)) return "bad event type";
 	if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value))) return "bad value";
 	if (item !== undefined && (typeof item !== "string" || !NAME.test(item))) return "bad item";
 	if (NAMED.includes(type) && (typeof name !== "string" || !NAME.test(name))) return "bad name";
@@ -81,7 +114,37 @@ export type WireBatch = {
 	install: string;
 	session: string;
 	platform: Platform;
+	runtime: Runtime;
 	version: string;
 	events: WireEvent[];
 	ab?: Record<string, string>; // experiment -> variant, sent when it changes
+};
+
+/** How many events from the front of the queue go in the next batch: the leading run that shares a session and a
+ *  version (the Worker takes one of each per batch), at most MAX_EVENTS. */
+export const leadingRun = (queue: { s: string; v: string }[]): number => {
+	let n = 0;
+	while (n < queue.length && n < MAX_EVENTS && queue[n].s === queue[0].s && queue[n].v === queue[0].v) n++;
+	return n;
+};
+
+// FNV-1a: a stable hash, so an install always lands in the same variant without the server knowing who it is.
+// Over UTF-16 code units; install ids and experiment ids are ASCII, so hashing UTF-8 bytes gives the same number.
+const fnv1a = (s: string) => {
+	let h = 2166136261;
+	for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+	return h >>> 0;
+};
+
+export type Experiment = { id: string; variants: { name: string; weight: number }[] };
+/** The variant an install gets in an experiment: a point on the weights, picked by the hash of install and experiment. */
+export const variantFor = (install: string, exp: Experiment): string => {
+	const total = exp.variants.reduce((n, v) => n + v.weight, 0);
+	let x = (fnv1a(`${install}:${exp.id}`) / 4294967296) * total;
+	const chosen =
+		exp.variants.find((v) => {
+			x -= v.weight;
+			return x < 0;
+		}) ?? exp.variants[0];
+	return chosen.name;
 };

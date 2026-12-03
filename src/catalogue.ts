@@ -2,7 +2,7 @@
 // Pure data, imported by both the Worker (to run metrics) and the admin app (to describe and pick them).
 
 export type Unit = "count" | "percent" | "seconds" | "ms" | "money" | "number";
-export type Dim = "platform" | "version" | "country" | "name" | "status" | "item";
+export type Dim = "platform" | "runtime" | "version" | "country" | "name" | "status" | "item";
 type Kind = "series" | "table" | "cohort" | "curve" | "funnel";
 type Group =
 	| "Engagement"
@@ -28,7 +28,9 @@ export type MetricDef = {
 	additive?: boolean; // daily values can be summed across days and across breakdown groups
 };
 
-const SEG: Dim[] = ["platform", "version", "country"];
+/** The dimensions every event and install has, which every metric can be split and filtered by. */
+export const SEGMENTS = ["platform", "runtime", "version", "country"] as const;
+const SEG: Dim[] = [...SEGMENTS];
 
 export const METRICS: MetricDef[] = [
 	// --- Engagement
@@ -614,6 +616,7 @@ export const METRIC = Object.fromEntries(METRICS.map((m) => [m.id, m])) as Recor
 export const GROUPS = [...new Set(METRICS.map((m) => m.group))];
 export const DIM_LABEL: Record<Dim, string> = {
 	platform: "Platform",
+	runtime: "Runtime",
 	version: "Version",
 	country: "Country",
 	name: "Name",

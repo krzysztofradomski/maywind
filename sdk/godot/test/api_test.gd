@@ -1,0 +1,39 @@
+## Every call in the API table of sdk/contract.json. test/unit/contract.test.ts checks this file names each of them.
+extends RefCounted
+
+
+func run(t) -> void:
+	var maywind = t.SDK.new()
+	t.root.add_child(maywind)
+	# Calls before start do nothing.
+	maywind.design("too_early")
+	t.check(maywind.config("speed", 1.0) == 1.0, "a fallback before start")
+	t.check(not maywind.start({key = "", version = "1"}), "start needs a key")
+	var dir := "user://api-%d" % Time.get_ticks_usec()
+	# Nothing listens there: everything stays queued.
+	var options := {
+		key = "pk_api", version = "1.0.0", endpoint = "http://127.0.0.1:9", dir = dir, flush_interval = 3600
+	}
+	t.check(maywind.start(options), "starts")
+	t.check(maywind.start({key = "pk_other", version = "9"}), "a second start is ignored")
+	if not maywind.config_loaded:
+		await maywind.config_ready  # a failed download counts as done
+	var changed := [0]
+	maywind.config_changed.connect(func(): changed[0] += 1)
+	maywind.progress("level-1", "start")
+	maywind.progress("level-1", "complete", 980)
+	maywind.design("shop:open")
+	maywind.purchase("coin_pack", 1.99, "usd", "shop")
+	maywind.earn("coins", 50, "level_reward")
+	maywind.spend("coins", 20)
+	maywind.ad("level_end", "reward", "admob", 0.01)
+	maywind.error("Boss fight crashed", "critical")
+	t.check(maywind.config("missing", 7) == 7, "a missing key's fallback")
+	t.check(maywind.variant("nothing_running") == null, "no variant")
+	t.check(not maywind.is_opted_out(), "not opted out")
+	maywind.opt_out(true)
+	t.check(maywind.is_opted_out(), "opted out")
+	maywind.opt_out(false)
+	await maywind.flush()
+	t.check(FileAccess.file_exists(dir.path_join("mw_q")), "what couldn't be sent waits on disk")
+	maywind.queue_free()

@@ -7,7 +7,6 @@ import { afterEach, test } from "node:test";
 import { DEMO_PERIODS, type DemoIndex, demoApi, demoKey, demoLive } from "../../admin/src/demo.ts";
 import { addDays, type Filters, query } from "../../admin/src/lib.ts";
 import { OVERVIEW, PRESETS } from "../../admin/src/presets.ts";
-import { PLATFORMS } from "../../sdk/wire.ts";
 import { METRIC } from "../../src/catalogue.ts";
 import type { SeriesResult, Summary } from "../../src/metrics.ts";
 
@@ -16,6 +15,8 @@ const DIR = "public/demo-data";
 const read = <T>(name: string) => JSON.parse(readFileSync(`${DIR}/${name}.json`, "utf8")) as T;
 const index = read<DemoIndex>("index");
 const today = () => new Date().toISOString().slice(0, 10);
+// The platforms the demo game has players on, as GET /games/<id> lists them.
+const PLATFORMS = (index.game as { id: string; meta: { platforms: string[] } }).meta.platforms;
 
 // The app's fetch, pointed at the files on disk; every address asked for is written down.
 const asked: string[] = [];
@@ -48,6 +49,7 @@ test("the build makes an answer for every chart on every dashboard, for each per
 				from: addDays(day, -(days - 1)),
 				to: day,
 				platform,
+				runtime: "",
 				version: "",
 				country: "",
 				compare: false,

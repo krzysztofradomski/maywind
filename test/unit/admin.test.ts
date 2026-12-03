@@ -41,14 +41,14 @@ test("numbers read the way a person would say them", () => {
 });
 
 test("filters become the query the API expects", () => {
-	const f = { days: 7, platform: "ios", version: "", country: "DE", compare: false };
+	const f = { days: 7, platform: "ios", runtime: "app", version: "", country: "DE", compare: false };
 	const r = range(f);
 	assert.equal(r.to, new Date().toISOString().slice(0, 10));
 	assert.equal(r.from, addDays(r.to, -6), "seven days includes today");
 	const q = new URLSearchParams(query(f, { dim: "version", event: null }));
 	assert.deepEqual(
 		Object.fromEntries(q),
-		{ from: r.from, to: r.to, platform: "ios", country: "DE", dim: "version" },
+		{ from: r.from, to: r.to, platform: "ios", runtime: "app", country: "DE", dim: "version" },
 		"empty filters are left out",
 	);
 	assert.deepEqual(

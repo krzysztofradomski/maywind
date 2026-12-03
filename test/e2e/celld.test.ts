@@ -118,7 +118,8 @@ test("a game's events land in D1 with the proxy's country, and its remote config
 			key: game.key,
 			install: "install-celld-1",
 			session: "session-celld-1",
-			platform: "web",
+			platform: "windows",
+			runtime: "browser",
 			version: "1.0.0",
 			events: [
 				{ type: "session_start", ts: now },

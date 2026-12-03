@@ -63,10 +63,11 @@ test("projectQuery takes values by name and numbers the slots itself", async () 
 });
 
 test("append derives each install's first day and starting platform from its earliest event", async () => {
-	const ev = (install_id: string, ts: number, platform: string, version: string) => ({
+	const ev = (install_id: string, ts: number, platform: string, version: string, runtime = "app") => ({
 		install_id,
 		session_id: `${install_id}-s`,
 		platform,
+		runtime,
 		version,
 		type: "session_start",
 		name: null,
@@ -84,27 +85,29 @@ test("append derives each install's first day and starting platform from its ear
 		"B",
 		[
 			ev("derive-0001", now, "ios", "2.0"),
-			ev("derive-0001", now - 3 * d, "web", "1.0"),
-			ev("derive-0002", now - d, "steam", "1.5"),
+			ev("derive-0001", now - 3 * d, "windows", "1.0", "browser"),
+			ev("derive-0002", now - d, "linux", "1.5"),
 		],
 		[{ experiment: "x", install_id: "derive-0002", variant: "a", day: today }],
 	);
 	const rows = await projectQuery(
 		env.DB,
 		"B",
-		"SELECT install_id, first_day, platform, version FROM inst WHERE install_id LIKE 'derive-%' ORDER BY install_id",
+		"SELECT install_id, first_day, platform, runtime, version FROM inst WHERE install_id LIKE 'derive-%' ORDER BY install_id",
 	);
 	assert.deepEqual(rows, [
 		{
 			install_id: "derive-0001",
 			first_day: new Date(now - 3 * d).toISOString().slice(0, 10),
-			platform: "web",
+			platform: "windows",
+			runtime: "browser",
 			version: "1.0",
 		},
 		{
 			install_id: "derive-0002",
 			first_day: new Date(now - d).toISOString().slice(0, 10),
-			platform: "steam",
+			platform: "linux",
+			runtime: "app",
 			version: "1.5",
 		},
 	]);
@@ -117,7 +120,7 @@ test("append derives each install's first day and starting platform from its ear
 		0,
 	);
 	await assert.rejects(
-		append(env.DB, "B", [{ ...ev("derive-0003", now, "web", "1.0"), value: Infinity }], [], { generated: true }),
+		append(env.DB, "B", [{ ...ev("derive-0003", now, "windows", "1.0"), value: Infinity }], [], { generated: true }),
 		/finite/,
 	);
 });
@@ -126,7 +129,8 @@ test("append writes nothing for a game that does not exist, so late events canno
 	const row = {
 		install_id: "install-late",
 		session_id: "session-late",
-		platform: "web",
+		platform: "windows",
+		runtime: "browser",
 		version: "1.0.0",
 		type: "design",
 		name: "late",

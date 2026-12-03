@@ -4,12 +4,11 @@
 // No Cloudflare database is involved. The demo game is generated into an in-memory SQLite database (Node's own),
 // the Worker's real API then answers every request the demo's screens make, and the answers are saved as JSON.
 // So the demo shows exactly what the admin would show for that game, without the deployed demo ever running a query.
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { DEMO_PERIODS, type DemoIndex, demoKey, type ReelEvent } from "../admin/src/demo.ts";
 import { addDays, type Filters, query } from "../admin/src/lib.ts";
 import { OVERVIEW, PRESETS } from "../admin/src/presets.ts";
-import { PLATFORMS } from "../sdk/wire.ts";
 import { METRIC } from "../src/catalogue.ts";
 import { DEMO_ID, DEMO_PARTS, seedDemo, simulateLive } from "../src/demo.ts";
 import worker from "../src/index.ts";
@@ -84,6 +83,9 @@ export async function buildDemoData(out: string) {
 		).values(),
 	];
 	const game = `/games/${DEMO_ID}`;
+	// The platforms the demo game has players on: its filter bar offers these and nothing else.
+	const { platforms } = ((await ask(game)) as { meta: { platforms: string[] } }).meta;
+	rmSync(out, { recursive: true, force: true }); // files for platforms the demo no longer has go too
 	mkdirSync(out, { recursive: true });
 	let bytes = 0;
 	const save = (name: string, data: unknown) => {
@@ -93,7 +95,7 @@ export async function buildDemoData(out: string) {
 	};
 
 	for (const days of DEMO_PERIODS) {
-		for (const platform of ["", ...PLATFORMS]) {
+		for (const platform of ["", ...platforms]) {
 			const answers: Record<string, unknown> = {};
 			const keep = async (path: string) => {
 				const at = demoKey(path, today);
@@ -105,6 +107,7 @@ export async function buildDemoData(out: string) {
 				from: addDays(today, -(days - 1)),
 				to: today,
 				platform,
+				runtime: "",
 				version: "",
 				country: "",
 				compare: false,
@@ -136,7 +139,7 @@ export async function buildDemoData(out: string) {
 		)
 		.all(start, DEMO_ID) as unknown as ReelEvent[];
 	save("index", { ...index, reelMs: 90000, reel } satisfies DemoIndex);
-	return { files: DEMO_PERIODS.length * (PLATFORMS.length + 1) + 1, bytes };
+	return { files: DEMO_PERIODS.length * (platforms.length + 1) + 1, bytes };
 }
 
 if (import.meta.main) {

@@ -58,7 +58,8 @@ test("the build writes everything the Worker serves", () => {
 	]) {
 		assert.match(types, new RegExp(`export (declare )?(function|const) ${name}\\b`), `the SDK's types declare ${name}`);
 	}
-	assert.ok(statSync("public/sdk/maywind.js").size < 14000, "the SDK stays small");
+	// About 4.6 KB gzipped, with OS detection.
+	assert.ok(statSync("public/sdk/maywind.js").size < 15000, "the SDK stays small");
 });
 
 test("the project's own code is TypeScript: no JavaScript files, no scripts written inside pages", () => {

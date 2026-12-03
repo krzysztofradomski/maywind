@@ -114,7 +114,8 @@ const ingest = (key: string, install: string, events: object[]) =>
 				key,
 				install,
 				session: `session-${install}`,
-				platform: "web",
+				platform: "windows",
+				runtime: "browser",
 				version: "1.0.0",
 				events: events.map((e) => ({ ts: Date.now(), ...e })),
 			}),
@@ -478,7 +479,7 @@ test("the overview shows the numbers the API gives, a finding as its headline, a
 	const byPlatform = await loaded("New installs by platform");
 	assert.deepEqual(
 		$$(".legend span", byPlatform).map(text).sort(),
-		["android", "ios", "steam", "web"],
+		["android", "ios", "linux", "macos", "other", "windows"],
 		"two or more series get a legend",
 	);
 	const colours = Object.fromEntries(
@@ -576,7 +577,7 @@ test("a chart's tooltip lists every series, and the arrow keys move it", async (
 	const label = (d: string) =>
 		new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 	assert.equal(text($(".tip h4", w)), label(days[0]));
-	assert.deepEqual($$(".tip em", w).map(text).sort(), ["android", "ios", "steam", "web"]);
+	assert.deepEqual($$(".tip em", w).map(text).sort(), ["android", "ios", "linux", "macos", "other", "windows"]);
 	await key("ArrowRight");
 	assert.equal(text($(".tip h4", w)), label(days[1]));
 	await key("ArrowLeft");
@@ -693,7 +694,14 @@ test("the Performance dashboard shows web vitals in milliseconds and seconds, an
 		`${fmt((await server<SeriesResult>("/api/games/demo/metrics/fps")).total, "number")}overall`,
 	);
 	const split = await loaded("Largest contentful paint by platform");
-	assert.deepEqual($$(".legend span", split).map(text).sort(), ["android", "ios", "steam", "web"]);
+	assert.deepEqual($$(".legend span", split).map(text).sort(), [
+		"android",
+		"ios",
+		"linux",
+		"macos",
+		"other",
+		"windows",
+	]);
 });
 
 // --- remote config and A/B tests
@@ -1196,6 +1204,7 @@ test("a widget for an unknown metric, a failed request and an empty period each 
 			ingest_url: "",
 			meta: {
 				platforms: [],
+				runtimes: [],
 				countries: [],
 				events: [],
 				stages: [],
@@ -1207,7 +1216,7 @@ test("a widget for an unknown metric, a failed request and an empty period each 
 			},
 		},
 		reloadGame: nothing,
-		filters: { days: 7, platform: "", version: "", country: "", compare: false },
+		filters: { days: 7, platform: "", runtime: "", version: "", country: "", compare: false },
 		setFilters: nothing,
 		dashboards: [],
 		reloadDashboards: nothing,

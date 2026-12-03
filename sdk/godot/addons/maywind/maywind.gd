@@ -1,0 +1,559 @@
+## Maywind for Godot 4.2+: game analytics, remote config and A/B tests, for a Maywind server you run yourself.
+##
+## A port of the TypeScript SDK (sdk/maywind.ts), which is the reference: the same calls, events, queue, sessions and
+## variant pick. Its tests check it against sdk/contract.json, which is written from the TS SDK. Enabling the plugin
+## adds this script as the autoload "Maywind".
+##
+##   Maywind.start({key = "pk_...", version = "1.0.0", endpoint = "https://your-maywind.example"})
+##   Maywind.progress("level-3", "complete", score)
+##   Maywind.design("shop:open")
+##   Maywind.purchase("coin_pack", 1.99, "USD")
+##   Maywind.earn("coins", 50, "level_reward")
+##   Maywind.spend("coins", 200, "powerup")
+##   Maywind.ad("level_end", "show", "admob", 0.01)
+##   Maywind.error("Boss fight crashed", "critical")
+##   if not Maywind.config_loaded: await Maywind.config_ready
+##   var speed = Maywind.config("level6_wind_speed", 1.0)
+##   Maywind.config_changed.connect(apply_settings)
+##   Maywind.variant("level6_difficulty")   # null when not running
+##   Maywind.opt_out(true)
+##
+## The platform (the OS) and the runtime (browser for a web export, app otherwise) are detected. Frame rate is measured
+## from the frames this node sees; the app's focus and pause notifications end sessions and send events.
+extends Node
+
+## The first remote config download has finished or failed.
+signal config_ready
+## Config values arrived or changed.
+signal config_changed
+
+# --- the contract (sdk/wire.ts). The tests check every value here against sdk/contract.json.
+const DEFAULT_ENDPOINT := "https://in.maywind.app"
+const EVENTS_PATH := "/v1/e"
+const CONFIG_PATH := "/v1/c"
+const MAX_EVENTS := 100
+const MAX_QUEUE := 500
+const MAX_MESSAGE := 300
+const FLUSH_INTERVAL_MS := 10000
+const NEW_SESSION_AFTER_MS := 5 * 60 * 1000
+const EVENT_TYPES := [
+	"session_start", "session_end", "progress", "design", "error", "business", "resource", "ad", "perf"
+]
+const NAMED := ["progress", "design", "business", "resource", "ad", "perf"]
+const STATUS := {
+	"progress": ["start", "complete", "fail"],
+	"resource": ["source", "sink"],
+	"ad": ["show", "click", "reward", "fail"],
+	"error": ["info", "warning", "error", "critical"],
+}
+const STORAGE := {"queue": "mw_q", "install": "mw_id", "optOut": "mw_off", "config": "mw_cfg", "ab": "mw_ab"}
+
+## Whether the first remote config download has finished or failed.
+var config_loaded := false
+
+var _started := false
+var _key := ""
+var _version := ""
+var _endpoint := ""
+var _dir := ""
+var _install := ""
+var _platform := ""
+var _runtime := ""
+var _performance := true
+var _queue: Array = []
+var _session := ""
+var _session_start := 0
+var _paused_at := -1
+var _opted_out := false
+var _values := {}
+var _assigned := {}
+var _warned := false
+var _dirty := false
+var _sending := false
+var _frames := {"n": 0, "slow": 0, "ms": 0.0}
+var _http: HTTPRequest
+var _config_http: HTTPRequest
+var _timer: Timer
+var _name_rule := RegEx.create_from_string("^[A-Za-z0-9_.:/-]{1,64}$")
+var _currency_rule := RegEx.create_from_string("^[A-Z]{3}$")
+
+
+## Starts the SDK: a session, the remote config download, and sending every 10 seconds. Runs once. Options: key and
+## version (required), endpoint, performance (default true), dir (default user://maywind/<key>). Returns false when key
+## or version is missing.
+func start(options: Dictionary) -> bool:
+	if _started:
+		return true
+	var key: String = options.get("key", "")
+	var version: String = options.get("version", "")
+	if key.is_empty() or version.is_empty():
+		push_error("Maywind.start needs key and version")
+		return false
+	_started = true
+	_key = key
+	_version = version
+	_endpoint = String(options.get("endpoint", DEFAULT_ENDPOINT)).trim_suffix("/")
+	_performance = options.get("performance", true)
+	var safe := ""
+	for c in key:
+		if c == "_" or c == "-" or (c.unicode_at(0) < 128 and (c.is_valid_int() or c.to_upper() != c.to_lower())):
+			safe += c
+	_dir = options.get("dir", "user://maywind/" + safe)
+	DirAccess.make_dir_recursive_absolute(_dir)
+	_platform = detect_platform()
+	_runtime = "browser" if OS.has_feature("web") else "app"
+	_install = _read(STORAGE.install).strip_edges()
+	if _install.is_empty():
+		_install = Crypto.new().generate_random_bytes(16).hex_encode()
+		_write(STORAGE.install, _install)
+	var saved = _parse(_read(STORAGE.queue))
+	if saved is Array:  # a damaged queue is dropped: starting empty beats not starting
+		for e in saved:
+			if e is Dictionary:
+				_queue.append(e)
+	_opted_out = _read(STORAGE.optOut) == "1"
+	var cached = _parse(_read(STORAGE.config))
+	if cached is Dictionary:
+		_apply_remote(cached)
+	process_mode = Node.PROCESS_MODE_ALWAYS  # keeps sending while the game is paused
+	_http = HTTPRequest.new()
+	_http.timeout = 30
+	add_child(_http)
+	_config_http = HTTPRequest.new()
+	_config_http.timeout = 30
+	add_child(_config_http)
+	_timer = Timer.new()
+	_timer.wait_time = options.get("flush_interval", FLUSH_INTERVAL_MS / 1000.0)
+	_timer.timeout.connect(_tick)
+	add_child(_timer)
+	_timer.start()
+	_start_session()
+	_load_config_then_flush()
+	return true
+
+
+## Progress through a stage or level: status "start", "complete" or "fail". value is optional: a score, or seconds.
+func progress(stage: String, status: String, value: Variant = null) -> void:
+	_push({type = "progress", name = stage, status = status, value = value})
+
+
+## A custom event, such as design("shop:open") or design("boss:damage", 120). Names: letters, digits and _ . : / -,
+## up to 64 characters.
+func design(event_name: String, value: Variant = null) -> void:
+	_push({type = "design", name = event_name, value = value})
+
+
+## A real-money purchase. amount is in whole currency units (1.99), currency an ISO code ("USD"). place is optional.
+func purchase(item: String, amount: float, currency: String, place: Variant = null) -> void:
+	_push({type = "business", name = item, value = amount, currency = currency.to_upper(), item = place})
+
+
+## In-game currency given to the player, such as earn("coins", 50, "level_reward").
+func earn(currency: String, amount: float, where: Variant = null) -> void:
+	_push({type = "resource", name = currency, status = "source", value = amount, item = where})
+
+
+## In-game currency the player spent, such as spend("coins", 200, "powerup").
+func spend(currency: String, amount: float, where: Variant = null) -> void:
+	_push({type = "resource", name = currency, status = "sink", value = amount, item = where})
+
+
+## An ad event: action "show", "click", "reward" or "fail". revenue is optional, in your main currency.
+func ad(placement: String, action: String, network: Variant = null, revenue: Variant = null) -> void:
+	_push({type = "ad", name = placement, status = action, value = revenue, item = network})
+
+
+## An error, cut to 300 characters: severity "info", "warning", "error" or "critical". Written to disk at once.
+func error(message: String, severity: String = "error") -> void:
+	_push({type = "error", name = message.substr(0, MAX_MESSAGE), status = severity})
+	_save()
+
+
+## A remote config value, or fallback when the key isn't set, nothing has arrived yet, or the value is another type.
+func config(key: String, fallback: Variant) -> Variant:
+	if not _values.has(key):
+		return fallback
+	var v = _values[key]
+	if fallback == null or typeof(v) == typeof(fallback):
+		return v
+	# JSON numbers arrive as floats.
+	if typeof(fallback) == TYPE_INT and typeof(v) == TYPE_FLOAT and v == floorf(v):
+		return int(v)
+	if typeof(fallback) == TYPE_FLOAT and typeof(v) == TYPE_INT:
+		return float(v)
+	return fallback
+
+
+## The A/B variant this install is in, or null when the experiment isn't running.
+func variant(experiment: String) -> Variant:
+	return _assigned.get(experiment)
+
+
+## true: stop sending and drop queued events, remembered across launches. false: start again.
+func opt_out(off: bool = true) -> void:
+	if not _started:
+		return
+	if off:
+		_opted_out = true
+		_queue.clear()
+		_write(STORAGE.optOut, "1")
+		DirAccess.remove_absolute(_dir.path_join(STORAGE.queue))
+	elif _opted_out:
+		_opted_out = false
+		DirAccess.remove_absolute(_dir.path_join(STORAGE.optOut))
+		_start_session()
+
+
+## Whether the player has opted out.
+func is_opted_out() -> bool:
+	return _opted_out
+
+
+## Sends queued events now. Await it to know they went. Failed sends stay queued and are retried later.
+func flush() -> void:
+	if not _started or _sending:
+		return
+	_sending = true
+	while not _opted_out and not _queue.is_empty():
+		var next := _next_batch()
+		var err := _http.request(
+			_endpoint + EVENTS_PATH, ["content-type: text/plain"], HTTPClient.METHOD_POST, next.body
+		)
+		if err != OK:
+			break
+		var reply: Array = await _http.request_completed
+		var status: int = reply[1]
+		if reply[0] != HTTPRequest.RESULT_SUCCESS or status >= 500 or status == 429:
+			break  # offline or busy: retry later
+		# Sent, or refused for good. Matched by identity: events may have been dropped from the front meanwhile.
+		var sent: Array = next.events
+		_queue = _queue.filter(func(e): return not sent.any(func(s): return is_same(s, e)))
+		_dirty = true
+		# A refusal is nearly always a setup mistake (wrong key, odd version string): say so once.
+		if status >= 300 and not _warned:
+			_warned = true
+			push_warning("maywind: the server refused events: " + (reply[3] as PackedByteArray).get_string_from_utf8())
+		if status < 300 and next.ab != "":
+			_write(STORAGE.ab, next.ab)
+		_save()
+	_save()  # what couldn't be sent waits on disk
+	_sending = false
+
+
+# --- the contract's rules
+
+
+## Why the server would refuse this event, or "" when it is fine: problem() in sdk/wire.ts. The server refuses a whole
+## batch for one bad event, so the SDK drops such an event before queueing it.
+func problem(e: Dictionary) -> String:
+	var type = e.get("type")
+	var event_name = e.get("name")
+	var status = e.get("status")
+	var value = e.get("value")
+	var item = e.get("item")
+	var currency = e.get("currency")
+	var number := typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT
+	if not EVENT_TYPES.has(type):
+		return "bad event type"
+	if value != null and (not number or not is_finite(value)):
+		return "bad value"
+	if item != null and not _is_name(item):
+		return "bad item"
+	if NAMED.has(type) and not _is_name(event_name):
+		return "bad name"
+	if STATUS.has(type):
+		# An error with no status is an "error".
+		var ok: bool = (type == "error" and status == null) or (status is String and STATUS[type].has(status))
+		if not ok:
+			return "bad status"
+	if type == "error" and (not (event_name is String) or _blank(event_name)):
+		return "bad error message"
+	if type == "business":
+		if not number or value < 0:
+			return "business needs a value >= 0"
+		if not (currency is String) or _currency_rule.search(currency) == null:
+			return "business needs an ISO 4217 currency"
+	if type == "resource" and (not number or value <= 0):
+		return "resource needs a value > 0"
+	if type == "perf" and (not number or value < 0):
+		return "perf needs a value >= 0"
+	return ""
+
+
+func _is_name(s: Variant) -> bool:
+	return s is String and _name_rule.search(s) != null
+
+
+## Nothing but control characters, line separators and whitespace (as JS's trim sees it).
+func _blank(s: String) -> bool:
+	for i in s.length():
+		var c := s.unicode_at(i)
+		var control := c <= 0x1F or (c >= 0x7F and c <= 0x9F) or c == 0x2028 or c == 0x2029
+		var space := (
+			(c >= 9 and c <= 13)
+			or c in [0x20, 0x85, 0xA0, 0x1680, 0x202F, 0x205F, 0x3000, 0xFEFF]
+			or (c >= 0x2000 and c <= 0x200A)
+		)
+		if not control and not space:
+			return false
+	return true
+
+
+## How many events from the front of the queue go in the next batch: the leading run with one session and one version
+## (the server takes one of each per batch), at most 100. Each item has "s" and "v".
+static func leading_run(queue: Array) -> int:
+	var n := 0
+	while n < queue.size() and n < MAX_EVENTS and queue[n].s == queue[0].s and queue[n].v == queue[0].v:
+		n += 1
+	return n
+
+
+## FNV-1a: a stable hash, so an install always lands in the same variant without the server knowing who it is. Over
+## UTF-8 bytes where the TS SDK hashes UTF-16 code units: install and experiment ids are ASCII, where the two agree.
+static func fnv1a(s: String) -> int:
+	var h := 2166136261
+	for b in s.to_utf8_buffer():
+		h = ((h ^ b) * 16777619) & 0xFFFFFFFF  # GDScript ints are 64-bit: keep 32
+	return h
+
+
+## The variant an install gets: a point on the weights, picked by the hash of install and experiment.
+static func variant_for(install: String, experiment: Dictionary) -> Variant:
+	var variants: Array = experiment.get("variants", [])
+	if variants.is_empty():
+		return null
+	var total := 0.0
+	for v in variants:
+		total += v.weight
+	var x := (float(fnv1a(install + ":" + experiment.id)) / 4294967296.0) * total
+	for v in variants:
+		x -= v.weight
+		if x < 0:
+			return v
+	return variants[0]
+
+
+## The OS: from Godot's own name for it, or on a web export from the browser's. iPadOS Safari says it is a Mac; a Mac
+## has no touch screen.
+static func detect_platform() -> String:
+	if OS.has_feature("web"):
+		if OS.has_feature("web_android"):
+			return "android"
+		if OS.has_feature("web_ios"):
+			return "ios"
+		if OS.has_feature("web_windows"):
+			return "windows"
+		if OS.has_feature("web_linuxbsd"):
+			return "linux"
+		if OS.has_feature("web_macos"):
+			var touch = JavaScriptBridge.eval("navigator.maxTouchPoints || 0")
+			return "ios" if touch is float and touch > 1 else "macos"
+		return "other"
+	match OS.get_name():
+		"Windows":
+			return "windows"
+		"macOS":
+			return "macos"
+		"Linux":
+			return "linux"  # the Steam Deck too
+		"Android":
+			return "android"
+		"iOS":
+			return "ios"
+		"visionOS":
+			return "visionos"
+	return "other"
+
+
+# --- the queue, files and sessions
+
+
+func _now() -> int:
+	return int(Time.get_unix_time_from_system() * 1000)
+
+
+func _push(e: Dictionary) -> void:
+	if not _started or _opted_out:
+		return
+	for k in e.keys():
+		if e[k] == null:
+			e.erase(k)
+	var why := problem(e)
+	if why != "":
+		push_warning("maywind: dropped a %s event: %s" % [e.type, why])
+		return
+	e.ts = _now()
+	e.s = _session
+	e.v = _version
+	_queue.append(e)
+	if _queue.size() > MAX_QUEUE:
+		_queue = _queue.slice(_queue.size() - MAX_QUEUE)
+	_dirty = true
+
+
+func _start_session() -> void:
+	_session = Crypto.new().generate_random_bytes(16).hex_encode()
+	_session_start = _now()
+	_push({type = "session_start"})
+
+
+## JSON text as data, or null when it isn't JSON (a missing or damaged file).
+func _parse(text: String) -> Variant:
+	var json := JSON.new()
+	return json.data if json.parse(text) == OK else null
+
+
+func _read(file: String) -> String:
+	var path := _dir.path_join(file)
+	return FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else ""
+
+
+## Through a temporary file, so a crash mid-write never leaves a damaged file.
+func _write(file: String, text: String) -> void:
+	var path := _dir.path_join(file)
+	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string(text)
+	f.close()
+	DirAccess.rename_absolute(path + ".tmp", path)
+
+
+func _save() -> void:
+	if _dirty:
+		_dirty = false
+		_write(STORAGE.queue, JSON.stringify(_queue))
+
+
+func _tick() -> void:
+	await flush()
+	_save()
+
+
+## The next batch: its events (the queue's own), the body to send, and the variants to remember once it's sent.
+func _next_batch() -> Dictionary:
+	var keys := _queue.map(func(e): return {s = e.get("s", ""), v = e.get("v", "")})
+	var n := leading_run(keys)
+	var events := _queue.slice(0, n)
+	var wire := []
+	for e in events:
+		var w: Dictionary = e.duplicate()
+		w.erase("s")
+		w.erase("v")
+		w.ts = int(w.ts)  # read back from disk, JSON numbers are floats; the server wants whole milliseconds
+		wire.append(w)
+	var ab := JSON.stringify(_assigned, "", true)
+	var report := ab != "{}" and _read(STORAGE.ab) != ab
+	var batch := {
+		key = _key,
+		install = _install,
+		session = events[0].get("s", ""),
+		platform = _platform,
+		runtime = _runtime,
+		version = events[0].get("v", ""),
+		events = wire,
+	}
+	if report:
+		batch.ab = _assigned
+	return {events = events, body = JSON.stringify(batch), ab = ab if report else ""}
+
+
+# --- remote config
+
+
+func _load_config_then_flush() -> void:
+	await _load_config()
+	await flush()
+
+
+func _load_config() -> void:
+	var url := "%s%s?k=%s" % [_endpoint, CONFIG_PATH, _key.uri_encode()]
+	if _config_http.request(url) == OK:
+		var reply: Array = await _config_http.request_completed
+		if reply[0] == HTTPRequest.RESULT_SUCCESS and reply[1] == 200:
+			var text := (reply[3] as PackedByteArray).get_string_from_utf8()
+			var remote = _parse(text)
+			if remote is Dictionary:
+				_write(STORAGE.config, text)
+				_apply_remote(remote)
+	# Offline: the cached copy stays.
+	config_loaded = true
+	config_ready.emit()
+
+
+func _apply_remote(r: Dictionary) -> void:
+	_values = (r.get("values", {}) as Dictionary).duplicate()
+	_assigned = {}
+	for experiment in r.get("experiments", []):
+		var v = variant_for(_install, experiment)
+		if v != null:
+			_assigned[experiment.id] = v.name
+			_values.merge(v.get("values", {}), true)
+	config_changed.emit()
+
+
+# --- the app's lifecycle and frame rate
+
+
+func _process(delta: float) -> void:
+	if not _started or not _performance:
+		return
+	_frames.n += 1
+	_frames.ms += delta * 1000.0
+	if delta > 0.05:
+		_frames.slow += 1
+
+
+func _notification(what: int) -> void:
+	if not _started:
+		return
+	match what:
+		NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED:
+			_hidden()
+			if OS.has_feature("web"):
+				_beacon()
+			else:
+				flush()
+		NOTIFICATION_APPLICATION_FOCUS_IN, NOTIFICATION_APPLICATION_RESUMED:
+			_shown()
+		NOTIFICATION_WM_CLOSE_REQUEST:
+			# Holding the quit for a request would mean switching off auto_accept_quit behind the game's back, so the
+			# queue is saved and sent at the next launch.
+			_hidden()
+
+
+## The game went to the background: the session's end and its frame rate, queued and saved.
+func _hidden() -> void:
+	if _paused_at >= 0:
+		return
+	_paused_at = _now()
+	# Frame rate over the stretch the game was in front, once there is about a second of it.
+	if _frames.n >= 60:
+		_push({type = "perf", name = "fps", value = snappedf(_frames.n * 1000.0 / _frames.ms, 0.001)})
+		_push({type = "perf", name = "slow_frames", value = snappedf(_frames.slow * 100.0 / _frames.n, 0.001)})
+	_frames = {"n": 0, "slow": 0, "ms": 0.0}
+	_push({type = "session_end", value = _paused_at - _session_start})
+	_save()
+
+
+## The game is back. After more than 5 minutes away, a new session starts.
+func _shown() -> void:
+	if _paused_at < 0:
+		return
+	var away := _now() - _paused_at
+	_paused_at = -1
+	if away > NEW_SESSION_AFTER_MS:
+		_start_session()
+
+
+## On a web export the page may be going away: hand what is queued to the browser, which sends it even then.
+func _beacon() -> void:
+	if _sending:
+		return  # the send under way stays queued; it goes again next time
+	while not _queue.is_empty() and not _opted_out:
+		var next := _next_batch()
+		var js := "navigator.sendBeacon(%s, new Blob([%s], {type: 'text/plain'}))"
+		JavaScriptBridge.eval(js % [JSON.stringify(_endpoint + EVENTS_PATH), JSON.stringify(next.body)])
+		_queue = _queue.slice(next.events.size())
+	_dirty = true
+	_save()

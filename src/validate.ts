@@ -1,6 +1,17 @@
 // Payload validation for the event endpoint. Only fields listed here are stored.
 // The rules the SDK must also follow (names, platforms, statuses, batch size) live in sdk/wire.ts.
-import { CONTROL, isPlatform, MAX_EVENTS, MAX_EXPERIMENTS, NAME, NAMED, problem, STATUS } from "../sdk/wire.ts";
+import {
+	CONTROL,
+	isPlatform,
+	isRuntime,
+	MAX_EVENTS,
+	MAX_EXPERIMENTS,
+	MAX_MESSAGE,
+	NAME,
+	NAMED,
+	problem,
+	STATUS,
+} from "../sdk/wire.ts";
 import type { EventRow } from "./db.ts";
 
 export { MAX_EVENTS };
@@ -22,7 +33,7 @@ export type Batch = { key: string; rows: Row[]; ab: [experiment: string, variant
 // so "[object Object]" never becomes a game's or an experiment's name.
 export const asText = (v: unknown): string => (typeof v === "string" || typeof v === "number" ? String(v) : "");
 
-const cleanText = (s: string, max = 300) => s.replace(CONTROL, " ").trim().slice(0, max);
+const cleanText = (s: string, max = MAX_MESSAGE) => s.replace(CONTROL, " ").trim().slice(0, max);
 
 // Returns the batch or an error message. One bad event rejects the whole batch (the SDK drops 4xx batches).
 export function validate(body: unknown, now = Date.now()): Batch | string {
@@ -32,6 +43,7 @@ export function validate(body: unknown, now = Date.now()): Batch | string {
 	if (typeof b.install !== "string" || !ID.test(b.install)) return "bad install";
 	if (typeof b.session !== "string" || !ID.test(b.session)) return "bad session";
 	if (!isPlatform(b.platform)) return "bad platform";
+	if (!isRuntime(b.runtime)) return "bad runtime";
 	if (typeof b.version !== "string" || !VERSION.test(b.version)) return "bad version";
 	if (!Array.isArray(b.events) || b.events.length === 0 || b.events.length > MAX_EVENTS)
 		return `events must be 1-${MAX_EVENTS} items`;
@@ -66,6 +78,7 @@ export function validate(body: unknown, now = Date.now()): Batch | string {
 			install_id: b.install,
 			session_id: b.session,
 			platform: b.platform,
+			runtime: b.runtime,
 			version: b.version,
 			type: t,
 			name: n,

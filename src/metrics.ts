@@ -1,11 +1,12 @@
 // Runs the metrics in catalogue.ts. Every read goes through projectQuery, so it is scoped to one project.
-import { type Dim, METRIC, type Unit } from "./catalogue.ts";
+import { type Dim, METRIC, SEGMENTS, type Unit } from "./catalogue.ts";
 import { projectQuery } from "./db.ts";
 
 export type Filters = {
 	from: string;
 	to: string;
 	platform?: string | null;
+	runtime?: string | null;
 	version?: string | null;
 	country?: string | null;
 };
@@ -60,14 +61,15 @@ const dayList = (from: string, to: string) => {
 };
 
 // f = the project's events narrowed by the filters; fi = its installs narrowed the same way (version = first version).
-// Every query can use :platform, :version, :country, :from and :to; pass anything else it needs by name.
+// Every query can use :platform, :runtime, :version, :country, :from and :to; pass anything else it needs by name.
+const NARROW = SEGMENTS.map((s) => `(:${s} IS NULL OR ${s} = :${s})`).join(" AND ");
 const SCOPE = `WITH rng AS (SELECT :from AS d0, :to AS d1),
-  f AS (SELECT * FROM ev WHERE (:platform IS NULL OR platform = :platform) AND (:version IS NULL OR version = :version) AND (:country IS NULL OR country = :country)),
-  fi AS (SELECT * FROM inst WHERE (:platform IS NULL OR platform = :platform) AND (:version IS NULL OR version = :version) AND (:country IS NULL OR country = :country))`;
+  f AS (SELECT * FROM ev WHERE ${NARROW}),
+  fi AS (SELECT * FROM inst WHERE ${NARROW})`;
 
 function q<T = Record<string, number | string | null>>(c: Ctx, sql: string, more: Record<string, unknown> = {}) {
-	const { platform = null, version = null, country = null, from, to } = c.f;
-	const values = { platform, version, country, from, to, ...more };
+	const { platform = null, runtime = null, version = null, country = null, from, to } = c.f;
+	const values = { platform, runtime, version, country, from, to, ...more };
 	const key = `${c.id}\n${sql}\n${JSON.stringify(values)}`;
 	const run = () => projectQuery<T>(c.db, c.id, `${SCOPE} ${sql}`, values);
 	if (!c.memo) return run();
@@ -77,6 +79,7 @@ function q<T = Record<string, number | string | null>>(c: Ctx, sql: string, more
 
 const DIM_SQL: Record<Dim, string> = {
 	platform: "platform",
+	runtime: "runtime",
 	version: "version",
 	country: "COALESCE(country, 'unknown')",
 	name: "COALESCE(name, 'none')",
@@ -84,6 +87,8 @@ const DIM_SQL: Record<Dim, string> = {
 	item: "COALESCE(item, 'none')",
 };
 const ALL = "all";
+const isSegment = (d: Dim | null | undefined): d is (typeof SEGMENTS)[number] =>
+	!!d && (SEGMENTS as readonly string[]).includes(d);
 const dimSql = (c: Ctx) => (c.dim ? DIM_SQL[c.dim] : `'${ALL}'`);
 
 // key -> day -> value
@@ -122,7 +127,7 @@ async function evDaily(c: Ctx, agg: string, where: string, byName = false): Prom
 }
 
 async function sessionDaily(c: Ctx): Promise<{ n: Grid; len: Grid; bad: Grid }> {
-	const dim = c.dim && ["platform", "version", "country"].includes(c.dim) ? `MIN(${DIM_SQL[c.dim]})` : `'${ALL}'`;
+	const dim = isSegment(c.dim) ? `MIN(${DIM_SQL[c.dim]})` : `'${ALL}'`;
 	const rows = await q<{ day: string; k: string; n: number; len: number; bad: number }>(
 		c,
 		`, s AS (SELECT MIN(day) AS day, ${dim} AS k, MAX(ts) - MIN(ts) AS len,
@@ -138,7 +143,7 @@ async function sessionDaily(c: Ctx): Promise<{ n: Grid; len: Grid; bad: Grid }> 
 }
 
 async function installDaily(c: Ctx): Promise<Grid> {
-	const dim = c.dim && ["platform", "version", "country"].includes(c.dim) ? DIM_SQL[c.dim] : `'${ALL}'`;
+	const dim = isSegment(c.dim) ? DIM_SQL[c.dim] : `'${ALL}'`;
 	return grid(
 		await q<Row3>(
 			c,
@@ -163,12 +168,7 @@ async function rolling(c: Ctx, window: number): Promise<Grid> {
 // For installs first seen in the range: what happened N days after their first day.
 // kind "returned" counts installs active on day N; "revenue" sums purchases on day N.
 async function cohorts(c: Ctx, maxN: number, kind: "returned" | "revenue" = "returned", currency?: string) {
-	const dimI =
-		c.dim === "country"
-			? "COALESCE(i.country, 'unknown')"
-			: c.dim && ["platform", "version"].includes(c.dim)
-				? `i.${c.dim}`
-				: `'${ALL}'`;
+	const dimI = c.dim === "country" ? "COALESCE(i.country, 'unknown')" : isSegment(c.dim) ? `i.${c.dim}` : `'${ALL}'`;
 	const sizes = q<{ d0: string; k: string; size: number }>(
 		c,
 		`SELECT i.first_day AS d0, ${dimI} AS k, COUNT(*) AS size FROM fi i WHERE i.first_day BETWEEN :from AND :to GROUP BY d0, k`,
@@ -352,7 +352,7 @@ const periodInstalls = async (c: Ctx, where: string) =>
 		)[0]?.n ?? 0,
 	);
 
-async function segments(c: Ctx, dim: "platform" | "version" | "country"): Promise<TableResult> {
+async function segments(c: Ctx, dim: (typeof SEGMENTS)[number]): Promise<TableResult> {
 	const cur = await mainCurrency(c);
 	const cd = { ...c, dim };
 	const [act, fresh, ret] = await Promise.all([
@@ -912,6 +912,7 @@ export async function meta(db: D1Database, id: string) {
 		await Promise.all([
 			one("version", "version", "COUNT(DISTINCT install_id)", "1"),
 			one("platform", "platform", "COUNT(DISTINCT install_id)", "1"),
+			one("runtime", "runtime", "COUNT(DISTINCT install_id)", "1"),
 			one("country", "country", "COUNT(DISTINCT install_id)", "country IS NOT NULL"),
 			one("event", "name", "COUNT(*)", "type = 'design'"),
 			one("stage", "name", "COUNT(DISTINCT install_id)", "type = 'progress'"),
@@ -931,6 +932,7 @@ export async function meta(db: D1Database, id: string) {
 	);
 	return {
 		platforms: pick("platform"),
+		runtimes: pick("runtime"),
 		countries: pick("country"),
 		events: pick("event"),
 		stages: pick("stage"),

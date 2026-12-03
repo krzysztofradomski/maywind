@@ -46,7 +46,12 @@ type Page = {
 type Post = {
 	path: string;
 	via: "fetch" | "beacon";
-	body: { events: { type: string; value?: number }[]; ab?: Record<string, string> };
+	body: {
+		events: { type: string; value?: number }[];
+		ab?: Record<string, string>;
+		platform?: string;
+		runtime?: string;
+	};
 	status: number;
 };
 type Net = {
@@ -136,6 +141,7 @@ afterEach(() => {
 	Object.assign(globalThis, { fetch: realFetch, setInterval: realSetInterval });
 	console.warn = realWarn;
 	Reflect.deleteProperty(globalThis, "Capacitor");
+	Reflect.deleteProperty(globalThis, "__TAURI_INTERNALS__");
 });
 
 // Lets everything the SDK started (config download, sends) finish.
@@ -171,11 +177,12 @@ type Stored = {
 	install_id: string;
 	version: string;
 	platform: string;
+	runtime: string;
 };
 const stored = async (id: string) =>
 	(
 		await env.DB.prepare(
-			"SELECT type, name, status, value, item, currency, session_id, install_id, version, platform FROM events WHERE project_id = ? ORDER BY ts, rowid",
+			"SELECT type, name, status, value, item, currency, session_id, install_id, version, platform, runtime FROM events WHERE project_id = ? ORDER BY ts, rowid",
 		)
 			.bind(id)
 			.all<Stored>()
@@ -216,7 +223,13 @@ test("every kind of event the SDK sends is stored by the Worker", async () => {
 	);
 	assert.equal(new Set(rows.map((r) => r.session_id)).size, 1);
 	assert.ok(
-		rows.every((r) => r.version === "1.2.3" && r.platform === "web" && r.install_id === page.storage.get("mw_id")),
+		rows.every(
+			(r) =>
+				r.version === "1.2.3" &&
+				r.platform === "other" && // the pretend browser names no OS
+				r.runtime === "browser" &&
+				r.install_id === page.storage.get("mw_id"),
+		),
 	);
 	assert.match(page.storage.get("mw_id") ?? "", /^[0-9a-f]{32}$/);
 	assert.ok(net.posts.every((p) => p.status === 204));
@@ -228,16 +241,66 @@ test("init needs a key and a version, runs once, and detects Capacitor", async (
 	const sdk = await load();
 	assert.throws(() => sdk.init({ key: "", version: "1" }), /key and version/);
 	sdk.design("too-early"); // before init: ignored
-	Object.assign(globalThis, { Capacitor: { getPlatform: () => "ios" } });
+	Object.assign(globalThis, { Capacitor: { isNativePlatform: () => true, getPlatform: () => "ios" } });
 	sdk.init({ key: game.key, version: "1.0.0", endpoint: ENDPOINT });
 	sdk.init({ key: "pk_other", version: "9.9.9", endpoint: ENDPOINT }); // ignored
 	await drain();
 	const rows = await stored(game.id);
 	assert.deepEqual(
-		rows.map((r) => [r.type, r.platform, r.version]),
-		[["session_start", "ios", "1.0.0"]],
+		rows.map((r) => [r.type, r.platform, r.runtime, r.version]),
+		[["session_start", "ios", "app", "1.0.0"]],
 	);
 	assert.equal(page.intervals.length, 1, "one flush timer");
+});
+
+test("the SDK detects the OS, and whether it runs in a browser or an installed app", async () => {
+	const WIN =
+		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+	const MAC =
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15";
+	const IPHONE =
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+	const ANDROID =
+		"Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
+	const LINUX = "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0";
+	const CROS =
+		"Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+	const capacitor = (native: boolean, platform: string) => ({
+		Capacitor: { isNativePlatform: () => native, getPlatform: () => platform },
+	});
+	// What the browser says, what else is on the page, and what the SDK should send.
+	const cases: [Record<string, unknown>, Record<string, unknown>, string, string][] = [
+		[{ userAgent: WIN }, {}, "windows", "browser"],
+		[{ userAgent: MAC, maxTouchPoints: 0 }, {}, "macos", "browser"],
+		[{ userAgent: MAC, maxTouchPoints: 5 }, {}, "ios", "browser"], // iPadOS Safari says it is a Mac
+		[{ userAgent: IPHONE, maxTouchPoints: 5 }, {}, "ios", "browser"],
+		[{ userAgent: ANDROID }, {}, "android", "browser"], // says Linux too
+		[{ userAgent: LINUX }, {}, "linux", "browser"],
+		[{ userAgent: CROS }, {}, "other", "browser"],
+		[{ userAgent: "" }, {}, "other", "browser"],
+		[{ userAgent: WIN, userAgentData: { platform: "macOS" } }, {}, "macos", "browser"], // the client hint wins
+		[{ userAgent: CROS, userAgentData: { platform: "Chrome OS" } }, {}, "other", "browser"],
+		[{ userAgent: ANDROID, userAgentData: { platform: "" } }, {}, "android", "browser"], // an empty hint is no hint
+		[{ userAgent: `${MAC} Electron/33.2.0` }, {}, "macos", "app"],
+		[{ userAgent: `${WIN} Electron/33.2.0`, userAgentData: { platform: "Windows" } }, {}, "windows", "app"],
+		[{ userAgent: LINUX }, { __TAURI_INTERNALS__: {} }, "linux", "app"],
+		[{ userAgent: IPHONE }, capacitor(true, "ios"), "ios", "app"],
+		[{ userAgent: ANDROID }, capacitor(true, "android"), "android", "app"],
+		[{ userAgent: WIN }, capacitor(false, "web"), "windows", "browser"], // a Capacitor app opened as a web page
+	];
+	const game = await newGame();
+	for (const [nav, globals, platform, runtime] of cases) {
+		browser();
+		net.posts = [];
+		Object.assign(navigator, { userAgent: undefined, userAgentData: undefined, maxTouchPoints: undefined }, nav);
+		Object.assign(globalThis, globals);
+		const sdk = await load();
+		sdk.init({ key: game.key, version: "1.0.0", endpoint: ENDPOINT });
+		await drain();
+		const sent = net.posts[0]?.body;
+		assert.deepEqual([sent?.platform, sent?.runtime], [platform, runtime], JSON.stringify({ nav, globals }));
+		for (const k of Object.keys(globals)) Reflect.deleteProperty(globalThis, k);
+	}
 });
 
 test("an event the server would refuse is dropped by the SDK, so it cannot take a batch down with it", async () => {

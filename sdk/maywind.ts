@@ -17,33 +17,36 @@
 //   maywind.optOut(true); // stops sending and clears queued events, remembered across launches
 //
 // Load time, web vitals and frame rate are measured in the browser and sent by themselves; init({ performance: false }) turns that off.
+// The OS and whether the game runs in a browser or as an installed app (Electron, Capacitor, Tauri) are detected.
+//
+// This is the reference SDK: the Rust, Swift, Godot and C++ SDKs are ports of it, held to sdk/contract.json.
 
 import {
 	type AdAction,
-	MAX_EVENTS,
+	DEFAULT_ENDPOINT,
+	FLUSH_INTERVAL_MS,
+	leadingRun,
+	MAX_MESSAGE,
+	MAX_QUEUE,
+	NEW_SESSION_AFTER_MS,
+	PATHS,
 	type Platform,
 	type ProgressStatus,
 	problem,
+	type Runtime,
 	type Severity,
+	STORAGE,
+	variantFor,
 	type WireBatch,
 	type WireEvent,
 } from "./wire.ts";
 
-// The one default address. Pass `endpoint` to use your own deployment.
-const DEFAULT_ENDPOINT = "https://in.maywind.app";
-const MAX_QUEUE = 500;
-const NEW_SESSION_AFTER_MS = 5 * 60 * 1000;
-const Q = "mw_q",
-	ID = "mw_id",
-	OFF = "mw_off",
-	CFG = "mw_cfg",
-	AB = "mw_ab";
+const { queue: Q, install: ID, optOut: OFF, config: CFG, ab: AB } = STORAGE;
 
 export type Options = {
 	key: string;
 	version: string;
-	platform?: Platform; // auto-detected for Capacitor; pass "steam" from Electron builds
-	endpoint?: string;
+	endpoint?: string; // your deployment; default https://in.maywind.app
 	flushInterval?: number; // ms, default 10000
 	performance?: boolean; // measure web vitals, load time and frame rate; default true
 };
@@ -53,6 +56,7 @@ type Variant = { name: string; weight: number; values: Record<string, unknown> }
 type Remote = { v: number; values: Record<string, unknown>; experiments: { id: string; variants: Variant[] }[] };
 
 let opts: Required<Options> | null = null;
+let where: { platform: Platform; runtime: Runtime } = { platform: "other", runtime: "browser" };
 let queue: Event[] = [];
 let session = "";
 let sessionStart = 0;
@@ -108,10 +112,42 @@ function installId() {
 	return id;
 }
 
-function detectPlatform(): Platform {
-	const cap = (globalThis as { Capacitor?: { getPlatform?: () => string } }).Capacitor;
-	const p = cap?.getPlatform?.();
-	return p === "ios" || p === "android" ? p : "web";
+// The OS from what the browser says: the client hint where there is one (Chromium), else the user agent. Order
+// matters: Android's user agent says Linux, and an iPhone's says "like Mac OS X".
+const HINTS: Record<string, Platform> = {
+	Android: "android",
+	iOS: "ios",
+	Windows: "windows",
+	macOS: "macos",
+	Linux: "linux",
+};
+type Nav = { userAgent?: string; userAgentData?: { platform?: string }; maxTouchPoints?: number };
+function osOf(nav: Nav): Platform {
+	const hint = nav.userAgentData?.platform;
+	if (hint) return HINTS[hint] ?? "other";
+	const ua = nav.userAgent ?? "";
+	if (/Android/.test(ua)) return "android";
+	if (/iPhone|iPad|iPod/.test(ua)) return "ios";
+	if (/Windows/.test(ua)) return "windows";
+	// iPadOS Safari says it is a Mac; a Mac has no touch screen.
+	if (/Macintosh|Mac OS X/.test(ua)) return (nav.maxTouchPoints ?? 0) > 1 ? "ios" : "macos";
+	if (/CrOS/.test(ua)) return "other";
+	if (/Linux|X11/.test(ua)) return "linux";
+	return "other";
+}
+
+function detect(): { platform: Platform; runtime: Runtime } {
+	const g = globalThis as {
+		Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };
+		__TAURI_INTERNALS__?: unknown;
+	};
+	const nav: Nav = typeof navigator === "undefined" ? {} : navigator;
+	if (g.Capacitor?.isNativePlatform?.()) {
+		const p = g.Capacitor.getPlatform?.();
+		return { platform: p === "ios" || p === "android" ? p : osOf(nav), runtime: "app" };
+	}
+	const app = /Electron\//.test(nav.userAgent ?? "") || g.__TAURI_INTERNALS__ !== undefined;
+	return { platform: osOf(nav), runtime: app ? "app" : "browser" };
 }
 
 function push(e: Omit<Event, "ts" | "s" | "v">) {
@@ -132,26 +168,13 @@ function startSession() {
 
 // --- remote config and A/B variants
 
-// FNV-1a: a stable hash, so an install always lands in the same variant without the server knowing who it is.
-function hash(s: string) {
-	let h = 2166136261;
-	for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
-	return h >>> 0;
-}
-
 function applyRemote(r: Remote) {
 	values = { ...r.values };
 	assigned = {};
 	for (const exp of r.experiments ?? []) {
-		const total = exp.variants.reduce((n, v) => n + v.weight, 0);
-		let x = (hash(`${installId()}:${exp.id}`) / 4294967296) * total;
-		const chosen =
-			exp.variants.find((v) => {
-				x -= v.weight;
-				return x < 0;
-			}) ?? exp.variants[0];
-		assigned[exp.id] = chosen.name;
-		Object.assign(values, chosen.values);
+		const name = variantFor(installId(), exp);
+		assigned[exp.id] = name;
+		Object.assign(values, exp.variants.find((v) => v.name === name)?.values);
 	}
 	listeners.forEach((cb) => {
 		try {
@@ -164,7 +187,7 @@ function applyRemote(r: Remote) {
 
 async function loadConfig() {
 	try {
-		const res = await fetch(`${opts!.endpoint}/v1/c?k=${encodeURIComponent(opts!.key)}`);
+		const res = await fetch(`${opts!.endpoint}${PATHS.config}?k=${encodeURIComponent(opts!.key)}`);
 		if (res.ok) {
 			const r = (await res.json()) as Remote;
 			store.set(CFG, JSON.stringify(r));
@@ -283,11 +306,10 @@ function reportPerformance() {
 
 // --- sending
 
-// The leading run of events that share a session (the server takes one session per batch).
+// The leading run of events that share a session and version (the server takes one of each per batch).
 function nextBatch(q: Event[]) {
 	const first = q[0];
-	let n = 0;
-	while (n < q.length && n < MAX_EVENTS && q[n].s === first.s && q[n].v === first.v) n++;
+	const n = leadingRun(q);
 	const events = q.slice(0, n).map(({ s, v, ...e }) => e);
 	// Variants are reported once, and again only if they change.
 	const ab = JSON.stringify(assigned);
@@ -296,7 +318,8 @@ function nextBatch(q: Event[]) {
 		key: opts!.key,
 		install: installId(),
 		session: first.s,
-		platform: opts!.platform,
+		platform: where.platform,
+		runtime: where.runtime,
 		version: first.v,
 		events,
 		...(reportAb ? { ab: assigned } : {}),
@@ -313,7 +336,7 @@ export async function flush(): Promise<void> {
 			const { n, body, ab } = nextBatch(queue);
 			const done = queue.slice(0, n);
 			inFlight = done;
-			const res = await fetch(`${opts.endpoint}/v1/e`, {
+			const res = await fetch(`${opts.endpoint}${PATHS.events}`, {
 				method: "POST",
 				body,
 				headers: { "content-type": "text/plain" },
@@ -345,7 +368,7 @@ function flushNow() {
 	if (!rest.length) return;
 	while (rest.length) {
 		const { n, body } = nextBatch(rest);
-		const url = `${opts.endpoint}/v1/e`;
+		const url = `${opts.endpoint}${PATHS.events}`;
 		const sent = navigator.sendBeacon?.(url, new Blob([body], { type: "text/plain" }));
 		if (!sent) {
 			fetch(url, { method: "POST", body, headers: { "content-type": "text/plain" }, keepalive: true }).catch(() => {});
@@ -370,7 +393,8 @@ function onVisibility() {
 export function init(o: Options): void {
 	if (opts) return;
 	if (!o.key || !o.version) throw new Error("maywind.init needs key and version");
-	opts = { platform: detectPlatform(), endpoint: DEFAULT_ENDPOINT, flushInterval: 10000, performance: true, ...o };
+	opts = { endpoint: DEFAULT_ENDPOINT, flushInterval: FLUSH_INTERVAL_MS, performance: true, ...o };
+	where = detect();
 	opts.endpoint = opts.endpoint.replace(/\/+$/, "");
 	// ponytail: one saved queue per game, so two open tabs can both send what one of them saved. Key it per tab if that shows up.
 	try {
@@ -426,7 +450,7 @@ export function ad(placement: string, action: AdAction, o: { network?: string; r
 }
 
 export function error(message: string, severity: Severity = "error"): void {
-	push({ type: "error", name: String(message).slice(0, 300), status: severity });
+	push({ type: "error", name: String(message).slice(0, MAX_MESSAGE), status: severity });
 }
 
 /** true: stop sending and drop queued events (remembered). false: resume. */

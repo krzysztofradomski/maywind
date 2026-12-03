@@ -35,7 +35,13 @@ An event whose name the game chooses, with an optional number attached.
 _Avoid_: design event, action
 
 **Platform**:
-Where an install runs: web, ios, android or steam.
+The OS an install runs on: ios, android, windows, macos, linux, tvos, visionos, or other. The SDK detects it; an iPad
+game installed on a Mac is macos, an iPad's Safari is ios.
+_Avoid_: device, store (Steam is a store, not a platform)
+
+**Runtime**:
+How the game reached the player: browser (a web page) or app (anything installed, Electron and Capacitor included).
+The SDK detects it.
 
 **First day**:
 The earliest day an install was seen. Retention and cohorts count from it.
@@ -48,7 +54,7 @@ One named number about a game with a plain-language definition, such as daily ac
 _Avoid_: KPI, stat, measure
 
 **Breakdown**:
-A way to split a metric into groups: by platform, version, country, name, status or item.
+A way to split a metric into groups: by platform, runtime, version, country, name, status or item.
 _Avoid_: dimension, segment, group-by
 
 **Headline**:

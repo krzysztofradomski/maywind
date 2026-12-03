@@ -1,0 +1,16 @@
+[package]
+name = "maywind-c"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Maywind's C ABI over the Rust SDK, for C, C++ and anything with a C FFI"
+repository = "https://github.com/krzysztofradomski/maywind"
+publish = false
+
+[lib]
+name = "maywind_c"
+crate-type = ["staticlib"]
+
+[dependencies]
+maywind = { path = "../rust" }
+serde = "1.0.229"

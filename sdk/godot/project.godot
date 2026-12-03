@@ -1,0 +1,8 @@
+; The project the addon's tests and smoke program run in (godot --headless --path sdk/godot -s ...). Games copy
+; addons/maywind into their own project instead.
+config_version=5
+
+[application]
+
+config/name="Maywind SDK tests"
+config/features=PackedStringArray("4.2")

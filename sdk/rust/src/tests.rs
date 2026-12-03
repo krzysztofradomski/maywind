@@ -1,0 +1,466 @@
+// The crate against sdk/contract.json (written from the TS SDK), then its behaviour against a fake server: what it
+// sends, keeps, retries, drops and remembers.
+
+use super::*;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+fn contract() -> Value {
+	let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../contract.json");
+	serde_json::from_str(&fs::read_to_string(path).expect("sdk/contract.json")).expect("valid JSON")
+}
+
+fn strings(v: &Value) -> Vec<&str> {
+	v.as_array()
+		.expect("a list")
+		.iter()
+		.map(|x| x.as_str().expect("a string"))
+		.collect()
+}
+
+// --- the contract
+
+#[test]
+fn the_constants_are_the_contracts() {
+	let c = contract();
+	assert_eq!(c["defaultEndpoint"], DEFAULT_ENDPOINT);
+	assert_eq!(c["paths"]["events"], EVENTS_PATH);
+	assert_eq!(c["paths"]["config"], CONFIG_PATH);
+	assert_eq!(c["maxEvents"], MAX_EVENTS);
+	assert_eq!(c["maxQueue"], MAX_QUEUE);
+	assert_eq!(c["maxMessage"], MAX_MESSAGE);
+	assert_eq!(c["flushIntervalMs"], FLUSH_INTERVAL.as_millis() as u64);
+	assert_eq!(c["newSessionAfterMs"], NEW_SESSION_AFTER_MS);
+	assert_eq!(strings(&c["eventTypes"]), EVENT_TYPES);
+	assert_eq!(strings(&c["named"]), NAMED);
+	let status = c["status"].as_object().expect("statuses");
+	assert_eq!(status.len(), STATUS.len());
+	for (kind, allowed) in STATUS {
+		assert_eq!(strings(&status[kind]), allowed, "{kind}");
+	}
+	let storage = &c["storage"];
+	assert_eq!(
+		[
+			&storage["queue"],
+			&storage["install"],
+			&storage["optOut"],
+			&storage["config"],
+			&storage["ab"]
+		],
+		[QUEUE_FILE, INSTALL_FILE, OPT_OUT_FILE, CONFIG_FILE, AB_FILE]
+	);
+	assert!(strings(&c["platforms"]).contains(&PLATFORM), "{PLATFORM} is a platform");
+	assert!(strings(&c["runtimes"]).contains(&RUNTIME));
+}
+
+#[test]
+fn it_judges_every_event_as_the_ts_sdk_does() {
+	let c = contract();
+	let cases = c["problem"].as_array().expect("cases");
+	assert!(cases.len() >= 30);
+	for case in cases {
+		let e: Event = serde_json::from_value(case["event"].clone()).expect("an event");
+		assert_eq!(problem(&e), case["expect"].as_str(), "{}", case["event"]);
+	}
+	// What JSON can't carry.
+	for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+		assert_eq!(
+			problem(&Event::new("design").name("x").value(Some(v))),
+			Some("bad value")
+		);
+	}
+	assert_eq!(
+		problem(&Event::new("error").name("\u{feff}\u{2028}")),
+		Some("bad error message")
+	);
+}
+
+#[test]
+fn it_picks_the_variant_the_ts_sdk_picks() {
+	for case in contract()["assign"].as_array().expect("cases") {
+		let exp: Experiment = serde_json::from_value(case["experiment"].clone()).expect("an experiment");
+		let got = variant_for(case["install"].as_str().expect("install"), &exp).map(|v| v.name.as_str());
+		assert_eq!(got, case["expect"].as_str(), "{case}");
+	}
+}
+
+#[test]
+fn it_splits_a_queue_into_the_batches_the_ts_sdk_sends() {
+	for case in contract()["batches"].as_array().expect("cases") {
+		let mut queue: Vec<(String, String)> = Vec::new();
+		for run in case["queue"].as_array().expect("runs") {
+			let (s, v, n) = (
+				run[0].as_str().unwrap(),
+				run[1].as_str().unwrap(),
+				run[2].as_u64().unwrap(),
+			);
+			queue.extend((0..n).map(|_| (s.to_string(), v.to_string())));
+		}
+		let mut sizes = Vec::new();
+		let mut rest: Vec<(&str, &str)> = queue.iter().map(|(s, v)| (s.as_str(), v.as_str())).collect();
+		while !rest.is_empty() {
+			let n = leading_run(&rest);
+			sizes.push(n as u64);
+			rest.drain(..n);
+		}
+		let expect: Vec<u64> = case["expect"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.map(|x| x.as_u64().unwrap())
+			.collect();
+		assert_eq!(sizes, expect, "{}", case["queue"]);
+	}
+}
+
+// --- a fake Maywind
+
+#[derive(Clone, Debug)]
+struct Hit {
+	path: String,
+	body: Value,
+}
+
+struct Fake {
+	endpoint: String,
+	hits: Arc<Mutex<Vec<Hit>>>,
+	status: Arc<Mutex<u16>>,
+	config: Arc<Mutex<String>>,
+}
+
+impl Fake {
+	fn new() -> Self {
+		let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+		let endpoint = format!("http://{}", listener.local_addr().unwrap());
+		let hits = Arc::new(Mutex::new(Vec::new()));
+		let status = Arc::new(Mutex::new(204));
+		let config = Arc::new(Mutex::new(r#"{"v":0,"values":{},"experiments":[]}"#.to_string()));
+		let (h, s, c) = (Arc::clone(&hits), Arc::clone(&status), Arc::clone(&config));
+		thread::spawn(move || {
+			for stream in listener.incoming().flatten() {
+				let mut reader = BufReader::new(stream);
+				let mut line = String::new();
+				if reader.read_line(&mut line).is_err() {
+					continue;
+				}
+				let path = line.split(' ').nth(1).unwrap_or("").to_string();
+				let mut length = 0;
+				loop {
+					let mut header = String::new();
+					if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
+						break;
+					}
+					if let Some(v) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+						length = v.trim().parse().unwrap_or(0);
+					}
+				}
+				let mut body = vec![0; length];
+				let _ = reader.read_exact(&mut body);
+				let (code, reply) = if path.starts_with(CONFIG_PATH) {
+					(200, lock(&c).clone())
+				} else {
+					let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
+					lock(&h).push(Hit {
+						path: path.clone(),
+						body,
+					});
+					let code = *lock(&s);
+					(
+						code,
+						if code == 204 {
+							String::new()
+						} else {
+							r#"{"error":"bad key"}"#.into()
+						},
+					)
+				};
+				let mut stream = reader.into_inner();
+				let _ = write!(
+					stream,
+					"HTTP/1.1 {code} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
+					reply.len()
+				);
+			}
+		});
+		Self {
+			endpoint,
+			hits,
+			status,
+			config,
+		}
+	}
+
+	fn posts(&self) -> Vec<Value> {
+		lock(&self.hits)
+			.iter()
+			.filter(|h| h.path == EVENTS_PATH)
+			.map(|h| h.body.clone())
+			.collect()
+	}
+
+	fn sent(&self) -> Vec<(String, Option<String>)> {
+		self.posts()
+			.iter()
+			.flat_map(|b| b["events"].as_array().cloned().unwrap_or_default())
+			.map(|e| {
+				(
+					e["type"].as_str().unwrap().to_string(),
+					e["name"].as_str().map(Into::into),
+				)
+			})
+			.collect()
+	}
+}
+
+fn temp_dir() -> PathBuf {
+	static N: AtomicU32 = AtomicU32::new(0);
+	let dir = std::env::temp_dir().join(format!(
+		"maywind-rs-{}-{}",
+		std::process::id(),
+		N.fetch_add(1, Ordering::SeqCst)
+	));
+	let _ = fs::remove_dir_all(&dir);
+	dir
+}
+
+/// An SDK with no sending thread: the test sends when it wants to.
+fn open(fake: &Fake, dir: &Path) -> Core {
+	Core::open(Options {
+		key: "pk_test".into(),
+		version: "1.2.3".into(),
+		endpoint: format!("{}/", fake.endpoint),
+		data_dir: Some(dir.to_path_buf()),
+		..Options::default()
+	})
+	.expect("starts")
+}
+
+fn kinds(core: &Core) -> Vec<String> {
+	lock(&core.state).queue.iter().map(|q| q.e.kind.clone()).collect()
+}
+
+#[test]
+fn every_kind_of_event_is_sent_in_one_batch_with_where_it_ran() {
+	let fake = Fake::new();
+	let dir = temp_dir();
+	let core = open(&fake, &dir);
+	core.push(
+		Event::new("progress")
+			.name("level-1")
+			.status("complete")
+			.value(Some(120.0)),
+	);
+	core.push(Event::new("design").name("shop:open"));
+	core.flush(REQUEST_WAIT);
+	let posts = fake.posts();
+	assert_eq!(posts.len(), 1);
+	let b = &posts[0];
+	assert_eq!(b["key"], "pk_test");
+	assert_eq!(b["version"], "1.2.3");
+	assert_eq!(b["platform"], PLATFORM);
+	assert_eq!(b["runtime"], "app");
+	assert_eq!(b["install"].as_str().unwrap().len(), 32);
+	assert_eq!(b["install"].as_str(), read_file(&dir.join(INSTALL_FILE)).as_deref());
+	assert_eq!(
+		fake.sent(),
+		[
+			("session_start".into(), None),
+			("progress".into(), Some("level-1".into())),
+			("design".into(), Some("shop:open".into()))
+		]
+	);
+	let e = &b["events"][1];
+	assert!(
+		e.get("s").is_none() && e.get("v").is_none(),
+		"the queue's own fields stay home"
+	);
+	assert!(e["ts"].as_u64().unwrap() > 1_700_000_000_000);
+	assert!(lock(&core.state).queue.is_empty());
+	assert_eq!(read_file(&dir.join(QUEUE_FILE)).as_deref(), Some("[]"));
+}
+
+#[test]
+fn an_event_the_server_would_refuse_is_dropped_before_it_is_queued() {
+	let fake = Fake::new();
+	let core = open(&fake, &temp_dir());
+	core.push(Event::new("resource").name("coins").status("source").value(Some(0.0)));
+	core.push(Event::new("design").name("bad name!"));
+	core.push(Event::new("design").name("x").value(Some(f64::NAN)));
+	assert_eq!(kinds(&core), ["session_start"]);
+}
+
+#[test]
+fn offline_or_busy_keeps_the_queue_for_the_next_launch_and_a_refusal_drops_it() {
+	let fake = Fake::new();
+	let dir = temp_dir();
+	*lock(&fake.status) = 503;
+	let core = open(&fake, &dir);
+	core.push(Event::new("design").name("kept"));
+	core.flush(REQUEST_WAIT);
+	core.save();
+	assert_eq!(kinds(&core).len(), 2, "kept after a 503");
+	drop(core);
+
+	*lock(&fake.status) = 204;
+	let again = open(&fake, &dir); // the next launch
+	assert_eq!(kinds(&again), ["session_start", "design", "session_start"]);
+	again.flush(REQUEST_WAIT);
+	let posts = fake.posts();
+	assert_eq!(posts.len(), 1 + 2, "one refused try, then one batch per session");
+	assert_ne!(posts[1]["session"], posts[2]["session"]);
+
+	*lock(&fake.status) = 400;
+	again.push(Event::new("design").name("refused"));
+	again.flush(REQUEST_WAIT);
+	assert!(lock(&again.state).queue.is_empty(), "a 4xx is final");
+	assert!(lock(&again.state).warned);
+
+	let unreachable = Core::open(Options {
+		key: "pk_test".into(),
+		version: "1".into(),
+		endpoint: "http://127.0.0.1:9".into(),
+		data_dir: Some(temp_dir()),
+		..Options::default()
+	})
+	.unwrap();
+	unreachable.flush(REQUEST_WAIT);
+	assert_eq!(kinds(&unreachable), ["session_start"], "offline: kept");
+}
+
+#[test]
+fn the_queue_keeps_the_newest_500_and_sends_100_at_a_time() {
+	let fake = Fake::new();
+	let core = open(&fake, &temp_dir());
+	for i in 0..(MAX_QUEUE + 10) {
+		core.push(Event::new("design").name(&format!("e{i}")));
+	}
+	let st = lock(&core.state);
+	assert_eq!(st.queue.len(), MAX_QUEUE);
+	assert_eq!(st.queue[0].e.name.as_deref(), Some("e10"), "the oldest went first");
+	drop(st);
+	core.flush(REQUEST_WAIT);
+	let sizes: Vec<usize> = fake
+		.posts()
+		.iter()
+		.map(|b| b["events"].as_array().unwrap().len())
+		.collect();
+	assert_eq!(sizes, [100; 5]);
+}
+
+#[test]
+fn opting_out_stops_everything_and_is_remembered() {
+	let fake = Fake::new();
+	let dir = temp_dir();
+	let core = open(&fake, &dir);
+	core.opt_out(true);
+	core.push(Event::new("design").name("ignored"));
+	core.flush(REQUEST_WAIT);
+	assert!(fake.posts().is_empty());
+	assert!(!dir.join(QUEUE_FILE).exists());
+	drop(core);
+	let again = open(&fake, &dir);
+	assert!(lock(&again.state).opted_out);
+	assert!(kinds(&again).is_empty(), "no session for a player who opted out");
+	again.opt_out(false);
+	assert_eq!(kinds(&again), ["session_start"]);
+	assert!(!dir.join(OPT_OUT_FILE).exists());
+}
+
+#[test]
+fn remote_config_values_variants_and_listeners() {
+	let fake = Fake::new();
+	let dir = temp_dir();
+	*lock(&fake.config) = r#"{"v":3,"values":{"speed":2.5,"title":"Hi"},"experiments":[{"id":"level6","variants":[
+		{"name":"control","weight":0,"values":{}},{"name":"easier","weight":1,"values":{"speed":1.5}}]}]}"#
+		.into();
+	let core = open(&fake, &dir);
+	let calls = Arc::new(AtomicU32::new(0));
+	let seen = Arc::clone(&calls);
+	lock(&core.listeners).push((1, Arc::new(move || _ = seen.fetch_add(1, Ordering::SeqCst))));
+	assert!(!core.wait_ready(Duration::from_millis(1)));
+	core.load_config();
+	assert!(core.wait_ready(Duration::from_millis(1)));
+	assert_eq!(calls.load(Ordering::SeqCst), 1);
+	let st = lock(&core.state);
+	assert_eq!(st.values["speed"], 1.5, "the variant's values win");
+	assert_eq!(st.values["title"], "Hi");
+	assert_eq!(st.assigned.get("level6").map(String::as_str), Some("easier"));
+	drop(st);
+
+	// The variant is reported once, and again only when it changes.
+	core.flush(REQUEST_WAIT);
+	core.push(Event::new("design").name("later"));
+	core.flush(REQUEST_WAIT);
+	let posts = fake.posts();
+	assert_eq!(posts[0]["ab"]["level6"], "easier");
+	assert!(posts[1].get("ab").is_none());
+
+	// Offline at the next launch: the cached copy.
+	*lock(&fake.config) = "not json".into();
+	let again = open(&fake, &dir);
+	again.load_config();
+	assert_eq!(lock(&again.state).values["speed"], 1.5);
+}
+
+#[test]
+fn pausing_ends_the_session_with_its_frame_rate_and_a_long_break_starts_a_new_one() {
+	let fake = Fake::new();
+	let core = open(&fake, &temp_dir());
+	let start = Instant::now();
+	for i in 0..=90u64 {
+		// 60 frames of 16 ms and 30 of 100 ms
+		let at = if i <= 60 { i * 16 } else { 960 + (i - 60) * 100 };
+		lock(&core.state).frames.tick(start + Duration::from_millis(at));
+	}
+	core.record_pause();
+	core.record_pause(); // twice is once
+	let st = lock(&core.state);
+	let e: Vec<(&str, Option<&str>, Option<f64>)> = st
+		.queue
+		.iter()
+		.map(|q| (q.e.kind.as_str(), q.e.name.as_deref(), q.e.value))
+		.collect();
+	assert_eq!(e[1], ("perf", Some("fps"), Some(22.727)), "90 frames in 3960 ms");
+	assert_eq!(e[2], ("perf", Some("slow_frames"), Some(33.333)));
+	assert_eq!(e[3].0, "session_end");
+	assert_eq!(e.len(), 4);
+	let session = st.session.clone();
+	drop(st);
+
+	core.resume();
+	assert_eq!(
+		lock(&core.state).session,
+		session,
+		"back within 5 minutes: the same session"
+	);
+	core.record_pause();
+	lock(&core.state).paused_at = Some(now_ms() - NEW_SESSION_AFTER_MS - 1);
+	core.resume();
+	let st = lock(&core.state);
+	assert_ne!(st.session, session);
+	assert_eq!(st.queue.last().map(|q| q.e.kind.as_str()), Some("session_start"));
+}
+
+#[test]
+fn init_needs_a_key_a_version_and_a_folder() {
+	let bad = Options {
+		key: String::new(),
+		version: "1".into(),
+		..Options::default()
+	};
+	assert!(matches!(Core::open(bad), Err(InitError::MissingKeyOrVersion)));
+	assert_eq!(encode("pk_a b/ż"), "pk_a%20b%2F%C5%BC");
+	assert!(default_dir().is_some() || cfg!(target_os = "android"));
+}
+
+#[test]
+fn shutdown_ends_the_session_and_sends_what_is_queued() {
+	let fake = Fake::new();
+	let core = open(&fake, &temp_dir());
+	core.push(Event::new("design").name("last"));
+	core.shutdown();
+	let sent: Vec<String> = fake.sent().into_iter().map(|(t, _)| t).collect();
+	assert_eq!(sent, ["session_start", "design", "session_end"]);
+	assert!(lock(&core.state).stopped);
+}

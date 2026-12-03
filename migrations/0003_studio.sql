@@ -10,13 +10,14 @@ CREATE TABLE install_log (
   install_id TEXT NOT NULL,
   first_day TEXT NOT NULL,
   platform TEXT NOT NULL,
+  runtime TEXT NOT NULL,
   version TEXT NOT NULL,   -- version the install was first seen on
   country TEXT,
   PRIMARY KEY (project_id, install_id)
 ) WITHOUT ROWID;
 CREATE INDEX installs_by_day ON install_log (project_id, first_day);
 INSERT INTO install_log
-  SELECT project_id, install_id, MIN(day), MIN(platform), MIN(version), NULL FROM events GROUP BY project_id, install_id;
+  SELECT project_id, install_id, MIN(day), MIN(platform), MIN(runtime), MIN(version), NULL FROM events GROUP BY project_id, install_id;
 
 -- Which A/B variant an install got. Assignment happens in the SDK; the first report wins.
 CREATE TABLE assignments (

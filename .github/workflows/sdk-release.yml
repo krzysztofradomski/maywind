@@ -1,0 +1,106 @@
+# Builds the C/C++ SDK's static library for every platform a game ships on, and attaches one archive per platform to
+# the GitHub release of a tag sdk-vX.Y.Z. C++ developers don't install cargo: they take an archive (include/, lib/,
+# CMakeLists.txt) and pass -DMAYWIND_LIBRARY=lib/<library> to CMake. The Rust crate, the Swift package and the Godot
+# addon need nothing built: they are used from source.
+name: SDK release
+
+on:
+  push:
+    tags: ["sdk-v*"]
+
+# Building reads the code; only the last job, which uploads, may write.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { os: ubuntu-24.04, name: linux-x86_64, targets: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-24.04-arm, name: linux-arm64, targets: aarch64-unknown-linux-gnu }
+          - { os: windows-2025, name: windows-x86_64, targets: x86_64-pc-windows-msvc }
+          - { os: windows-2025, name: windows-arm64, targets: aarch64-pc-windows-msvc }
+          - { os: macos-15, name: macos-universal, targets: "aarch64-apple-darwin x86_64-apple-darwin" }
+          - { os: macos-15, name: ios-xcframework, targets: "aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios" }
+          - {
+              os: ubuntu-24.04,
+              name: android,
+              targets: "aarch64-linux-android armv7-linux-androideabi x86_64-linux-android",
+            }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      TARGETS: ${{ matrix.targets }}
+      NAME: ${{ matrix.name }}
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Rust targets
+        run: for t in $TARGETS; do rustup target add "$t"; done
+      - name: Build
+        working-directory: sdk/cpp
+        run: |
+          if [ "$NAME" = android ]; then
+            cargo install cargo-ndk --version 4.1.2 --locked
+            for t in $TARGETS; do cargo ndk --target "$t" --platform 24 build --release; done
+          else
+            for t in $TARGETS; do cargo build --release --target "$t"; done
+          fi
+      - name: Package
+        run: |
+          out="maywind-cpp-$GITHUB_REF_NAME-$NAME"
+          mkdir -p "$out/lib"
+          cp -R sdk/cpp/include sdk/cpp/CMakeLists.txt "$out/"
+          first="${TARGETS%% *}"
+          case "$NAME" in
+            macos-universal)
+              lipo -create -output "$out/lib/libmaywind_c.a" sdk/cpp/target/*-apple-darwin/release/libmaywind_c.a ;;
+            ios-xcframework)
+              lipo -create -output "$RUNNER_TEMP/libsim.a" \
+                sdk/cpp/target/aarch64-apple-ios-sim/release/libmaywind_c.a sdk/cpp/target/x86_64-apple-ios/release/libmaywind_c.a
+              xcodebuild -create-xcframework \
+                -library sdk/cpp/target/aarch64-apple-ios/release/libmaywind_c.a -headers sdk/cpp/include \
+                -library "$RUNNER_TEMP/libsim.a" -headers sdk/cpp/include \
+                -output "$out/lib/maywind_c.xcframework" ;;
+            android)
+              for t in $TARGETS; do
+                mkdir -p "$out/lib/$t" && cp "sdk/cpp/target/$t/release/libmaywind_c.a" "$out/lib/$t/"
+              done ;;
+            windows-*)
+              cp "sdk/cpp/target/$first/release/maywind_c.lib" "$out/lib/" ;;
+            *)
+              cp "sdk/cpp/target/$first/release/libmaywind_c.a" "$out/lib/" ;;
+          esac
+          tar -czf "$out.tar.gz" "$out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: maywind-cpp-*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # to attach the archives to the release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "The C/C++ SDK's prebuilt libraries."
+          gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz --clobber

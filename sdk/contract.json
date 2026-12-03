@@ -1,0 +1,793 @@
+{
+	"note": "Written by scripts/contract.ts from sdk/wire.ts. Don't edit it: change sdk/wire.ts and run `pnpm run contract`.",
+	"defaultEndpoint": "https://in.maywind.app",
+	"paths": {
+		"events": "/v1/e",
+		"config": "/v1/c"
+	},
+	"platforms": ["ios", "android", "windows", "macos", "linux", "tvos", "visionos", "other"],
+	"runtimes": ["browser", "app"],
+	"eventTypes": ["session_start", "session_end", "progress", "design", "error", "business", "resource", "ad", "perf"],
+	"named": ["progress", "design", "business", "resource", "ad", "perf"],
+	"status": {
+		"progress": ["start", "complete", "fail"],
+		"resource": ["source", "sink"],
+		"ad": ["show", "click", "reward", "fail"],
+		"error": ["info", "warning", "error", "critical"]
+	},
+	"name": "^[A-Za-z0-9_.:/-]{1,64}$",
+	"maxEvents": 100,
+	"maxExperiments": 10,
+	"maxQueue": 500,
+	"maxMessage": 300,
+	"flushIntervalMs": 10000,
+	"newSessionAfterMs": 300000,
+	"storage": {
+		"queue": "mw_q",
+		"install": "mw_id",
+		"optOut": "mw_off",
+		"config": "mw_cfg",
+		"ab": "mw_ab"
+	},
+	"problem": [
+		{
+			"event": {
+				"type": "session_start"
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "session_end",
+				"value": 1200
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "teleport"
+			},
+			"expect": "bad event type"
+		},
+		{
+			"event": {
+				"type": ""
+			},
+			"expect": "bad event type"
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "shop:open"
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "boss:damage",
+				"value": 120
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "a.b_c:d/e-f"
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+			},
+			"expect": "bad name"
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": ""
+			},
+			"expect": "bad name"
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "bad name!"
+			},
+			"expect": "bad name"
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "zażółć"
+			},
+			"expect": "bad name"
+		},
+		{
+			"event": {
+				"type": "design"
+			},
+			"expect": "bad name"
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "x",
+				"item": "fine_item"
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "x",
+				"item": "bad item!"
+			},
+			"expect": "bad item"
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "x",
+				"value": -3.5
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "progress",
+				"name": "level-1",
+				"status": "start"
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "progress",
+				"name": "level-1",
+				"status": "complete",
+				"value": 980
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "progress",
+				"name": "level-1",
+				"status": "fail"
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "progress",
+				"name": "level-1",
+				"status": "won"
+			},
+			"expect": "bad status"
+		},
+		{
+			"event": {
+				"type": "progress",
+				"name": "level-1"
+			},
+			"expect": "bad status"
+		},
+		{
+			"event": {
+				"type": "business",
+				"name": "coin_pack",
+				"value": 1.99,
+				"currency": "USD",
+				"item": "shop"
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "business",
+				"name": "coin_pack",
+				"value": 0,
+				"currency": "EUR"
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "business",
+				"name": "coin_pack",
+				"value": -1,
+				"currency": "USD"
+			},
+			"expect": "business needs a value >= 0"
+		},
+		{
+			"event": {
+				"type": "business",
+				"name": "coin_pack",
+				"currency": "USD"
+			},
+			"expect": "business needs a value >= 0"
+		},
+		{
+			"event": {
+				"type": "business",
+				"name": "coin_pack",
+				"value": 1,
+				"currency": "usd"
+			},
+			"expect": "business needs an ISO 4217 currency"
+		},
+		{
+			"event": {
+				"type": "business",
+				"name": "coin_pack",
+				"value": 1,
+				"currency": "DOLLARS"
+			},
+			"expect": "business needs an ISO 4217 currency"
+		},
+		{
+			"event": {
+				"type": "business",
+				"name": "coin_pack",
+				"value": 1
+			},
+			"expect": "business needs an ISO 4217 currency"
+		},
+		{
+			"event": {
+				"type": "resource",
+				"name": "coins",
+				"status": "source",
+				"value": 50,
+				"item": "level_reward"
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "resource",
+				"name": "coins",
+				"status": "sink",
+				"value": 200,
+				"item": "powerup"
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "resource",
+				"name": "coins",
+				"status": "source",
+				"value": 0
+			},
+			"expect": "resource needs a value > 0"
+		},
+		{
+			"event": {
+				"type": "resource",
+				"name": "coins",
+				"status": "sink",
+				"value": -5
+			},
+			"expect": "resource needs a value > 0"
+		},
+		{
+			"event": {
+				"type": "resource",
+				"name": "coins",
+				"status": "sink"
+			},
+			"expect": "resource needs a value > 0"
+		},
+		{
+			"event": {
+				"type": "resource",
+				"name": "coins",
+				"status": "gift",
+				"value": 5
+			},
+			"expect": "bad status"
+		},
+		{
+			"event": {
+				"type": "ad",
+				"name": "level_end",
+				"status": "show",
+				"value": 0.01,
+				"item": "admob"
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "ad",
+				"name": "level_end",
+				"status": "reward"
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "ad",
+				"name": "level_end",
+				"status": "skip"
+			},
+			"expect": "bad status"
+		},
+		{
+			"event": {
+				"type": "error",
+				"name": "Boss fight crashed"
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "error",
+				"name": "Boss fight crashed",
+				"status": "critical"
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "error",
+				"name": "Boss fight crashed",
+				"status": "fatal"
+			},
+			"expect": "bad status"
+		},
+		{
+			"event": {
+				"type": "error",
+				"name": ""
+			},
+			"expect": "bad error message"
+		},
+		{
+			"event": {
+				"type": "error",
+				"name": " \n\t"
+			},
+			"expect": "bad error message"
+		},
+		{
+			"event": {
+				"type": "error",
+				"name": "has spaces and symbols! (fine for errors)"
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "error"
+			},
+			"expect": "bad error message"
+		},
+		{
+			"event": {
+				"type": "perf",
+				"name": "fps",
+				"value": 59.9
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "perf",
+				"name": "fps",
+				"value": 0
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "perf",
+				"name": "fps",
+				"value": -1
+			},
+			"expect": "perf needs a value >= 0"
+		},
+		{
+			"event": {
+				"type": "perf",
+				"name": "fps"
+			},
+			"expect": "perf needs a value >= 0"
+		}
+	],
+	"assign": [
+		{
+			"install": "0f3a9c2e7b1d4a6f8e2c0b9d7a5f3e1c",
+			"experiment": {
+				"id": "level6_difficulty",
+				"variants": [
+					{
+						"name": "control",
+						"weight": 50
+					},
+					{
+						"name": "easier",
+						"weight": 50
+					}
+				]
+			},
+			"expect": "easier"
+		},
+		{
+			"install": "0f3a9c2e7b1d4a6f8e2c0b9d7a5f3e1c",
+			"experiment": {
+				"id": "shop_layout",
+				"variants": [
+					{
+						"name": "grid",
+						"weight": 1
+					},
+					{
+						"name": "list",
+						"weight": 1
+					},
+					{
+						"name": "carousel",
+						"weight": 1
+					}
+				]
+			},
+			"expect": "grid"
+		},
+		{
+			"install": "0f3a9c2e7b1d4a6f8e2c0b9d7a5f3e1c",
+			"experiment": {
+				"id": "rollout",
+				"variants": [
+					{
+						"name": "off",
+						"weight": 90
+					},
+					{
+						"name": "on",
+						"weight": 10
+					}
+				]
+			},
+			"expect": "off"
+		},
+		{
+			"install": "0f3a9c2e7b1d4a6f8e2c0b9d7a5f3e1c",
+			"experiment": {
+				"id": "nobody_yet",
+				"variants": [
+					{
+						"name": "first",
+						"weight": 0
+					},
+					{
+						"name": "second",
+						"weight": 0
+					}
+				]
+			},
+			"expect": "first"
+		},
+		{
+			"install": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+			"experiment": {
+				"id": "level6_difficulty",
+				"variants": [
+					{
+						"name": "control",
+						"weight": 50
+					},
+					{
+						"name": "easier",
+						"weight": 50
+					}
+				]
+			},
+			"expect": "easier"
+		},
+		{
+			"install": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+			"experiment": {
+				"id": "shop_layout",
+				"variants": [
+					{
+						"name": "grid",
+						"weight": 1
+					},
+					{
+						"name": "list",
+						"weight": 1
+					},
+					{
+						"name": "carousel",
+						"weight": 1
+					}
+				]
+			},
+			"expect": "carousel"
+		},
+		{
+			"install": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+			"experiment": {
+				"id": "rollout",
+				"variants": [
+					{
+						"name": "off",
+						"weight": 90
+					},
+					{
+						"name": "on",
+						"weight": 10
+					}
+				]
+			},
+			"expect": "off"
+		},
+		{
+			"install": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+			"experiment": {
+				"id": "nobody_yet",
+				"variants": [
+					{
+						"name": "first",
+						"weight": 0
+					},
+					{
+						"name": "second",
+						"weight": 0
+					}
+				]
+			},
+			"expect": "first"
+		},
+		{
+			"install": "ffffffffffffffffffffffffffffffff",
+			"experiment": {
+				"id": "level6_difficulty",
+				"variants": [
+					{
+						"name": "control",
+						"weight": 50
+					},
+					{
+						"name": "easier",
+						"weight": 50
+					}
+				]
+			},
+			"expect": "control"
+		},
+		{
+			"install": "ffffffffffffffffffffffffffffffff",
+			"experiment": {
+				"id": "shop_layout",
+				"variants": [
+					{
+						"name": "grid",
+						"weight": 1
+					},
+					{
+						"name": "list",
+						"weight": 1
+					},
+					{
+						"name": "carousel",
+						"weight": 1
+					}
+				]
+			},
+			"expect": "list"
+		},
+		{
+			"install": "ffffffffffffffffffffffffffffffff",
+			"experiment": {
+				"id": "rollout",
+				"variants": [
+					{
+						"name": "off",
+						"weight": 90
+					},
+					{
+						"name": "on",
+						"weight": 10
+					}
+				]
+			},
+			"expect": "off"
+		},
+		{
+			"install": "ffffffffffffffffffffffffffffffff",
+			"experiment": {
+				"id": "nobody_yet",
+				"variants": [
+					{
+						"name": "first",
+						"weight": 0
+					},
+					{
+						"name": "second",
+						"weight": 0
+					}
+				]
+			},
+			"expect": "first"
+		}
+	],
+	"batches": [
+		{
+			"queue": [["s1", "1.0.0", 3]],
+			"expect": [3]
+		},
+		{
+			"queue": [["s1", "1.0.0", 100]],
+			"expect": [100]
+		},
+		{
+			"queue": [["s1", "1.0.0", 250]],
+			"expect": [100, 100, 50]
+		},
+		{
+			"queue": [["s1", "1.0.0", 2], ["s2", "1.0.0", 3]],
+			"expect": [2, 3]
+		},
+		{
+			"queue": [["s1", "1.0.0", 2], ["s1", "1.0.1", 1]],
+			"expect": [2, 1]
+		},
+		{
+			"queue": [["s1", "1.0.0", 1], ["s2", "1.0.0", 1], ["s1", "1.0.0", 1]],
+			"expect": [1, 1, 1]
+		}
+	],
+	"api": [
+		{
+			"ts": "init",
+			"rust": "init",
+			"swift": "start",
+			"godot": "start",
+			"cpp": "init"
+		},
+		{
+			"ts": "ready",
+			"rust": "wait_ready",
+			"swift": "ready",
+			"godot": "config_ready",
+			"cpp": "wait_ready"
+		},
+		{
+			"ts": "config",
+			"rust": "config",
+			"swift": "config",
+			"godot": "config",
+			"cpp": "config"
+		},
+		{
+			"ts": "onConfig",
+			"rust": "on_config",
+			"swift": "onConfig",
+			"godot": "config_changed",
+			"cpp": "on_config"
+		},
+		{
+			"ts": "variant",
+			"rust": "variant",
+			"swift": "variant",
+			"godot": "variant",
+			"cpp": "variant"
+		},
+		{
+			"ts": "flush",
+			"rust": "flush",
+			"swift": "flush",
+			"godot": "flush",
+			"cpp": "flush"
+		},
+		{
+			"ts": "progress",
+			"rust": "progress",
+			"swift": "progress",
+			"godot": "progress",
+			"cpp": "progress"
+		},
+		{
+			"ts": "design",
+			"rust": "design",
+			"swift": "design",
+			"godot": "design",
+			"cpp": "design"
+		},
+		{
+			"ts": "purchase",
+			"rust": "purchase",
+			"swift": "purchase",
+			"godot": "purchase",
+			"cpp": "purchase"
+		},
+		{
+			"ts": "earn",
+			"rust": "earn",
+			"swift": "earn",
+			"godot": "earn",
+			"cpp": "earn"
+		},
+		{
+			"ts": "spend",
+			"rust": "spend",
+			"swift": "spend",
+			"godot": "spend",
+			"cpp": "spend"
+		},
+		{
+			"ts": "ad",
+			"rust": "ad",
+			"swift": "ad",
+			"godot": "ad",
+			"cpp": "ad"
+		},
+		{
+			"ts": "error",
+			"rust": "error",
+			"swift": "error",
+			"godot": "error",
+			"cpp": "error"
+		},
+		{
+			"ts": "optOut",
+			"rust": "opt_out",
+			"swift": "optOut",
+			"godot": "opt_out",
+			"cpp": "opt_out"
+		},
+		{
+			"ts": "isOptedOut",
+			"rust": "is_opted_out",
+			"swift": "isOptedOut",
+			"godot": "is_opted_out",
+			"cpp": "is_opted_out"
+		},
+		{
+			"ts": "-",
+			"rust": "pause",
+			"swift": "-",
+			"godot": "-",
+			"cpp": "pause",
+			"why": "the page's visibility tells the TS SDK; Swift and Godot hear the app's lifecycle themselves"
+		},
+		{
+			"ts": "-",
+			"rust": "resume",
+			"swift": "-",
+			"godot": "-",
+			"cpp": "resume",
+			"why": "as pause"
+		},
+		{
+			"ts": "-",
+			"rust": "shutdown",
+			"swift": "-",
+			"godot": "-",
+			"cpp": "shutdown",
+			"why": "pagehide and sendBeacon send the last events from a page; Swift and Godot hear the app quit"
+		},
+		{
+			"ts": "-",
+			"rust": "frame",
+			"swift": "-",
+			"godot": "-",
+			"cpp": "frame",
+			"why": "requestAnimationFrame counts a page's frames; Swift uses CADisplayLink, Godot its own _process"
+		}
+	]
+}

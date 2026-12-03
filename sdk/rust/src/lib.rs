@@ -1,0 +1,1008 @@
+//! Maywind for Rust: game analytics, remote config and A/B tests, for a Maywind server you run yourself.
+//!
+//! A port of the TypeScript SDK (`sdk/maywind.ts`), which is the reference: the same calls, events, queue, sessions
+//! and variant pick. This crate's tests check it against `sdk/contract.json`, which is written from the TS SDK.
+//!
+//! ```no_run
+//! use maywind::{AdAction, Progress, Severity};
+//!
+//! maywind::init(maywind::Options {
+//!     key: "pk_...".into(),
+//!     version: env!("CARGO_PKG_VERSION").into(),
+//!     endpoint: "https://your-maywind.example".into(),
+//!     ..Default::default()
+//! })
+//! .expect("a key, a version and a folder for the queue");
+//!
+//! maywind::progress("level-3", Progress::Complete, Some(980.0));
+//! maywind::design("shop:open", None);
+//! maywind::purchase("coin_pack", 1.99, "USD", None);
+//! maywind::earn("coins", 50.0, Some("level_reward"));
+//! maywind::spend("coins", 200.0, Some("powerup"));
+//! maywind::ad("level_end", AdAction::Show, Some("admob"), Some(0.01));
+//! maywind::error("Boss fight crashed", Severity::Error);
+//!
+//! let speed: f64 = maywind::config("level6_wind_speed", 1.0);
+//! maywind::frame(); // once per frame, for frame rate on the Performance dashboard
+//! maywind::pause(); // the window lost focus or the app went to the background
+//! maywind::resume();
+//! maywind::shutdown(); // before the game exits
+//! ```
+//!
+//! Every call returns at once: events are queued in memory and on disk, and a background thread sends them every
+//! 10 seconds, on `pause`, and on `shutdown`. Calls before `init` do nothing. The platform is the OS this was
+//! compiled for; the runtime is always `app`.
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::{fmt, fs, io, thread};
+
+#[cfg(test)]
+mod tests;
+
+// --- the contract (sdk/wire.ts). The tests check every value here against sdk/contract.json.
+
+const DEFAULT_ENDPOINT: &str = "https://in.maywind.app";
+const EVENTS_PATH: &str = "/v1/e";
+const CONFIG_PATH: &str = "/v1/c";
+const RUNTIME: &str = "app";
+const MAX_EVENTS: usize = 100;
+const MAX_QUEUE: usize = 500;
+const MAX_MESSAGE: usize = 300;
+const FLUSH_INTERVAL: Duration = Duration::from_millis(10_000);
+const NEW_SESSION_AFTER_MS: u64 = 5 * 60 * 1000;
+const EVENT_TYPES: [&str; 9] = [
+	"session_start",
+	"session_end",
+	"progress",
+	"design",
+	"error",
+	"business",
+	"resource",
+	"ad",
+	"perf",
+];
+const NAMED: [&str; 6] = ["progress", "design", "business", "resource", "ad", "perf"];
+const STATUS: [(&str, &[&str]); 4] = [
+	("progress", &["start", "complete", "fail"]),
+	("resource", &["source", "sink"]),
+	("ad", &["show", "click", "reward", "fail"]),
+	("error", &["info", "warning", "error", "critical"]),
+];
+const QUEUE_FILE: &str = "mw_q";
+const INSTALL_FILE: &str = "mw_id";
+const OPT_OUT_FILE: &str = "mw_off";
+const CONFIG_FILE: &str = "mw_cfg";
+const AB_FILE: &str = "mw_ab";
+
+/// How long `shutdown` waits for the last send.
+const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
+/// How long any other request may take.
+const REQUEST_WAIT: Duration = Duration::from_secs(30);
+
+/// The OS this was compiled for, as the contract names it.
+const PLATFORM: &str = if cfg!(all(target_os = "ios", target_abi = "macabi")) {
+	"macos" // Mac Catalyst: the player is at a Mac
+} else if cfg!(target_os = "ios") {
+	"ios"
+} else if cfg!(target_os = "android") {
+	"android"
+} else if cfg!(target_os = "windows") {
+	"windows"
+} else if cfg!(target_os = "macos") {
+	"macos"
+} else if cfg!(target_os = "linux") {
+	"linux" // the Steam Deck too
+} else if cfg!(target_os = "tvos") {
+	"tvos"
+} else if cfg!(target_os = "visionos") {
+	"visionos"
+} else {
+	"other"
+};
+
+// --- the public API
+
+/// Where the player is in a stage or level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+	Start,
+	Complete,
+	Fail,
+}
+
+/// What happened with an ad.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdAction {
+	Show,
+	Click,
+	Reward,
+	Fail,
+}
+
+/// How bad an error is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Severity {
+	Info,
+	Warning,
+	Error,
+	Critical,
+}
+
+impl Progress {
+	fn as_str(self) -> &'static str {
+		match self {
+			Self::Start => "start",
+			Self::Complete => "complete",
+			Self::Fail => "fail",
+		}
+	}
+}
+impl AdAction {
+	fn as_str(self) -> &'static str {
+		match self {
+			Self::Show => "show",
+			Self::Click => "click",
+			Self::Reward => "reward",
+			Self::Fail => "fail",
+		}
+	}
+}
+impl Severity {
+	fn as_str(self) -> &'static str {
+		match self {
+			Self::Info => "info",
+			Self::Warning => "warning",
+			Self::Error => "error",
+			Self::Critical => "critical",
+		}
+	}
+}
+
+/// What `init` needs. `key` and `version` are required; the rest have defaults.
+#[derive(Clone, Debug)]
+pub struct Options {
+	/// The game's public key, from the admin's Setup page. It ships in the game.
+	pub key: String,
+	/// The game's version, as players have it: letters, digits and `. _ + -`, up to 32 characters.
+	pub version: String,
+	/// Where your Maywind runs.
+	pub endpoint: String,
+	/// How often queued events are sent. Default 10 seconds.
+	pub flush_interval: Duration,
+	/// Where the queue, the install id and the cached config are kept. Default: the OS's app-data folder
+	/// (`%APPDATA%`, `~/Library/Application Support`, `$XDG_DATA_HOME` or `~/.local/share`), then `maywind/<key>`.
+	/// Android has no such folder that a library can find: pass the app's files directory there.
+	pub data_dir: Option<PathBuf>,
+}
+
+impl Default for Options {
+	fn default() -> Self {
+		Self {
+			key: String::new(),
+			version: String::new(),
+			endpoint: DEFAULT_ENDPOINT.into(),
+			flush_interval: FLUSH_INTERVAL,
+			data_dir: None,
+		}
+	}
+}
+
+/// Why `init` could not start.
+#[derive(Debug)]
+pub enum InitError {
+	/// `key` or `version` is empty.
+	MissingKeyOrVersion,
+	/// No `data_dir` was given and the OS has no app-data folder this library can find (Android).
+	NoDataDir,
+	/// The data folder could not be made.
+	DataDir(io::Error),
+}
+
+impl fmt::Display for InitError {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::MissingKeyOrVersion => write!(f, "maywind::init needs key and version"),
+			Self::NoDataDir => write!(
+				f,
+				"maywind::init needs data_dir on this OS (on Android: the app's files directory)"
+			),
+			Self::DataDir(e) => write!(f, "maywind could not make its data folder: {e}"),
+		}
+	}
+}
+
+impl std::error::Error for InitError {}
+
+/// A function `on_config` runs. Call `stop` to stop it running.
+#[derive(Debug)]
+pub struct ConfigListener(u64);
+
+impl ConfigListener {
+	pub fn stop(self) {
+		with(|c| lock(&c.listeners).retain(|(id, _)| *id != self.0));
+	}
+}
+
+static SDK: OnceLock<Arc<Core>> = OnceLock::new();
+static STARTING: Mutex<()> = Mutex::new(());
+
+/// Starts the SDK: a session, the remote config download, and the thread that sends events. Runs once; later calls
+/// do nothing.
+pub fn init(options: Options) -> Result<(), InitError> {
+	let _one_at_a_time = lock(&STARTING);
+	if SDK.get().is_none() {
+		let _ = SDK.set(Core::start(options)?);
+	}
+	Ok(())
+}
+
+/// Waits until the first remote config download has finished or failed, at most `timeout`. Returns whether it did.
+pub fn wait_ready(timeout: Duration) -> bool {
+	SDK.get().is_some_and(|c| c.wait_ready(timeout))
+}
+
+/// A remote config value, or `fallback` when the key isn't set, nothing has been downloaded yet, or the value is not
+/// of type `T`.
+pub fn config<T: DeserializeOwned>(key: &str, fallback: T) -> T {
+	SDK.get()
+		.and_then(|c| lock(&c.state).values.get(key).cloned())
+		.and_then(|v| serde_json::from_value(v).ok())
+		.unwrap_or(fallback)
+}
+
+/// Runs `f` whenever config values arrive or change, on the SDK's own thread.
+pub fn on_config(f: impl Fn() + Send + Sync + 'static) -> ConfigListener {
+	let mut out = ConfigListener(0);
+	with(|c| {
+		let mut ls = lock(&c.listeners);
+		let id = ls.last().map_or(1, |(id, _)| id + 1);
+		ls.push((id, Arc::new(f)));
+		out = ConfigListener(id);
+	});
+	out
+}
+
+/// The A/B variant this install is in, or `None` when the experiment isn't running.
+pub fn variant(experiment: &str) -> Option<String> {
+	SDK.get().and_then(|c| lock(&c.state).assigned.get(experiment).cloned())
+}
+
+/// Sends queued events now and waits for the replies. Failed sends stay queued and are retried later.
+pub fn flush() {
+	with(|c| c.flush(REQUEST_WAIT));
+}
+
+/// Progress through a stage or level. `value` is optional: a score, or seconds taken.
+pub fn progress(stage: &str, status: Progress, value: Option<f64>) {
+	push(Event::new("progress").name(stage).status(status.as_str()).value(value));
+}
+
+/// A custom event, such as `design("shop:open", None)` or `design("boss:damage", Some(120.0))`. Names: letters,
+/// digits and `_ . : / -`, up to 64 characters.
+pub fn design(name: &str, value: Option<f64>) {
+	push(Event::new("design").name(name).value(value));
+}
+
+/// A real-money purchase. `amount` is in whole currency units (1.99), `currency` an ISO code ("USD"). `place` is
+/// optional: "shop", "level_fail".
+pub fn purchase(item: &str, amount: f64, currency: &str, place: Option<&str>) {
+	let mut e = Event::new("business").name(item).value(Some(amount)).item(place);
+	e.currency = Some(currency.to_uppercase());
+	push(e);
+}
+
+/// In-game currency given to the player, such as `earn("coins", 50.0, Some("level_reward"))`.
+pub fn earn(currency: &str, amount: f64, from: Option<&str>) {
+	push(
+		Event::new("resource")
+			.name(currency)
+			.status("source")
+			.value(Some(amount))
+			.item(from),
+	);
+}
+
+/// In-game currency the player spent, such as `spend("coins", 200.0, Some("powerup"))`.
+pub fn spend(currency: &str, amount: f64, on: Option<&str>) {
+	push(
+		Event::new("resource")
+			.name(currency)
+			.status("sink")
+			.value(Some(amount))
+			.item(on),
+	);
+}
+
+/// An ad event. `revenue` is optional, in your main currency, if the ad network reports it.
+pub fn ad(placement: &str, action: AdAction, network: Option<&str>, revenue: Option<f64>) {
+	push(
+		Event::new("ad")
+			.name(placement)
+			.status(action.as_str())
+			.value(revenue)
+			.item(network),
+	);
+}
+
+/// An error, cut to 300 characters. It is written to disk at once, so a crash right after doesn't lose it.
+pub fn error(message: &str, severity: Severity) {
+	let message: String = message.chars().take(MAX_MESSAGE).collect();
+	with(|c| {
+		c.push(Event::new("error").name(&message).status(severity.as_str()));
+		c.save();
+	});
+}
+
+/// `true`: stop sending and drop queued events, remembered across launches. `false`: start again.
+pub fn opt_out(off: bool) {
+	with(|c| c.opt_out(off));
+}
+
+/// Whether the player has opted out.
+pub fn is_opted_out() -> bool {
+	SDK.get().is_some_and(|c| lock(&c.state).opted_out)
+}
+
+/// Call when the game goes to the background or its window loses focus: ends the session, reports frame rate and
+/// sends what is queued. The browser tells the TS SDK this by itself; a native game has to say so.
+pub fn pause() {
+	with(|c| c.pause());
+}
+
+/// Call when the game comes back. After more than 5 minutes away, a new session starts.
+pub fn resume() {
+	with(|c| c.resume());
+}
+
+/// Call once per frame to report frame rate and the share of slow frames (over 50 ms). Optional.
+pub fn frame() {
+	with(|c| lock(&c.state).frames.tick(Instant::now()));
+}
+
+/// Call before the game exits: ends the session and sends what is queued, waiting at most 2 seconds. Whatever
+/// isn't sent by then is sent at the next launch.
+pub fn shutdown() {
+	with(|c| c.shutdown());
+}
+
+// --- events
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Event {
+	#[serde(rename = "type")]
+	kind: String,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	name: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	status: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	value: Option<f64>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	item: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	currency: Option<String>,
+	#[serde(default)]
+	ts: u64,
+	// The session and version it happened in: kept in the queue, left out of what is sent.
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	s: String,
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	v: String,
+}
+
+impl Event {
+	fn new(kind: &str) -> Self {
+		Self {
+			kind: kind.into(),
+			..Self::default()
+		}
+	}
+	fn name(mut self, name: &str) -> Self {
+		self.name = Some(name.into());
+		self
+	}
+	fn status(mut self, status: &str) -> Self {
+		self.status = Some(status.into());
+		self
+	}
+	fn value(mut self, value: Option<f64>) -> Self {
+		self.value = value;
+		self
+	}
+	fn item(mut self, item: Option<&str>) -> Self {
+		self.item = item.map(Into::into);
+		self
+	}
+}
+
+/// Names of events, stages, items and experiments: letters, digits and `_ . : / -`, 1 to 64 characters.
+fn is_name(s: &str) -> bool {
+	(1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:/-".contains(&b))
+}
+
+/// Control characters and line separators, which never belong in an error message.
+fn is_control(c: char) -> bool {
+	matches!(c, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{2028}' | '\u{2029}')
+}
+
+/// Why the server would refuse this event, or `None` when it is fine: `problem()` in sdk/wire.ts. The server refuses
+/// a whole batch for one bad event, so the SDK drops such an event before queueing it.
+fn problem(e: &Event) -> Option<&'static str> {
+	let kind = e.kind.as_str();
+	if !EVENT_TYPES.contains(&kind) {
+		return Some("bad event type");
+	}
+	if e.value.is_some_and(|v| !v.is_finite()) {
+		return Some("bad value");
+	}
+	if e.item.as_deref().is_some_and(|i| !is_name(i)) {
+		return Some("bad item");
+	}
+	if NAMED.contains(&kind) && !e.name.as_deref().is_some_and(is_name) {
+		return Some("bad name");
+	}
+	if let Some((_, allowed)) = STATUS.iter().find(|(t, _)| *t == kind) {
+		// An error with no status is an "error".
+		let ok = (kind == "error" && e.status.is_none()) || e.status.as_deref().is_some_and(|s| allowed.contains(&s));
+		if !ok {
+			return Some("bad status");
+		}
+	}
+	// JS's trim also takes the byte order mark, which Rust doesn't count as whitespace.
+	let blank = |s: &str| s.chars().all(|c| is_control(c) || c.is_whitespace() || c == '\u{feff}');
+	if kind == "error" && e.name.as_deref().is_none_or(blank) {
+		return Some("bad error message");
+	}
+	if kind == "business" {
+		if e.value.is_none_or(|v| v < 0.0) {
+			return Some("business needs a value >= 0");
+		}
+		let iso = |c: &str| c.len() == 3 && c.bytes().all(|b| b.is_ascii_uppercase());
+		if !e.currency.as_deref().is_some_and(iso) {
+			return Some("business needs an ISO 4217 currency");
+		}
+	}
+	if kind == "resource" && e.value.is_none_or(|v| v <= 0.0) {
+		return Some("resource needs a value > 0");
+	}
+	if kind == "perf" && e.value.is_none_or(|v| v < 0.0) {
+		return Some("perf needs a value >= 0");
+	}
+	None
+}
+
+/// How many events from the front of the queue go in the next batch: the leading run with one session and one
+/// version (the server takes one of each per batch), at most 100.
+fn leading_run(queue: &[(&str, &str)]) -> usize {
+	let Some(first) = queue.first() else { return 0 };
+	queue.iter().take(MAX_EVENTS).take_while(|e| *e == first).count()
+}
+
+// --- remote config and A/B variants
+
+#[derive(Debug, Default, Deserialize)]
+struct Remote {
+	#[serde(default)]
+	values: Map<String, Value>,
+	#[serde(default)]
+	experiments: Vec<Experiment>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Experiment {
+	id: String,
+	variants: Vec<Variant>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Variant {
+	name: String,
+	weight: f64,
+	#[serde(default)]
+	values: Map<String, Value>,
+}
+
+/// FNV-1a: a stable hash, so an install always lands in the same variant without the server knowing who it is.
+// ponytail: over UTF-8 bytes where the TS SDK hashes UTF-16 code units. Install and experiment ids are ASCII, where
+// the two are the same; the contract's assign cases catch any difference.
+fn fnv1a(s: &str) -> u32 {
+	s.bytes()
+		.fold(2_166_136_261u32, |h, b| (h ^ u32::from(b)).wrapping_mul(16_777_619))
+}
+
+/// The variant an install gets: a point on the weights, picked by the hash of install and experiment.
+fn variant_for<'a>(install: &str, exp: &'a Experiment) -> Option<&'a Variant> {
+	let total: f64 = exp.variants.iter().map(|v| v.weight).sum();
+	let mut x = (f64::from(fnv1a(&format!("{install}:{}", exp.id))) / 4_294_967_296.0) * total;
+	exp.variants
+		.iter()
+		.find(|v| {
+			x -= v.weight;
+			x < 0.0
+		})
+		.or(exp.variants.first())
+}
+
+// --- the SDK's state
+
+/// Frame rate since the game was last paused.
+#[derive(Debug, Default)]
+struct Frames {
+	n: u64,
+	slow: u64,
+	ms: f64,
+	last: Option<Instant>,
+}
+
+impl Frames {
+	fn tick(&mut self, now: Instant) {
+		if let Some(last) = self.last {
+			let dt = now.duration_since(last).as_secs_f64() * 1000.0;
+			self.n += 1;
+			self.ms += dt;
+			if dt > 50.0 {
+				self.slow += 1;
+			}
+		}
+		self.last = Some(now);
+	}
+}
+
+#[derive(Debug)]
+struct Queued {
+	id: u64,
+	e: Event,
+}
+
+#[derive(Debug, Default)]
+struct State {
+	queue: Vec<Queued>,
+	next_id: u64,
+	session: String,
+	session_start: u64,
+	paused_at: Option<u64>,
+	opted_out: bool,
+	values: Map<String, Value>,
+	assigned: BTreeMap<String, String>,
+	frames: Frames,
+	warned: bool,
+	dirty: bool,
+	kick: bool,
+	stopped: bool,
+}
+
+type Listener = Arc<dyn Fn() + Send + Sync>;
+
+struct Core {
+	key: String,
+	version: String,
+	endpoint: String,
+	flush_interval: Duration,
+	dir: PathBuf,
+	install: String,
+	agent: ureq::Agent,
+	state: Mutex<State>,
+	wake: Condvar,
+	ready: Mutex<bool>,
+	ready_cv: Condvar,
+	sending: Mutex<()>,
+	listeners: Mutex<Vec<(u64, Listener)>>,
+}
+
+/// A poisoned lock means a game's callback panicked while the SDK held it; the state is still usable.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+	m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn with(f: impl FnOnce(&Arc<Core>)) {
+	if let Some(c) = SDK.get() {
+		f(c);
+	}
+}
+
+fn push(e: Event) {
+	with(|c| c.push(e));
+}
+
+fn now_ms() -> u64 {
+	SystemTime::now()
+		.duration_since(UNIX_EPOCH)
+		.map_or(0, |d| d.as_millis() as u64)
+}
+
+fn random_id() -> String {
+	let mut b = [0u8; 16];
+	if getrandom::fill(&mut b).is_err() {
+		// ponytail: no OS random source. The time in nanoseconds and the process id are enough to keep installs apart.
+		let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+		b = (nanos ^ (u128::from(std::process::id()) << 64)).to_le_bytes();
+	}
+	b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn default_dir() -> Option<PathBuf> {
+	let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+	if cfg!(target_os = "windows") {
+		env("APPDATA")
+	} else if cfg!(target_os = "android") {
+		None
+	} else if cfg!(target_vendor = "apple") {
+		env("HOME").map(|h| h.join("Library/Application Support"))
+	} else {
+		env("XDG_DATA_HOME").or_else(|| env("HOME").map(|h| h.join(".local/share")))
+	}
+}
+
+/// Writes through a temporary file, so a crash mid-write never leaves a damaged file.
+fn write_file(path: &Path, data: &str) {
+	let tmp = path.with_extension("tmp");
+	if fs::write(&tmp, data).and_then(|()| fs::rename(&tmp, path)).is_err() {
+		log::warn!("maywind: could not write {}", path.display());
+	}
+}
+
+fn read_file(path: &Path) -> Option<String> {
+	fs::read_to_string(path).ok()
+}
+
+/// The key as a query parameter.
+fn encode(s: &str) -> String {
+	s.bytes()
+		.map(|b| match b {
+			b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+			_ => format!("%{b:02X}"),
+		})
+		.collect()
+}
+
+#[derive(Serialize)]
+struct Batch<'a> {
+	key: &'a str,
+	install: &'a str,
+	session: &'a str,
+	platform: &'static str,
+	runtime: &'static str,
+	version: &'a str,
+	events: Vec<Event>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	ab: Option<&'a BTreeMap<String, String>>,
+}
+
+impl Core {
+	fn start(o: Options) -> Result<Arc<Self>, InitError> {
+		let core = Arc::new(Self::open(o)?);
+		let worker = Arc::clone(&core);
+		thread::Builder::new()
+			.name("maywind".into())
+			.spawn(move || worker.run())
+			.map_err(InitError::DataDir)?;
+		Ok(core)
+	}
+
+	/// Everything `start` does but the sending thread.
+	fn open(o: Options) -> Result<Self, InitError> {
+		if o.key.is_empty() || o.version.is_empty() {
+			return Err(InitError::MissingKeyOrVersion);
+		}
+		let dir = match o.data_dir {
+			Some(d) => d,
+			None => {
+				let safe: String = o
+					.key
+					.chars()
+					.filter(|c| c.is_ascii_alphanumeric() || "_-".contains(*c))
+					.collect();
+				default_dir().ok_or(InitError::NoDataDir)?.join("maywind").join(safe)
+			}
+		};
+		fs::create_dir_all(&dir).map_err(InitError::DataDir)?;
+		let install = match read_file(&dir.join(INSTALL_FILE)) {
+			Some(id) if !id.trim().is_empty() => id.trim().to_string(),
+			_ => {
+				let id = random_id();
+				write_file(&dir.join(INSTALL_FILE), &id);
+				id
+			}
+		};
+		// A damaged queue is dropped: starting empty beats not starting.
+		let saved: Vec<Event> = read_file(&dir.join(QUEUE_FILE))
+			.and_then(|t| serde_json::from_str(&t).ok())
+			.unwrap_or_default();
+		let agent: ureq::Agent = ureq::Agent::config_builder()
+			.http_status_as_error(false)
+			.timeout_global(Some(REQUEST_WAIT))
+			.build()
+			.into();
+		let core = Self {
+			key: o.key,
+			version: o.version,
+			endpoint: o.endpoint.trim_end_matches('/').to_string(),
+			flush_interval: o.flush_interval,
+			install,
+			agent,
+			state: Mutex::new(State {
+				opted_out: read_file(&dir.join(OPT_OUT_FILE)).is_some_and(|t| t == "1"),
+				queue: saved
+					.into_iter()
+					.enumerate()
+					.map(|(i, e)| Queued { id: i as u64, e })
+					.collect(),
+				..State::default()
+			}),
+			dir,
+			wake: Condvar::new(),
+			ready: Mutex::new(false),
+			ready_cv: Condvar::new(),
+			sending: Mutex::new(()),
+			listeners: Mutex::new(Vec::new()),
+		};
+		{
+			let mut st = lock(&core.state);
+			st.next_id = st.queue.len() as u64;
+		}
+		if let Some(r) = read_file(&core.dir.join(CONFIG_FILE)).and_then(|t| serde_json::from_str(&t).ok()) {
+			core.apply_remote(&r);
+		}
+		core.start_session(&mut lock(&core.state));
+		Ok(core)
+	}
+
+	/// The sending thread: the config download, then a send every flush interval or when asked.
+	fn run(&self) {
+		self.load_config();
+		self.flush(REQUEST_WAIT);
+		loop {
+			let st = lock(&self.state);
+			let (mut st, _) = self
+				.wake
+				.wait_timeout_while(st, self.flush_interval, |s| !s.kick && !s.stopped)
+				.unwrap_or_else(|e| e.into_inner());
+			if st.stopped {
+				return;
+			}
+			st.kick = false;
+			drop(st);
+			self.flush(REQUEST_WAIT);
+			self.save();
+		}
+	}
+
+	fn push(&self, e: Event) {
+		let mut st = lock(&self.state);
+		self.push_locked(&mut st, e);
+	}
+
+	fn push_locked(&self, st: &mut State, mut e: Event) {
+		if st.opted_out {
+			return;
+		}
+		if let Some(why) = problem(&e) {
+			log::warn!("maywind: dropped a {} event: {why} ({e:?})", e.kind);
+			return;
+		}
+		e.ts = now_ms();
+		e.s = st.session.clone();
+		e.v = self.version.clone();
+		st.queue.push(Queued { id: st.next_id, e });
+		st.next_id += 1;
+		if st.queue.len() > MAX_QUEUE {
+			let over = st.queue.len() - MAX_QUEUE;
+			st.queue.drain(..over);
+		}
+		st.dirty = true;
+	}
+
+	fn start_session(&self, st: &mut State) {
+		st.session = random_id();
+		st.session_start = now_ms();
+		self.push_locked(st, Event::new("session_start"));
+	}
+
+	fn save(&self) {
+		let mut st = lock(&self.state);
+		self.save_locked(&mut st);
+	}
+
+	fn save_locked(&self, st: &mut State) {
+		if !st.dirty {
+			return;
+		}
+		st.dirty = false;
+		let events: Vec<&Event> = st.queue.iter().map(|q| &q.e).collect();
+		write_file(
+			&self.dir.join(QUEUE_FILE),
+			&serde_json::to_string(&events).unwrap_or_else(|_| "[]".into()),
+		);
+	}
+
+	fn wait_ready(&self, timeout: Duration) -> bool {
+		let ready = lock(&self.ready);
+		let (ready, _) = self
+			.ready_cv
+			.wait_timeout_while(ready, timeout, |r| !*r)
+			.unwrap_or_else(|e| e.into_inner());
+		*ready
+	}
+
+	fn load_config(&self) {
+		let url = format!("{}{CONFIG_PATH}?k={}", self.endpoint, encode(&self.key));
+		let got = self.agent.get(&url).call().ok().filter(|r| r.status() == 200);
+		if let Some(text) = got.and_then(|mut r| r.body_mut().read_to_string().ok()) {
+			if let Ok(remote) = serde_json::from_str::<Remote>(&text) {
+				write_file(&self.dir.join(CONFIG_FILE), &text);
+				self.apply_remote(&remote);
+			}
+		}
+		// Offline: the cached copy stays.
+		*lock(&self.ready) = true;
+		self.ready_cv.notify_all();
+	}
+
+	fn apply_remote(&self, r: &Remote) {
+		{
+			let mut st = lock(&self.state);
+			st.values = r.values.clone();
+			st.assigned.clear();
+			for exp in &r.experiments {
+				if let Some(v) = variant_for(&self.install, exp) {
+					st.assigned.insert(exp.id.clone(), v.name.clone());
+					st.values.extend(v.values.clone());
+				}
+			}
+		}
+		// Outside the lock, so a listener can read config.
+		let listeners: Vec<Listener> = lock(&self.listeners).iter().map(|(_, f)| Arc::clone(f)).collect();
+		for f in listeners {
+			if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f())).is_err() {
+				log::error!("maywind: an on_config function panicked");
+			}
+		}
+	}
+
+	/// Sends the queue, a batch at a time, until it is empty or a send fails. A batch the server refuses for good
+	/// (4xx) is dropped; one it can't take now (5xx, 429, offline) stays for the next try.
+	fn flush(&self, wait: Duration) {
+		let _one_at_a_time = lock(&self.sending);
+		loop {
+			let (ids, body, ab) = {
+				let st = lock(&self.state);
+				if st.opted_out || st.queue.is_empty() {
+					return;
+				}
+				let keys: Vec<(&str, &str)> = st.queue.iter().map(|q| (q.e.s.as_str(), q.e.v.as_str())).collect();
+				let n = leading_run(&keys);
+				let first = &st.queue[0].e;
+				let ab = serde_json::to_string(&st.assigned).unwrap_or_default();
+				let report_ab = ab != "{}" && read_file(&self.dir.join(AB_FILE)).as_deref() != Some(ab.as_str());
+				let batch = Batch {
+					key: &self.key,
+					install: &self.install,
+					session: &first.s,
+					platform: PLATFORM,
+					runtime: RUNTIME,
+					version: &first.v,
+					events: st.queue[..n]
+						.iter()
+						.map(|q| Event {
+							s: String::new(),
+							v: String::new(),
+							..q.e.clone()
+						})
+						.collect(),
+					ab: report_ab.then_some(&st.assigned),
+				};
+				let ids: Vec<u64> = st.queue[..n].iter().map(|q| q.id).collect();
+				(
+					ids,
+					serde_json::to_string(&batch).unwrap_or_default(),
+					report_ab.then_some(ab),
+				)
+			};
+			let sent = self
+				.agent
+				.post(format!("{}{EVENTS_PATH}", self.endpoint))
+				.config()
+				.timeout_global(Some(wait))
+				.build()
+				.header("content-type", "text/plain")
+				.send(body.as_str());
+			let Ok(mut res) = sent else { return }; // offline: keep the queue
+			let status = res.status().as_u16();
+			if status >= 500 || status == 429 {
+				return; // retry later
+			}
+			let mut st = lock(&self.state);
+			// Sent, or refused for good. Matched by id: events may have been dropped from the front meanwhile.
+			st.queue.retain(|q| !ids.contains(&q.id));
+			st.dirty = true;
+			// A refusal is nearly always a setup mistake (wrong key, odd version string): say so once.
+			if !(200..300).contains(&status) && !st.warned {
+				st.warned = true;
+				let why = res.body_mut().read_to_string().unwrap_or_else(|_| status.to_string());
+				log::warn!("maywind: the server refused events: {why}");
+			}
+			if let (Some(ab), true) = (ab, (200..300).contains(&status)) {
+				write_file(&self.dir.join(AB_FILE), &ab);
+			}
+			self.save_locked(&mut st);
+		}
+	}
+
+	fn opt_out(&self, off: bool) {
+		let mut st = lock(&self.state);
+		if off {
+			st.opted_out = true;
+			st.queue.clear();
+			write_file(&self.dir.join(OPT_OUT_FILE), "1");
+			let _ = fs::remove_file(self.dir.join(QUEUE_FILE));
+		} else if st.opted_out {
+			st.opted_out = false;
+			let _ = fs::remove_file(self.dir.join(OPT_OUT_FILE));
+			self.start_session(&mut st);
+		}
+	}
+
+	fn pause(&self) {
+		self.record_pause();
+		lock(&self.state).kick = true;
+		self.wake.notify_all();
+	}
+
+	/// The session's end and its frame rate, queued and saved.
+	fn record_pause(&self) {
+		let mut st = lock(&self.state);
+		if st.paused_at.is_some() {
+			return;
+		}
+		let now = now_ms();
+		st.paused_at = Some(now);
+		let f = std::mem::take(&mut st.frames);
+		// Frame rate over the stretch the game was in front, once there is about a second of it.
+		if f.n >= 60 {
+			let round = |x: f64| (x * 1000.0).round() / 1000.0;
+			let fps = Event::new("perf")
+				.name("fps")
+				.value(Some(round(f.n as f64 * 1000.0 / f.ms)));
+			let slow = Event::new("perf")
+				.name("slow_frames")
+				.value(Some(round(f.slow as f64 / f.n as f64 * 100.0)));
+			self.push_locked(&mut st, fps);
+			self.push_locked(&mut st, slow);
+		}
+		let length = now.saturating_sub(st.session_start) as f64;
+		self.push_locked(&mut st, Event::new("session_end").value(Some(length)));
+		self.save_locked(&mut st);
+	}
+
+	fn resume(&self) {
+		let mut st = lock(&self.state);
+		if let Some(at) = st.paused_at.take() {
+			if now_ms().saturating_sub(at) > NEW_SESSION_AFTER_MS {
+				self.start_session(&mut st);
+			}
+		}
+	}
+
+	fn shutdown(&self) {
+		lock(&self.state).stopped = true;
+		self.wake.notify_all();
+		self.record_pause();
+		// The thread may be in the middle of a send: wait for it, then send the rest, 2 seconds in all. Whatever is
+		// left is saved for the next launch.
+		let deadline = Instant::now() + SHUTDOWN_WAIT;
+		while Instant::now() < deadline {
+			if self.sending.try_lock().is_ok() {
+				self.flush(deadline.saturating_duration_since(Instant::now()));
+				break;
+			}
+			thread::sleep(Duration::from_millis(10));
+		}
+		self.save();
+	}
+}
