@@ -6,8 +6,9 @@
     "strict": true,
     "declaration": true,
     "removeComments": true,
-    "outDir": "dist",
+    "rootDir": "dist",
+    "outDir": "../public/sdk",
     "types": []
   },
-  "files": ["maywind.ts"]
+  "files": ["dist/maywind.ts"]
 }

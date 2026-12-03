@@ -3,15 +3,19 @@
 //   node scripts/build.mjs --watch  rebuild the admin app on change
 import { context } from "esbuild";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 const watch = process.argv.includes("--watch");
 rmSync("public", { recursive: true, force: true });
 mkdirSync("public/sdk", { recursive: true });
 
+// The SDK ships as one file: sdk/wire.ts (the format it shares with the Worker) is inlined above sdk/maywind.ts.
+const sdk = readFileSync("sdk/maywind.ts", "utf8");
+const wireImport = /^import .* from "\.\/wire\.ts";\n/m;
+if (!wireImport.test(sdk)) throw new Error("build: sdk/maywind.ts must import ./wire.ts on one line");
+mkdirSync("sdk/dist", { recursive: true });
+writeFileSync("sdk/dist/maywind.ts", sdk.replace(wireImport, () => readFileSync("sdk/wire.ts", "utf8")));
 execFileSync("npx", ["tsc", "-p", "sdk"], { stdio: "inherit" });
-cpSync("sdk/dist/maywind.js", "public/sdk/maywind.js");
-cpSync("sdk/dist/maywind.d.ts", "public/sdk/maywind.d.ts");
 cpSync("example", "public/example", { recursive: true });
 cpSync("admin/index.html", "public/index.html");
 

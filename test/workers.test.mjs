@@ -5,6 +5,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { getPlatformProxy } from "wrangler";
 import worker from "../src/index.ts";
 import { validate, MAX_BODY_BYTES, MAX_EVENTS } from "../src/validate.ts";
+import { PLATFORMS, STATUS } from "../sdk/wire.ts";
 import { projectQuery } from "../src/db.ts";
 import { METRICS } from "../src/catalogue.ts";
 import { DEMO_PARTS } from "../src/demo.ts";
@@ -193,6 +194,16 @@ test("projectQuery takes values by name and numbers the slots itself", async () 
   assert.deepEqual(row, { b: "two", a: 1, again: "two", text: "x:y", n: null });
   await assert.rejects(projectQuery(env.DB, "A", "SELECT :missing AS m", { a: 1 }), /no value for :missing/);
   await assert.rejects(projectQuery(env.DB, "A", "SELECT ?2 AS m", { a: 1 }), /by name/);
+});
+
+test("the SDK and the Worker read the wire format from one file, and the built SDK is self-contained", () => {
+  for (const platform of PLATFORMS) assert.equal(typeof validate(batch({ platform })), "object", platform);
+  for (const [type, statuses] of Object.entries(STATUS)) {
+    for (const status of statuses) assert.equal(typeof validate(batch({}, { type, name: "x", status, value: 1 })), "object", `${type} ${status}`);
+  }
+  assert.ok(!/A-Za-z0-9_\.:|"complete" \||"steam" \|/.test(readFileSync("sdk/maywind.ts", "utf8")), "the SDK source restates no wire rules");
+  for (const f of ["public/sdk/maywind.js", "public/sdk/maywind.d.ts"]) assert.doesNotMatch(readFileSync(f, "utf8"), /^import |from "\.\//m, f);
+  assert.match(readFileSync("public/sdk/maywind.d.ts", "utf8"), /export declare function init/);
 });
 
 // --- admin API

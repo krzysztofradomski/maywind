@@ -16,15 +16,14 @@
 //
 //   maywind.optOut(true); // stops sending and clears queued events, remembered across launches
 
+import { MAX_EVENTS, NAME, type AdAction, type Platform, type ProgressStatus, type Severity, type WireBatch, type WireEvent } from "./wire.ts";
+
 // The one default address. Pass `endpoint` to use your own deployment.
 const DEFAULT_ENDPOINT = "https://in.maywind.app";
 const MAX_QUEUE = 500;
-const BATCH = 100;
 const NEW_SESSION_AFTER_MS = 5 * 60 * 1000;
 const Q = "mw_q", ID = "mw_id", OFF = "mw_off", CFG = "mw_cfg", AB = "mw_ab";
-const NAME = /^[A-Za-z0-9_.:/-]{1,64}$/;
 
-export type Platform = "web" | "ios" | "android" | "steam";
 export type Options = {
   key: string;
   version: string;
@@ -33,7 +32,7 @@ export type Options = {
   flushInterval?: number; // ms, default 10000
 };
 
-type Event = { type: string; name?: string; status?: string; value?: number; item?: string; currency?: string; ts: number; s: string; v: string };
+type Event = WireEvent & { s: string; v: string }; // queued with the session and version it happened in
 type Variant = { name: string; weight: number; values: Record<string, unknown> };
 type Remote = { v: number; values: Record<string, unknown>; experiments: { id: string; variants: Variant[] }[] };
 
@@ -147,13 +146,13 @@ export function variant(experiment: string): string | null {
 function nextBatch() {
   const first = queue[0];
   let n = 0;
-  while (n < queue.length && n < BATCH && queue[n].s === first.s && queue[n].v === first.v) n++;
+  while (n < queue.length && n < MAX_EVENTS && queue[n].s === first.s && queue[n].v === first.v) n++;
   const events = queue.slice(0, n).map(({ s, v, ...e }) => e);
   // Variants are reported once, and again only if they change.
   const ab = JSON.stringify(assigned);
   const reportAb = ab !== "{}" && ab !== store.get(AB);
-  const body = JSON.stringify({ key: opts!.key, install: installId(), session: first.s, platform: opts!.platform, version: first.v, events, ...(reportAb ? { ab: assigned } : {}) });
-  return { n, body, ab: reportAb ? ab : null };
+  const batch: WireBatch = { key: opts!.key, install: installId(), session: first.s, platform: opts!.platform, version: first.v, events, ...(reportAb ? { ab: assigned } : {}) };
+  return { n, body: JSON.stringify(batch), ab: reportAb ? ab : null };
 }
 
 /** Sends queued events. Failed sends stay queued and are retried on the next flush or launch. */
@@ -217,7 +216,7 @@ export function init(o: Options): void {
 // --- events
 
 /** Progress through a stage or level. `value` is optional: a score, or seconds taken. */
-export function progress(stage: string, status: "start" | "complete" | "fail", value?: number): void {
+export function progress(stage: string, status: ProgressStatus, value?: number): void {
   push({ type: "progress", name: stage, status, value });
 }
 
@@ -242,11 +241,11 @@ export function spend(currency: string, amount: number, on?: string): void {
 }
 
 /** An ad event. `revenue` is optional, in your main currency, if the ad network reports it. */
-export function ad(placement: string, action: "show" | "click" | "reward" | "fail", o: { network?: string; revenue?: number } = {}): void {
+export function ad(placement: string, action: AdAction, o: { network?: string; revenue?: number } = {}): void {
   push({ type: "ad", name: placement, status: action, value: o.revenue, item: o.network });
 }
 
-export function error(message: string, severity: "info" | "warning" | "error" | "critical" = "error"): void {
+export function error(message: string, severity: Severity = "error"): void {
   push({ type: "error", name: String(message).slice(0, 300), status: severity });
 }
 

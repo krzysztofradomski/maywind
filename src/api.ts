@@ -4,7 +4,7 @@ import { ConfigError, deleteExperiment, getConfig, listExperiments, publishConfi
 import { eraseProject, getProject, listProjects, projectQuery, randomHex, renameProject, setUpGame } from "./db.ts";
 import { DEMO_ID, DEMO_PARTS, seedDemo, simulateLive } from "./demo.ts";
 import { addDays, experimentResults, insights, live, meta, MetricError, runMetric, summary, today, type Ctx, type Filters } from "./metrics.ts";
-import { PLATFORMS } from "./validate.ts";
+import { isPlatform, PLATFORMS } from "../sdk/wire.ts";
 
 const COOKIE = "mw_session";
 const enc = new TextEncoder();
@@ -62,7 +62,7 @@ function filters(p: URLSearchParams): Filters {
   if (!DAY_RE.test(from) || !DAY_RE.test(to) || from > to) throw new HttpError(400, "from and to must be YYYY-MM-DD days, from before to.");
   if (Date.parse(to) - Date.parse(from) > 366 * 86400000) throw new HttpError(400, "The range can be at most a year.");
   const platform = p.get("platform") || null;
-  if (platform && !PLATFORMS.includes(platform)) throw new HttpError(400, `platform must be one of ${PLATFORMS.join(", ")}.`);
+  if (platform && !isPlatform(platform)) throw new HttpError(400, `platform must be one of ${PLATFORMS.join(", ")}.`);
   return { from, to, platform, version: p.get("version") || null, country: p.get("country") || null };
 }
 

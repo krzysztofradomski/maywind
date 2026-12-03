@@ -1,6 +1,6 @@
 // Remote config and A/B experiments. D1 keeps every published version; KV holds the live copy games download.
 import { liveConfigKey } from "./db.ts";
-import { NAME } from "./validate.ts";
+import { NAME } from "../sdk/wire.ts";
 
 export type Values = Record<string, string | number | boolean | null | object>;
 export type Variant = { name: string; weight: number; values: Values };

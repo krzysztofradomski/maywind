@@ -1,29 +1,21 @@
 // Payload validation for the event endpoint. Only fields listed here are stored.
+// The rules the SDK must also follow (names, platforms, statuses, batch size) live in sdk/wire.ts.
+import { isPlatform, MAX_EVENTS, NAME, STATUS } from "../sdk/wire.ts";
+import type { EventRow } from "./db.ts";
+
+export { MAX_EVENTS };
 
 export const MAX_BODY_BYTES = 64 * 1024;
-export const MAX_EVENTS = 100;
 const MAX_AGE_MS = 30 * 24 * 3600 * 1000; // offline queues can hold events this long
 const MAX_SKEW_MS = 3600 * 1000;
 
-export const PLATFORMS = ["web", "ios", "android", "steam"];
-const STATUS: Record<string, string[] | undefined> = {
-  progress: ["start", "complete", "fail"],
-  resource: ["source", "sink"],
-  ad: ["show", "click", "reward", "fail"],
-  error: ["info", "warning", "error", "critical"],
-};
 const TYPES = new Set(["session_start", "session_end", "progress", "design", "error", "business", "resource", "ad"]);
 const NAMED = new Set(["progress", "design", "business", "resource", "ad"]);
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
 const VERSION = /^[A-Za-z0-9._+-]{1,32}$/;
-export const NAME = /^[A-Za-z0-9_.:/-]{1,64}$/;
 const ISO_CURRENCY = /^[A-Z]{3}$/;
 
-export type Row = {
-  install_id: string; session_id: string; platform: string; version: string;
-  type: string; name: string | null; status: string | null; value: number | null;
-  item: string | null; currency: string | null; ts: number; day: string;
-};
+export type Row = Omit<EventRow, "country">; // the country comes from the request, not the payload
 
 export type Batch = { key: string; rows: Row[]; ab: [experiment: string, variant: string][] };
 
@@ -38,7 +30,7 @@ export function validate(body: unknown, now = Date.now()): Batch | string {
   if (typeof b.key !== "string" || b.key.length > 64) return "bad key";
   if (typeof b.install !== "string" || !ID.test(b.install)) return "bad install";
   if (typeof b.session !== "string" || !ID.test(b.session)) return "bad session";
-  if (typeof b.platform !== "string" || !PLATFORMS.includes(b.platform)) return "bad platform";
+  if (!isPlatform(b.platform)) return "bad platform";
   if (typeof b.version !== "string" || !VERSION.test(b.version)) return "bad version";
   if (!Array.isArray(b.events) || b.events.length === 0 || b.events.length > MAX_EVENTS) return `events must be 1-${MAX_EVENTS} items`;
 
@@ -69,7 +61,7 @@ export function validate(body: unknown, now = Date.now()): Batch | string {
       if (typeof name !== "string" || !NAME.test(name)) return "bad name";
       n = name;
     }
-    const allowed = STATUS[type];
+    const allowed = (STATUS as Record<string, readonly string[] | undefined>)[type];
     if (allowed) {
       if (type === "error" && status === undefined) s = "error";
       else if (typeof status !== "string" || !allowed.includes(status)) return "bad status";
