@@ -2,6 +2,7 @@
 // Tools are shaped around the jobs people ask an agent to do, not around tables or endpoints.
 
 import { isPlatform, isRuntime, PLATFORMS, RUNTIMES } from "../sdk/wire.ts";
+import { can, type Principal, seesGame } from "./auth.ts";
 import { type Dim, GROUPS, METRIC, METRICS } from "./catalogue.ts";
 import { ConfigError, getConfig, publishConfig } from "./config.ts";
 import { listProjects, projectQuery, setUpGame } from "./db.ts";
@@ -267,11 +268,11 @@ const shown = (c: Ctx) => ({
 });
 const rows = async (c: Ctx, metric: string) => ((await runMetric(c, metric)) as TableResult).rows;
 
-async function resolveGame(env: Env, args: Json): Promise<{ id: string; name: string }> {
+async function resolveGame(env: Env, args: Json, principal: Principal): Promise<{ id: string; name: string }> {
 	const game = str(args, "game", { required: true })!;
-	const all = await listProjects(env.DB);
+	const all = (await listProjects(env.DB)).filter((p) => seesGame(principal, p.id));
 	const match = all.find((p) => p.id === game) ?? all.find((p) => p.name.toLowerCase() === game.toLowerCase());
-	if (match) return { id: match.id, name: match.name };
+	if (match && can(principal, "read", match.id)) return { id: match.id, name: match.name };
 	const known = all
 		.slice(0, 20)
 		.map((p) => `${p.name} (${p.id})`)
@@ -283,26 +284,28 @@ async function resolveGame(env: Env, args: Json): Promise<{ id: string; name: st
 
 // --- tools
 
-async function callTool(env: Env, name: string, args: Json, origin: string): Promise<Json> {
+async function callTool(env: Env, name: string, args: Json, origin: string, principal: Principal): Promise<Json> {
 	switch (name) {
 		case "list_games": {
 			const since = addDays(today(), -6);
 			// ponytail: one query per game; fine for dozens of games, aggregate in one admin query past that.
 			const games = await Promise.all(
-				(await listProjects(env.DB)).map(async (p) => {
-					const [row] = await projectQuery<{ n: number }>(
-						env.DB,
-						p.id,
-						"SELECT COUNT(DISTINCT install_id) AS n FROM ev WHERE day >= :since",
-						{ since },
-					);
-					return { id: p.id, name: p.name, active_installs_7d: Number(row?.n ?? 0) };
-				}),
+				(await listProjects(env.DB))
+					.filter((p) => can(principal, "read", p.id))
+					.map(async (p) => {
+						const [row] = await projectQuery<{ n: number }>(
+							env.DB,
+							p.id,
+							"SELECT COUNT(DISTINCT install_id) AS n FROM ev WHERE day >= :since",
+							{ since },
+						);
+						return { id: p.id, name: p.name, active_installs_7d: Number(row?.n ?? 0) };
+					}),
 			);
 			return { games, note: games.length ? undefined : "No games yet. Create one with set_up_game." };
 		}
 		case "get_game_report": {
-			const game = await resolveGame(env, args);
+			const game = await resolveGame(env, args, principal);
 			const c = ctxFor(env, game.id, args);
 			const s = await summary(c);
 			const [findings, funnel, events, errors, platforms] = await Promise.all([
@@ -333,7 +336,7 @@ async function callTool(env: Env, name: string, args: Json, origin: string): Pro
 			};
 		}
 		case "search_errors": {
-			const game = await resolveGame(env, args);
+			const game = await resolveGame(env, args, principal);
 			const text = str(args, "text");
 			const c = { ...ctxFor(env, game.id, args), event: text };
 			const errors = (await rows(c, "top_errors")).map((r) => ({
@@ -353,7 +356,7 @@ async function callTool(env: Env, name: string, args: Json, origin: string): Pro
 			};
 		}
 		case "get_metric": {
-			const game = await resolveGame(env, args);
+			const game = await resolveGame(env, args, principal);
 			const id = str(args, "metric", { required: true })!;
 			const def = METRIC[id];
 			if (!def) throw new ToolError(`Unknown metric "${id}". Metrics, by group. ${METRIC_LIST}.`);
@@ -395,6 +398,7 @@ async function callTool(env: Env, name: string, args: Json, origin: string): Pro
 			};
 		}
 		case "set_up_game": {
+			if (!can(principal, "manage_games")) throw new ToolError("Your role can't add games.");
 			const name = str(args, "name", { required: true, max: 80 })!;
 			const key = str(args, "idempotency_key", { required: true, max: 100 })!;
 			if (key.length < 8)
@@ -426,7 +430,7 @@ async function callTool(env: Env, name: string, args: Json, origin: string): Pro
 			};
 		}
 		case "get_game_config": {
-			const game = await resolveGame(env, args);
+			const game = await resolveGame(env, args, principal);
 			const c = await getConfig(env.DB, game.id);
 			return {
 				game,
@@ -438,7 +442,8 @@ async function callTool(env: Env, name: string, args: Json, origin: string): Pro
 			};
 		}
 		case "update_game_config": {
-			const game = await resolveGame(env, args);
+			const game = await resolveGame(env, args, principal);
+			if (!can(principal, "tune", game.id)) throw new ToolError("Your role can't change config.");
 			const expected = args.expected_version;
 			if (typeof expected !== "number" || !Number.isInteger(expected))
 				throw new ToolError('"expected_version" is required: call get_game_config and pass the version it returns.');
@@ -479,12 +484,15 @@ const rpc = (id: unknown, body: Json) => Response.json({ jsonrpc: "2.0", id, ...
 const rpcError = (id: unknown, code: number, message: string, status = 200) =>
 	Response.json({ jsonrpc: "2.0", id: id ?? null, error: { code, message } }, { status });
 
-export async function handleMcp(req: Request, env: Env, self: string): Promise<Response> {
+export async function handleMcp(req: Request, env: Env, self: string, principal: Principal): Promise<Response> {
 	if (req.method !== "POST")
 		return new Response("Use POST for MCP requests.", { status: 405, headers: { allow: "POST" } });
 	// DNS-rebinding guard: browsers send Origin; only accept our own.
 	const origin = req.headers.get("origin");
-	if (origin && URL.parse(origin)?.host !== new URL(req.url).host)
+	if (
+		(origin && URL.parse(origin)?.origin !== new URL(req.url).origin) ||
+		(!origin && !req.headers.has("authorization"))
+	)
 		return rpcError(null, -32600, "Origin not allowed", 403);
 
 	let msg: Json;
@@ -531,7 +539,7 @@ export async function handleMcp(req: Request, env: Env, self: string): Promise<R
 					throw new ToolError(
 						`Unknown argument${extra.length > 1 ? "s" : ""} ${extra.map((k) => `"${k}"`).join(", ")}. ${name} takes: ${allowed.join(", ") || "no arguments"}.`,
 					);
-				const data = await callTool(env, name, args, self);
+				const data = await callTool(env, name, args, self, principal);
 				return rpc(id, {
 					result: { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data },
 				});

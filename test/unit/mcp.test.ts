@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { userSession } from "../../src/auth.ts";
 import type { Summary } from "../../src/metrics.ts";
-import { api, batch, call, count, env, mcp, post, type Rpc, send, useWorker } from "../worker.ts";
+import { api, batch, call, count, env, mcp, post, type Rpc, send, type ToolResult, useWorker } from "../worker.ts";
 
 // The parts of each reply these tests read.
 type Tool = {
@@ -32,7 +32,7 @@ test("mcp needs the admin token as a Bearer token", async () => {
 	assert.equal((await mcp("tools/list", {}, { headers: { origin: "https://evil.example" } })).status, 403);
 });
 
-test("mcp refuses API tokens and user sessions until roles are checked", async () => {
+test("mcp accepts API tokens and user sessions with their own permissions", async () => {
 	const token = "mw_mcp_secret";
 	const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))).toString("hex");
 	await env.DB.prepare(
@@ -40,7 +40,7 @@ test("mcp refuses API tokens and user sessions until roles are checked", async (
 	)
 		.bind(hash)
 		.run();
-	assert.equal((await mcp("tools/list", {}, { token })).status, 401);
+	assert.equal((await mcp("tools/list", {}, { token })).status, 200);
 	await env.DB.prepare(
 		"INSERT INTO users (id, email, name, role, created_at) VALUES ('mcp-user', 'mcp@example.test', 'Owner', 'owner', 0)",
 	).run();
@@ -49,10 +49,10 @@ test("mcp refuses API tokens and user sessions until roles are checked", async (
 			await mcp(
 				"tools/list",
 				{},
-				{ token: null, headers: { cookie: `mw_session=${await userSession(env, "mcp-user", 0)}` } },
+				{ token: null, headers: { cookie: `mw_session=${await userSession(env, "mcp-user", 0)}`, origin: "http://x" } },
 			)
 		).status,
-		401,
+		200,
 	);
 });
 
@@ -263,4 +263,34 @@ test("mcp protocol edges: wrong verb, broken JSON, batches, ping, unknown method
 		.structuredContent.games;
 	assert.ok(games.some((g) => g.id === "A" && g.active_installs_7d >= 1));
 	assert.ok(games.every((g) => typeof g.active_installs_7d === "number"));
+});
+
+test("MCP scopes games and refuses viewer writes", async () => {
+	await env.DB.prepare(
+		"INSERT INTO users (id, email, name, role, games, created_at) VALUES ('mcp-viewer', 'viewer@example.test', 'Viewer', 'viewer', '[\"A\"]', 0)",
+	).run();
+	const auth = {
+		token: null,
+		headers: { cookie: `mw_session=${await userSession(env, "mcp-viewer", 0)}`, origin: "http://x" },
+	};
+	const tool = async <T = Record<string, unknown>>(name: string, args: Record<string, unknown>) =>
+		(await mcp<ToolResult<T>>("tools/call", { name, arguments: args }, auth)).body.result;
+	const games = await tool<{ games: { id: string }[] }>("list_games", {});
+	assert.deepEqual(
+		games.structuredContent.games.map((g) => g.id),
+		["A"],
+	);
+	for (const name of ["get_game_report", "search_errors", "get_metric", "get_game_config"]) {
+		const hidden = await tool(name, { game: "B", ...(name === "get_metric" ? { metric: "dau" } : {}) });
+		assert.equal(hidden.isError, true);
+		assert.match(hidden.content[0].text, /No game matches/);
+		assert.doesNotMatch(hidden.content[0].text, /Game B \(B\)/);
+	}
+	assert.ok(!(await tool("get_game_config", { game: "A" })).isError);
+	const refused = await tool("update_game_config", { game: "A", expected_version: 0, set: { wind: 2 } });
+	assert.equal(refused.isError, true);
+	assert.equal(refused.content[0].text, "Your role can't change config.");
+	const setup = await tool("set_up_game", { name: "Refused", idempotency_key: "viewer-refused" });
+	assert.equal(setup.isError, true);
+	assert.equal(setup.content[0].text, "Your role can't add games.");
 });

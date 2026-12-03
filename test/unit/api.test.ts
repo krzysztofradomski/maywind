@@ -309,7 +309,7 @@ test("the public demo's address says it is the demo and serves no data at all, t
 async function account(id: string, disabled: number | null = null) {
 	const { hash, salt } = await hashPassword("correct password");
 	await env.DB.prepare(
-		"INSERT INTO users (id, email, name, role, games, pw_hash, pw_salt, created_at, disabled_at) VALUES (?, ?, 'Editor', 'editor', '[\"A\"]', ?, ?, 0, ?)",
+		"INSERT INTO users (id, email, name, role, games, pw_hash, pw_salt, created_at, disabled_at) VALUES (?, ?, 'Editor', 'viewer', '[\"A\"]', ?, ?, 0, ?)",
 	)
 		.bind(id, `${id}@example.test`, hash, salt, disabled)
 		.run();
@@ -332,22 +332,30 @@ test("a user signs in with email and password and gets their own role", async ()
 		ok: true,
 		kind: "user",
 		name: "Editor",
-		role: "editor",
+		role: "viewer",
 		games: ["A"],
 		ingest_url: "http://x",
 		demo_id: "demo",
 		features: {},
 	});
-	const refused = await api<Refusal>("/games", { token: null, headers: { cookie: cookie.split(";")[0] } });
-	assert.equal(refused.status, 403);
-	assert.equal(refused.body.error, "Your account can't use this yet.");
+	const auth = { token: null, headers: { cookie: cookie.split(";")[0] } };
+	const games = await api<{ games: { id: string }[] }>("/games", auth);
+	assert.equal(games.status, 200);
+	assert.deepEqual(
+		games.body.games.map((g) => g.id),
+		["A"],
+	);
+	assert.equal((await api("/games/A", auth)).status, 200);
+	const hidden = await api<Refusal>("/games/B", auth);
+	assert.equal(hidden.status, 404);
+	assert.equal(hidden.body.error, "No such game.");
 	assert.equal(
-		(await api("/me", { method: "POST", token: null, headers: { cookie: cookie.split(";")[0] } })).status,
-		403,
+		(await api("/me", { ...auth, method: "POST", headers: { ...auth.headers, origin: "http://x" } })).status,
+		404,
 	);
 });
 
-test("API tokens can identify themselves but cannot access games, and stop working with their owner", async () => {
+test("API tokens can read games and stop working with their owner", async () => {
 	await account("token-owner");
 	const token = "mw_owned_secret";
 	const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))).toString("hex");
@@ -359,9 +367,7 @@ test("API tokens can identify themselves but cannot access games, and stop worki
 	const me = await api<{ kind: string }>("/me", { token });
 	assert.equal(me.status, 200);
 	assert.equal(me.body.kind, "api_token");
-	const refused = await api<Refusal>("/games", { token });
-	assert.equal(refused.status, 403);
-	assert.equal(refused.body.error, "Your account can't use this yet.");
+	assert.equal((await api("/games", { token })).status, 200);
 	await env.DB.prepare("UPDATE users SET disabled_at = 0 WHERE id = 'token-owner'").run();
 	assert.equal((await api("/me", { token })).status, 401);
 	await env.DB.prepare("UPDATE users SET disabled_at = NULL WHERE id = 'token-owner'").run();
