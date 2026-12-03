@@ -36,7 +36,7 @@ const SCOPE = `WITH rng AS (SELECT :from AS d0, :to AS d1),
 function q<T = Record<string, number | string | null>>(c: Ctx, sql: string, more: Record<string, unknown> = {}) {
   const { platform = null, version = null, country = null, from, to } = c.f;
   const values = { platform, version, country, from, to, ...more };
-  const key = `${sql}\n${JSON.stringify(values)}`;
+  const key = `${c.id}\n${sql}\n${JSON.stringify(values)}`;
   const run = () => projectQuery<T>(c.db, c.id, `${SCOPE} ${sql}`, values);
   if (!c.memo) return run();
   if (!c.memo.has(key)) c.memo.set(key, run());
@@ -308,7 +308,7 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
     const data = await cohorts({ ...c, dim: null }, 30);
     const now = today();
     const cell = new Map(data.cells.map((x) => [`${x.d0}|${x.n}`, Number(x.v)]));
-    const rows = data.sizes.sort((a, b) => (a.d0 < b.d0 ? 1 : -1)).map((s) => ({
+    const rows = [...data.sizes].sort((a, b) => (a.d0 < b.d0 ? 1 : -1)).map((s) => ({
       day: s.d0, size: Number(s.size),
       values: offsets.map((n) => (addDays(s.d0, n) > now ? null : round(((cell.get(`${s.d0}|${n}`) ?? 0) / Number(s.size)) * 100, "percent"))),
     }));

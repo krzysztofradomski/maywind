@@ -14,7 +14,8 @@ const sdk = readFileSync("sdk/maywind.ts", "utf8");
 const wireImport = /^import .* from "\.\/wire\.ts";\n/m;
 if (!wireImport.test(sdk)) throw new Error("build: sdk/maywind.ts must import ./wire.ts on one line");
 mkdirSync("sdk/dist", { recursive: true });
-writeFileSync("sdk/dist/maywind.ts", sdk.replace(wireImport, () => readFileSync("sdk/wire.ts", "utf8")));
+// Its types stay exported (games name Platform); its constants become internals, so they are not public SDK API.
+writeFileSync("sdk/dist/maywind.ts", sdk.replace(wireImport, () => readFileSync("sdk/wire.ts", "utf8").replace(/^export const /gm, "const ")));
 execFileSync("npx", ["tsc", "-p", "sdk"], { stdio: "inherit" });
 cpSync("example", "public/example", { recursive: true });
 cpSync("admin/index.html", "public/index.html");

@@ -96,7 +96,7 @@ The MCP server is at `/mcp`, behind the admin token. It has seven tools, one per
 |---|---|
 | `get_game_report` | How is my game doing? Where do players quit? Did the new version help? |
 | `search_errors` | What's crashing, and is it fixed in the latest version? |
-| `get_metric` | How is one number changing? Any of the 47 metrics, day by day, split by platform, version or country |
+| `get_metric` | How is one number changing? Any of the 47 metrics, day by day, with a breakdown (platform, version, country and, where it applies, name, status or item) |
 | `list_games` | Which games are there? |
 | `get_game_config` | What are the game's live settings? |
 | `update_game_config` | Change a setting without a new build. Needs the version you read, so two editors can't overwrite each other. |

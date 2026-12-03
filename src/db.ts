@@ -26,7 +26,9 @@ export async function projectQuery<T = Record<string, unknown>>(
   if (FORBIDDEN.test(sql)) throw new Error("projectQuery: use the ev, inst, asg and project views, not tables");
   if (sql.includes("?")) throw new Error("projectQuery: pass values by name (:name), not as ? slots");
   const names: string[] = [];
-  const body = sql.trim().replace(/(?<![\w:']):([a-z_][a-z0-9_]*)/gi, (_, name: string) => {
+  // String literals and -- comments are matched first and passed through, so a colon inside them stays text.
+  const body = sql.trim().replace(/'(?:[^']|'')*'|--[^\n]*|:([a-z_][a-z0-9_]*)/gi, (text, name?: string) => {
+    if (name === undefined) return text;
     if (!(name in values)) throw new Error(`projectQuery: no value for :${name}`);
     if (!names.includes(name)) names.push(name);
     return `?${names.indexOf(name) + 2}`; // ?1 is the project
@@ -54,13 +56,14 @@ export const renameProject = (db: D1Database, id: string, name: string) =>
 export const liveConfigKey = (projectId: string) => `cfg:${projectId}`;
 
 // Removes a project and everything stored for it, in D1 and KV. Its key stops working at once.
-export async function eraseProject(db: D1Database, keys: KVNamespace, id: string) {
+// `reset` empties it instead: what was recorded and tuned goes, the game, its key and its dashboards stay.
+export async function eraseProject(db: D1Database, keys: KVNamespace, id: string, { reset = false } = {}) {
   const row = await getProject(db, id);
   await db.batch([
-    ...PROJECT_TABLES.map((t) => db.prepare(`DELETE FROM ${t} WHERE project_id = ?`).bind(id)),
-    db.prepare("DELETE FROM projects WHERE id = ?").bind(id),
+    ...PROJECT_TABLES.filter((t) => !(reset && t === "dashboards")).map((t) => db.prepare(`DELETE FROM ${t} WHERE project_id = ?`).bind(id)),
+    ...(reset ? [] : [db.prepare("DELETE FROM projects WHERE id = ?").bind(id)]),
   ]);
-  if (row?.public_key) await keys.delete(row.public_key);
+  if (row?.public_key && !reset) await keys.delete(row.public_key);
   await keys.delete(liveConfigKey(id));
 }
 
@@ -74,7 +77,12 @@ export type EventRow = {
 export type Assignment = { experiment: string; install_id: string; variant: string; day: string };
 
 type Value = string | number | null;
-const lit = (v: Value) => (v === null ? "NULL" : typeof v === "number" ? String(v) : `'${v.replaceAll("'", "''")}'`);
+const lit = (v: Value) => {
+  if (v === null) return "NULL";
+  if (typeof v === "string") return `'${v.replaceAll("'", "''")}'`;
+  if (!Number.isFinite(v)) throw new Error("append: numbers must be finite");
+  return String(v);
+};
 
 // Multi-row INSERTs. Bound: as many rows as fit in D1's 100 parameters per statement. Inline: 400 rows per statement,
 // values written into the SQL text.
@@ -93,9 +101,9 @@ function inserts(db: D1Database, head: string, tail: string, rows: Value[][], in
 
 // Appends events for one project, in one transaction, and keeps what follows from them in step: each install's first
 // day (and the platform, version and country it started on) and its A/B assignments.
-// `inline` is for rows this Worker generated itself (the demo game), where thousands must fit in a few statements.
-// Never set it for anything a client sent: those values stay bound parameters.
-export async function append(db: D1Database, projectId: string, events: EventRow[], assignments: Assignment[] = [], { inline = false } = {}) {
+// `generated` is for rows this Worker made up itself (the demo game), where thousands must fit in a few statements:
+// their values are written into the SQL text. Never set it for anything a client sent: those stay bound parameters.
+export async function append(db: D1Database, projectId: string, events: EventRow[], assignments: Assignment[] = [], { generated: inline = false } = {}) {
   if (!projectId) throw new Error("append: projectId is required");
   const firsts = new Map<string, EventRow>();
   for (const e of events) {

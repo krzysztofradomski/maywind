@@ -6,7 +6,7 @@ import { getPlatformProxy } from "wrangler";
 import worker from "../src/index.ts";
 import { validate, MAX_BODY_BYTES, MAX_EVENTS } from "../src/validate.ts";
 import { PLATFORMS, STATUS } from "../sdk/wire.ts";
-import { projectQuery } from "../src/db.ts";
+import { append, projectQuery } from "../src/db.ts";
 import { METRICS } from "../src/catalogue.ts";
 import { DEMO_PARTS } from "../src/demo.ts";
 
@@ -194,6 +194,25 @@ test("projectQuery takes values by name and numbers the slots itself", async () 
   assert.deepEqual(row, { b: "two", a: 1, again: "two", text: "x:y", n: null });
   await assert.rejects(projectQuery(env.DB, "A", "SELECT :missing AS m", { a: 1 }), /no value for :missing/);
   await assert.rejects(projectQuery(env.DB, "A", "SELECT ?2 AS m", { a: 1 }), /by name/);
+  // A colon inside a string or a comment is text, not a value.
+  const [text] = await projectQuery(env.DB, "A", "SELECT 'at :noon, it''s :b' AS s, :b AS b -- not :this\n", { b: 2 });
+  assert.deepEqual(text, { s: "at :noon, it's :b", b: 2 });
+});
+
+test("append derives each install's first day and starting platform from its earliest event", async () => {
+  const ev = (install_id, ts, platform, version) => ({ install_id, session_id: `${install_id}-s`, platform, version, type: "session_start", name: null, status: null,
+    value: null, item: null, currency: null, country: "PL", ts, day: new Date(ts).toISOString().slice(0, 10) });
+  const d = 86400000;
+  await append(env.DB, "B", [ev("derive-0001", now, "ios", "2.0"), ev("derive-0001", now - 3 * d, "web", "1.0"), ev("derive-0002", now - d, "steam", "1.5")],
+    [{ experiment: "x", install_id: "derive-0002", variant: "a", day: today }]);
+  const rows = await projectQuery(env.DB, "B", "SELECT install_id, first_day, platform, version FROM inst WHERE install_id LIKE 'derive-%' ORDER BY install_id");
+  assert.deepEqual(rows, [
+    { install_id: "derive-0001", first_day: new Date(now - 3 * d).toISOString().slice(0, 10), platform: "web", version: "1.0" },
+    { install_id: "derive-0002", first_day: new Date(now - d).toISOString().slice(0, 10), platform: "steam", version: "1.5" },
+  ]);
+  assert.equal((await projectQuery(env.DB, "B", "SELECT COUNT(*) AS n FROM asg WHERE install_id = 'derive-0002'"))[0].n, 1);
+  assert.equal((await projectQuery(env.DB, "A", "SELECT COUNT(*) AS n FROM inst WHERE install_id LIKE 'derive-%'"))[0].n, 0);
+  await assert.rejects(append(env.DB, "B", [{ ...ev("derive-0003", now, "web", "1.0"), value: Infinity }], [], { generated: true }), /finite/);
 });
 
 test("the SDK and the Worker read the wire format from one file, and the built SDK is self-contained", () => {
@@ -203,7 +222,9 @@ test("the SDK and the Worker read the wire format from one file, and the built S
   }
   assert.ok(!/A-Za-z0-9_\.:|"complete" \||"steam" \|/.test(readFileSync("sdk/maywind.ts", "utf8")), "the SDK source restates no wire rules");
   for (const f of ["public/sdk/maywind.js", "public/sdk/maywind.d.ts"]) assert.doesNotMatch(readFileSync(f, "utf8"), /^import |from "\.\//m, f);
-  assert.match(readFileSync("public/sdk/maywind.d.ts", "utf8"), /export declare function init/);
+  const exported = [...readFileSync("public/sdk/maywind.js", "utf8").matchAll(/^export (?:async )?(?:function|const|let|var) (\w+)/gm)].map((m) => m[1]).sort();
+  assert.deepEqual(exported, ["ad", "config", "design", "earn", "error", "flush", "init", "isOptedOut", "onConfig", "optOut", "progress", "purchase", "ready", "spend", "variant"]);
+  assert.match(readFileSync("public/sdk/maywind.d.ts", "utf8"), /export type Platform/);
 });
 
 // --- admin API
@@ -339,7 +360,11 @@ test("running experiments are published to the game and results are counted per 
 test("the demo game seeds and every metric runs with every breakdown", async () => {
   for (const part of [0, DEMO_PARTS - 1]) assert.equal((await api("/demo", { method: "POST", body: { part } })).status, 200);
   assert.equal((await api("/games/A/simulate", { method: "POST" })).status, 400);
+  const before = (await api("/games/demo")).body.meta;
   assert.ok((await api("/games/demo/simulate", { method: "POST" })).body.events > 50);
+  const after = (await api("/games/demo")).body.meta;
+  assert.deepEqual(after.versions.map((v) => [v.version, v.first_day]), before.versions.map((v) => [v.version, v.first_day]), "simulated players don't move release days");
+  assert.equal(after.installs, before.installs, "simulated players are installs the demo already has");
 
   for (const m of METRICS) {
     for (const dim of [null, ...(m.dims ?? [])]) {
@@ -379,6 +404,26 @@ test("the demo game seeds and every metric runs with every breakdown", async () 
   const ex = (await api("/games/demo/experiments")).body.experiments[0];
   assert.deepEqual(ex.results.map((r) => r.variant), ["control", "easier"]);
   assert.equal((await (await send("/v1/c?k=pk_demo")).json()).values.daily_reward_coins, 150);
+});
+
+test("a tiny known game gives exact headline numbers", async () => {
+  const { id, key } = (await api("/games", { method: "POST", body: { name: "Exact" } })).body;
+  const t1 = Date.now(), t0 = Math.max(t1 - 4000, t1 - (t1 % 86400000)); // both today (UTC)
+  await post(batch({ key, install: "install-x1", session: "session-x1", events: [
+    { type: "session_start", ts: t0 }, { type: "progress", name: "level-1", status: "complete", ts: t0 },
+    { type: "business", name: "pack", value: 2.5, currency: "USD", ts: t0 }, { type: "error", name: "boom", ts: t1 }] }));
+  await post(batch({ key, install: "install-x2", session: "session-x2", events: [{ type: "session_start", ts: t1 }] }));
+  const { current, previous, currency } = (await api(`/games/${id}/summary`)).body;
+  assert.equal(currency, "USD");
+  assert.deepEqual(current, {
+    active_installs: 2, paying_installs: 1, dau: 0, new_installs: 2, sessions: 2, session_length: Math.round(((t1 - t0) / 1000 / 2) * 100) / 100,
+    stickiness: 100, d1: null, d7: null, revenue: 2.5, arpdau: 1.25, error_free_sessions: 50, errors: 1, events: 5,
+  });
+  assert.deepEqual(previous, {
+    active_installs: 0, paying_installs: 0, dau: 0, new_installs: 0, sessions: 0, session_length: null,
+    stickiness: null, d1: null, d7: null, revenue: 0, arpdau: null, error_free_sessions: null, errors: 0, events: 0,
+  });
+  await api(`/games/${id}`, { method: "DELETE", body: { confirm: "Exact" } });
 });
 
 test("each Overview headline is the total of that metric's own chart", async () => {
@@ -452,8 +497,7 @@ test("an agent and the admin get the same numbers for the same question", async 
   assert.ok(report.totals.revenue > 0, "the report includes money");
 
   const viaMcp = (await call("get_metric", { game: "demo", metric: "revenue", breakdown: "country", days: 14 })).structuredContent;
-  const to = new Date().toISOString().slice(0, 10), from = new Date(Date.now() - 13 * 86400000).toISOString().slice(0, 10);
-  const viaApi = (await api(`/games/demo/metrics/revenue?dim=country&from=${from}&to=${to}`)).body;
+  const viaApi = (await api(`/games/demo/metrics/revenue?dim=country&from=${viaMcp.range.from}&to=${viaMcp.range.to}`)).body;
   assert.deepEqual(viaMcp.series, viaApi.series);
   assert.equal(viaMcp.metric.id, "revenue");
 });
@@ -486,6 +530,11 @@ test("mcp search_errors and get_metric filter by text and prefix", async () => {
   const ev = (await call("get_metric", { game: "B", metric: "event_count", event: "b-*", breakdown: "platform" })).structuredContent;
   assert.deepEqual(ev.series.map((s) => s.key), ["web"]);
   assert.ok(ev.total >= 1);
+  // An event that exists is never reported missing, whatever the metric's total looks like.
+  for (const args of [{ metric: "event_installs", breakdown: "platform" }, { metric: "event_installs" }, { metric: "event_value" }, { metric: "event_average" }]) {
+    const r = await call("get_metric", { game: "B", event: "b-secret", ...args });
+    assert.ok(!r.isError, `${JSON.stringify(args)}: ${r.content[0].text.slice(0, 120)}`);
+  }
 });
 
 test("mcp set_up_game is idempotent and the new key can ingest", async () => {

@@ -2,7 +2,7 @@
 // The story it tells: version 1.1.0 (20 days ago) made level 6 easier and brought a launch spike, but shipped an iOS
 // crash that 1.1.1 fixed; an A/B test on level 6 difficulty has been running for two weeks.
 import { publishConfig, saveExperiment } from "./config.ts";
-import { append, eraseProject, setUpGame, type Assignment, type EventRow } from "./db.ts";
+import { append, eraseProject, projectQuery, setUpGame, type Assignment, type EventRow } from "./db.ts";
 
 export const DEMO_ID = "demo";
 export const DEMO_KEY = "pk_demo";
@@ -99,7 +99,7 @@ function session(r: () => number, p: Player, version: string, t0: number, end: n
 export async function seedDemo(env: Env, part: number) {
   const db = env.DB;
   if (part === 0) {
-    await eraseProject(db, env.KEYS, DEMO_ID);
+    await eraseProject(db, env.KEYS, DEMO_ID, { reset: true });
     await setUpGame(db, env.KEYS, "Paper Kites (demo)", "demo", { id: DEMO_ID, key: DEMO_KEY });
   }
   const r = rng(1000 + part);
@@ -135,7 +135,7 @@ export async function seedDemo(env: Env, part: number) {
       });
     }
   }
-  await append(db, DEMO_ID, rows, assigned, { inline: true });
+  await append(db, DEMO_ID, rows, assigned, { generated: true });
 
   if (part === DEMO_PARTS - 1) {
     await publishConfig(db, env.KEYS, DEMO_ID, { level6_wind_speed: 1, daily_reward_coins: 100, shop_discount_percent: 0, show_revive_ad: true, welcome_message: "Good flying weather today" }, "Launch settings");
@@ -155,18 +155,19 @@ export async function simulateLive(env: Env) {
   const now = Date.now();
   const r = rng(now % 2147483647);
   const rows: EventRow[] = [];
-  const then = now - 45 * DAY; // returning players: a first visit long ago, so they don't distort new-install cohorts
+  // Returning players: installs the demo already has, so nothing is added to its history or its new-install cohorts.
+  const known = await projectQuery<{ install_id: string; platform: string; country: string | null }>(env.DB, DEMO_ID,
+    "SELECT install_id, platform, country FROM inst WHERE first_day < :recent ORDER BY RANDOM() LIMIT 22", { recent: new Date(now - 2 * DAY).toISOString().slice(0, 10) });
   for (let j = 0; j < 22; j++) {
+    const who = known[j];
     const p: Player = {
-      id: `live${now.toString(36)}${String(j).padStart(2, "0")}`, platform: pick(r, PLATFORMS), country: pick(r, COUNTRIES),
+      id: who?.install_id ?? `live${now.toString(36)}${String(j).padStart(2, "0")}`, platform: who?.platform ?? pick(r, PLATFORMS), country: who?.country ?? pick(r, COUNTRIES),
       level: 1 + Math.floor(r() * r() * 9), coins: Math.floor(r() * 600), payer: r() < 0.15, variant: null, mood: 1,
     };
-    rows.push({ install_id: p.id, session_id: `${p.id}-first`, platform: p.platform, version: "1.0.1", type: "session_start", name: null, status: null,
-      value: null, item: null, currency: null, country: p.country, ts: then, day: new Date(then).toISOString().slice(0, 10) });
     for (let s = 0, t0 = now + Math.floor(r() * 30000); s < 2 && t0 < now + 85000; s++, t0 += 25000 + Math.floor(r() * 20000)) {
       session(r, p, "1.1.1", t0, now + 90000, false, [1500, 5000], rows);
     }
   }
-  await append(env.DB, DEMO_ID, rows, [], { inline: true });
+  await append(env.DB, DEMO_ID, rows, [], { generated: true });
   return rows.length;
 }

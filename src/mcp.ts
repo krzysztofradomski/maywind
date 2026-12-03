@@ -5,7 +5,7 @@ import { isPlatform, PLATFORMS } from "../sdk/wire.ts";
 import { GROUPS, METRIC, METRICS, type Dim } from "./catalogue.ts";
 import { listProjects, projectQuery, setUpGame } from "./db.ts";
 // Every number comes from the same metric engine the admin uses, so an agent and the admin never disagree.
-import { addDays, insights, meta, MetricError, runMetric, summary, today, type Ctx, type TableResult } from "./metrics.ts";
+import { addDays, insights, meta, MetricError, runMetric, summary, today, type Ctx, type SeriesResult, type TableResult } from "./metrics.ts";
 
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 // Error messages and event names are written by game clients, so anyone holding a public key can send them.
@@ -158,7 +158,8 @@ function ctxFor(env: Env, id: string, args: Json): Ctx & { days: number } {
   const country = str(args, "country");
   if (country && !/^[A-Z]{2}$/.test(country)) throw new ToolError(`"country" must be a two-letter code in capitals, e.g. "DE", got "${country}".`);
   const to = today();
-  return { db: env.DB, id, days, f: { from: addDays(to, -(days - 1)), to, platform, version: str(args, "version", { max: 32 }), country } };
+  // memo: one tool call often needs the same read twice (the report's funnel feeds both its findings and its table).
+  return { db: env.DB, id, days, memo: new Map(), f: { from: addDays(to, -(days - 1)), to, platform, version: str(args, "version", { max: 32 }), country } };
 }
 const shown = (c: Ctx) => ({ range: { from: c.f.from, to: c.f.to, timezone: "UTC" }, filter: { platform: c.f.platform, version: c.f.version, country: c.f.country } });
 const rows = async (c: Ctx, metric: string) => ((await runMetric(c, metric)) as TableResult).rows;
@@ -227,7 +228,10 @@ async function callTool(env: Env, name: string, args: Json, origin: string): Pro
         if (e instanceof MetricError) throw new ToolError(`${e.message} ${def.title} can be broken down by: ${def.dims?.join(", ") ?? "nothing"}.`);
         throw e;
       }
-      if (def.event === "custom" && event && result.kind === "series" && !result.total) {
+      // An empty chart for a named event: say so only if the event really never happened. A total can be zero or
+      // missing for an event that exists (an average under a breakdown, values that sum to nothing).
+      const empty = result.kind === "series" && result.series.every((s) => s.values.every((v) => !v));
+      if (def.event === "custom" && event && empty && !(await runMetric({ ...c, dim: null }, "event_count") as SeriesResult).total) {
         const names = (await meta(env.DB, game.id)).events.slice(0, 30);
         throw new ToolError(`No custom events named "${event}" in the last ${c.days} days. ` +
           (names.length ? `Event names that exist: ${names.join(", ")}. Use one of these, or a prefix like "${names[0].split(":")[0]}:*".` : "This game has sent no custom events."));
