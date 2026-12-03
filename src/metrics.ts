@@ -3,7 +3,8 @@ import { METRIC, type Dim, type Unit } from "./catalogue.ts";
 import { projectQuery } from "./db.ts";
 
 export type Filters = { from: string; to: string; platform?: string | null; version?: string | null; country?: string | null };
-export type Ctx = { db: D1Database; id: string; f: Filters; dim?: Dim | null; event?: string | null };
+// memo: set it to share identical queries between metrics run for the same request (the Overview runs a dozen).
+export type Ctx = { db: D1Database; id: string; f: Filters; dim?: Dim | null; event?: string | null; memo?: Map<string, Promise<unknown[]>> };
 
 export type SeriesResult = {
   kind: "series"; unit: Unit; days: string[]; series: { key: string; values: (number | null)[] }[];
@@ -34,7 +35,12 @@ const SCOPE = `WITH rng AS (SELECT ?5 AS d0, ?6 AS d1),
 
 function q<T = Record<string, number | string | null>>(c: Ctx, sql: string, ...more: unknown[]) {
   const { platform = null, version = null, country = null, from, to } = c.f;
-  return projectQuery<T>(c.db, c.id, `${SCOPE} ${sql}`, platform, version, country, from, to, ...more);
+  const params = [platform, version, country, from, to, ...more];
+  const key = `${sql}\n${JSON.stringify(params)}`;
+  const run = () => projectQuery<T>(c.db, c.id, `${SCOPE} ${sql}`, ...params);
+  if (!c.memo) return run();
+  if (!c.memo.has(key)) c.memo.set(key, run());
+  return c.memo.get(key) as Promise<T[]>;
 }
 
 const DIM_SQL: Record<Dim, string> = {
@@ -115,6 +121,9 @@ async function cohorts(c: Ctx, maxN: number, kind: "returned" | "revenue" = "ret
   return { sizes: await sizes, cells: await cells };
 }
 
+// Fewer eligible installs than this is too few to call a rate: the figure is left empty.
+const MIN_COHORT = 15;
+
 // Folds cohort cells into one line per key: value at each offset over cohorts old enough to have reached it.
 function cohortCurve(data: Awaited<ReturnType<typeof cohorts>>, maxN: number, cumulative: boolean, scale: number) {
   const now = today();
@@ -132,7 +141,7 @@ function cohortCurve(data: Awaited<ReturnType<typeof cohorts>>, maxN: number, cu
         den += size.get(`${k}|${d0}`)!;
         num += cell.get(`${k}|${d0}|${n}`) ?? 0;
       }
-      if (den < 15) { values.push(null); continue; } // too few installs to say anything
+      if (den < MIN_COHORT) { values.push(null); continue; }
       running = cumulative ? running + num / den : num / den;
       values.push(Math.round(running * scale * 100) / 100);
     }
@@ -187,7 +196,7 @@ const minus = (a: Grid, b: Grid): Grid => {
 };
 
 async function retentionTrend(c: Ctx, n: number): Promise<SeriesResult> {
-  const data = await cohorts(c, n);
+  const data = await cohorts(c, Math.max(n, 7)); // day 1, 3 and 7 share one read
   const now = today();
   const g: Grid = new Map();
   let N = 0, D = 0;
@@ -199,7 +208,7 @@ async function retentionTrend(c: Ctx, n: number): Promise<SeriesResult> {
     g.get(s.k)!.set(s.d0, (v / Number(s.size)) * 100);
     N += v; D += Number(s.size);
   }
-  return toSeries(c, "percent", g, { total: "overall", overall: D ? round((N / D) * 100, "percent") : null });
+  return toSeries(c, "percent", g, { total: "overall", overall: D >= MIN_COHORT ? round((N / D) * 100, "percent") : null });
 }
 
 export async function mainCurrency(c: Ctx): Promise<string> {
@@ -212,8 +221,12 @@ const revenue = async (c: Ctx) => {
   const cur = await mainCurrency(c);
   return grid(await q<Row3>(c, `SELECT day, ${dimSql(c)} AS k, SUM(value) AS v FROM f WHERE day BETWEEN ?5 AND ?6 AND type = 'business' AND currency = ?7 GROUP BY day, k`, cur));
 };
-const dau = (c: Ctx) => evDaily(c, "COUNT(DISTINCT install_id)", "1");
-const payers = (c: Ctx) => evDaily(c, "COUNT(DISTINCT install_id)", "type = 'business'");
+const ACTIVE = "1", PAYING = "type = 'business'";
+const dau = (c: Ctx) => evDaily(c, "COUNT(DISTINCT install_id)", ACTIVE);
+const payers = (c: Ctx) => evDaily(c, "COUNT(DISTINCT install_id)", PAYING);
+// Different installs over the whole period. Daily counts can't be added up to this: one install plays on many days.
+const periodInstalls = async (c: Ctx, where: string) =>
+  Number((await q<{ n: number }>(c, `SELECT COUNT(DISTINCT install_id) AS n FROM f WHERE day BETWEEN ?5 AND ?6 AND (${where})`))[0]?.n ?? 0);
 
 async function segments(c: Ctx, dim: "platform" | "version" | "country"): Promise<TableResult> {
   const cur = await mainCurrency(c);
@@ -242,6 +255,37 @@ async function segments(c: Ctx, dim: "platform" | "version" | "country"): Promis
     })),
   };
 }
+
+type FunnelRow = {
+  stage: string; reached: number; completed: number; attempts: number; fails: number; completes: number;
+  avg_value: number | null; drop: number | null; completion: number | null; win_rate: number | null;
+};
+
+// Installs that started in the period, and how far they got. Stages are ordered by when each was first ever seen,
+// which follows the game's own order. ponytail: that first-seen lookup scans all progress rows; cache it per project if slow.
+async function funnelRows(c: Ctx): Promise<FunnelRow[]> {
+  const rows = await q<Record<"reached" | "completed" | "attempts" | "fails" | "completes", number> & { stage: string; avg_value: number | null }>(c,
+    `, seen AS (SELECT name, MIN(ts) AS t FROM ev WHERE type = 'progress' GROUP BY name)
+     SELECT e.name AS stage, COUNT(DISTINCT e.install_id) AS reached,
+       COUNT(DISTINCT CASE WHEN e.status = 'complete' THEN e.install_id END) AS completed,
+       SUM(e.status = 'start') AS attempts, SUM(e.status = 'fail') AS fails, SUM(e.status = 'complete') AS completes,
+       AVG(CASE WHEN e.status = 'complete' THEN e.value END) AS avg_value
+     FROM f e JOIN fi i ON i.install_id = e.install_id AND i.first_day BETWEEN ?5 AND ?6 JOIN seen s ON s.name = e.name
+     WHERE e.type = 'progress' AND e.day BETWEEN ?5 AND ?6 GROUP BY e.name ORDER BY MIN(s.t), e.name LIMIT 60`);
+  return rows.map((r, i) => ({
+    ...r,
+    drop: i < rows.length - 1 && r.reached ? round(Math.max(0, 1 - rows[i + 1].reached / r.reached) * 100, "percent") : null,
+    completion: r.reached ? round((r.completed / r.reached) * 100, "percent") : null,
+    win_rate: r.completes + r.fails ? round((r.completes / (r.completes + r.fails)) * 100, "percent") : null,
+    avg_value: r.avg_value === null ? null : round(r.avg_value, "number"),
+  }));
+}
+
+const economyRows = (c: Ctx) => q<{ currency: string; item: string; earned: number; spent: number; installs: number }>(c,
+  `SELECT name AS currency, COALESCE(item, 'other') AS item,
+     SUM(CASE WHEN status = 'source' THEN value ELSE 0 END) AS earned, SUM(CASE WHEN status = 'sink' THEN value ELSE 0 END) AS spent,
+     COUNT(DISTINCT install_id) AS installs
+   FROM f WHERE type = 'resource' AND day BETWEEN ?5 AND ?6 GROUP BY currency, item ORDER BY earned + spent DESC LIMIT 80`);
 
 // --- the metrics
 
@@ -283,35 +327,17 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
   d7: (c) => retentionTrend(c, 7),
   d30: (c) => retentionTrend(c, 30),
 
-  funnel: async (c) => {
-    // Installs that started in the period, and how far they got. Stages are ordered by when each was first ever seen,
-    // which follows the game's own order. ponytail: that first-seen lookup scans all progress rows; cache it per project if slow.
-    const rows = await q(c,
-      `, seen AS (SELECT name, MIN(ts) AS t FROM ev WHERE type = 'progress' GROUP BY name)
-       SELECT e.name AS stage, COUNT(DISTINCT e.install_id) AS reached,
-         COUNT(DISTINCT CASE WHEN e.status = 'complete' THEN e.install_id END) AS completed,
-         SUM(e.status = 'start') AS attempts, SUM(e.status = 'fail') AS fails, SUM(e.status = 'complete') AS completes,
-         AVG(CASE WHEN e.status = 'complete' THEN e.value END) AS avg_value
-       FROM f e JOIN fi i ON i.install_id = e.install_id AND i.first_day BETWEEN ?5 AND ?6 JOIN seen s ON s.name = e.name
-       WHERE e.type = 'progress' AND e.day BETWEEN ?5 AND ?6 GROUP BY e.name ORDER BY MIN(s.t), e.name LIMIT 60`);
-    return {
-      kind: "funnel",
-      columns: [
-        { key: "stage", title: "Stage", unit: "text" }, { key: "reached", title: "Installs reached", unit: "count" },
-        { key: "completed", title: "Installs completed", unit: "count" }, { key: "completion", title: "Completion", unit: "percent" },
-        { key: "drop", title: "Lost before next stage", unit: "percent" },
-        { key: "attempts", title: "Attempts", unit: "count" }, { key: "fails", title: "Fails", unit: "count" },
-        { key: "win_rate", title: "Win rate", unit: "percent" }, { key: "avg_value", title: "Avg score", unit: "number" },
-      ],
-      rows: rows.map((r, i) => ({
-        ...r,
-        drop: i < rows.length - 1 && Number(r.reached) ? round(Math.max(0, 1 - Number(rows[i + 1].reached) / Number(r.reached)) * 100, "percent") : null,
-        completion: Number(r.reached) ? round((Number(r.completed) / Number(r.reached)) * 100, "percent") : null,
-        win_rate: Number(r.completes) + Number(r.fails) ? round((Number(r.completes) / (Number(r.completes) + Number(r.fails))) * 100, "percent") : null,
-        avg_value: r.avg_value === null ? null : round(Number(r.avg_value), "number"),
-      })),
-    };
-  },
+  funnel: async (c) => ({
+    kind: "funnel",
+    columns: [
+      { key: "stage", title: "Stage", unit: "text" }, { key: "reached", title: "Installs reached", unit: "count" },
+      { key: "completed", title: "Installs completed", unit: "count" }, { key: "completion", title: "Completion", unit: "percent" },
+      { key: "drop", title: "Lost before next stage", unit: "percent" },
+      { key: "attempts", title: "Attempts", unit: "count" }, { key: "fails", title: "Fails", unit: "count" },
+      { key: "win_rate", title: "Win rate", unit: "percent" }, { key: "avg_value", title: "Avg score", unit: "number" },
+    ],
+    rows: await funnelRows(c),
+  }),
   stage_starts: async (c) => toSeries(c, "count", await evDaily(c, "COUNT(*)", "type = 'progress' AND status = 'start'"), { total: "total", additive: true }),
   stage_completes: async (c) => toSeries(c, "count", await evDaily(c, "COUNT(*)", "type = 'progress' AND status = 'complete'"), { total: "total", additive: true }),
   stage_fails: async (c) => toSeries(c, "count", await evDaily(c, "COUNT(*)", "type = 'progress' AND status = 'fail'"), { total: "total", additive: true }),
@@ -346,19 +372,12 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
 
   resource_earned: async (c) => toSeries(c, "number", await evDaily(c, "SUM(value)", "type = 'resource' AND status = 'source'", true), { total: "total", additive: true }),
   resource_spent: async (c) => toSeries(c, "number", await evDaily(c, "SUM(value)", "type = 'resource' AND status = 'sink'", true), { total: "total", additive: true }),
-  economy: async (c) => {
-    const rows = await q(c,
-      `SELECT name AS currency, COALESCE(item, 'other') AS item,
-         SUM(CASE WHEN status = 'source' THEN value ELSE 0 END) AS earned, SUM(CASE WHEN status = 'sink' THEN value ELSE 0 END) AS spent,
-         COUNT(DISTINCT install_id) AS installs
-       FROM f WHERE type = 'resource' AND day BETWEEN ?5 AND ?6 GROUP BY currency, item ORDER BY earned + spent DESC LIMIT 80`);
-    return {
-      kind: "table",
-      columns: [{ key: "currency", title: "Currency", unit: "text" }, { key: "item", title: "Source or sink", unit: "text" }, { key: "earned", title: "Earned", unit: "number" },
-        { key: "spent", title: "Spent", unit: "number" }, { key: "installs", title: "Installs", unit: "count" }],
-      rows,
-    };
-  },
+  economy: async (c) => ({
+    kind: "table",
+    columns: [{ key: "currency", title: "Currency", unit: "text" }, { key: "item", title: "Source or sink", unit: "text" }, { key: "earned", title: "Earned", unit: "number" },
+      { key: "spent", title: "Spent", unit: "number" }, { key: "installs", title: "Installs", unit: "count" }],
+    rows: await economyRows(c),
+  }),
 
   event_count: async (c) => toSeries(c, "count", await evDaily(c, "COUNT(*)", "type = 'design'", true), { total: "total", additive: true }),
   event_installs: async (c) => toSeries(c, "count", await evDaily(c, "COUNT(DISTINCT install_id)", "type = 'design'", true), { total: "avg per day" }),
@@ -407,38 +426,26 @@ export async function runMetric(c: Ctx, metric: string): Promise<Result> {
 
 // --- headline numbers for a period, and the period before it
 
-export async function summary(c: Ctx) {
-  const cur = await mainCurrency(c);
+// Every figure here is the headline of a catalogue metric, read from that metric's own runner, so the Overview can
+// never disagree with the chart behind it. The two install counts are the exception: they are period-wide.
+export async function summary(c0: Ctx) {
+  const cur = await mainCurrency(c0);
+  // event: cur pins both periods to one currency, so revenue is compared like with like.
+  const c: Ctx = { ...c0, dim: null, event: cur, memo: c0.memo ?? new Map() };
   const one = async (f: Filters) => {
-    const cc = { ...c, f, dim: null, event: null };
-    const [[ev], [sess], [fresh], ret, [mau]] = await Promise.all([
-      q(cc, `SELECT COUNT(DISTINCT install_id) AS active, SUM(CASE WHEN type = 'business' AND currency = ?7 THEN value ELSE 0 END) AS revenue,
-               COUNT(DISTINCT CASE WHEN type = 'business' THEN install_id END) AS payers, SUM(type = 'error') AS errors, COUNT(*) AS total
-             FROM f WHERE day BETWEEN ?5 AND ?6`, cur),
-      q(cc, `, s AS (SELECT MAX(ts) - MIN(ts) AS len, MAX(type = 'error' AND status IN ('error', 'critical')) AS bad FROM f WHERE day BETWEEN ?5 AND ?6 GROUP BY session_id)
-             SELECT COUNT(*) AS n, AVG(len) / 1000.0 AS len, SUM(bad) AS bad FROM s`),
-      q(cc, "SELECT COUNT(*) AS n FROM fi WHERE first_day BETWEEN ?5 AND ?6"),
-      cohorts(cc, 7),
-      q(cc, "SELECT COUNT(DISTINCT install_id) AS n FROM f WHERE day BETWEEN date(?6, '-29 day') AND ?6"),
-    ]);
-    const daily = await dau(cc);
-    const days = dayList(f.from, f.to);
-    const dauAvg = [...(daily.get(ALL)?.values() ?? [])].reduce((n, v) => n + v, 0) / days.length;
-    const curve = cohortCurve(ret, 7, false, 100)[0]?.values ?? [];
-    const n = Number(sess?.n ?? 0);
+    const cc = { ...c, f };
+    const total = async (metric: string) => ((await RUN[metric](cc)) as SeriesResult).total;
+    const [active_installs, paying_installs, dauAvg, new_installs, sessions, session_length, stickiness, d1, d7, revenue, arpdau, error_free_sessions, errors, events] =
+      await Promise.all([periodInstalls(cc, ACTIVE), periodInstalls(cc, PAYING), total("dau"), total("new_installs"), total("sessions"), total("session_length"),
+        total("stickiness"), total("d1"), total("d7"), total("revenue"), total("arpdau"), total("error_free_sessions"), total("errors"), total("events_total")]);
     return {
-      active_installs: Number(ev?.active ?? 0), new_installs: Number(fresh?.n ?? 0), dau: Math.round(dauAvg * 10) / 10,
-      sessions: n, session_length: Math.round(Number(sess?.len ?? 0)), stickiness: Number(mau?.n) ? round((dauAvg / Number(mau.n)) * 100, "percent") : null,
-      d1: curve[0] ?? null, d7: curve[6] ?? null,
-      revenue: round(Number(ev?.revenue ?? 0), "money"), paying_installs: Number(ev?.payers ?? 0),
-      arpdau: dauAvg ? round(Number(ev?.revenue ?? 0) / (dauAvg * days.length), "money") : null,
-      error_free_sessions: n ? round((1 - Number(sess?.bad ?? 0) / n) * 100, "percent") : null,
-      errors: Number(ev?.errors ?? 0), events: Number(ev?.total ?? 0),
+      active_installs, paying_installs, dau: dauAvg ?? 0, new_installs: new_installs ?? 0, sessions: sessions ?? 0, session_length, stickiness, d1, d7,
+      revenue: revenue ?? 0, arpdau, error_free_sessions, errors: errors ?? 0, events: events ?? 0,
     };
   };
   const len = dayList(c.f.from, c.f.to).length;
   const prev = { ...c.f, from: addDays(c.f.from, -len), to: addDays(c.f.from, -1) };
-  const [current, previous, spark] = await Promise.all([one(c.f), one(prev), dau({ ...c, dim: null })]);
+  const [current, previous, spark] = await Promise.all([one(c.f), one(prev), dau(c)]);
   return { currency: cur, range: { from: c.f.from, to: c.f.to }, previous_range: { from: prev.from, to: prev.to }, current, previous,
     dau_by_day: dayList(c.f.from, c.f.to).map((d) => spark.get(ALL)?.get(d) ?? 0) };
 }
@@ -464,14 +471,14 @@ export async function insights(c: Ctx, s: Summary): Promise<Insight[]> {
       title: `Day 1 retention ${a.d1 > b.d1 ? "rose" : "fell"} to ${Math.round(a.d1 * 10) / 10}%`,
       detail: `It was ${Math.round(b.d1 * 10) / 10}% in the period before. This is the share of new installs that come back the next day.` });
   }
-  const funnel = (await RUN.funnel({ ...c, dim: null })) as TableResult;
+  const funnel = await funnelRows({ ...c, dim: null });
   // The stage after which the largest share of players never appears again.
-  const steps = funnel.rows.map((r, i) => ({ r, lost: Number(r.drop ?? 0), enough: Number(r.reached) >= Math.max(10, Number(funnel.rows[0].reached) * 0.05), last: i === funnel.rows.length - 1 }));
+  const steps = funnel.map((r, i) => ({ r, lost: r.drop ?? 0, enough: r.reached >= Math.max(10, funnel[0].reached * 0.05), last: i === funnel.length - 1 }));
   const wall = steps.filter((x) => x.enough && !x.last).sort((x, y) => y.lost - x.lost)[0];
   if (wall && wall.lost >= 6) {
     out.push({ tone: "bad", dashboard: "progression",
       title: `${wall.r.stage} is where players stop`,
-      detail: `${Math.round(wall.lost)}% of the ${Number(wall.r.reached).toLocaleString("en-US")} installs that reached it never got to the next stage. Its win rate is ${Math.round(Number(wall.r.win_rate))}%.` });
+      detail: `${Math.round(wall.lost)}% of the ${wall.r.reached.toLocaleString("en-US")} installs that reached it never got to the next stage. Its win rate is ${Math.round(wall.r.win_rate ?? 0)}%.` });
   }
   if (a.error_free_sessions !== null && a.error_free_sessions < 98) {
     out.push({ tone: "bad", dashboard: "quality",
@@ -485,12 +492,11 @@ export async function insights(c: Ctx, s: Summary): Promise<Insight[]> {
       title: `Revenue is ${rev > 0 ? "up" : "down"} ${Math.abs(rev)}%`,
       detail: `${a.revenue.toLocaleString("en-US")} ${s.currency} from ${a.paying_installs.toLocaleString("en-US")} paying installs.` });
   }
-  const eco = (await RUN.economy({ ...c, dim: null })) as TableResult;
   const byCurrency = new Map<string, { earned: number; spent: number }>();
-  for (const r of eco.rows) {
-    const e = byCurrency.get(String(r.currency)) ?? { earned: 0, spent: 0 };
-    e.earned += Number(r.earned); e.spent += Number(r.spent);
-    byCurrency.set(String(r.currency), e);
+  for (const r of await economyRows({ ...c, dim: null })) {
+    const e = byCurrency.get(r.currency) ?? { earned: 0, spent: 0 };
+    e.earned += r.earned; e.spent += r.spent;
+    byCurrency.set(r.currency, e);
   }
   for (const [name, e] of byCurrency) {
     if (e.earned > 0 && e.spent / e.earned < 0.6) {

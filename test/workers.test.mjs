@@ -363,6 +363,19 @@ test("the demo game seeds and every metric runs with every breakdown", async () 
   assert.equal((await (await send("/v1/c?k=pk_demo")).json()).values.daily_reward_coins, 150);
 });
 
+test("each Overview headline is the total of that metric's own chart", async () => {
+  const pairs = { dau: "dau", new_installs: "new_installs", sessions: "sessions", session_length: "session_length", stickiness: "stickiness",
+    d1: "d1", d7: "d7", revenue: "revenue", arpdau: "arpdau", error_free_sessions: "error_free_sessions", errors: "errors", events: "events_total" };
+  for (const game of ["demo", "A"]) {
+    const { current } = (await api(`/games/${game}/summary`)).body;
+    for (const [key, metric] of Object.entries(pairs)) {
+      assert.equal(current[key], (await api(`/games/${game}/metrics/${metric}`)).body.total, `${game}: ${key}`);
+    }
+  }
+  // A handful of installs is too few to call a retention rate, on the Overview and on the chart alike.
+  assert.equal((await api("/games/A/metrics/d1")).body.total, null);
+});
+
 // --- MCP server
 
 let rpcId = 0;
