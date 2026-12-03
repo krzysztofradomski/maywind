@@ -67,7 +67,9 @@ async function events(req: Request, env: Env): Promise<Response> {
 	const projectId = await project(env, batch.key);
 	if (projectId instanceof Response) return projectId;
 	// On an instance others can look at, the demo game stays as it was loaded: nobody outside can add to it.
-	if (projectId === DEMO_ID && env.DEMO_READ_ONLY === "true") return reply(403, "the demo game is read only");
+	// A public demo is always read only, or anyone could write what every visitor then sees.
+	if (projectId === DEMO_ID && (env.DEMO_READ_ONLY === "true" || env.DEMO_HOST))
+		return reply(403, "the demo game is read only");
 
 	const cc: unknown = (req as Request<unknown, IncomingRequestCfProperties>).cf?.country;
 	const country = typeof cc === "string" && /^[A-Z]{2}$/.test(cc) && cc !== "XX" && cc !== "T1" ? cc : null;

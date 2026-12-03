@@ -251,14 +251,14 @@ function downloadedFiles(t: TestContext) {
 	return blobs;
 }
 
-// Opens the app at a page. Signed in already unless told otherwise.
-async function open(hash = "#/", { signedIn = true } = {}) {
+// Opens the app at a page. Signed in already unless told otherwise; `shows` is what it should start with.
+async function open(hash = "#/", { signedIn = true, shows }: { signedIn?: boolean; shows?: string } = {}) {
 	openBrowser(hash);
 	preact = await import("preact");
 	if (signedIn) jar = session;
 	n += 1; // a new address each time, so every test gets a fresh copy of the app
 	await import(`${pathToFileURL(`${OUT}/app.mjs`).href}?${n}`);
-	await until(() => $(signedIn ? ".shell" : ".login"), "the app to start");
+	await until(() => $(shows ?? (signedIn ? ".shell" : ".login")), "the app to start");
 }
 
 // --- finding and using what is on screen
@@ -885,6 +885,61 @@ test("the sidebar switches games and marks the current page; the theme toggle is
 	await server(`/api/games/${id}`, { method: "DELETE", body: { confirm: "Second Game" } });
 });
 
+// --- the public demo
+
+test("on the public demo's address the app opens without signing in, shows the demo game and offers nothing that changes it", async () => {
+	const usual = env;
+	env = { ...env, DEMO_HOST: "x" }; // the test browser's own address is the demo's
+	try {
+		await open("#/", { signedIn: false, shows: ".shell" });
+		await until(() => location.hash === "#/g/demo/overview", "the demo game's overview");
+		await loaded("Daily active installs");
+		assert.match(text($(".note")), /public demo.*made-up data.*Nothing here can be changed/);
+		const side = text($(".side"));
+		assert.match(side, /Paper Kites \(demo\).*Overview.*Live.*Engagement.*Retention/);
+		for (const gone of ["Sign out", "New dashboard", "Setup", "Remote config", "A/B tests", "All games"])
+			assert.ok(!side.includes(gone), `the sidebar offers no "${gone}"`);
+		assert.ok($(".gamepick") === null, "there is one game, so nothing to switch to");
+
+		await click("Retention", $(".side"));
+		await loaded("Retention by first day");
+		assert.ok(control("Duplicate to customise") === undefined, "a dashboard cannot be copied");
+		await click("Live", $(".side"));
+		await until(() => text($(".head h1")) === "Live", "the Live page");
+		await settled();
+		assert.ok(control("Send demo players") === undefined, "no players can be added");
+
+		// Pages that change things, and other games, are not there.
+		location.hash = "#/g/demo/setup";
+		await until(() => /Page not found/.test(text($(".main"))), "no setup page");
+		location.hash = "#/g/demo/config";
+		await until(() => /Page not found/.test(text($(".main"))), "no remote config page");
+		location.hash = "#/g/some-other-game/overview";
+		await until(() => location.hash === "#/g/demo/overview", "back at the demo game");
+		location.hash = "#/";
+		await until(() => location.hash === "#/g/demo/overview", "no games list either");
+		await loaded("Daily active installs"); // let the page finish loading before the test moves on and ends
+		await loaded("Version adoption");
+		await settled();
+
+		// The command palette goes to pages and dashboards only.
+		win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }));
+		const palette = await until(() => $(".palette"), "the palette");
+		const offered = $$("[role=option]", palette).map((o) => text(o));
+		assert.ok(offered.includes("OverviewPage") && offered.includes("RetentionDashboard"), offered.join(" | "));
+		for (const gone of ["Sign out", "New dashboard", "Set up the SDK", "Remote config", "A/B tests", "All games"])
+			assert.ok(!offered.some((o) => o.startsWith(gone)), `the palette offers no "${gone}"`);
+
+		assert.deepEqual(
+			requests.filter((r) => !r.startsWith("GET ")),
+			[],
+			"a visitor's browser only ever reads",
+		);
+	} finally {
+		env = usual;
+	}
+});
+
 // --- the chart components on their own
 
 async function mount(render: (c: typeof charts, h: typeof preact.h) => ComponentChild) {
@@ -1127,6 +1182,7 @@ test("a widget for an unknown metric, a failed request and an empty period each 
 		dashboards: [],
 		reloadDashboards: nothing,
 		demoId: "demo",
+		viewer: false,
 		go: nothing,
 		theme: "light",
 		toggleTheme: nothing,

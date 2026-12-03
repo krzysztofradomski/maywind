@@ -98,7 +98,9 @@ The rate limit is per game key, 1000 requests per 10 seconds (`ratelimits` in `w
 
 The instance at app.maywind.app is deployed from this repository with `pnpm run deploy:hosted`, which uses the `hosted` environment in `wrangler.jsonc` (its own database, key-value store and addresses). If you host your own, ignore it.
 
-The demo game's key is public (`pk_demo`), so anyone who can reach a deployment can send events into it. Setting the `DEMO_READ_ONLY` variable to `true` refuses those events; loading the demo and "Send demo players" in the admin still work. app.maywind.app has it on. Leave it empty for local use, where the SDK example page sends to the demo game.
+**A public demo.** Set the `DEMO_HOST` variable to a hostname (and route that hostname to the Worker) and anyone who opens it sees the demo game without signing in: its Overview, Live page and dashboards, with a note that the data is made up. That address serves nothing else: no other game, no setup, config or A/B test pages, no MCP server, and no request that changes anything. It never looks at a token, so even the owner gets only what a visitor gets there. demo.maywind.app is this instance's.
+
+The demo game's key is public (`pk_demo`), so anyone who can reach a deployment can send events into it. Setting the `DEMO_READ_ONLY` variable to `true` refuses those events (a public demo always does); loading the demo and "Send demo players" in the admin still work. app.maywind.app has it on. Leave it empty for local use, where the SDK example page sends to the demo game.
 
 ## Ask your agent
 

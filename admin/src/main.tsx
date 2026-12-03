@@ -108,7 +108,7 @@ function Palette({ commands, onClose }: { commands: Command[]; onClose: () => vo
 	);
 }
 
-function Shell() {
+function Shell({ viewer }: { viewer: boolean }) {
 	const hash = useHash();
 	const [, gameId, page = "overview", sub] = hash.match(/^#\/g\/([^/]+)(?:\/([^/]+))?(?:\/([^/]+))?/) ?? [];
 	const games = useApi<{ games: GameListItem[] }>("/games");
@@ -142,6 +142,11 @@ function Shell() {
 	useEffect(() => {
 		document.title = game ? `${game.name} · Maywind` : "Maywind";
 	}, [game?.name]);
+	// A visitor has one place to be: the demo game.
+	const demoId = me.data?.demo_id ?? "demo";
+	useEffect(() => {
+		if (viewer && gameId !== demoId) go(`#/g/${demoId}/overview`);
+	}, [viewer, gameId, demoId]);
 
 	const toggleTheme = () => {
 		const next = theme === "dark" ? "light" : "dark";
@@ -158,7 +163,8 @@ function Shell() {
 		setFilters: (f) => setF((old) => ({ ...old, ...f })),
 		dashboards: dash.data?.dashboards ?? [],
 		reloadDashboards: dash.reload,
-		demoId: me.data?.demo_id ?? "demo",
+		demoId,
+		viewer,
 		go,
 		theme,
 		toggleTheme,
@@ -182,10 +188,14 @@ function Shell() {
 						{ label: "Live", hint: "Page", run: () => go(g("live")) },
 						...PRESETS.map((p) => ({ label: p.name, hint: "Dashboard", run: () => go(g(`d/${p.id}`)) })),
 						...app.dashboards.map((d) => ({ label: d.name, hint: "Your dashboard", run: () => go(g(`d/${d.id}`)) })),
-						{ label: "Remote config", hint: "Tune", run: () => go(g("config")) },
-						{ label: "A/B tests", hint: "Tune", run: () => go(g("tests")) },
-						{ label: "Set up the SDK", hint: "Game", run: () => go(g("setup")) },
-						{ label: "New dashboard", hint: "Action", run: addDashboard },
+						...(viewer
+							? []
+							: [
+									{ label: "Remote config", hint: "Tune", run: () => go(g("config")) },
+									{ label: "A/B tests", hint: "Tune", run: () => go(g("tests")) },
+									{ label: "Set up the SDK", hint: "Game", run: () => go(g("setup")) },
+									{ label: "New dashboard", hint: "Action", run: addDashboard },
+								]),
 						...METRICS.map((m) => ({
 							label: m.title,
 							hint: `Metric in ${m.group}`,
@@ -193,12 +203,16 @@ function Shell() {
 						})),
 					]
 				: []),
-			...app.games.map((x) => ({ label: x.name, hint: "Game", run: () => go(`#/g/${x.id}/overview`) })),
-			{ label: "All games", hint: "Page", run: () => go("#/") },
+			...(viewer
+				? []
+				: [
+						...app.games.map((x) => ({ label: x.name, hint: "Game", run: () => go(`#/g/${x.id}/overview`) })),
+						{ label: "All games", hint: "Page", run: () => go("#/") },
+					]),
 			{ label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", hint: "Action", run: toggleTheme },
-			{ label: "Sign out", hint: "Action", run: signOut },
+			...(viewer ? [] : [{ label: "Sign out", hint: "Action", run: signOut }]),
 		],
-		[gameId, app.games, app.dashboards, theme],
+		[gameId, app.games, app.dashboards, theme, viewer],
 	);
 
 	const Nav = ({
@@ -217,35 +231,36 @@ function Shell() {
 			{children}
 		</a>
 	);
-	const body = !gameId ? (
-		<GamesPage />
-	) : gameApi.error && !game ? (
-		<div class="panel">
-			<h2>No such game</h2>
-			<p>
-				{gameApi.error} <a href="#/">See all games</a>.
-			</p>
-		</div>
-	) : !game ? null : page === "overview" ? (
-		<Overview />
-	) : page === "live" ? (
-		<LivePage />
-	) : page === "d" && sub ? (
-		<DashboardPage id={sub} />
-	) : page === "config" ? (
-		<ConfigPage />
-	) : page === "tests" ? (
-		<ExperimentsPage />
-	) : page === "setup" ? (
-		<SetupPage />
-	) : (
-		<div class="panel">
-			<h2>Page not found</h2>
-			<p>
-				<a href={g("overview")}>Back to the overview</a>
-			</p>
-		</div>
-	);
+	const body =
+		viewer && gameId !== demoId ? null : !gameId ? (
+			<GamesPage />
+		) : gameApi.error && !game ? (
+			<div class="panel">
+				<h2>No such game</h2>
+				<p>
+					{gameApi.error} <a href="#/">See all games</a>.
+				</p>
+			</div>
+		) : !game ? null : page === "overview" ? (
+			<Overview />
+		) : page === "live" ? (
+			<LivePage />
+		) : page === "d" && sub ? (
+			<DashboardPage id={sub} />
+		) : page === "config" && !viewer ? (
+			<ConfigPage />
+		) : page === "tests" && !viewer ? (
+			<ExperimentsPage />
+		) : page === "setup" && !viewer ? (
+			<SetupPage />
+		) : (
+			<div class="panel">
+				<h2>Page not found</h2>
+				<p>
+					<a href={g("overview")}>Back to the overview</a>
+				</p>
+			</div>
+		);
 
 	return (
 		<AppCtx.Provider value={app}>
@@ -257,30 +272,36 @@ function Shell() {
 					</a>
 					{gameId ? (
 						<>
-							<div style={{ position: "relative" }}>
-								<button type="button" class="gamepick" aria-expanded={picking} onClick={() => setPicking(!picking)}>
+							{viewer ? (
+								<div class="navgroup">
 									<b>{game?.name ?? "…"}</b>
-									<Icon name="right" class="icon" />
-								</button>
-								{picking && (
-									<div class="menu">
-										{app.games.map((x) => (
-											<a
-												key={x.id}
-												class="nav"
-												href={`#/g/${x.id}/overview`}
-												aria-current={x.id === gameId ? "page" : undefined}
-											>
-												{x.name}
+								</div>
+							) : (
+								<div style={{ position: "relative" }}>
+									<button type="button" class="gamepick" aria-expanded={picking} onClick={() => setPicking(!picking)}>
+										<b>{game?.name ?? "…"}</b>
+										<Icon name="right" class="icon" />
+									</button>
+									{picking && (
+										<div class="menu">
+											{app.games.map((x) => (
+												<a
+													key={x.id}
+													class="nav"
+													href={`#/g/${x.id}/overview`}
+													aria-current={x.id === gameId ? "page" : undefined}
+												>
+													{x.name}
+												</a>
+											))}
+											<a class="nav" href="#/">
+												<Icon name="grid" />
+												All games
 											</a>
-										))}
-										<a class="nav" href="#/">
-											<Icon name="grid" />
-											All games
-										</a>
-									</div>
-								)}
-							</div>
+										</div>
+									)}
+								</div>
+							)}
 							<div class="navs">
 								<Nav to="overview" icon="home">
 									Overview
@@ -299,21 +320,25 @@ function Shell() {
 										{d.name}
 									</Nav>
 								))}
-								<button type="button" class="nav" onClick={addDashboard}>
-									<Icon name="plus" />
-									New dashboard
-								</button>
-								<div class="navgroup">Tune</div>
-								<Nav to="config" icon="sliders">
-									Remote config
-								</Nav>
-								<Nav to="tests" icon="flask">
-									A/B tests
-								</Nav>
-								<div class="navgroup">Game</div>
-								<Nav to="setup" icon="gear">
-									Setup
-								</Nav>
+								{!viewer && (
+									<>
+										<button type="button" class="nav" onClick={addDashboard}>
+											<Icon name="plus" />
+											New dashboard
+										</button>
+										<div class="navgroup">Tune</div>
+										<Nav to="config" icon="sliders">
+											Remote config
+										</Nav>
+										<Nav to="tests" icon="flask">
+											A/B tests
+										</Nav>
+										<div class="navgroup">Game</div>
+										<Nav to="setup" icon="gear">
+											Setup
+										</Nav>
+									</>
+								)}
 							</div>
 						</>
 					) : (
@@ -334,12 +359,15 @@ function Shell() {
 						<Icon name={theme === "dark" ? "sun" : "moon"} />
 						{theme === "dark" ? "Light theme" : "Dark theme"}
 					</button>
-					<button type="button" class="nav" onClick={signOut}>
-						<Icon name="out" />
-						Sign out
-					</button>
+					{!viewer && (
+						<button type="button" class="nav" onClick={signOut}>
+							<Icon name="out" />
+							Sign out
+						</button>
+					)}
 				</nav>
 				<main class="main" key={`${gameId}/${page}/${sub}`}>
+					{viewer && <p class="note">This is a public demo with made-up data. Nothing here can be changed.</p>}
 					{body}
 				</main>
 			</div>
@@ -349,10 +377,11 @@ function Shell() {
 }
 
 function Root() {
-	const [state, setState] = useState<"checking" | "in" | "out">("checking");
+	// "viewing" is a visitor on the public demo's address: no sign-in, the demo game only.
+	const [state, setState] = useState<"checking" | "in" | "viewing" | "out">("checking");
 	const check = () =>
-		api("/me").then(
-			() => setState("in"),
+		api<{ viewer?: boolean }>("/me").then(
+			(me) => setState(me.viewer ? "viewing" : "in"),
 			() => setState("out"),
 		);
 	useEffect(() => {
@@ -361,7 +390,11 @@ function Root() {
 		addEventListener("mw-signed-out", out);
 		return () => removeEventListener("mw-signed-out", out);
 	}, []);
-	return state === "checking" ? null : state === "out" ? <Login onDone={check} /> : <Shell />;
+	return state === "checking" ? null : state === "out" ? (
+		<Login onDone={check} />
+	) : (
+		<Shell viewer={state === "viewing"} />
+	);
 }
 
 render(<Root />, document.getElementById("app")!);

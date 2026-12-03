@@ -99,6 +99,22 @@ test("the tuning section shows its screenshot across the page, with one card per
 	await w.happyDOM.close();
 });
 
+test("the page links to the live demo, at the address the hosted app serves it on", async () => {
+	const w = page();
+	const links = [...w.document.querySelectorAll("a")].filter((link) => /live demo/i.test(link.textContent ?? ""));
+	assert.ok(links.length >= 2, "in the navigation and next to the main button");
+	// The demo's address is set once, in the hosted environment of wrangler.jsonc.
+	const host = readFileSync("wrangler.jsonc", "utf8").match(/"DEMO_HOST":\s*"([a-z0-9.-]+)"/)?.[1];
+	assert.ok(host, "the hosted environment names a demo address");
+	assert.match(
+		readFileSync("wrangler.jsonc", "utf8"),
+		new RegExp(`"pattern":\\s*"${host}"`),
+		"and routes it to the Worker",
+	);
+	for (const link of links) assert.equal(link.getAttribute("href"), `https://${host}`);
+	await w.happyDOM.close();
+});
+
 test("addresses shown to developers avoid the words ad blockers match", () => {
 	const urls = [...html.matchAll(/https?:\/\/[^\s"'<>)]+/g)]
 		.map((m) => m[0])

@@ -31,14 +31,21 @@
 		// ponytail: one static limit for every project; per-plan limits come with billing.
 		{ "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 1000, "period": 10 } },
 		// Sign-in tries per address.
-		{ "name": "LOGIN_LIMITER", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } }
+		{ "name": "LOGIN_LIMITER", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
+		// Requests per address on the public demo (DEMO_HOST), where every page runs queries for anyone who asks.
+		// Browsing it takes well under 100 a minute.
+		{ "name": "VISITOR_LIMITER", "namespace_id": "1003", "simple": { "limit": 200, "period": 60 } }
 	],
 	"vars": {
 		// Address put into the SDK snippet. Leave empty to use the address the admin is opened on.
 		"INGEST_URL": "",
 		// Set to "true" to stop the demo game taking events from outside (its key is public). Leave empty for
 		// local use, where the SDK example page sends to the demo game.
-		"DEMO_READ_ONLY": ""
+		"DEMO_READ_ONLY": "",
+		// A hostname, for example "demo.example.com", on which anyone may look at the demo game without signing
+		// in: its Overview, Live page and dashboards, read only, and nothing else. Route that hostname to this
+		// Worker as well. Setting it also stops the demo game taking events from outside. Empty: no public demo.
+		"DEMO_HOST": ""
 	},
 	"secrets": { "required": ["ADMIN_TOKEN"] },
 	// The maywind.app deployment itself (`pnpm run deploy:hosted`). If you host your own, ignore or delete this
@@ -46,10 +53,12 @@
 	"env": {
 		"hosted": {
 			"name": "maywind",
-			// app.maywind.app is the admin and the MCP server; in.maywind.app is where games send events.
+			// app.maywind.app is the admin and the MCP server; in.maywind.app is where games send events;
+			// demo.maywind.app shows the demo game to anyone, read only (DEMO_HOST below).
 			"routes": [
 				{ "pattern": "app.maywind.app", "custom_domain": true },
-				{ "pattern": "in.maywind.app", "custom_domain": true }
+				{ "pattern": "in.maywind.app", "custom_domain": true },
+				{ "pattern": "demo.maywind.app", "custom_domain": true }
 			],
 			"workers_dev": false,
 			"preview_urls": false,
@@ -64,9 +73,10 @@
 			"kv_namespaces": [{ "binding": "KEYS", "id": "d750943cb1fe491b921ac71b7869c29e" }],
 			"ratelimits": [
 				{ "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 1000, "period": 10 } },
-				{ "name": "LOGIN_LIMITER", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } }
+				{ "name": "LOGIN_LIMITER", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
+				{ "name": "VISITOR_LIMITER", "namespace_id": "1003", "simple": { "limit": 200, "period": 60 } }
 			],
-			"vars": { "INGEST_URL": "https://in.maywind.app", "DEMO_READ_ONLY": "true" },
+			"vars": { "INGEST_URL": "https://in.maywind.app", "DEMO_READ_ONLY": "true", "DEMO_HOST": "demo.maywind.app" },
 			"secrets": { "required": ["ADMIN_TOKEN"] }
 		}
 	},

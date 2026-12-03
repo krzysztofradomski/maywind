@@ -189,6 +189,8 @@ export type App = {
 	dashboards: Dashboard[];
 	reloadDashboards: () => void;
 	demoId: string;
+	// A visitor on the public demo: the demo game, read only, and nothing that changes it.
+	viewer: boolean;
 	go: (hash: string) => void;
 	theme: string;
 	toggleTheme: () => void;

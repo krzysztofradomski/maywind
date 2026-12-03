@@ -342,7 +342,7 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 const slug = () => `d${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
 
 export function DashboardPage({ id }: { id: string }) {
-	const { game, dashboards, reloadDashboards, go } = useApp();
+	const { game, dashboards, reloadDashboards, go, viewer } = useApp();
 	const preset = PRESETS.find((p) => p.id === id);
 	const saved = dashboards.find((d) => d.id === id);
 	const [draft, setDraft] = useState<Dashboard | null>(null);
@@ -445,7 +445,7 @@ export function DashboardPage({ id }: { id: string }) {
 					</p>
 				</div>
 				<div class="actions">
-					{draft ? (
+					{viewer ? null : draft ? (
 						<>
 							<button type="button" class="btn" onClick={() => setAdding(true)}>
 								<Icon name="plus" />
@@ -581,7 +581,7 @@ const describe = (e: LiveEvent) => {
 };
 
 export function LivePage() {
-	const { game, demoId } = useApp();
+	const { game, demoId, viewer } = useApp();
 	const canvas = useRef<HTMLCanvasElement>(null);
 	const field = useRef<ReturnType<typeof wind> | null>(null);
 	const [data, setData] = useState<LiveData | null>(null);
@@ -686,7 +686,7 @@ export function LivePage() {
 					</p>
 				</div>
 				<div class="actions">
-					{game.id === demoId && (
+					{game.id === demoId && !viewer && (
 						<button
 							type="button"
 							class="btn"
