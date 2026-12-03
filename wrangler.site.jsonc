@@ -1,0 +1,11 @@
+// Landing page at maywind.app: a static-assets-only Worker.
+// The name is the one the Worker got when it was created in the dashboard; keeping it keeps the custom domain attached.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "empty-rice-f1d1",
+  "compatibility_date": "2026-11-29",
+  "assets": { "directory": "./site" },
+  "routes": [{ "pattern": "maywind.app", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}

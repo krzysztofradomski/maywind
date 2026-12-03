@@ -1,0 +1,21 @@
+{
+  "name": "maywind",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p sdk && tsc --noEmit",
+    "test": "npm run build && node --test test/",
+    "dev": "npm run build && node scripts/dev.mjs",
+    "types": "wrangler types -c wrangler.ingest.jsonc --env-interface IngestEnv --include-main-module=false && wrangler types -c wrangler.dashboard.jsonc --env-interface DashboardEnv --include-runtime=false --include-main-module=false --strict-vars=false dashboard-env.d.ts",
+    "create-project": "node scripts/create-project.mjs",
+    "deploy:site": "wrangler deploy -c wrangler.site.jsonc"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "wrangler": "^4.170.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261129.1": true
+  }
+}
