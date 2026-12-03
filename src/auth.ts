@@ -30,7 +30,7 @@ export async function checkPassword(pw: string, hash: string, salt: string): Pro
 }
 
 export const COOKIE = "mw_session";
-export const SESSION_SECONDS = 30 * 86400;
+const SESSION_SECONDS = 30 * 86400;
 // Valid fixed storage makes unknown emails pay the same PBKDF2 cost as a wrong password.
 export const DUMMY_SALT = "000102030405060708090a0b0c0d0e0f";
 export const DUMMY_HASH = "0000000000000000000000000000000000000000000000000000000000000000";
@@ -92,14 +92,18 @@ type ApiToken = {
 	revoked_at: number | null;
 };
 
-function games(value: string): Principal["games"] {
-	return value === "*" ? "*" : JSON.parse(value);
+function games(value: string): Principal["games"] | null {
+	if (value === "*") return "*";
+	try {
+		const parsed: unknown = JSON.parse(value);
+		return Array.isArray(parsed) && parsed.every((id) => typeof id === "string") ? parsed : null;
+	} catch {
+		return null;
+	}
 }
 
 export async function signIn(env: Env, email: string, password: string): Promise<{ cookie: string } | null> {
-	const user = await env.DB.prepare(
-		"SELECT id, gen, disabled_at, pw_hash, pw_salt FROM users WHERE lower(trim(email)) = ?",
-	)
+	const user = await env.DB.prepare("SELECT id, gen, disabled_at, pw_hash, pw_salt FROM users WHERE email = ?")
 		.bind(email.trim().toLowerCase())
 		.first<Pick<SessionUser, "id" | "gen" | "disabled_at"> & { pw_hash: string | null; pw_salt: string | null }>();
 	const matches = await checkPassword(password, user?.pw_hash ?? DUMMY_HASH, user?.pw_salt ?? DUMMY_SALT);
@@ -131,6 +135,8 @@ export async function authenticate(req: Request, env: Env): Promise<Principal | 
 					.first<{ disabled_at: number | null }>();
 				if (!user || user.disabled_at !== null) return null;
 			}
+			const scope = games(row.games);
+			if (scope === null) return null;
 			const day = new Date().toISOString().slice(0, 10);
 			if (row.last_used_day !== day)
 				await env.DB.prepare(
@@ -143,7 +149,7 @@ export async function authenticate(req: Request, env: Env): Promise<Principal | 
 				id: row.id,
 				name: row.name,
 				role: row.role,
-				games: games(row.games),
+				games: scope,
 				write: row.write === 1,
 			};
 		}
@@ -181,8 +187,24 @@ export async function authenticate(req: Request, env: Env): Promise<Principal | 
 			.bind(id)
 			.first<SessionUser>();
 		if (!user || user.disabled_at !== null || user.gen !== Number(gen)) return null;
-		return { kind: "user", id: user.id, name: user.name, role: user.role, games: games(user.games), write: true };
+		const scope = games(user.games);
+		if (scope === null) return null;
+		return { kind: "user", id: user.id, name: user.name, role: user.role, games: scope, write: true };
 	}
 	const issued = cookie.split(".")[0];
 	return fresh(issued) && (await same(cookie, await sessionValue(token, issued))) ? admin : null;
+}
+
+// Login and invitation acceptance must issue identical session cookies.
+export function sessionResponse(url: URL, cookie: string): Response {
+	const secure = url.protocol === "https:" ? " Secure;" : "";
+	return Response.json(
+		{ ok: true },
+		{
+			headers: {
+				"cache-control": "no-store",
+				"set-cookie": `${COOKIE}=${cookie}; Path=/; HttpOnly;${secure} SameSite=Strict; Max-Age=${SESSION_SECONDS}`,
+			},
+		},
+	);
 }

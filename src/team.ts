@@ -1,0 +1,218 @@
+// Deployment-wide accounts and API tokens. Game data stays behind the game store.
+import { can, hashPassword, type Role, sessionResponse, userSession } from "./auth.ts";
+import { listProjects, randomHex } from "./db.ts";
+import { HttpError, type PublicCtx, type RouteCtx } from "./routes.ts";
+
+const json = (value: unknown, status = 200) =>
+	Response.json(value, { status, headers: { "cache-control": "no-store" } });
+const DAY = 86400000;
+const rank: Record<Role, number> = { owner: 4, admin: 3, editor: 2, viewer: 1 };
+const expired = () => new HttpError(410, "This link has expired. Ask for a new one.");
+const digest = async (value: string) =>
+	Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))), (b) =>
+		b.toString(16).padStart(2, "0"),
+	).join("");
+
+async function body(req: Request): Promise<Record<string, unknown>> {
+	try {
+		const value: unknown = await req.json();
+		if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+	} catch {
+		/* fall through */
+	}
+	throw new HttpError(400, "Send a JSON object.");
+}
+function text(value: unknown, field: string): string {
+	if (typeof value !== "string" || !value.trim() || value.length > 200)
+		throw new HttpError(400, `Send ${field} as text, up to 200 characters.`);
+	return value.trim();
+}
+function role(value: unknown): Role {
+	if (value !== "owner" && value !== "admin" && value !== "editor" && value !== "viewer")
+		throw new HttpError(400, "role must be owner, admin, editor or viewer.");
+	return value;
+}
+async function games(c: RouteCtx, value: unknown): Promise<"*" | string[]> {
+	if (value === "*") return value;
+	if (!Array.isArray(value) || value.length > 200 || !value.every((id): id is string => typeof id === "string"))
+		throw new HttpError(400, 'games must be "*" or an array of up to 200 existing game ids.');
+	const known = new Set((await listProjects(c.env.DB)).map((g) => g.id));
+	if (!value.every((id) => known.has(id))) throw new HttpError(400, "Choose existing game ids.");
+	return value;
+}
+const storedGames = (value: "*" | string[]) => (value === "*" ? "*" : JSON.stringify(value));
+function ownerChange(c: RouteCtx, current?: Role, next?: Role) {
+	if (c.p.role !== "owner" && (current === "owner" || next === "owner"))
+		throw new HttpError(403, "Only an owner can change an owner or make another owner.");
+}
+type User = { id: string; role: Role; games: string; gen: number; disabled_at: number | null };
+async function user(c: RouteCtx): Promise<User> {
+	const found = await c.env.DB.prepare("SELECT id, role, games, gen, disabled_at FROM users WHERE id = ?")
+		.bind(c.params.user)
+		.first<User>();
+	if (!found) throw new HttpError(404, "No such member.");
+	return found;
+}
+async function link(c: RouteCtx, id: string, purpose: "invite" | "reset") {
+	const token = randomHex(24);
+	await c.env.DB.prepare("INSERT INTO invites (token_hash, user_id, purpose, expires_at) VALUES (?, ?, ?, ?)")
+		.bind(await digest(token), id, purpose, Date.now() + (purpose === "invite" ? 7 : 1) * DAY)
+		.run();
+	return `${c.url.origin}/#/invite/${token}`;
+}
+export async function users(c: RouteCtx) {
+	const { results } = await c.env.DB.prepare(
+		"SELECT id, email, name, role, games, gen, created_at, disabled_at FROM users ORDER BY created_at, id",
+	).all();
+	return json({ users: results });
+}
+export async function createUser(c: RouteCtx) {
+	const b = await body(c.req);
+	const email = text(b.email, "email").toLowerCase();
+	if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, "Send a valid email address.");
+	const name = text(b.name, "name");
+	const next = role(b.role);
+	ownerChange(c, undefined, next);
+	const scope = storedGames(await games(c, b.games));
+	const id = `u_${randomHex(8)}`;
+	const result = await c.env.DB.prepare(
+		"INSERT INTO users (id, email, name, role, games, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(email) DO NOTHING",
+	)
+		.bind(id, email, name, next, scope, Date.now())
+		.run();
+	if (!result.meta.changes) throw new HttpError(409, "Someone with that email is already a member.");
+	return json({ id, link: await link(c, id, "invite") }, 201);
+}
+export async function updateUser(c: RouteCtx) {
+	const b = await body(c.req);
+	const current = await user(c);
+	const next = b.role === undefined ? current.role : role(b.role);
+	ownerChange(c, current.role, next);
+	const scope = b.games === undefined ? current.games : storedGames(await games(c, b.games));
+	if (b.disabled !== undefined && typeof b.disabled !== "boolean")
+		throw new HttpError(400, "disabled must be true or false.");
+	const disabled = b.disabled === undefined ? current.disabled_at : b.disabled ? Date.now() : null;
+	// The enabled-owner check is part of the write so concurrent changes cannot remove the last owner.
+	const result =
+		await c.env.DB.prepare(`UPDATE users SET role = ?, games = ?, disabled_at = ?, gen = gen + 1 WHERE id = ? AND gen = ?
+		AND (? OR role <> 'owner' OR disabled_at IS NOT NULL OR (? = 'owner' AND ? IS NULL)
+		OR EXISTS (SELECT 1 FROM users AS other WHERE other.role = 'owner' AND other.disabled_at IS NULL AND other.id <> users.id))`)
+			.bind(next, scope, disabled, current.id, current.gen, !!c.env.ADMIN_TOKEN, next, disabled)
+			.run();
+	if (!result.meta.changes)
+		throw new HttpError(409, "Keep an enabled owner, or set an admin token. Reload the member and try again.");
+	return json({ ok: true });
+}
+export async function resetUser(c: RouteCtx) {
+	const current = await user(c);
+	ownerChange(c, current.role);
+	return json({ link: await link(c, current.id, "reset") });
+}
+export async function acceptInvite(c: PublicCtx) {
+	const b = await body(c.req);
+	if (typeof b.password !== "string" || b.password.length < 12) throw new HttpError(400, "Use at least 12 characters.");
+	const name = b.name === undefined ? null : text(b.name, "name");
+	const tokenHash = await digest(c.params.token);
+	const found = await c.env.DB.prepare(
+		"SELECT user_id FROM invites WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? AND purpose IN ('invite', 'reset')",
+	)
+		.bind(tokenHash, Date.now())
+		.first<{ user_id: string }>();
+	if (!found) throw expired();
+	const { hash, salt } = await hashPassword(b.password);
+	const now = Date.now();
+	// D1 batches are transactions: claim the link and change the password together, including on concurrent use.
+	const [changed] = await c.env.DB.batch([
+		c.env.DB.prepare(`UPDATE users SET pw_hash = ?, pw_salt = ?, name = coalesce(?, name), gen = gen + 1 WHERE id = ? AND disabled_at IS NULL
+			AND EXISTS (SELECT 1 FROM invites WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?)`).bind(
+			hash,
+			salt,
+			name,
+			found.user_id,
+			tokenHash,
+			now,
+		),
+		c.env.DB.prepare(
+			"UPDATE invites SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND EXISTS (SELECT 1 FROM users WHERE id = invites.user_id AND disabled_at IS NULL)",
+		).bind(now, tokenHash),
+	]);
+	if (!changed.meta.changes) throw expired();
+	const signed = await c.env.DB.prepare("SELECT gen FROM users WHERE id = ?")
+		.bind(found.user_id)
+		.first<{ gen: number }>();
+	if (!signed) throw expired();
+	return sessionResponse(c.url, await userSession(c.env, found.user_id, signed.gen));
+}
+// Tokens minted through a member's API token retain that member as their owner.
+async function creator(c: RouteCtx): Promise<string | null> {
+	if (c.p.kind === "user") return c.p.id;
+	if (c.p.kind === "api_token")
+		return (
+			(
+				await c.env.DB.prepare("SELECT user_id FROM api_tokens WHERE id = ?")
+					.bind(c.p.id)
+					.first<{ user_id: string | null }>()
+			)?.user_id ?? null
+		);
+	return null;
+}
+export async function tokens(c: RouteCtx) {
+	const all = can(c.p, "manage_team");
+	const sql =
+		"SELECT id, name, user_id, role, games, write, created_at, last_used_day, expires_at, revoked_at FROM api_tokens";
+	const query = all
+		? c.env.DB.prepare(`${sql} ORDER BY created_at, id`)
+		: c.env.DB.prepare(`${sql} WHERE user_id = ? ORDER BY created_at, id`).bind(await creator(c));
+	return json({ tokens: (await query.all()).results });
+}
+export async function createToken(c: RouteCtx) {
+	const b = await body(c.req);
+	const name = text(b.name, "name");
+	const next = role(b.role);
+	const scope = await games(c, b.games);
+	if (typeof b.write !== "boolean") throw new HttpError(400, "write must be true or false.");
+	if (c.p.kind !== "admin_token") {
+		if (rank[next] > rank[c.p.role]) throw new HttpError(403, "A token can't have more than your own role.");
+		if (c.p.games !== "*" && (scope === "*" || !scope.every((id) => c.p.games.includes(id))))
+			throw new HttpError(403, "A token can't see games outside your own scope.");
+		if (b.write && !c.p.write) throw new HttpError(403, "A read-only token can't create a writable token.");
+	}
+	if (
+		b.expires_days !== undefined &&
+		(typeof b.expires_days !== "number" ||
+			!Number.isFinite(b.expires_days) ||
+			b.expires_days <= 0 ||
+			!Number.isSafeInteger(Date.now() + b.expires_days * DAY))
+	)
+		throw new HttpError(400, "expires_days must be a positive number of days.");
+	const id = randomHex(8);
+	const token = `mw_${id}_${randomHex(24)}`;
+	await c.env.DB.prepare(
+		"INSERT INTO api_tokens (id, hash, name, user_id, role, games, write, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+	)
+		.bind(
+			id,
+			await digest(token),
+			name,
+			await creator(c),
+			next,
+			storedGames(scope),
+			b.write ? 1 : 0,
+			Date.now(),
+			typeof b.expires_days === "number" ? Date.now() + b.expires_days * DAY : null,
+		)
+		.run();
+	return json({ id, token }, 201);
+}
+export async function revokeToken(c: RouteCtx) {
+	const found = await c.env.DB.prepare("SELECT user_id FROM api_tokens WHERE id = ?")
+		.bind(c.params.token)
+		.first<{ user_id: string | null }>();
+	if (!found) throw new HttpError(404, "No such token.");
+	if (!can(c.p, "manage_team") && (found.user_id === null || found.user_id !== (await creator(c))))
+		throw new HttpError(403, "Only the token's owner or a team manager can revoke it.");
+	await c.env.DB.prepare("UPDATE api_tokens SET revoked_at = coalesce(revoked_at, ?) WHERE id = ?")
+		.bind(Date.now(), c.params.token)
+		.run();
+	return json({ ok: true });
+}

@@ -90,7 +90,12 @@ for (const route of ROUTES) {
 					: route.method === "POST" && route.path === "/games"
 						? canAddGames(principal)
 						: can(principal, need, route.path === "/demo" ? DEMO_ID : "A");
-			assert.ok(allowed ? ![401, 403, 404].includes(onA.status) : onA.status === 403, `${onA.status}`);
+			// Team handlers resolve these placeholder ids after the dispatcher grants access.
+			const missingTeamTarget = ["/users/:user", "/users/:user/reset", "/tokens/:token"].includes(route.path);
+			assert.ok(
+				allowed ? !(missingTeamTarget ? [401, 403] : [401, 403, 404]).includes(onA.status) : onA.status === 403,
+				`${onA.status}`,
+			);
 			assert.ok(onA.status < 500, `${route.path} returned ${onA.status}`);
 			if (role === "owner" && route.path.includes(":game")) {
 				assert.ok(![401, 403, 404].includes(onB.status), `owner on B: ${onB.status}`);

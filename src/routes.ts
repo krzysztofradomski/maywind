@@ -2,6 +2,7 @@
 import * as api from "./api.ts";
 import { type Action, authenticate, can, type Principal, seesGame } from "./auth.ts";
 import { getProject, type Project } from "./db.ts";
+import * as team from "./team.ts";
 
 export type PublicCtx = {
 	req: Request;
@@ -35,6 +36,38 @@ export class HttpError extends Error {
 }
 
 export const ROUTES: Route[] = [
+	{ method: "GET", path: "/users", need: "manage_team", summary: "List team members.", handler: team.users },
+	{ method: "POST", path: "/users", need: "manage_team", summary: "Invite a team member.", handler: team.createUser },
+	{
+		method: "PATCH",
+		path: "/users/:user",
+		need: "manage_team",
+		summary: "Change a team member.",
+		handler: team.updateUser,
+	},
+	{
+		method: "POST",
+		path: "/users/:user/reset",
+		need: "manage_team",
+		summary: "Create a password reset link.",
+		handler: team.resetUser,
+	},
+	{
+		method: "POST",
+		path: "/invites/:token",
+		need: "public",
+		summary: "Set a password and sign in.",
+		handler: team.acceptInvite,
+	},
+	{ method: "GET", path: "/tokens", need: "read", summary: "List API tokens.", handler: team.tokens },
+	{ method: "POST", path: "/tokens", need: "read", summary: "Create an API token.", handler: team.createToken },
+	{
+		method: "DELETE",
+		path: "/tokens/:token",
+		need: "read",
+		summary: "Revoke an API token.",
+		handler: team.revokeToken,
+	},
 	{ method: "POST", path: "/login", need: "public", summary: "Sign in.", handler: (c) => api.login(c) },
 	{ method: "POST", path: "/logout", need: "public", summary: "Sign out.", handler: () => api.logout() },
 	{ method: "GET", path: "/me", need: "read", summary: "Read the signed-in account.", handler: (c) => api.me(c) },

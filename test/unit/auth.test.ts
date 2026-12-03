@@ -309,3 +309,33 @@ describe("authentication", () => {
 		assert.equal(await authenticate(request(`Bearer ${token}`), { ...env, ADMIN_TOKEN: token }), null);
 	});
 });
+
+test("malformed stored game scopes fail authentication for users and API tokens", async () => {
+	for (const games of ["broken", "null", "{}", '"A"', "[1]", '["A", null]']) {
+		// These authentication paths only read one row and optionally update token usage.
+		const bindings = {
+			ADMIN_TOKEN: "test-secret",
+			DB: {
+				prepare: () => ({
+					bind: () => ({
+						first: async () => ({
+							id: "scope",
+							name: "Scope",
+							role: "viewer",
+							games,
+							gen: 0,
+							disabled_at: null,
+							user_id: null,
+							revoked_at: null,
+							expires_at: null,
+							last_used_day: new Date().toISOString().slice(0, 10),
+							write: 0,
+						}),
+					}),
+				}),
+			},
+		} as unknown as Env;
+		assert.equal(await authenticate(request(undefined, await userSession(bindings, "scope", 0)), bindings), null);
+		assert.equal(await authenticate(request("Bearer mw_scope_secret"), bindings), null);
+	}
+});

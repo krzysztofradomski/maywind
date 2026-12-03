@@ -1,7 +1,7 @@
 // Admin JSON API handlers and sign-in, used by the admin app.
 
 import { isPlatform, isRuntime, PLATFORMS, RUNTIMES } from "../sdk/wire.ts";
-import { COOKIE, SESSION_SECONDS, same, seesGame, sessionValue, signIn } from "./auth.ts";
+import { COOKIE, same, seesGame, sessionResponse, sessionValue, signIn } from "./auth.ts";
 import { type Dim, METRIC } from "./catalogue.ts";
 import { ConfigError, deleteExperiment, getConfig, listExperiments, publishConfig, saveExperiment } from "./config.ts";
 import { eraseProject, listProjects, projectQuery, randomHex, renameProject, setUpGame } from "./db.ts";
@@ -101,16 +101,7 @@ export async function login(c: PublicCtx): Promise<Response> {
 			throw new HttpError(401, "That token doesn't match this deployment's ADMIN_TOKEN.");
 		cookie = await sessionValue(env.ADMIN_TOKEN);
 	}
-	// Behind celld's TLS proxy the URL is https only when the node runs with CELLD_TRUST_FORWARDED_HEADERS=true.
-	const secure = url.protocol === "https:" ? " Secure;" : "";
-	return json(
-		{ ok: true },
-		{
-			headers: {
-				"set-cookie": `${COOKIE}=${cookie}; Path=/; HttpOnly;${secure} SameSite=Strict; Max-Age=${SESSION_SECONDS}`,
-			},
-		},
-	);
+	return sessionResponse(url, cookie);
 }
 
 export async function logout(): Promise<Response> {
