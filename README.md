@@ -141,7 +141,7 @@ The instance at app.maywind.app is deployed from this repository with `pnpm run 
 
 **A public demo.** Set the `DEMO_HOST` variable to a hostname (and route that hostname to the Worker) and anyone who opens it sees the admin as a demo, without signing in: the Overview, the Live page and the built-in dashboards for a made-up game, with a note that the data is made up.
 
-The demo never reads the database. Its data is canned: at build time `scripts/demo-data.ts` generates the demo game into an in-memory SQLite database on the build machine, asks the Worker's own API every question the demo's screens ask (each chart, for each period and platform), and saves the answers as static JSON files. In the app a mock adapter (`admin/src/demo.ts`) serves those files in place of the API, moves their dates so the demo always ends today, and replays a short recording of players on the Live page. On the demo's address the API itself answers only "this is the demo" and refuses everything else, token or not. demo.maywind.app is this instance's.
+The demo never reads the database. Its data is canned: at build time `scripts/demo-data.ts` generates the demo game into an in-memory SQLite database on the build machine, asks the Worker's own API every question the demo's screens ask (each chart, for each period and platform), and saves the answers as static JSON files. In the app a mock adapter (`admin/src/demo.ts`) serves those files in place of the API, moves their dates so the demo always ends today, and replays a short recording of players on the Live page. The public demo answers only `GET /api/me` and `GET /api/openapi.json`, and refuses everything else. demo.maywind.app is this instance's.
 
 The demo game's key is public (`pk_demo`), so anyone who can reach a deployment can send events into it. Setting the `DEMO_READ_ONLY` variable to `true` refuses those events; loading the demo and "Send demo players" in the admin still work. app.maywind.app has it on. Leave it empty for local use, where the SDK example page sends to the demo game.
 
@@ -186,7 +186,7 @@ Create an API token on Tokens while signed in. It starts with `mw_…`, is shown
 
 A token never has more access than its member has now. Reducing the member's role or games reduces the token's access too; disabling the member stops it. Tokens made with the admin token have no member to check against.
 
-Tokens can read and, with writes allowed and the right role, save dashboards, tune remote config and experiments, or manage games. They cannot manage members or create more tokens: do that while signed in. Turning writes on does not add permissions to the chosen role. API tokens keep working without `ADMIN_TOKEN` set; sessions need it.
+Tokens can read and, with writes allowed and the right role, save dashboards, tune remote config and experiments, or manage games. They can't invite, change or reset members, or create tokens. They can list members (with `manage_team`) and revoke tokens. Turning writes on does not add permissions to the chosen role. API tokens keep working without `ADMIN_TOKEN` set; sessions need it.
 
 For MCP, use the same command with your API token:
 
@@ -204,7 +204,7 @@ Owners and the admin token can read the whole log. Admins with all games can too
 
 The **Metrics API** reads game metrics. The **Organisation API** manages members and API tokens. Both are free on every deployment.
 
-`GET /api/openapi.json` returns the OpenAPI reference without signing in. It is generated from the same route table that checks access. Protected routes accept `Authorization: Bearer <token>` (an API token or the admin token), or the `mw_session` cookie from signing in. The public demo refuses this route and all other API routes except `GET /api/me`.
+`GET /api/openapi.json` returns the OpenAPI reference without signing in. It is generated from the same route table that checks access. Protected routes accept `Authorization: Bearer <token>` (an API token or the admin token), or the `mw_session` cookie from signing in. The public demo answers only `GET /api/me` and `GET /api/openapi.json`, and refuses everything else.
 
 For example, read daily active installs with an API token. Replace `GAME_ID` with one of your token's games and `mw_…` with the token:
 

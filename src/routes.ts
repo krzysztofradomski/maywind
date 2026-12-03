@@ -373,6 +373,7 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 		game = await getProject(env.DB, params.game);
 		if (!game) throw new HttpError(404, "No such game.");
 	}
+	// API tokens never manage members: links and accounts would outlive the token.
 	if (p.kind === "api_token" && route.need === "manage_team" && req.method !== "GET")
 		throw new HttpError(403, "Manage members while signed in.");
 	if (!can(p, route.need, params.game)) throw new HttpError(403, "Your role can't do that.");
