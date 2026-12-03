@@ -2,6 +2,7 @@
 import { createContext } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import type { Dim, Unit } from "../../src/catalogue.ts";
+import { demoApi } from "./demo.ts";
 
 class ApiError extends Error {
 	status: number;
@@ -11,7 +12,14 @@ class ApiError extends Error {
 	}
 }
 
+// On the public demo every request for data is answered from canned files (demo.ts), not by the Worker.
+let demo = false;
+export const showDemoData = () => {
+	demo = true;
+};
+
 export async function api<T = unknown>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
+	if (demo && path !== "/me") return demoApi<T>(path, init?.method);
 	const res = await fetch(`/api${path}`, {
 		method: init?.method ?? "GET",
 		headers: init?.body === undefined ? undefined : { "content-type": "application/json" },

@@ -12,6 +12,7 @@ import {
 	focusNow,
 	type Game,
 	type GameListItem,
+	showDemoData,
 	useApi,
 } from "./lib.ts";
 import { ConfigPage, ExperimentsPage, GamesPage, Login, SetupPage } from "./manage.tsx";
@@ -381,7 +382,10 @@ function Root() {
 	const [state, setState] = useState<"checking" | "in" | "viewing" | "out">("checking");
 	const check = () =>
 		api<{ viewer?: boolean }>("/me").then(
-			(me) => setState(me.viewer ? "viewing" : "in"),
+			(me) => {
+				if (me.viewer) showDemoData();
+				setState(me.viewer ? "viewing" : "in");
+			},
 			() => setState("out"),
 		);
 	useEffect(() => {

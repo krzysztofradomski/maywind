@@ -129,26 +129,19 @@ async function game(env: Env, id: string) {
 	return row;
 }
 
-// The public demo. On the hostname in DEMO_HOST anyone may read the demo game's Overview, Live page and dashboards,
-// and nothing else. A request there is never checked for a token: the owner gets exactly what a visitor gets, so
-// the address cannot be used to reach another game or to change anything.
+// The public demo. On the hostname in DEMO_HOST the admin app opens for anyone and shows canned, made-up data
+// from static files (admin/src/demo.ts). The API there answers one question, "is this the demo?", and refuses
+// everything else without looking at a token or a database: the address cannot reach any game or change anything.
 export const isDemoHost = (env: Env, url: URL) => !!env.DEMO_HOST && url.hostname === env.DEMO_HOST;
-const VISITOR_READS = new RegExp(`^/games/${DEMO_ID}(/summary|/live|/dashboards|/metrics/[a-z0-9_]+)?$`);
 
 async function route(req: Request, env: Env, url: URL): Promise<Response> {
 	const path = url.pathname.slice(4).replace(/\/$/, "");
 	const method = req.method;
 	const origin = env.INGEST_URL || url.origin;
-	const visitor = isDemoHost(env, url);
 
-	if (visitor) {
-		if (method !== "GET" || !(path === "/me" || path === "/games" || VISITOR_READS.test(path)))
-			throw new HttpError(403, "This is the public demo: it shows the demo game, and nothing can be changed.");
-		// Every page here runs queries for anyone who asks, so one address only gets so many a minute. As with
-		// sign-in, the address is the limiter's short-lived counter key and is never written anywhere.
-		if (!(await env.VISITOR_LIMITER.limit({ key: req.headers.get("cf-connecting-ip") ?? "local" })).success)
-			throw new HttpError(429, "Too many requests from this address. Wait a minute and try again.");
-		if (path === "/me") return json({ ok: true, viewer: true, demo_id: DEMO_ID });
+	if (isDemoHost(env, url)) {
+		if (method === "GET" && path === "/me") return json({ ok: true, viewer: true, demo_id: DEMO_ID });
+		throw new HttpError(403, "This is the public demo: its data is made up and served from files, not from here.");
 	} else if (path === "/login" && method === "POST") {
 		// Slows token guessing to 10 tries a minute per address. The address is only the limiter's short-lived counter
 		// key: it is never written to D1, KV or logs.
@@ -185,23 +178,21 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
 	if (path === "/games" && method === "GET") {
 		const since = addDays(today(), -6);
 		const games = await Promise.all(
-			(await listProjects(env.DB))
-				.filter((p) => !visitor || p.id === DEMO_ID)
-				.map(async (p) => {
-					const days = await projectQuery<{ day: string; n: number }>(
-						env.DB,
-						p.id,
-						"SELECT day, COUNT(DISTINCT install_id) AS n FROM ev WHERE day >= :since GROUP BY day",
-						{ since },
-					);
-					const byDay = new Map(days.map((d) => [d.day, d.n]));
-					return {
-						id: p.id,
-						name: p.name,
-						created_at: p.created_at,
-						week: Array.from({ length: 7 }, (_, i) => byDay.get(addDays(since, i)) ?? 0),
-					};
-				}),
+			(await listProjects(env.DB)).map(async (p) => {
+				const days = await projectQuery<{ day: string; n: number }>(
+					env.DB,
+					p.id,
+					"SELECT day, COUNT(DISTINCT install_id) AS n FROM ev WHERE day >= :since GROUP BY day",
+					{ since },
+				);
+				const byDay = new Map(days.map((d) => [d.day, d.n]));
+				return {
+					id: p.id,
+					name: p.name,
+					created_at: p.created_at,
+					week: Array.from({ length: 7 }, (_, i) => byDay.get(addDays(since, i)) ?? 0),
+				};
+			}),
 		);
 		return json({ games });
 	}

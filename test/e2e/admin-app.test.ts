@@ -37,6 +37,7 @@ let proxy: Awaited<ReturnType<typeof getPlatformProxy<Env>>>,
 	session = "",
 	jar = "",
 	requests: string[] = [],
+	files: string[] = [],
 	copied = "",
 	downloads: string[] = [],
 	n = 0,
@@ -184,6 +185,7 @@ function openBrowser(hash = "#/") {
 	};
 	jar = "";
 	requests = [];
+	files = [];
 	copied = "";
 	downloads = [];
 	Object.assign(globalThis, {
@@ -210,6 +212,11 @@ function openBrowser(hash = "#/") {
 			const u = new URL(String(url), "http://x");
 			// The admin's content policy (connect-src 'self') lets the page talk to its own address only.
 			if (u.origin !== "http://x") throw new TypeError(`Refused to connect to ${u.origin}`);
+			// A static file, served without the Worker's code running: the public demo's canned data.
+			if (u.pathname.startsWith("/demo-data/")) {
+				files.push(u.pathname);
+				return new Response(readFileSync(`public${u.pathname}`));
+			}
 			requests.push(`${init.method ?? "GET"} ${u.pathname}${u.search}`);
 			const headers = new Headers(init.headers);
 			if (jar) headers.set("cookie", jar);
@@ -887,26 +894,52 @@ test("the sidebar switches games and marks the current page; the theme toggle is
 
 // --- the public demo
 
-test("on the public demo's address the app opens without signing in, shows the demo game and offers nothing that changes it", async () => {
+test("on the public demo's address the app opens without signing in and shows canned data, asking the Worker for nothing else", async () => {
 	const usual = env;
-	env = { ...env, DEMO_HOST: "x" }; // the test browser's own address is the demo's
+	// The test browser's own address is the demo's, and the database fails on any use: every number on screen
+	// has to come from the canned files.
+	const untouchable = {
+		prepare() {
+			throw new Error("the demo reached the database");
+		},
+	};
+	env = { ...env, DEMO_HOST: "x", DB: untouchable as unknown as D1Database };
 	try {
 		await open("#/", { signedIn: false, shows: ".shell" });
 		await until(() => location.hash === "#/g/demo/overview", "the demo game's overview");
-		await loaded("Daily active installs");
+		const dau = await loaded("Daily active installs");
 		assert.match(text($(".note")), /public demo.*made-up data.*Nothing here can be changed/);
+		assert.match(text($(".hero h2")), /\w/, "a headline finding");
+		assert.match(text($(".big", dau)), /^[\d.,K]+avg per day$/);
 		const side = text($(".side"));
 		assert.match(side, /Paper Kites \(demo\).*Overview.*Live.*Engagement.*Retention/);
 		for (const gone of ["Sign out", "New dashboard", "Setup", "Remote config", "A/B tests", "All games"])
 			assert.ok(!side.includes(gone), `the sidebar offers no "${gone}"`);
 		assert.ok($(".gamepick") === null, "there is one game, so nothing to switch to");
 
+		// The filters it has answers for work; the others are not offered.
+		const filters = $(".filters");
+		for (const gone of ["From", "To", "Version", "Country"])
+			assert.ok(field(gone, filters) === undefined, `no "${gone}" filter`);
+		const month = text($$(".kpi b")[0]);
+		await click("7 days");
+		await until(() => files.includes("/demo-data/7-all.json"), "the week's answers");
+		await until(() => text($$(".kpi b")[0]) !== month, "a week's figure in place of a month's");
+		await type("Platform", "ios");
+		await until(() => files.includes("/demo-data/7-ios.json"), "iOS answers");
+		await loaded("Daily active installs");
+		const compare = await until(() => $(".switch input") as PageInput | null, "the compare switch");
+		compare.checked = true;
+		compare.dispatchEvent(new win.Event("change", { bubbles: true }));
+		await until(() => $$(".kpi .delta").length > 0, "the change against the week before");
+		assert.ok(!/no data for this view/.test(text($(".main"))), "every chart on the page has an answer");
+
 		await click("Retention", $(".side"));
 		await loaded("Retention by first day");
 		assert.ok(control("Duplicate to customise") === undefined, "a dashboard cannot be copied");
 		await click("Live", $(".side"));
 		await until(() => text($(".head h1")) === "Live", "the Live page");
-		await settled();
+		await until(() => /playing|started|finished|completed|level/i.test(text($(".main"))), "players on the Live page");
 		assert.ok(control("Send demo players") === undefined, "no players can be added");
 
 		// Pages that change things, and other games, are not there.
@@ -930,11 +963,8 @@ test("on the public demo's address the app opens without signing in, shows the d
 		for (const gone of ["Sign out", "New dashboard", "Set up the SDK", "Remote config", "A/B tests", "All games"])
 			assert.ok(!offered.some((o) => o.startsWith(gone)), `the palette offers no "${gone}"`);
 
-		assert.deepEqual(
-			requests.filter((r) => !r.startsWith("GET ")),
-			[],
-			"a visitor's browser only ever reads",
-		);
+		assert.deepEqual([...new Set(requests)], ["GET /api/me"], "the Worker is asked one thing: is this the demo?");
+		assert.ok(files.includes("/demo-data/index.json") && files.includes("/demo-data/30-all.json"));
 	} finally {
 		env = usual;
 	}

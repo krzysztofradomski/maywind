@@ -1,0 +1,175 @@
+// The public demo's canned data: the files the build makes (scripts/demo-data.ts) and the mock adapter that
+// serves them in the app (admin/src/demo.ts).
+
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { afterEach, test } from "node:test";
+import { DEMO_PERIODS, type DemoIndex, demoApi, demoKey, demoLive } from "../../admin/src/demo.ts";
+import { addDays, type Filters, query } from "../../admin/src/lib.ts";
+import { OVERVIEW, PRESETS } from "../../admin/src/presets.ts";
+import { PLATFORMS } from "../../sdk/wire.ts";
+import { METRIC } from "../../src/catalogue.ts";
+import type { SeriesResult, Summary } from "../../src/metrics.ts";
+
+// `pnpm test` builds first; these are the build's files, as the Worker serves them.
+const DIR = "public/demo-data";
+const read = <T>(name: string) => JSON.parse(readFileSync(`${DIR}/${name}.json`, "utf8")) as T;
+const index = read<DemoIndex>("index");
+const today = () => new Date().toISOString().slice(0, 10);
+
+// The app's fetch, pointed at the files on disk; every address asked for is written down.
+const asked: string[] = [];
+const realFetch = globalThis.fetch;
+function serveFiles() {
+	asked.length = 0;
+	Object.assign(globalThis, {
+		fetch: async (url: string) => {
+			asked.push(url);
+			const path = `public${url}`;
+			return existsSync(path) ? new Response(readFileSync(path)) : new Response("missing", { status: 404 });
+		},
+	});
+}
+afterEach(() => {
+	Object.assign(globalThis, { fetch: realFetch });
+});
+
+test("the build makes an answer for every chart on every dashboard, for each period and platform", () => {
+	assert.deepEqual(
+		readdirSync(DIR).sort(),
+		["index.json", ...DEMO_PERIODS.flatMap((d) => ["all", ...PLATFORMS].map((p) => `${d}-${p}.json`))].sort(),
+	);
+	const day = today();
+	let answers = 0;
+	for (const days of DEMO_PERIODS) {
+		for (const platform of ["", ...PLATFORMS]) {
+			const now: Filters = {
+				days,
+				from: addDays(day, -(days - 1)),
+				to: day,
+				platform,
+				version: "",
+				country: "",
+				compare: false,
+			};
+			const before: Filters = { ...now, from: addDays(day, -(2 * days - 1)), to: addDays(day, -days) };
+			const file = read<Record<string, unknown>>(`${days}-${platform || "all"}`);
+			const has = (path: string) => {
+				const at = demoKey(path, day);
+				assert.ok(at && at.file === `${days}-${platform || "all"}`, path);
+				assert.ok(at.key in file, `no answer for ${path}`);
+				answers++;
+				return file[at.key];
+			};
+			// Asked exactly as the screens ask: the Overview's headline numbers, then every widget.
+			const summary = has(`/games/demo/summary?${query(now)}`) as Summary;
+			assert.ok(summary.current.events > 0, `${days} days on ${platform || "all platforms"} has players`);
+			for (const w of [...OVERVIEW, ...PRESETS.flatMap((p) => p.layout)]) {
+				const extra = { dim: w.dim ?? undefined, event: w.event ?? undefined };
+				const data = has(`/games/demo/metrics/${w.metric}?${query(now, extra)}`) as { kind: string };
+				assert.equal(data.kind, METRIC[w.metric].kind, w.metric);
+				if (METRIC[w.metric].kind === "series" && !w.dim) {
+					const compared = has(`/games/demo/metrics/${w.metric}?${query(before, extra)}`) as SeriesResult;
+					assert.equal(compared.days.at(-1), before.to, "the period before ends where this one starts");
+				}
+			}
+		}
+	}
+	assert.ok(answers > 1500, `${answers} answers`);
+	for (const f of readdirSync(DIR))
+		assert.ok(statSync(`${DIR}/${f}`).size < 300_000, `${f} stays small enough to load at once`);
+	assert.equal(index.game.id, "demo");
+	assert.ok(
+		index.reel.length > 100 && index.reel.every((e) => e.dt > 0 && e.dt <= index.reelMs),
+		"a recording of live players",
+	);
+});
+
+test("a request the demo has no answer for is recognised as such", () => {
+	const day = "2026-12-03";
+	const at = (qs: string) => demoKey(`/games/demo/metrics/dau?${qs}`, day);
+	assert.deepEqual(at("from=2026-11-04&to=2026-12-03"), { file: "30-all", key: "/games/demo/metrics/dau" });
+	assert.deepEqual(at("from=2026-11-27&to=2026-12-03&platform=ios&dim=version"), {
+		file: "7-ios",
+		key: "/games/demo/metrics/dau?dim=version",
+	});
+	assert.deepEqual(at("from=2026-10-05&to=2026-11-03"), { file: "30-all", key: "/games/demo/metrics/dau~before" });
+	for (const [qs, why] of [
+		["from=2026-11-04&to=2026-12-03&country=PL", "a country"],
+		["from=2026-11-04&to=2026-12-03&version=1.1.0", "a version"],
+		["from=2026-11-01&to=2026-11-20", "a hand-picked range"],
+		["from=2026-11-03&to=2026-12-02", "a period that does not end today"],
+		["", "no dates"],
+	])
+		assert.equal(at(qs), null, why);
+});
+
+test("the mock adapter answers like the API, from files only, and keeps the demo ending today", async (t) => {
+	serveFiles();
+	const games = await demoApi<{ games: { id: string; name: string }[] }>("/games");
+	assert.deepEqual(
+		games.games.map((g) => [g.id, g.name]),
+		[["demo", "Paper Kites (demo)"]],
+	);
+	assert.deepEqual(await demoApi("/games/demo/dashboards"), { dashboards: [] });
+	const month = `from=${addDays(today(), -29)}&to=${today()}`;
+	const dau = await demoApi<SeriesResult>(`/games/demo/metrics/dau?${month}`);
+	assert.equal(dau.days.length, 30);
+	assert.equal(dau.days.at(-1), today());
+	assert.ok((dau.total ?? 0) > 20);
+	assert.deepEqual(
+		[...new Set(asked)],
+		["/demo-data/index.json", "/demo-data/30-all.json"],
+		"each file is fetched once",
+	);
+
+	// Ten days later, with the same files: the same numbers, on later days.
+	t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 10 * 86400000 });
+	const later = `from=${addDays(today(), -29)}&to=${today()}`;
+	const moved = await demoApi<SeriesResult>(`/games/demo/metrics/dau?${later}`);
+	assert.equal(moved.days.at(-1), today());
+	assert.equal(moved.days.at(-1), addDays(dau.days.at(-1) ?? "", 10));
+	assert.deepEqual(moved.series, dau.series);
+	const game = await demoApi<{ meta: { first_day: string } }>("/games/demo");
+	assert.equal(game.meta.first_day, addDays((index.game as unknown as typeof game).meta.first_day, 10));
+	t.mock.timers.reset();
+
+	// What it cannot answer, it says so; it never falls back to asking the Worker.
+	await assert.rejects(demoApi(`/games/demo/metrics/dau?${month}&country=PL`), /no data for this view/);
+	await assert.rejects(demoApi("/games/other/summary"), /no data for this view/);
+	await assert.rejects(demoApi("/games/demo/dashboards/mine", "PUT"), /nothing here can be changed/);
+	assert.ok(
+		asked.every((url) => url.startsWith("/demo-data/")),
+		asked.join(" "),
+	);
+});
+
+test("the Live page's recording repeats, so players keep arriving whenever someone looks", () => {
+	const start = Date.UTC(2026, 11, 3, 12, 0, 0);
+	let since = start - 20000;
+	const seen: { ts: number; session: string }[] = [];
+	// Three minutes of polling every three seconds, as the page does: longer than the recording.
+	for (let now = start; now <= start + 180000; now += 3000) {
+		const d = demoLive(index, since, now);
+		assert.equal(d.now, now);
+		assert.ok(
+			d.events.every((e) => e.ts > since && e.ts <= now),
+			"only what happened since the last look",
+		);
+		assert.equal(d.per_minute.length, 30);
+		assert.ok(d.active_installs > 0 && d.stages.length > 0);
+		seen.push(...d.events);
+		since = d.now;
+	}
+	assert.ok(seen.length > index.reel.length * 1.5, "the recording came round again");
+	assert.deepEqual(
+		seen.map((e) => e.ts),
+		seen.map((e) => e.ts).sort((a, b) => a - b),
+		"in the order it happened",
+	);
+	const first = seen.find((e) => e.ts < start + 60000);
+	const again = seen.find((e) => first && e.ts === first.ts + index.reelMs);
+	assert.ok(first && again && again.session !== first.session, "a repeat is a new session, not the old one back");
+	// Two visitors looking at the same moment see the same players.
+	assert.deepEqual(demoLive(index, start - 5000, start), demoLive(index, start - 5000, start));
+});

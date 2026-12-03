@@ -19,7 +19,7 @@ import { Delta, defaultViz, Icon, Sheet, VIZ_OPTIONS, Widget, widgetTitle } from
 import { wind } from "./wind.ts";
 
 function FilterBar() {
-	const { filters, setFilters, game } = useApp();
+	const { filters, setFilters, game, viewer } = useApp();
 	const custom = !!(filters.from && filters.to);
 	const select = (key: "platform" | "version" | "country", label: string, options: string[]) =>
 		options.length > 1 && (
@@ -52,30 +52,35 @@ function FilterBar() {
 					</button>
 				))}
 			</div>
-			<input
-				class="input"
-				type="date"
-				aria-label="From"
-				value={filters.from ?? ""}
-				max={filters.to}
-				onChange={(e) =>
-					setFilters({
-						from: e.currentTarget.value || undefined,
-						to: filters.to ?? new Date().toISOString().slice(0, 10),
-					})
-				}
-			/>
-			<input
-				class="input"
-				type="date"
-				aria-label="To"
-				value={filters.to ?? ""}
-				min={filters.from}
-				onChange={(e) => setFilters({ to: e.currentTarget.value || undefined })}
-			/>
+			{/* The demo has answers for whole periods and for platforms; other filters are for real data. */}
+			{!viewer && (
+				<>
+					<input
+						class="input"
+						type="date"
+						aria-label="From"
+						value={filters.from ?? ""}
+						max={filters.to}
+						onChange={(e) =>
+							setFilters({
+								from: e.currentTarget.value || undefined,
+								to: filters.to ?? new Date().toISOString().slice(0, 10),
+							})
+						}
+					/>
+					<input
+						class="input"
+						type="date"
+						aria-label="To"
+						value={filters.to ?? ""}
+						min={filters.from}
+						onChange={(e) => setFilters({ to: e.currentTarget.value || undefined })}
+					/>
+				</>
+			)}
 			{game && select("platform", "Platform", game.meta.platforms)}
-			{game && select("version", "Version", game.meta.versions.map((v) => v.version).reverse())}
-			{game && select("country", "Country", game.meta.countries)}
+			{game && !viewer && select("version", "Version", game.meta.versions.map((v) => v.version).reverse())}
+			{game && !viewer && select("country", "Country", game.meta.countries)}
 			<label class="switch">
 				<input
 					type="checkbox"

@@ -98,9 +98,11 @@ The rate limit is per game key, 1000 requests per 10 seconds (`ratelimits` in `w
 
 The instance at app.maywind.app is deployed from this repository with `pnpm run deploy:hosted`, which uses the `hosted` environment in `wrangler.jsonc` (its own database, key-value store and addresses). If you host your own, ignore it.
 
-**A public demo.** Set the `DEMO_HOST` variable to a hostname (and route that hostname to the Worker) and anyone who opens it sees the demo game without signing in: its Overview, Live page and dashboards, with a note that the data is made up. That address serves nothing else: no other game, no setup, config or A/B test pages, no MCP server, and no request that changes anything. It never looks at a token, so even the owner gets only what a visitor gets there. demo.maywind.app is this instance's.
+**A public demo.** Set the `DEMO_HOST` variable to a hostname (and route that hostname to the Worker) and anyone who opens it sees the admin as a demo, without signing in: the Overview, the Live page and the built-in dashboards for a made-up game, with a note that the data is made up.
 
-The demo game's key is public (`pk_demo`), so anyone who can reach a deployment can send events into it. Setting the `DEMO_READ_ONLY` variable to `true` refuses those events (a public demo always does); loading the demo and "Send demo players" in the admin still work. app.maywind.app has it on. Leave it empty for local use, where the SDK example page sends to the demo game.
+The demo never reads the database. Its data is canned: at build time `scripts/demo-data.ts` generates the demo game into an in-memory SQLite database on the build machine, asks the Worker's own API every question the demo's screens ask (each chart, for each period and platform), and saves the answers as static JSON files. In the app a mock adapter (`admin/src/demo.ts`) serves those files in place of the API, moves their dates so the demo always ends today, and replays a short recording of players on the Live page. On the demo's address the API itself answers only "this is the demo" and refuses everything else, token or not. demo.maywind.app is this instance's.
+
+The demo game's key is public (`pk_demo`), so anyone who can reach a deployment can send events into it. Setting the `DEMO_READ_ONLY` variable to `true` refuses those events; loading the demo and "Send demo players" in the admin still work. app.maywind.app has it on. Leave it empty for local use, where the SDK example page sends to the demo game.
 
 ## Ask your agent
 
@@ -141,23 +143,24 @@ Retention is strict: an install counts for day N only if it played exactly N day
 
 ## How it is built
 
-| File                                 | What it does                                                                                                                                                                   |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `src/index.ts`                       | The Worker: routes `/v1/*` (games), `/api/*` (admin), `/mcp`, and serves the admin app                                                                                         |
-| `src/ingest.ts`, `src/validate.ts`   | The event endpoint and remote config download; what is accepted and stored                                                                                                     |
-| `sdk/wire.ts`                        | The wire format: names, platforms, statuses, batch size and the one rule for whether an event is acceptable, shared by the SDK and the Worker                                  |
-| `src/db.ts`                          | The game store: `projectQuery` (the only way event data is read; queries see views already filtered to one game and may not name the real tables), `append` and `eraseProject` |
-| `src/catalogue.ts`, `src/metrics.ts` | The KPI catalogue and the queries behind it, plus summary, findings and the live feed                                                                                          |
-| `src/config.ts`                      | Remote config versions and A/B tests                                                                                                                                           |
-| `src/api.ts`                         | Admin JSON API and sign-in                                                                                                                                                     |
-| `src/mcp.ts`                         | The MCP server: an adapter over the same metric engine the admin uses                                                                                                          |
-| `src/demo.ts`                        | The demo game generator                                                                                                                                                        |
-| `admin/`                             | The admin app (Preact, hand-drawn SVG charts, no chart library). `admin/public/_headers` sets its content policy: scripts only from the deployment itself                      |
-| `sdk/maywind.ts`                     | The SDK. The build inlines `sdk/wire.ts`, so what ships is one file                                                                                                            |
-| `migrations/`                        | D1 schema. `project_id` is on every row and leads every index                                                                                                                  |
-| `site/`, `wrangler.site.jsonc`       | The maywind.app landing page (`pnpm run deploy:site`)                                                                                                                          |
-| `admin/theme.ts`, `example/`         | The script that sets the admin's theme before first paint, and the SDK example page with its script                                                                            |
-| `vite.config.ts`, `scripts/build.ts` | The build. Vite bundles the admin app and the landing page's script, `tsc` compiles the SDK, and Wrangler bundles the Worker                                                   |
+| File                                        | What it does                                                                                                                                                                   |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/index.ts`                              | The Worker: routes `/v1/*` (games), `/api/*` (admin), `/mcp`, and serves the admin app                                                                                         |
+| `src/ingest.ts`, `src/validate.ts`          | The event endpoint and remote config download; what is accepted and stored                                                                                                     |
+| `sdk/wire.ts`                               | The wire format: names, platforms, statuses, batch size and the one rule for whether an event is acceptable, shared by the SDK and the Worker                                  |
+| `src/db.ts`                                 | The game store: `projectQuery` (the only way event data is read; queries see views already filtered to one game and may not name the real tables), `append` and `eraseProject` |
+| `src/catalogue.ts`, `src/metrics.ts`        | The KPI catalogue and the queries behind it, plus summary, findings and the live feed                                                                                          |
+| `src/config.ts`                             | Remote config versions and A/B tests                                                                                                                                           |
+| `src/api.ts`                                | Admin JSON API and sign-in                                                                                                                                                     |
+| `src/mcp.ts`                                | The MCP server: an adapter over the same metric engine the admin uses                                                                                                          |
+| `src/demo.ts`                               | The demo game generator                                                                                                                                                        |
+| `admin/`                                    | The admin app (Preact, hand-drawn SVG charts, no chart library). `admin/public/_headers` sets its content policy: scripts only from the deployment itself                      |
+| `sdk/maywind.ts`                            | The SDK. The build inlines `sdk/wire.ts`, so what ships is one file                                                                                                            |
+| `migrations/`                               | D1 schema. `project_id` is on every row and leads every index                                                                                                                  |
+| `site/`, `wrangler.site.jsonc`              | The maywind.app landing page (`pnpm run deploy:site`)                                                                                                                          |
+| `admin/theme.ts`, `example/`                | The script that sets the admin's theme before first paint, and the SDK example page with its script                                                                            |
+| `admin/src/demo.ts`, `scripts/demo-data.ts` | The public demo: a mock adapter in the app, and the build step that makes its canned data without any Cloudflare database                                                      |
+| `vite.config.ts`, `scripts/build.ts`        | The build. Vite bundles the admin app and the landing page's script, `tsc` compiles the SDK, and Wrangler bundles the Worker                                                   |
 
 Everything is TypeScript, including the tests and the build scripts: Node 24 and newer run `.ts` files as they are. A test fails if a JavaScript file or a script written inside a page is added.
 
@@ -165,17 +168,18 @@ Everything is TypeScript, including the tests and the build scripts: Node 24 and
 
 Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm run test:unit` and `pnpm run test:e2e` run one.
 
-| Unit tests (`test/unit/`): one module at a time | What it tests                                                       |
-| ----------------------------------------------- | ------------------------------------------------------------------- |
-| `validate.test.ts`, `ingest.test.ts`            | What a batch must look like, and the public endpoints games talk to |
-| `db.test.ts`                                    | The game store: one game's rows only, appending, erasing            |
-| `metrics.test.ts`                               | Every metric with every breakdown, and exact headline numbers       |
-| `config.test.ts`                                | Remote config and A/B tests                                         |
-| `api.test.ts`, `mcp.test.ts`                    | The admin API and sign-in; the MCP server                           |
-| `sdk.test.ts`                                   | The built SDK in a pretend browser                                  |
-| `admin.test.ts`                                 | The admin app's helpers and built-in dashboards                     |
-| `site.test.ts`                                  | The landing page                                                    |
-| `scripts.test.ts`                               | What the build writes and what `create-project` does                |
+| Unit tests (`test/unit/`): one module at a time | What it tests                                                                                                                     |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `validate.test.ts`, `ingest.test.ts`            | What a batch must look like, and the public endpoints games talk to                                                               |
+| `db.test.ts`                                    | The game store: one game's rows only, appending, erasing                                                                          |
+| `metrics.test.ts`                               | Every metric with every breakdown, and exact headline numbers                                                                     |
+| `config.test.ts`                                | Remote config and A/B tests                                                                                                       |
+| `api.test.ts`, `mcp.test.ts`                    | The admin API and sign-in; the MCP server                                                                                         |
+| `sdk.test.ts`                                   | The built SDK in a pretend browser                                                                                                |
+| `admin.test.ts`                                 | The admin app's helpers and built-in dashboards                                                                                   |
+| `site.test.ts`                                  | The landing page                                                                                                                  |
+| `scripts.test.ts`                               | What the build writes and what `create-project` does                                                                              |
+| `demo-data.test.ts`                             | The public demo's canned data and mock adapter: an answer for every chart, dates that follow today, a Live recording that repeats |
 
 | End-to-end tests (`test/e2e/`): the product through its outer surfaces | What it tests                                                                                                     |
 | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |

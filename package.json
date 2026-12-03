@@ -60,7 +60,7 @@
 				"description": "Leave empty unless games should send events to a different hostname than the admin."
 			},
 			"DEMO_HOST": {
-				"description": "Leave empty. A hostname on which anyone may look at the demo game without signing in, read only."
+				"description": "Leave empty. A hostname on which the admin opens for anyone as a demo with made-up data. It reads static files, never the database."
 			},
 			"DEMO_READ_ONLY": {
 				"description": "Leave empty. Set to true if other people can reach this deployment and the demo game should not take events from outside."

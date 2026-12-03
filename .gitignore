@@ -10,3 +10,4 @@ preview/
 test/.build/
 coverage/
 admin/public/theme.js
+admin/public/demo-data/

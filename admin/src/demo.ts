@@ -1,0 +1,131 @@
+// The public demo's mock adapter. A visitor's screens ask for data the same way a signed-in admin's do, but here
+// the answers are canned: fake data made at build time by scripts/demo-data.ts and served as static JSON files.
+// No request for data reaches the Worker's API, so the demo never reads a database.
+//
+// This module finds the canned answer for a request, moves its dates so the demo always ends today, and plays
+// a short recording of made-up players on a loop for the Live page.
+
+const DAY = 86400000;
+const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+// The periods and platforms the demo has answers for. Its filter bar offers these and nothing else.
+export const DEMO_PERIODS = [7, 14, 30, 90];
+
+export type ReelEvent = {
+	dt: number; // milliseconds after the recording starts
+	type: string;
+	name: string | null;
+	status: string | null;
+	value: number | null;
+	platform: string;
+	country: string | null;
+	version: string;
+	session: string;
+};
+export type DemoIndex = {
+	generated: string; // the day the files were made; dates in them are moved forward from it
+	games: unknown; // GET /games
+	game: { id: string }; // GET /games/<id>
+	reelMs: number; // how long the recording of live players runs before it repeats
+	reel: ReelEvent[];
+};
+
+// Which file holds a request's answer, and under which key. null when the demo has no answer for it, such as a
+// filter by country or a hand-picked date range.
+export function demoKey(path: string, today: string): { file: string; key: string } | null {
+	const url = new URL(path, "http://demo");
+	const p = url.searchParams;
+	const from = p.get("from");
+	const to = p.get("to");
+	if (!from || !to || p.get("version") || p.get("country")) return null;
+	const span = Math.round((Date.parse(to) - Date.parse(from)) / DAY) + 1;
+	const back = Math.round((Date.parse(today) - Date.parse(to)) / DAY);
+	// Either the period ending today, or the one just before it (what "compare" asks for).
+	if (!DEMO_PERIODS.includes(span) || (back !== 0 && back !== span)) return null;
+	const rest = ["dim", "event"].flatMap((k) => (p.get(k) ? [`${k}=${p.get(k)}`] : [])).join("&");
+	return {
+		file: `${span}-${p.get("platform") || "all"}`,
+		key: `${url.pathname}${back ? "~before" : ""}${rest ? `?${rest}` : ""}`,
+	};
+}
+
+// A copy of a canned answer with every date and timestamp moved forward by `days`.
+function moved(value: unknown, days: number): unknown {
+	if (typeof value === "string") return /^\d{4}-\d{2}-\d{2}$/.test(value) ? iso(Date.parse(value) + days * DAY) : value;
+	// A number this size is a time in milliseconds; nothing else in an answer comes near it.
+	if (typeof value === "number") return value > 1e12 && value < 1e13 ? value + days * DAY : value;
+	if (Array.isArray(value)) return value.map((v) => moved(v, days));
+	if (value && typeof value === "object")
+		return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, moved(v, days)]));
+	return value;
+}
+
+// The Live page's data: the recording, repeated end to end from the start of time, so every visitor sees the
+// same players at the same moment and the page never runs dry.
+export function demoLive(index: DemoIndex, since: number, now = Date.now()) {
+	const { reel, reelMs } = index;
+	const between = (from: number, to: number) => {
+		const out: (Omit<ReelEvent, "dt"> & { ts: number })[] = [];
+		for (let loop = Math.floor(from / reelMs); loop * reelMs <= to; loop++) {
+			for (const { dt, ...e } of reel) {
+				const ts = loop * reelMs + dt;
+				if (ts > from && ts <= to) out.push({ ...e, ts, session: `${e.session}${(loop % 1296).toString(36)}` });
+			}
+		}
+		return out;
+	};
+	const nowMin = Math.floor(now / 60000);
+	const halfHour = between((nowMin - 29) * 60000, now);
+	// "Playing now" is whoever appeared in the last run of the recording; a longer look back would count the
+	// same players once per repeat.
+	const active = new Set(between(now - reelMs, now).map((e) => e.session));
+	const stages = new Map<string, Set<string>>();
+	for (const e of reel)
+		if (e.type === "progress" && e.name) stages.set(e.name, (stages.get(e.name) ?? new Set()).add(e.session));
+	return {
+		now,
+		active_installs: active.size,
+		active_sessions: active.size,
+		events: between(Math.max(since, now - 120000), now),
+		per_minute: Array.from({ length: 30 }, (_, i) => {
+			const t = (nowMin - 29 + i) * 60000;
+			const minute = halfHour.filter((e) => e.ts >= t && e.ts < t + 60000);
+			return { t, events: minute.length, installs: new Set(minute.map((e) => e.session)).size };
+		}),
+		stages: [...stages]
+			.map(([name, who]) => ({ name, n: who.size }))
+			.sort((a, b) => b.n - a.n)
+			.slice(0, 12),
+	};
+}
+
+const files = new Map<string, Promise<Record<string, unknown>>>();
+function file(name: string): Promise<Record<string, unknown>> {
+	let loading = files.get(name);
+	if (!loading) {
+		loading = fetch(`/demo-data/${name}.json`).then((res) => {
+			if (!res.ok) throw new Error(`The demo's data did not load (${res.status}).`);
+			return res.json() as Promise<Record<string, unknown>>;
+		});
+		files.set(name, loading);
+	}
+	return loading;
+}
+
+// Answers what the admin's API would, from the canned files.
+export async function demoApi<T>(path: string, method = "GET"): Promise<T> {
+	if (method !== "GET") throw new Error("This is a demo: nothing here can be changed.");
+	const index = (await file("index")) as unknown as DemoIndex;
+	const today = iso(Date.now());
+	const shift = Math.round((Date.parse(today) - Date.parse(index.generated)) / DAY);
+	const [route, search = ""] = path.split("?");
+	const game = `/games/${index.game.id}`;
+	if (route === "/games") return moved(index.games, shift) as T;
+	if (route === game) return moved(index.game, shift) as T;
+	if (route === `${game}/dashboards`) return { dashboards: [] } as T;
+	if (route === `${game}/live`) return demoLive(index, Number(new URLSearchParams(search).get("since")) || 0) as T;
+	const at = demoKey(path, today);
+	const answer = at ? (await file(at.file))[at.key] : undefined;
+	if (answer === undefined) throw new Error("The demo has no data for this view.");
+	return moved(answer, shift) as T;
+}

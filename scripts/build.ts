@@ -4,8 +4,9 @@
 // Vite bundles the admin app and the landing page's script; tsc compiles the SDK; Wrangler bundles the Worker.
 
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { build, type InlineConfig } from "vite";
+import { buildDemoData } from "./demo-data.ts";
 
 const watch = process.argv.includes("--watch");
 rmSync("public", { recursive: true, force: true });
@@ -42,6 +43,23 @@ const script = (entry: string, outDir: string, file: string, format: "iife" | "e
 // Sets the theme before first paint. A classic script of its own, so the admin page needs no inline script;
 // it lands in admin/public, which the admin build below copies as it is.
 await script("admin/theme.ts", "admin/public", "theme.js", "iife");
+
+// The public demo's canned data (see scripts/demo-data.ts). Making it takes most of a minute, so it is only
+// made again when something it is made from has changed: the Worker, the wire format, the dashboards or itself.
+const demoData = "admin/public/demo-data";
+const madeFrom = [
+	...["src", "migrations"].flatMap((dir) => readdirSync(dir).map((f) => `${dir}/${f}`)),
+	"sdk/wire.ts",
+	"admin/src/presets.ts",
+	"admin/src/lib.ts",
+	"admin/src/demo.ts",
+	"scripts/demo-data.ts",
+];
+const madeAt = existsSync(`${demoData}/index.json`) ? statSync(`${demoData}/index.json`).mtimeMs : 0;
+if (madeFrom.some((f) => statSync(f).mtimeMs > madeAt)) {
+	const { bytes } = await buildDemoData(demoData);
+	console.log(`demo data: ${Math.round(bytes / 1024)} KB of canned answers for the public demo`);
+}
 
 // The admin app, by Vite (vite.config.ts): index.html, the bundle, and what is in admin/public.
 await build({ build: { minify: !watch, sourcemap: watch, watch: watch ? {} : null }, logLevel: "warn" });

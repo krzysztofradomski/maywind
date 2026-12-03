@@ -217,50 +217,52 @@ test("a name that is not text is refused, never stored as [object Object]", asyn
 	assert.equal(stored?.name, "odd_goal", "a name that is not text falls back to the id");
 });
 
-test("on the public demo's address anyone can read the demo game, and nothing else", async () => {
+test("the public demo's address says it is the demo and serves no data at all, to anyone", async () => {
 	await env.DB.prepare(
 		"INSERT INTO projects (id, name, created_at, public_key) VALUES ('demo', 'Paper Kites (demo)', 0, 'pk_demo')",
 	).run();
 	await env.KEYS.put("pk_demo", "demo");
 	assert.equal((await post(batch({ key: "pk_demo", install: "install-demo1" }))).status, 204);
-	const open: Env = { ...env, DEMO_HOST: "demo.x" };
+	// A database that fails on any use: the demo's address must never get as far as asking it anything.
+	const untouchable = {
+		prepare() {
+			throw new Error("the demo address reached the database");
+		},
+	};
+	const open: Env = { ...env, DEMO_HOST: "demo.x", DB: untouchable as unknown as D1Database };
 	const visit = (path: string, init?: RequestInit) => handle(new Request(`http://demo.x${path}`, init), open);
 	const asOwner = { authorization: "Bearer s3cret" };
 
 	const me = await visit("/api/me");
 	assert.equal(me.status, 200);
 	assert.deepEqual(await me.json(), { ok: true, viewer: true, demo_id: "demo" });
-	const list = await (await visit("/api/games")).json<{ games: { id: string }[] }>();
-	assert.deepEqual(
-		list.games.map((g) => g.id),
-		["demo"],
-		"other games are not even named",
-	);
-	for (const path of ["", "/summary", "/metrics/dau", "/metrics/dau?dim=platform", "/live", "/dashboards"])
-		assert.equal((await visit(`/api/games/demo${path}`)).status, 200, path);
-	const summary = await (await visit("/api/games/demo/summary")).json<{ current: { events: number } }>();
-	assert.equal(summary.current.events, 1);
 
-	// Another game, or a part of the demo a visitor has no use for, with or without the owner's token.
+	// No game's data, the demo game's included, with or without the owner's token. The app shows canned files.
 	for (const path of [
+		"/api/games",
+		"/api/games/demo",
+		"/api/games/demo/summary",
+		"/api/games/demo/metrics/dau",
+		"/api/games/demo/live",
+		"/api/games/demo/dashboards",
+		"/api/games/demo/config",
+		"/api/games/demo/experiments",
 		"/api/games/A",
 		"/api/games/A/summary",
 		"/api/games/B/metrics/top_errors",
-		"/api/games/A/dashboards",
 		"/api/games/demo/../A/summary",
-		"/api/games/demo/config",
-		"/api/games/demo/experiments",
 		"/api/nowhere",
 	]) {
 		for (const headers of [{}, asOwner]) {
 			const res = await visit(path, { headers });
 			assert.equal(res.status, 403, path);
-			assert.doesNotMatch(await res.text(), /Game A|Game B|only-in-B/, path);
+			assert.doesNotMatch(await res.text(), /Game A|Game B|only-in-B|Paper Kites/, path);
 		}
 	}
 
 	// Nothing can be changed, not even by the owner: this address never looks at a token.
 	const writes: [string, string, unknown?][] = [
+		["POST", "/api/me"],
 		["POST", "/api/games", { name: "X" }],
 		["POST", "/api/login", { token: "s3cret" }],
 		["POST", "/api/logout"],
@@ -285,49 +287,12 @@ test("on the public demo's address anyone can read the demo game, and nothing el
 		body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
 	});
 	assert.equal(rpc.status, 404, "the MCP server is not on this address");
-	assert.equal((await api<{ name: string }>("/games/demo")).body.name, "Paper Kites (demo)", "the demo is as it was");
-	assert.deepEqual(await dashboards("demo"), []);
 
-	// The demo takes no events from outside once it is public, on either address.
-	const event = JSON.stringify(batch({ key: "pk_demo", install: "install-demo2" }));
-	for (const host of ["demo.x", "x"])
-		assert.equal((await handle(new Request(`http://${host}/v1/e`, { method: "POST", body: event }), open)).status, 403);
-	assert.equal(await count("demo"), 1);
-
-	// On the admin's own address a visitor still has to sign in, and the owner works as before.
-	assert.equal((await handle(new Request("http://x/api/games/demo/summary"), open)).status, 401);
-	assert.equal((await handle(new Request("http://x/api/games", { headers: asOwner }), open)).status, 200);
+	// On the admin's own address nothing has changed: a visitor has to sign in, the owner works as before, and
+	// the demo game in the database is the owner's to look at.
+	const real: Env = { ...env, DEMO_HOST: "demo.x" };
+	assert.equal((await handle(new Request("http://x/api/games/demo/summary"), real)).status, 401);
+	assert.equal((await handle(new Request("http://x/api/games/demo", { headers: asOwner }), real)).status, 200);
 	// A deployment that names no demo address serves no one without a token.
-	assert.equal((await handle(new Request("http://demo.x/api/games/demo/summary"), env)).status, 401);
-});
-
-test("the public demo limits how much one address can ask for, and only there", async () => {
-	const asked: string[] = [];
-	let allow = true;
-	const counting = {
-		limit: async ({ key }: { key: string }) => {
-			asked.push(key);
-			return { success: allow };
-		},
-	};
-	const open: Env = { ...env, DEMO_HOST: "demo.x", VISITOR_LIMITER: counting };
-	const visit = (path: string, host = "demo.x") =>
-		handle(new Request(`http://${host}${path}`, { headers: { "cf-connecting-ip": "203.0.113.7" } }), open);
-
-	assert.equal((await visit("/api/me")).status, 200);
-	assert.deepEqual(asked, ["203.0.113.7"], "counted per address, which is never stored");
-	allow = false;
-	const refused = await visit("/api/games/demo/summary");
-	assert.equal(refused.status, 429);
-	assert.match((await refused.json<{ error: string }>()).error, /Too many requests.*Wait a minute/);
-	assert.equal(
-		(await visit("/api/games/A/summary")).status,
-		403,
-		"what is never served is refused before it is counted",
-	);
-	assert.equal(asked.length, 2);
-
-	// The admin's own address is not counted against visitors' allowance.
-	assert.equal((await visit("/api/games/demo/summary", "x")).status, 401);
-	assert.equal(asked.length, 2);
+	assert.equal((await handle(new Request("http://demo.x/api/me"), env)).status, 401);
 });

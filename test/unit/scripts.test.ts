@@ -19,6 +19,8 @@ test("the build writes everything the Worker serves", () => {
 		"public/sdk/maywind.d.ts",
 		"public/example/index.html",
 		"public/example/main.js",
+		"public/demo-data/index.json",
+		"public/demo-data/30-all.json",
 		"site/hero.js",
 		"site/fonts/geist.woff2",
 	]) {
