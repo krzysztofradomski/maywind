@@ -338,8 +338,9 @@ Same rules as the rest of the repo: written test first, unit and e2e apart, hot 
 - **CI:** `rust` (fmt, clippy, tests, coverage, and clippy on the C ABI), `swift` on Linux (Foundation's
   `URLSession` runs there; the UIKit and AppKit parts are compiled out), `godot` (Godot pinned by version and
   SHA-256, gdformat, gdlint, tests) and `cpp` (cargo through CMake, `ctest`), all on ubuntu, and the main job runs
-  every smoke program. One `apple` job runs the tests on macOS and builds for iOS, tvOS and visionOS on pushes to
-  `main` only, since macOS runners are slower to get and, on private repositories, bill at ten times the Linux rate.
+  every smoke program. One `apple` job runs the tests on macOS and builds for iOS, tvOS and visionOS. Every job runs
+  on pull requests as well as on pushes to `main`, so no package merges untested (first planned for pushes only,
+  since macOS runners are slower to get and, on private repositories, bill at ten times the Linux rate).
   `sdk-release.yml` builds the C/C++ static libraries on `sdk-v*` tags.
 - The existing check that fails on a checked-in `.js` file stays as it is: none of these are JavaScript.
 

@@ -136,10 +136,9 @@ jobs:
           cmake --build sdk/cpp/build
           ctest --test-dir sdk/cpp/build --output-on-failure
 
-  # The Swift SDK on Apple's platforms: the tests on macOS, and builds for iOS, tvOS and visionOS. On pushes to main
-  # only: macOS runners are slower to get and cost more.
+  # The Swift SDK on Apple's platforms: the tests on macOS, and builds for iOS, tvOS and visionOS. Like every SDK's
+  # job, it runs on pull requests too, so nothing merges with a package untested.
   apple:
-    if: github.event_name == 'push'
     runs-on: macos-15
     timeout-minutes: 30
     steps:
