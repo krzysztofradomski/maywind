@@ -17,6 +17,7 @@
 		"test:e2e": "pnpm run build && node --test \"test/e2e/*.test.ts\"",
 		"dev": "node scripts/dev.ts",
 		"deploy": "pnpm run build && wrangler d1 migrations apply DB --remote && wrangler deploy",
+		"deploy:hosted": "pnpm run build && wrangler d1 migrations apply DB --remote --env hosted && wrangler deploy --env hosted",
 		"deploy:site": "node scripts/build.ts && wrangler deploy -c wrangler.site.jsonc",
 		"types": "wrangler types --strict-vars=false",
 		"create-project": "node scripts/create-project.ts",

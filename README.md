@@ -96,6 +96,8 @@ On the Live page of the demo game, "Send demo players" makes simulated players a
 
 The rate limit is per game key, 1000 requests per 10 seconds (`ratelimits` in `wrangler.jsonc`).
 
+The instance at app.maywind.app is deployed from this repository with `pnpm run deploy:hosted`, which uses the `hosted` environment in `wrangler.jsonc` (its own database, key-value store and addresses). If you host your own, ignore it.
+
 ## Ask your agent
 
 The MCP server is at `/mcp`, behind the admin token. It has seven tools, one per job:
