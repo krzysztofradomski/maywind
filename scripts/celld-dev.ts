@@ -1,7 +1,7 @@
 // The entry `celld dev` runs (through `pnpm run dev:celld`): maywind's Worker, plus POST /__migrate, through which
 // scripts/celld.ts applies migrations/. celld's own `d1 migrations` command needs a fleet bucket, and celld dev has
 // none. Deploys use src/index.ts: this file is never deployed.
-import { authorized } from "../src/api.ts";
+import { authenticate } from "../src/auth.ts";
 import worker from "../src/index.ts";
 
 type Migration = { name: string; sql: string };
@@ -18,7 +18,8 @@ export const statements = (sql: string) =>
 export default {
 	async fetch(req, env): Promise<Response> {
 		if (new URL(req.url).pathname !== "/__migrate") return worker.fetch(req, env);
-		if (req.method !== "POST" || !(await authorized(req, env))) return new Response(null, { status: 404 });
+		if (req.method !== "POST" || (await authenticate(req, env))?.kind !== "admin_token")
+			return new Response(null, { status: 404 });
 		// The table and columns wrangler and `celld d1 migrations` keep, so either can take over later.
 		await env.DB.prepare(
 			"CREATE TABLE IF NOT EXISTS d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)",

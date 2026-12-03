@@ -79,6 +79,14 @@ test("the admin API needs the token; signing in sets a cookie that works", async
 		headers: { ...withCookie.headers, origin: "https://evil.example" },
 	});
 	assert.equal(cross.status, 403);
+	assert.deepEqual(cross.body, { error: "Cross-origin request refused." });
+	const proxied = await api("/games", {
+		...withCookie,
+		method: "POST",
+		body: { name: "TLS proxy" },
+		headers: { ...withCookie.headers, origin: "https://x" },
+	});
+	assert.equal(proxied.status, 201);
 });
 
 test("games can be created, renamed and deleted, and a new key ingests", async () => {

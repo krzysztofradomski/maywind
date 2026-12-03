@@ -26,10 +26,13 @@ type NewGame = { created: boolean; key: string; snippet: string; game: { id: str
 
 useWorker({ seed: true, demo: true });
 
-test("mcp needs the admin token as a Bearer token", async () => {
+test("mcp requires authentication and refuses foreign origins", async () => {
 	assert.equal((await mcp("tools/list", {}, { token: null })).status, 401);
 	assert.equal((await mcp("tools/list", {}, { token: "wrong" })).status, 401);
-	assert.equal((await mcp("tools/list", {}, { headers: { origin: "https://evil.example" } })).status, 403);
+	const foreign = await mcp("tools/list", {}, { headers: { origin: "https://evil.example" } });
+	assert.equal(foreign.status, 403);
+	assert.deepEqual(foreign.body.error, { code: -32600, message: "Origin not allowed" });
+	assert.equal((await mcp("tools/list", {}, { headers: { origin: "https://x" } })).status, 200);
 });
 
 test("mcp accepts API tokens and user sessions with their own permissions", async () => {
@@ -44,16 +47,9 @@ test("mcp accepts API tokens and user sessions with their own permissions", asyn
 	await env.DB.prepare(
 		"INSERT INTO users (id, email, name, role, created_at) VALUES ('mcp-user', 'mcp@example.test', 'Owner', 'owner', 0)",
 	).run();
-	assert.equal(
-		(
-			await mcp(
-				"tools/list",
-				{},
-				{ token: null, headers: { cookie: `mw_session=${await userSession(env, "mcp-user", 0)}`, origin: "http://x" } },
-			)
-		).status,
-		200,
-	);
+	const cookie = `mw_session=${await userSession(env, "mcp-user", 0)}`;
+	const credentials: Record<string, string>[] = [{ cookie }, { cookie, origin: "https://x" }];
+	for (const headers of credentials) assert.equal((await mcp("tools/list", {}, { token: null, headers })).status, 200);
 });
 
 test("mcp initialize negotiates a version and lists job-shaped tools", async () => {

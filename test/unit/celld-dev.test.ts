@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { getPlatformProxy } from "wrangler";
 import worker, { statements } from "../../scripts/celld-dev.ts";
+import { authenticate, userSession } from "../../src/auth.ts";
 
 let proxy: Awaited<ReturnType<typeof getPlatformProxy<Env>>>;
 let env: Env;
@@ -51,6 +52,38 @@ test("each migration is applied once and recorded where wrangler and celld recor
 		migrations.map((m) => m.name),
 	);
 	assert.ok(await env.DB.prepare("SELECT COUNT(*) AS n FROM projects").first(), "the schema is there");
+});
+
+test("user sessions and API tokens cannot apply migration SQL", async () => {
+	// The preceding migration test installs the schema; these credentials are otherwise valid.
+	await env.DB.prepare(
+		"INSERT INTO users (id, email, name, role, created_at) VALUES ('migration-viewer', 'migration@example.test', 'Viewer', 'viewer', 0)",
+	).run();
+	const token = "mw_migration_secret";
+	const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))).toString("hex");
+	await env.DB.prepare(
+		"INSERT INTO api_tokens (id, hash, name, role, games, write, created_at) VALUES ('migration', ?, 'Agent', 'owner', '*', 1, 0)",
+	)
+		.bind(hash)
+		.run();
+	const credentials: Record<string, string>[] = [
+		{ cookie: `mw_session=${await userSession(env, "migration-viewer", 0)}` },
+		{ authorization: `Bearer ${token}` },
+	];
+	for (const headers of credentials) {
+		const req = new Request("http://x/__migrate", {
+			method: "POST",
+			headers,
+			body: JSON.stringify([{ name: "forbidden.sql", sql: "CREATE TABLE forbidden (x)" }]),
+		});
+		assert.equal((await authenticate(req, env))?.kind, headers.cookie ? "user" : "api_token");
+		// The local entry receives the runtime Request type in production; this plain Request stands in for it.
+		const response = await worker.fetch(req as Request<unknown, IncomingRequestCfProperties>, env);
+		assert.equal(response.status, (await migrate(null)).status);
+		assert.equal(response.status, 404);
+		assert.equal(await response.text(), "");
+	}
+	assert.equal(await env.DB.prepare("SELECT name FROM sqlite_master WHERE name = 'forbidden'").first(), null);
 });
 
 test("everything else is maywind's Worker", async () => {

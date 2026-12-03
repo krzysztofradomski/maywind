@@ -498,10 +498,7 @@ export async function handleMcp(req: Request, env: Env, self: string, principal:
 		return new Response("Use POST for MCP requests.", { status: 405, headers: { allow: "POST" } });
 	// DNS-rebinding guard: browsers send Origin; only accept our own.
 	const origin = req.headers.get("origin");
-	if (
-		(origin && URL.parse(origin)?.origin !== new URL(req.url).origin) ||
-		(!origin && !req.headers.has("authorization"))
-	)
+	if (origin && URL.parse(origin)?.host !== new URL(req.url).host)
 		return rpcError(null, -32600, "Origin not allowed", 403);
 
 	let msg: Json;

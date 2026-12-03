@@ -1,7 +1,7 @@
 // Admin JSON API handlers and sign-in, used by the admin app.
 
 import { isPlatform, isRuntime, PLATFORMS, RUNTIMES } from "../sdk/wire.ts";
-import { authenticate, COOKIE, SESSION_SECONDS, same, seesGame, sessionValue, signIn } from "./auth.ts";
+import { COOKIE, SESSION_SECONDS, same, seesGame, sessionValue, signIn } from "./auth.ts";
 import { type Dim, METRIC } from "./catalogue.ts";
 import { ConfigError, deleteExperiment, getConfig, listExperiments, publishConfig, saveExperiment } from "./config.ts";
 import { eraseProject, listProjects, projectQuery, randomHex, renameProject, setUpGame } from "./db.ts";
@@ -21,13 +21,8 @@ import {
 	today,
 } from "./metrics.ts";
 import { can, canAddGames } from "./roles.ts";
-import { dispatch, HttpError, type RouteCtx } from "./routes.ts";
+import { dispatch, HttpError, type PublicCtx, type RouteCtx } from "./routes.ts";
 import { asText } from "./validate.ts";
-
-// The local celld migration entry still uses this authentication-only wrapper.
-export async function authorized(req: Request, env: Env): Promise<boolean> {
-	return (await authenticate(req, env)) !== null;
-}
 
 const json = (data: unknown, init?: { status?: number; headers?: Record<string, string> }) =>
 	Response.json(data, { ...init, headers: { "cache-control": "no-store", ...init?.headers } });
@@ -87,7 +82,7 @@ function metricCtx(c: RouteCtx): Ctx {
 	return { db: env.DB, id, f: filters(p), dim, event };
 }
 
-export async function login(c: RouteCtx): Promise<Response> {
+export async function login(c: PublicCtx): Promise<Response> {
 	const { req, env, url } = c;
 
 	// Slows token guessing to 10 tries a minute per address. The address is only the limiter's short-lived counter

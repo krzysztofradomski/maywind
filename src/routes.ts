@@ -3,24 +3,29 @@ import * as api from "./api.ts";
 import { type Action, authenticate, can, type Principal, seesGame } from "./auth.ts";
 import { getProject, type Project } from "./db.ts";
 
-export type RouteCtx = {
+export type PublicCtx = {
 	req: Request;
 	env: Env;
 	url: URL;
-	p: Principal;
 	params: Record<string, string>;
+};
+export type RouteCtx = PublicCtx & {
+	p: Principal;
 	game: Project | null;
 };
-export type Route = {
+type RouteInfo = {
 	method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 	path: string;
-	need: Action | "public";
 	audit?: string;
 	summary: string;
 	query?: Record<string, string>;
 	body?: Record<string, string>;
-	handler: (c: RouteCtx) => Promise<Response>;
 };
+export type Route = RouteInfo &
+	(
+		| { need: "public"; handler: (c: PublicCtx) => Promise<Response> }
+		| { need: Action; handler: (c: RouteCtx) => Promise<Response> }
+	);
 export class HttpError extends Error {
 	status: number;
 	constructor(status: number, message: string) {
@@ -167,18 +172,17 @@ function match(pattern: string, path: string): Record<string, string> | null {
 	return parts.length === template.length ? params : null;
 }
 
-export async function dispatch(req: Request, env: Env, url: URL, p?: Principal): Promise<Response> {
+export async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
 	const path = url.pathname.slice(4).replace(/\/$/, "");
 	const route = ROUTES.find((r) => r.method === req.method && match(r.path, path) !== null);
 	if (route?.need === "public") {
-		// Public handlers only consume req/env/url. No identity is invented for visitors.
-		return route.handler({ req, env, url, p: p!, params: {}, game: null });
+		return route.handler({ req, env, url, params: match(route.path, path)! });
 	}
-	p ??= (await authenticate(req, env)) ?? undefined;
+	const p = await authenticate(req, env);
 	if (!p) throw new HttpError(401, "Sign in, or send an API token as Authorization: Bearer <token>.");
 	// Writes reject a foreign Origin; the SameSite=Strict session cookie covers requests with no Origin.
 	const origin = req.headers.get("origin");
-	if (req.method !== "GET" && origin && URL.parse(origin)?.origin !== url.origin)
+	if (req.method !== "GET" && origin && URL.parse(origin)?.host !== url.host)
 		throw new HttpError(403, "Cross-origin request refused.");
 	if (!route) throw new HttpError(404, "Not found.");
 	const params = match(route.path, path)!;

@@ -1,7 +1,7 @@
 // Every authenticated route checks its action and hides games outside the caller's scope.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { can, hashPassword, type Principal, type Role } from "../../src/auth.ts";
+import { can, hashPassword, type Principal, type Role, seesGame } from "../../src/auth.ts";
 import { DEMO_ID } from "../../src/demo.ts";
 import { canAddGames } from "../../src/roles.ts";
 import { ROUTES, type Route } from "../../src/routes.ts";
@@ -9,9 +9,25 @@ import { api, env, useWorker } from "../worker.ts";
 
 useWorker();
 let nextUser = 0;
-async function callAs(role: Role, games: "*" | string[], route: Route, game: string, body?: Record<string, unknown>) {
+async function callAs(
+	role: Role | "read-only token",
+	games: "*" | string[],
+	route: Route,
+	game: string,
+	body?: Record<string, unknown>,
+) {
 	const id = `matrix-${++nextUser}`;
 	const email = `${id}@example.test`;
+	if (role === "read-only token") {
+		const token = `mw_${id}_secret`;
+		const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))).toString("hex");
+		await env.DB.prepare(
+			"INSERT INTO api_tokens (id, hash, name, role, games, write, created_at) VALUES (?, ?, ?, 'admin', ?, 0, 0)",
+		)
+			.bind(id, hash, id, JSON.stringify(games))
+			.run();
+		return callRoute(route, game, { token }, body);
+	}
 	const password = "matrix password";
 	const { hash, salt } = await hashPassword(password);
 	await env.DB.prepare(
@@ -28,11 +44,21 @@ async function callAs(role: Role, games: "*" | string[], route: Route, game: str
 	});
 	assert.equal(login.status, 200);
 	const cookie = login.headers.get("set-cookie")!.split(";")[0];
-	const path = route.path.replace(/:([a-z_]+)/gi, (_, key: string) => (key === "game" ? game : "placeholder"));
+	return callRoute(route, game, { token: null, headers: { cookie, origin: "http://x" } }, body);
+}
+
+function callRoute(
+	route: Route,
+	game: string,
+	auth: { token: string | null; headers?: Record<string, string> },
+	body?: Record<string, unknown>,
+) {
+	const path = route.path.replace(/:([a-z_]+)/gi, (_, key: string) =>
+		key === "game" ? game : key === "metric" ? "dau" : "placeholder",
+	);
 	return api<{ error?: string }>(path, {
 		method: route.method,
-		token: null,
-		headers: { cookie, origin: "http://x" },
+		...auth,
 		// Invalid bodies exercise permission checks without deleting games or loading demo data.
 		body: route.method === "GET" ? undefined : (body ?? { part: -1 }),
 	});
@@ -41,22 +67,35 @@ async function callAs(role: Role, games: "*" | string[], route: Route, game: str
 for (const route of ROUTES) {
 	if (route.need === "public") continue;
 	const need = route.need;
-	for (const role of ["admin", "editor", "viewer"] as const) {
+	for (const role of ["owner", "admin", "editor", "viewer", "read-only token"] as const) {
 		test(`${role} ${route.method} ${route.path}`, async () => {
 			const onA = await callAs(role, ["A"], route, "A");
 			const onB = await callAs(role, ["A"], route, "B");
-			if (route.path.includes(":game")) {
+			const principal: Principal = {
+				kind: role === "read-only token" ? "api_token" : "user",
+				id: "u",
+				name: "u",
+				role: role === "read-only token" ? "admin" : role,
+				games: ["A"],
+				write: role !== "read-only token",
+			};
+			if (route.path.includes(":game") && !seesGame(principal, "B")) {
 				assert.equal(onB.status, 404);
 				assert.equal(onB.body.error, "No such game.");
 			}
-			const principal: Principal = { kind: "user", id: "u", name: "u", role, games: ["A"], write: true };
 			// These routes have no :game: creation needs all games, and demo writes target DEMO_ID.
 			const allowed =
-				route.method === "POST" && route.path === "/games"
-					? canAddGames(principal)
-					: can(principal, need, route.path === "/demo" ? DEMO_ID : "A");
-			assert.ok(allowed ? onA.status !== 403 : onA.status === 403, `${onA.status}`);
+				role === "read-only token"
+					? need === "read"
+					: route.method === "POST" && route.path === "/games"
+						? canAddGames(principal)
+						: can(principal, need, route.path === "/demo" ? DEMO_ID : "A");
+			assert.ok(allowed ? ![401, 403, 404].includes(onA.status) : onA.status === 403, `${onA.status}`);
 			assert.ok(onA.status < 500, `${route.path} returned ${onA.status}`);
+			if (role === "owner" && route.path.includes(":game")) {
+				assert.ok(![401, 403, 404].includes(onB.status), `owner on B: ${onB.status}`);
+				assert.ok(onB.status < 500, `owner on B: ${onB.status}`);
+			}
 		});
 	}
 }
@@ -73,4 +112,28 @@ for (const path of ["/demo", "/games"]) {
 test("an admin with access to every game can add a game", async () => {
 	const route = ROUTES.find((r) => r.method === "POST" && r.path === "/games")!;
 	assert.equal((await callAs("admin", "*", route, "A", { name: "Allowed" })).status, 201);
+});
+
+test("an admin scoped to A and demo gets through the demo permission check", async () => {
+	const route = ROUTES.find((r) => r.method === "POST" && r.path === "/demo")!;
+	const response = await callAs("admin", ["A", "demo"], route, "A");
+	assert.equal(response.status, 400);
+});
+
+test("public routes receive matched params without an invented principal", async () => {
+	const route: Route = {
+		method: "POST",
+		path: "/public-context/:token",
+		need: "public",
+		summary: "Exercise the public route context.",
+		handler: async (c) => Response.json({ params: c.params, hasPrincipal: "p" in c, hasGame: "game" in c }),
+	};
+	ROUTES.push(route);
+	try {
+		const response = await api("/public-context/invitation", { method: "POST", token: null });
+		assert.equal(response.status, 200);
+		assert.deepEqual(response.body, { params: { token: "invitation" }, hasPrincipal: false, hasGame: false });
+	} finally {
+		ROUTES.splice(ROUTES.indexOf(route), 1);
+	}
 });
