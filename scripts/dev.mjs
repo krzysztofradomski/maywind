@@ -2,6 +2,7 @@
 //   http://localhost:8787            admin (token from .dev.vars, default "dev")
 //   http://localhost:8787/v1/e       where games send events
 //   http://localhost:8787/example/   a tiny game wired to the SDK
+//   http://localhost:8788            the landing page (site/)
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { wrangler } from "./create-project.mjs";
@@ -15,6 +16,7 @@ run("node", ["scripts/build.mjs", "--watch"]);
 while (!existsSync("public/assets/main.js")) await new Promise((r) => setTimeout(r, 200));
 wrangler("d1", "migrations", "apply", "DB", "--local");
 run("npx", ["wrangler", "dev", "--port", PORT]);
+run("npx", ["wrangler", "dev", "-c", "wrangler.site.jsonc", "--port", PORT + 1, "--inspector-port", 9230]);
 
 const api = (path, init) => fetch(`http://localhost:${PORT}/api${path}`, { ...init, headers: { authorization: `Bearer ${token}` } });
 while (!(await api("/me").then((r) => r.ok, () => false))) await new Promise((r) => setTimeout(r, 300));
@@ -23,4 +25,4 @@ if (!games.some((g) => g.id === "demo")) {
   for (let part = 0, done = false; !done; part++) ({ done } = await (await api("/demo", { method: "POST", body: JSON.stringify({ part }) })).json());
   console.log("\nLoaded the demo game “Paper Kites” (key pk_demo).");
 }
-console.log(`\nadmin    http://localhost:${PORT}   (token: ${token})\nexample  http://localhost:${PORT}/example/\n`);
+console.log(`\nadmin    http://localhost:${PORT}   (token: ${token})\nexample  http://localhost:${PORT}/example/\nlanding  http://localhost:${PORT + 1}\n`);

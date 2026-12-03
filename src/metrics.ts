@@ -474,8 +474,9 @@ export async function insights(c: Ctx, s: Summary): Promise<Insight[]> {
   }
   if (a.error_free_sessions !== null && a.error_free_sessions < 98) {
     out.push({ tone: "bad", dashboard: "quality",
-      title: `${Math.round((100 - a.error_free_sessions) * 10) / 10}% of sessions hit an error`,
-      detail: `${a.errors.toLocaleString("en-US")} errors were reported in this period. The quality dashboard lists them by version.` });
+      // With a handful of sessions a percentage is noise, so say the count.
+      title: a.sessions < 20 ? `${a.errors} error${a.errors === 1 ? " was" : "s were"} reported` : `${Math.round((100 - a.error_free_sessions) * 10) / 10}% of sessions hit an error`,
+      detail: `${a.errors.toLocaleString("en-US")} in ${a.sessions.toLocaleString("en-US")} sessions this period. The quality dashboard lists them by version.` });
   }
   const rev = pct(a.revenue, b.revenue);
   if (a.revenue > 0 && rev !== null && Math.abs(rev) >= 10) {

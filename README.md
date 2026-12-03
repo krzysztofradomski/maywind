@@ -67,7 +67,7 @@ On the Live page of the demo game, "Send demo players" makes simulated players a
 
 ## Deploy to your own Cloudflare account
 
-**One click.** Use the button at the top. Cloudflare copies the repository, creates the D1 database and KV namespace, asks for an `ADMIN_TOKEN` (your admin password) and deploys. Then open the Worker's address, sign in, and either add a game or load the demo game. The button needs this repository to be public.
+**One click.** Use the button at the top. Cloudflare copies the repository, creates the D1 database and KV namespace, asks for an `ADMIN_TOKEN` (your admin password; make it long and random, for example the output of `openssl rand -hex 24`) and deploys. Then open the Worker's address, sign in, and either add a game or load the demo game. The button needs this repository to be public.
 
 **By hand.**
 

@@ -19,9 +19,20 @@ async function same(a: string, b: string): Promise<boolean> {
 }
 
 // The browser session cookie is an HMAC made with the admin token, so it reveals nothing and dies when the token changes.
-async function sessionValue(token: string): Promise<string> {
+const SESSION_SECONDS = 30 * 86400;
+
+// The cookie is "<issued ms>.<HMAC of it>", keyed by the admin token: it expires on the server too, not only in the
+// browser, and changing ADMIN_TOKEN signs every session out.
+// ponytail: no per-session revocation list; add a generation counter in KV if single sessions ever need killing.
+async function sessionValue(token: string, issued: string = String(Date.now())): Promise<string> {
   const key = await crypto.subtle.importKey("raw", enc.encode(token), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return hex(await crypto.subtle.sign("HMAC", key, enc.encode("maywind-session-v1")));
+  return `${issued}.${hex(await crypto.subtle.sign("HMAC", key, enc.encode(`maywind-session-v2:${issued}`)))}`;
+}
+
+async function validSession(cookie: string, token: string): Promise<boolean> {
+  const issued = cookie.split(".")[0];
+  const age = Date.now() - Number(issued);
+  return age >= 0 && age < SESSION_SECONDS * 1000 && same(cookie, await sessionValue(token, issued));
 }
 
 // Admin token as a Bearer token (MCP clients, scripts), a Basic-auth password, or the session cookie (the admin app).
@@ -34,7 +45,7 @@ export async function authorized(req: Request, env: Env): Promise<boolean> {
     try { return same(atob(header.slice(6)).split(":").slice(1).join(":"), token); } catch { return false; }
   }
   const cookie = (req.headers.get("cookie") ?? "").split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
-  return cookie ? same(cookie, await sessionValue(token)) : false;
+  return cookie ? validSession(cookie, token) : false;
 }
 
 class HttpError extends Error {
@@ -88,10 +99,14 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   const origin = env.INGEST_URL || url.origin;
 
   if (path === "/login" && method === "POST") {
+    // Slows token guessing to 10 tries a minute per address. The address is only the limiter's short-lived counter
+    // key: it is never written to D1, KV or logs.
+    // ponytail: only the sign-in form is limited; Bearer calls rely on ADMIN_TOKEN being long and random.
+    if (!(await env.LOGIN_LIMITER.limit({ key: req.headers.get("cf-connecting-ip") ?? "local" })).success) throw new HttpError(429, "Too many sign-in tries. Wait a minute and try again.");
     const { token } = await body(req);
     if (typeof token !== "string" || !env.ADMIN_TOKEN || !(await same(token, env.ADMIN_TOKEN))) throw new HttpError(401, "That token doesn't match this deployment's ADMIN_TOKEN.");
     const secure = url.protocol === "https:" ? " Secure;" : "";
-    return json({ ok: true }, { headers: { "set-cookie": `${COOKIE}=${await sessionValue(env.ADMIN_TOKEN)}; Path=/; HttpOnly;${secure} SameSite=Strict; Max-Age=2592000` } });
+    return json({ ok: true }, { headers: { "set-cookie": `${COOKIE}=${await sessionValue(env.ADMIN_TOKEN)}; Path=/; HttpOnly;${secure} SameSite=Strict; Max-Age=${SESSION_SECONDS}` } });
   }
   if (path === "/logout" && method === "POST") {
     return json({ ok: true }, { headers: { "set-cookie": `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0` } });

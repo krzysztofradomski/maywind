@@ -190,6 +190,14 @@ test("projectQuery refuses to name real tables", async () => {
 
 // --- admin API
 
+test("sign-in tries are limited per address", async () => {
+  const guess = () => api("/login", { method: "POST", token: null, body: { token: "wrong" }, headers: { "cf-connecting-ip": "203.0.113.9" } });
+  const statuses = [];
+  for (let i = 0; i < 12; i++) statuses.push((await guess()).status);
+  assert.deepEqual([...new Set(statuses)], [401, 429]);
+  assert.equal(statuses.filter((s) => s === 401).length, 10);
+});
+
 test("the admin API needs the token; signing in sets a cookie that works", async () => {
   assert.equal((await api("/games", { token: null })).status, 401);
   assert.equal((await api("/games", { token: "wrong" })).status, 401);
@@ -203,6 +211,9 @@ test("the admin API needs the token; signing in sets a cookie that works", async
   const withCookie = { token: null, headers: { cookie: cookie.split(";")[0] } };
   assert.equal((await api("/games", withCookie)).status, 200);
   assert.equal((await api("/games", { token: null, headers: { cookie: "mw_session=forged" } })).status, 401);
+  // a cookie older than 30 days is refused even if the browser kept it
+  const old = String(Date.now() - 31 * 86400000);
+  assert.equal((await api("/games", { token: null, headers: { cookie: `mw_session=${old}.${cookie.split(";")[0].split(".")[1]}` } })).status, 401);
   // a write from another site is refused even with the cookie
   const cross = await api("/games", { ...withCookie, method: "POST", body: { name: "X" }, headers: { ...withCookie.headers, origin: "https://evil.example" } });
   assert.equal(cross.status, 403);

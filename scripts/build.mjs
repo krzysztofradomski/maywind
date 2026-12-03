@@ -33,11 +33,10 @@ if (watch) await ctx.watch();
 else { await ctx.rebuild(); await ctx.dispose(); }
 
 // The landing page (site/) shares the wind field and the fonts with the admin.
-if (!watch) {
-  const site = await context({ entryPoints: ["site/hero.ts"], outfile: "site/hero.js", bundle: true, format: "esm", target: "es2022", minify: true, logLevel: "warning" });
-  await site.rebuild(); await site.dispose();
-  mkdirSync("site/fonts", { recursive: true });
-  cpSync("node_modules/@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-standard-normal.woff2", "site/fonts/bricolage.woff2");
-  cpSync("node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2", "site/fonts/geist.woff2");
-  cpSync("node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2", "site/fonts/geist-mono.woff2");
-}
+// A classic script, not a module, so the page also works when opened straight from disk.
+const site = await context({ entryPoints: ["site/hero.ts"], outfile: "site/hero.js", bundle: true, format: "iife", target: "es2022", minify: true, logLevel: "warning" });
+await site.rebuild(); await site.dispose();
+mkdirSync("site/fonts", { recursive: true });
+cpSync("node_modules/@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-standard-normal.woff2", "site/fonts/bricolage.woff2");
+cpSync("node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2", "site/fonts/geist.woff2");
+cpSync("node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2", "site/fonts/geist-mono.woff2");
