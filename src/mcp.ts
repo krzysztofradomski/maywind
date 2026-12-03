@@ -19,6 +19,7 @@ import {
 	type TableResult,
 	today,
 } from "./metrics.ts";
+import { canAddGames } from "./roles.ts";
 import { asText } from "./validate.ts";
 
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -405,7 +406,15 @@ async function callTool(env: Env, name: string, args: Json, origin: string, prin
 				throw new ToolError(
 					`"idempotency_key" must be 8-100 characters and stable for this game, e.g. "github.com/me/my-game". Got "${key}".`,
 				);
-			const p = await setUpGame(env.DB, env.KEYS, name, key);
+			const requireCreation = () => {
+				if (!canAddGames(principal)) throw new ToolError("Only members with access to every game can add games.");
+			};
+			const p = await setUpGame(env.DB, env.KEYS, name, key, undefined, requireCreation);
+			if (!p.created && !seesGame(principal, p.id))
+				throw new ToolError(
+					"A game with this idempotency_key already exists and you don't have access to it. Use a different idempotency_key.",
+				);
+			requireCreation();
 			const endpoint = env.INGEST_URL || origin;
 			return {
 				game: { id: p.id, name: p.name },

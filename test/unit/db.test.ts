@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { append, projectQuery } from "../../src/db.ts";
+import { append, projectQuery, setUpGame } from "../../src/db.ts";
 import { api, batch, type Created, count, env, now, oneRow, post, today, useWorker } from "../worker.ts";
 
 useWorker({ seed: true });
@@ -200,4 +200,22 @@ test("deleting a game erases it from every table and key that holds its data", a
 	assert.equal((await oneRow("SELECT COUNT(*) AS n FROM projects WHERE id = ?", id)).n, 0);
 	assert.equal(await env.KEYS.get(key), null);
 	assert.equal(await env.KEYS.get(`cfg:${id}`), null);
+});
+
+test("setUpGame checks permission before creating, but still resolves an existing setup key", async () => {
+	const refuse = () => {
+		throw new Error("Creation refused");
+	};
+	await assert.rejects(
+		setUpGame(env.DB, env.KEYS, "Refused", "guarded-new-game", undefined, refuse),
+		/Creation refused/,
+	);
+	assert.equal(
+		(await oneRow<{ n: number }>("SELECT COUNT(*) AS n FROM projects WHERE setup_key = 'guarded-new-game'")).n,
+		0,
+	);
+	const first = await setUpGame(env.DB, env.KEYS, "Existing", "guarded-existing-game");
+	const retry = await setUpGame(env.DB, env.KEYS, "Ignored", "guarded-existing-game", undefined, refuse);
+	assert.equal(retry.created, false);
+	assert.equal(retry.id, first.id);
 });

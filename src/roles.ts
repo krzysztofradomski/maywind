@@ -26,3 +26,7 @@ export function can(p: Principal, action: Action, gameId?: string): boolean {
 		(action === "read" || p.write) && ROLES[action].includes(p.role) && (gameId === undefined || seesGame(p, gameId))
 	);
 }
+
+export function canAddGames(p: Principal): boolean {
+	return can(p, "manage_games") && (p.role === "owner" || p.games === "*");
+}

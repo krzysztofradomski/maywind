@@ -294,3 +294,50 @@ test("MCP scopes games and refuses viewer writes", async () => {
 	assert.equal(setup.isError, true);
 	assert.equal(setup.content[0].text, "Your role can't add games.");
 });
+
+test("MCP setup hides another game's idempotent retry and refuses restricted creation", async () => {
+	await env.DB.prepare("UPDATE projects SET setup_key = 'hidden-game-b-setup' WHERE id = 'B'").run();
+	await env.DB.prepare(
+		"INSERT INTO users (id, email, name, role, games, created_at) VALUES ('mcp-admin-a', 'admin-a@example.test', 'Admin A', 'admin', '[\"A\"]', 0)",
+	).run();
+	const auth = {
+		token: null,
+		headers: { cookie: `mw_session=${await userSession(env, "mcp-admin-a", 0)}`, origin: "http://x" },
+	};
+	const setup = async (idempotency_key: string) =>
+		(
+			await mcp<ToolResult>(
+				"tools/call",
+				{
+					name: "set_up_game",
+					arguments: { name: "Refused", idempotency_key },
+				},
+				auth,
+			)
+		).body.result;
+	const hidden = await setup("hidden-game-b-setup");
+	assert.equal(hidden.isError, true);
+	assert.equal(
+		hidden.content[0].text,
+		"A game with this idempotency_key already exists and you don't have access to it. Use a different idempotency_key.",
+	);
+	assert.equal(hidden.structuredContent, undefined);
+	assert.ok(!JSON.stringify(hidden).includes("pk_b"));
+	assert.ok(!JSON.stringify(hidden).includes('"id":"B"'));
+	const refused = await setup("restricted-new-game");
+	assert.equal(refused.isError, true);
+	assert.equal(refused.content[0].text, "Only members with access to every game can add games.");
+	assert.equal(
+		(
+			await env.DB.prepare("SELECT COUNT(*) AS n FROM projects WHERE setup_key = 'restricted-new-game'").first<{
+				n: number;
+			}>()
+		)?.n,
+		0,
+	);
+	await env.DB.prepare("UPDATE projects SET setup_key = 'visible-game-a-setup' WHERE id = 'A'").run();
+	assert.equal(
+		(await setup("visible-game-a-setup")).content[0].text,
+		"Only members with access to every game can add games.",
+	);
+});

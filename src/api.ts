@@ -20,6 +20,7 @@ import {
 	summary,
 	today,
 } from "./metrics.ts";
+import { can, canAddGames } from "./roles.ts";
 import { dispatch, HttpError, type RouteCtx } from "./routes.ts";
 import { asText } from "./validate.ts";
 
@@ -161,6 +162,7 @@ export async function games(c: RouteCtx): Promise<Response> {
 }
 
 export async function createGame(c: RouteCtx): Promise<Response> {
+	if (!canAddGames(c.p)) throw new HttpError(403, "Only members with access to every game can add games.");
 	const { req, env } = c;
 
 	const name = asText((await body(req)).name).trim();
@@ -170,6 +172,7 @@ export async function createGame(c: RouteCtx): Promise<Response> {
 }
 
 export async function demo(c: RouteCtx): Promise<Response> {
+	if (!can(c.p, "manage_games", DEMO_ID)) throw new HttpError(403, "Your role can't do that.");
 	const { req, env } = c;
 
 	const part = Number((await body(req)).part ?? 0);

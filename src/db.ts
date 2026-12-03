@@ -201,6 +201,7 @@ export async function setUpGame(
 	name: string,
 	setupKey: string,
 	fixed?: { id: string; key: string },
+	beforeCreate?: () => void,
 ) {
 	const find = () =>
 		db
@@ -210,6 +211,8 @@ export async function setUpGame(
 	let row = await find();
 	let created = false;
 	if (!row) {
+		// Check creation permission before any write, while allowing callers to inspect an existing retry.
+		beforeCreate?.();
 		const id = fixed?.id ?? `p_${randomHex(6)}`,
 			key = fixed?.key ?? `pk_${randomHex(18)}`;
 		const res = await db
