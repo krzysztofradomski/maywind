@@ -9,6 +9,7 @@ import {
 	addDays,
 	customFunnel,
 	type Filters,
+	featureMatrix,
 	type HealthReport,
 	HISTOGRAM_ROW_LIMIT,
 	type HistogramResult,
@@ -18,6 +19,8 @@ import {
 	type live,
 	MEDIAN_ROW_LIMIT,
 	runMetric,
+	SCATTER_LIMIT,
+	type ScatterResult,
 	type SeriesResult,
 	type Summary,
 	type TableResult,
@@ -1121,4 +1124,105 @@ test("a count spanning more than 20 whole numbers gets bins a whole number wide"
 	assert.ok(h.bins.every((b) => b.to - b.from === 3 && Number.isInteger(b.from)));
 	assert.equal(h.bins[0].from, 1);
 	assert.equal(sum(h), 45);
+});
+
+// --- feature matrix
+
+const matrix = (g: { id: string }, more: Record<string, unknown> = {}) =>
+	runMetric({ db: env.DB, id: g.id, f: month, ...more }, "feature_matrix") as Promise<ScatterResult>;
+const tap = (name: string, ts: number) => ({ type: "design", name, ts });
+
+test("reach and frequency per custom event", async () => {
+	const g = await newGame("Feature matrix");
+	const t = now - HOUR;
+	// Four active installs; two opened the shop three times each, on one day.
+	for (const i of ["a", "b"]) await play(g.key, `install-m${i}`, [open(t), open(t + 1000), open(t + 2000)]);
+	for (const i of ["c", "d"]) await play(g.key, `install-m${i}`, [tap("menu:open", t)]);
+	const r = await matrix(g);
+	assert.equal(r.kind, "scatter");
+	assert.deepEqual(r.x, { label: "Reach", unit: "percent" });
+	assert.deepEqual(r.y, { label: "Frequency", unit: "number" });
+	assert.deepEqual(
+		r.points.find((p) => p.key === "shop:open"),
+		{ key: "shop:open", x: 50, y: 3, n: 2 },
+	);
+	assert.deepEqual(
+		r.points.find((p) => p.key === "menu:open"),
+		{ key: "menu:open", x: 50, y: 1, n: 2 },
+	);
+	assert.equal(r.note, undefined);
+});
+
+test("frequency is per active day of the installs that did the event, not only the days they did it", async () => {
+	const g = await newGame("Matrix days");
+	// One install, active on two days, opened the shop 4 times on the first: 4 / 2 active days.
+	await play(g.key, "install-md", [
+		...[0, 1, 2, 3].map((i) => open(now - 30 * HOUR + i * 1000)),
+		tap("menu:open", now - HOUR),
+	]);
+	const r = await matrix(g);
+	assert.deepEqual(
+		r.points.find((p) => p.key === "shop:open"),
+		{ key: "shop:open", x: 100, y: 2, n: 1 },
+	);
+});
+
+test("the feature matrix reads the period, the segment and the event prefix, and counts only custom events", async () => {
+	const g = await newGame("Matrix narrowed");
+	const t = now - HOUR;
+	await play(g.key, "install-mp", [
+		open(t),
+		buy(t + 1000),
+		{ type: "business", value: 3, currency: "USD", name: "x", ts: t + 2000 },
+	]);
+	await play(g.key, "install-mf", [open(t), tap("menu:open", t + 1000)]);
+	await play(g.key, "install-mo", [open(now - 60 * 24 * HOUR)]);
+	const all = await matrix(g);
+	assert.deepEqual(all.points.map((p) => p.key).sort(), ["menu:open", "shop:buy", "shop:open"]);
+	assert.equal(all.points.find((p) => p.key === "shop:open")?.x, 100, "the old install is outside the period");
+	const shop = await matrix(g, { event: "shop:*" });
+	assert.deepEqual(shop.points.map((p) => p.key).sort(), ["shop:buy", "shop:open"]);
+	assert.equal(
+		shop.points.find((p) => p.key === "shop:buy")?.x,
+		50,
+		"reach is of all active installs, not of those with a match",
+	);
+	assert.deepEqual(
+		(await matrix(g, { event: "shop:open" })).points.map((p) => p.key),
+		["shop:open"],
+	);
+	assert.deepEqual((await matrix(g, { event: "s%" })).points, [], "a % is a character, not a wildcard");
+	const payers = checkSegment({ match: "all", rules: [{ kind: "spent", op: ">=", amount: 0.01 }] });
+	const only = await matrix(g, { segment: payers });
+	assert.equal(only.points.find((p) => p.key === "shop:open")?.x, 100);
+	assert.equal(
+		only.points.find((p) => p.key === "menu:open"),
+		undefined,
+	);
+});
+
+test("a game with no custom events has an empty matrix", async () => {
+	const g = await newGame("Matrix empty");
+	assert.deepEqual(await matrix(g), {
+		kind: "scatter",
+		points: [],
+		x: { label: "Reach", unit: "percent" },
+		y: { label: "Frequency", unit: "number" },
+	});
+});
+
+test("the feature matrix keeps the most reached events and says there were more", async () => {
+	const g = await newGame("Matrix many");
+	const t = now - HOUR;
+	await play(g.key, "install-n1", [tap("e1", t), tap("e2", t), tap("e3", t)]);
+	await play(g.key, "install-n2", [tap("e1", t), tap("e2", t)]);
+	assert.equal(SCATTER_LIMIT, 50);
+	const c = { db: env.DB, id: g.id, f: month };
+	const r = await featureMatrix(c, 2);
+	assert.deepEqual(
+		r.points.map((p) => p.key),
+		["e1", "e2"],
+	);
+	assert.match(r.note ?? "", /2 most reached/);
+	assert.equal((await featureMatrix(c, 3)).note, undefined);
 });

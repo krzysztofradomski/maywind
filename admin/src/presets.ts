@@ -111,6 +111,7 @@ export const PRESETS: (Dashboard & { about: string })[] = [
 		layout: [
 			{ metric: "event_count", dim: "name", viz: "bar", w: 12, title: "Custom events per day" },
 			{ metric: "top_events", w: 12 },
+			{ metric: "feature_matrix", w: 12 },
 			{ metric: "event_installs", dim: "name", w: 6, title: "Installs doing each event" },
 			{ metric: "event_value", dim: "name", viz: "bar", w: 6, title: "Event value per day" },
 		],

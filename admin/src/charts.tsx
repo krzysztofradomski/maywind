@@ -1,7 +1,19 @@
 // Hand-drawn SVG charts. Thin marks, hairline grid, a tooltip that lists every series, keyboard access.
 import { useMemo, useState } from "preact/hooks";
 import type { Unit } from "../../src/catalogue.ts";
-import { along, type Bins, bucketLabel, bucketTitle, dayLabel, fmt, SERIES, useSize } from "./lib.ts";
+import {
+	along,
+	type Bins,
+	bucketLabel,
+	bucketTitle,
+	dayLabel,
+	fmt,
+	quadrant,
+	type Scatter,
+	SERIES,
+	scatterMiddle,
+	useSize,
+} from "./lib.ts";
 
 /** key identifies a line (unique in its chart); label is what the legend and tooltip show, the key when absent. */
 export type Line = { key: string; label?: string; values: (number | null)[]; color?: string; quiet?: boolean };
@@ -665,6 +677,137 @@ export function Histogram({
 					<div>
 						<em>90th percentile</em>
 						<b>{fmt(data.p90, unit, currency)}</b>
+					</div>
+				</div>
+			)}
+		</div>
+	);
+}
+
+/** A feature matrix: a point per event, reach across and frequency up, with dashed lines at the median of each axis and
+ *  the name of each quadrant in its corner. Labels that would sit on an earlier one are left out (the tooltip, the arrow
+ *  keys and the table still give every point). */
+export function ScatterChart({ data, height = 300, label }: { data: Scatter; height?: number; label: string }) {
+	const [ref, w] = useSize<HTMLDivElement>();
+	const [hover, setHover] = useState<number | null>(null);
+	const { points } = data;
+	const pad = { l: 44, r: 14, t: 18, b: 34 };
+	const iw = Math.max(10, w - pad.l - pad.r),
+		ih = height - pad.t - pad.b;
+	const xTop = niceMax(Math.max(0, ...points.map((p) => p.x)), data.x.unit);
+	const yTop = niceMax(Math.max(0, ...points.map((p) => p.y)), data.y.unit);
+	const xs = (v: number) => pad.l + (v / xTop) * iw;
+	const ys = (v: number) => pad.t + ih - (v / yTop) * ih;
+	const mid = scatterMiddle(points);
+	const ticks = [0, 0.25, 0.5, 0.75, 1];
+	// Most reached first, as the Worker sorts them: the labels that fit are the ones that matter most.
+	const taken: { x0: number; x1: number; y0: number; y1: number }[] = [];
+	const labelled = new Set<number>();
+	points.forEach((p, i) => {
+		const x0 = xs(p.x) + 7,
+			y0 = ys(p.y) - 6;
+		const box = { x0, x1: x0 + p.key.length * 6.2, y0, y1: y0 + 12 };
+		const hit = taken.some((t) => box.x0 < t.x1 && box.x1 > t.x0 && box.y0 < t.y1 && box.y1 > t.y0);
+		if (!hit && box.x1 <= w - 2) {
+			taken.push(box);
+			labelled.add(i);
+		}
+	});
+	const hint = (text: string, right: boolean, top: boolean) => (
+		<text
+			class="hint"
+			x={right ? pad.l + iw - 4 : pad.l + 4}
+			y={top ? pad.t + 12 : pad.t + ih - 6}
+			text-anchor={right ? "end" : "start"}
+		>
+			{text}
+		</text>
+	);
+	const at = hover === null ? null : points[hover];
+	const tipRight = at !== null && xs(at.x) > w * 0.6;
+	return (
+		<div class="chart" ref={ref}>
+			{w > 0 && (
+				<svg
+					height={height}
+					role="img"
+					aria-label={label}
+					// biome-ignore lint/a11y/noNoninteractiveTabindex: focusable so the arrow keys can read the chart point by point
+					tabIndex={0}
+					onKeyDown={(e) => {
+						if (e.key === "ArrowRight") setHover((h) => Math.min(points.length - 1, (h ?? -1) + 1));
+						if (e.key === "ArrowLeft") setHover((h) => Math.max(0, (h ?? points.length) - 1));
+						if (e.key === "Escape") setHover(null);
+					}}
+					onBlur={() => setHover(null)}
+				>
+					{ticks.map((t) => (
+						<g key={t}>
+							<line
+								class={t === 0 ? "axisline" : "gridline"}
+								x1={pad.l}
+								x2={pad.l + iw}
+								y1={ys(t * yTop)}
+								y2={ys(t * yTop)}
+							/>
+							<text x={pad.l - 8} y={ys(t * yTop) + 3.5} text-anchor="end">
+								{fmt(t * yTop, data.y.unit, undefined, true)}
+							</text>
+							<text x={xs(t * xTop)} y={height - 18} text-anchor={t === 0 ? "start" : t === 1 ? "end" : "middle"}>
+								{fmt(t * xTop, data.x.unit, undefined, true)}
+							</text>
+						</g>
+					))}
+					<text x={pad.l + iw} y={height - 4} text-anchor="end">
+						{data.x.label} across, {data.y.label} (per active day) up
+					</text>
+					{points.length > 0 && (
+						<g class="flag">
+							<line x1={xs(mid.x)} x2={xs(mid.x)} y1={pad.t} y2={pad.t + ih} stroke-dasharray="3 3" />
+							<line x1={pad.l} x2={pad.l + iw} y1={ys(mid.y)} y2={ys(mid.y)} stroke-dasharray="3 3" />
+						</g>
+					)}
+					{hint("niche power use", false, true)}
+					{hint("core", true, true)}
+					{hint("rare", false, false)}
+					{hint("tried once", true, false)}
+					{points.map((p, i) => (
+						<g key={p.key} onPointerEnter={() => setHover(i)} onPointerLeave={() => setHover(null)}>
+							<circle cx={xs(p.x)} cy={ys(p.y)} r={hover === i ? 7 : 5} fill={SERIES[0]} fill-opacity={0.8} />
+							{labelled.has(i) && (
+								<text x={xs(p.x) + 7} y={ys(p.y) + 3.5}>
+									{p.key}
+								</text>
+							)}
+						</g>
+					))}
+				</svg>
+			)}
+			{at && w > 0 && (
+				<div
+					class="tip"
+					style={
+						tipRight
+							? { right: `${w - xs(at.x) + 12}px`, top: `${Math.max(4, ys(at.y) - 20)}px` }
+							: { left: `${xs(at.x) + 12}px`, top: `${Math.max(4, ys(at.y) - 20)}px` }
+					}
+				>
+					<h4>{at.key}</h4>
+					<div>
+						<em>{data.x.label}</em>
+						<b>{fmt(at.x, data.x.unit)}</b>
+					</div>
+					<div>
+						<em>{data.y.label}</em>
+						<b>{fmt(at.y, data.y.unit)} per active day</b>
+					</div>
+					<div>
+						<em>Installs</em>
+						<b>{fmt(at.n, "count")}</b>
+					</div>
+					<div>
+						<em>Reading</em>
+						<b>{quadrant(at, mid)}</b>
 					</div>
 				</div>
 			)}

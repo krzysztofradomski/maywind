@@ -11,6 +11,7 @@ import {
 	FunnelStream,
 	Histogram,
 	type Line,
+	ScatterChart,
 	Spark,
 	TimeChart,
 } from "./charts.tsx";
@@ -26,6 +27,8 @@ import {
 	MAX_COMPARED,
 	query,
 	range,
+	type Scatter,
+	scatterTable,
 	seriesName,
 	useApi,
 	useApis,
@@ -134,7 +137,8 @@ type CohortData = {
 	average: (number | null)[];
 };
 type HistogramData = Bins & { kind: "histogram"; note?: string };
-type Data = SeriesData | CurveData | TableData | CohortData | HistogramData;
+type ScatterData = Scatter & { kind: "scatter"; note?: string };
+type Data = SeriesData | CurveData | TableData | CohortData | HistogramData | ScatterData;
 
 const eventName = (m: Matcher) => m.name ?? (m.type === "session_start" ? "app launch" : `any ${m.type}`);
 
@@ -177,6 +181,11 @@ export function VIZ_OPTIONS(def: MetricDef): [string, string][] {
 	if (def.kind === "histogram")
 		return [
 			["histogram", "Bars"],
+			["table", "Table"],
+		];
+	if (def.kind === "scatter")
+		return [
+			["scatter", "Points"],
 			["table", "Table"],
 		];
 	return [[def.kind, def.kind === "cohort" ? "Heatmap" : "Table"]];
@@ -394,6 +403,13 @@ export function Widget({
 			);
 			body = <Histogram data={data} currency={currency} label={title} />;
 		}
+	} else if (data.kind === "scatter") {
+		const table = scatterTable(data);
+		download = () => csv(table.csv.columns, table.csv.rows, spec.metric);
+		if (!data.points.length)
+			body = <div class="empty">Nothing recorded for this period{spec.event ? ` for “${spec.event}”` : ""}.</div>;
+		else if (viz === "table") body = <DataTable columns={table.columns} rows={table.rows} currency={currency} />;
+		else body = <ScatterChart data={data} label={title} />;
 	} else if (data.kind === "cohort") body = <CohortHeatmap data={data} />;
 	else {
 		download = () =>
@@ -411,7 +427,11 @@ export function Widget({
 	}
 	const canTable =
 		data &&
-		(data.kind === "series" || data.kind === "curve" || data.kind === "funnel" || data.kind === "histogram") &&
+		(data.kind === "series" ||
+			data.kind === "curve" ||
+			data.kind === "funnel" ||
+			data.kind === "histogram" ||
+			data.kind === "scatter") &&
 		spec.viz !== "table";
 
 	return (
@@ -500,7 +520,7 @@ export function Widget({
 			</div>
 			{about && <p class="about">{def.about}</p>}
 			<div class={`wbody${stale ? " stale" : ""}`}>{body}</div>
-			{data && (data.kind === "series" || data.kind === "histogram") && data.note && (
+			{data && (data.kind === "series" || data.kind === "histogram" || data.kind === "scatter") && data.note && (
 				<p class="muted" style={{ fontSize: "12px", marginTop: "6px" }}>
 					{data.note}
 				</p>

@@ -12,8 +12,12 @@ import {
 	dayLabel,
 	fmt,
 	hourlyGrain,
+	quadrant,
 	query,
 	range,
+	type Scatter,
+	scatterMiddle,
+	scatterTable,
 } from "../../admin/src/lib.ts";
 import { OVERVIEW, PRESETS } from "../../admin/src/presets.ts";
 import { METRIC } from "../../src/catalogue.ts";
@@ -96,7 +100,7 @@ test("every built-in dashboard widget names a real metric, a breakdown it suppor
 			const def = METRIC[w.metric];
 			assert.ok(def, `${id}: unknown metric ${w.metric}`);
 			if (w.dim) assert.ok(def.dims?.includes(w.dim), `${id}: ${w.metric} cannot be broken down by ${w.dim}`);
-			if (def.event === "custom")
+			if (def.event === "custom" && def.kind === "series")
 				assert.ok(w.event || w.dim === "name", `${id}: ${w.metric} needs an event, or a split by name`);
 			if (w.w !== undefined) assert.ok(Number.isInteger(w.w) && w.w >= 3 && w.w <= 12, `${id}: width ${w.w}`);
 		}
@@ -170,6 +174,7 @@ test("a histogram metric has no breakdown, and the picker leaves out the one tha
 		"spend_per_payer_dist",
 	]);
 	for (const m of spread) assert.equal(m.dims, undefined, m.id);
+	assert.equal(METRIC.feature_matrix.dims, undefined);
 	assert.deepEqual(
 		spread.filter((m) => m.needs === "field").map((m) => m.id),
 		["field_value_dist"],
@@ -215,4 +220,38 @@ test("a histogram's table says the game's currency, shares add up to the bars sh
 		counts.rows.map((r) => r.range),
 		["1", "2", "3 and over"],
 	);
+});
+
+test("the feature matrix names each point's quadrant by the middle of the points, and its table and CSV agree", () => {
+	const m: Scatter = {
+		x: { label: "Reach", unit: "percent" },
+		y: { label: "Frequency", unit: "number" },
+		points: [
+			{ key: "shop:open", x: 80, y: 3, n: 8 },
+			{ key: "boss:rematch", x: 10, y: 4, n: 1 },
+			{ key: "tutorial:skip", x: 90, y: 0.2, n: 9 },
+			{ key: "secret:door", x: 5, y: 0.1, n: 1 },
+		],
+	};
+	const mid = scatterMiddle(m.points);
+	assert.deepEqual(mid, { x: 45, y: 1.6 }, "the median of each axis");
+	assert.deepEqual(
+		m.points.map((p) => quadrant(p, mid)),
+		["core", "niche power use", "tried once", "rare"],
+	);
+	const t = scatterTable(m);
+	assert.deepEqual(
+		t.rows.map((r) => [r.key, r.reach, r.frequency, r.installs, r.reading]),
+		[
+			["shop:open", 80, 3, 8, "core"],
+			["boss:rematch", 10, 4, 1, "niche power use"],
+			["tutorial:skip", 90, 0.2, 9, "tried once"],
+			["secret:door", 5, 0.1, 1, "rare"],
+		],
+	);
+	assert.deepEqual(t.csv.columns, ["Event", "Reach (%)", "Frequency (per active day)", "Installs", "Reading"]);
+	assert.deepEqual(t.csv.rows[0], ["shop:open", 80, 3, 8, "core"]);
+	assert.deepEqual(scatterMiddle([]), { x: 0, y: 0 });
+	const one = [{ key: "only", x: 5, y: 1, n: 1 }];
+	assert.equal(quadrant(one[0], scatterMiddle(one)), "core", "a point on the middle counts as high");
 });

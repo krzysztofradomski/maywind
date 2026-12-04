@@ -3,7 +3,7 @@
 
 export type Unit = "count" | "percent" | "seconds" | "ms" | "money" | "number";
 export type Dim = "platform" | "runtime" | "version" | "country" | "name" | "status" | "item";
-type Kind = "series" | "table" | "cohort" | "curve" | "funnel" | "histogram";
+type Kind = "series" | "table" | "cohort" | "curve" | "funnel" | "histogram" | "scatter";
 type Group =
 	| "Engagement"
 	| "Retention"
@@ -555,6 +555,16 @@ export const METRICS: MetricDef[] = [
 		needs: "field",
 		about:
 			"A numeric field sent with events (for example score), as bars of events. Needs the field's name; events where the field is text or missing are left out. Pick one event or a prefix ending in * to narrow it.",
+	},
+	{
+		id: "feature_matrix",
+		title: "Feature matrix",
+		group: "Custom events",
+		unit: "percent",
+		kind: "scatter",
+		event: "custom",
+		about:
+			"Each custom event as a point. Across: reach, the share of the period's active installs that did it. Up: frequency, how many times it happened per active day of the installs that did it (all of their active days, so a feature used in one burst reads lower than one used every day). Top right is core; top left is niche power use; bottom right is tried once; bottom left is rare. The 50 most reached events are shown; pick a prefix ending in * to look at a family.",
 	},
 	{
 		id: "top_events",

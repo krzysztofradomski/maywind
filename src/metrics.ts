@@ -82,7 +82,15 @@ export type HistogramResult = {
 	scale: "linear" | "log";
 	note?: string;
 };
-export type Result = SeriesResult | CurveResult | CohortResult | TableResult | HistogramResult;
+/** Labelled points on two axes: n is how many installs stand behind a point. */
+export type ScatterResult = {
+	kind: "scatter";
+	points: { key: string; x: number; y: number; n: number }[];
+	x: { label: string; unit: Unit };
+	y: { label: string; unit: Unit };
+	note?: string;
+};
+export type Result = SeriesResult | CurveResult | CohortResult | TableResult | HistogramResult | ScatterResult;
 
 export class MetricError extends Error {}
 
@@ -834,6 +842,39 @@ const fieldValues = (c: Ctx) => {
 	);
 };
 
+// --- feature matrix
+
+/** The most events a feature matrix plots: the most reached. */
+export const SCATTER_LIMIT = 50;
+
+/** For each custom event: its reach (the share of the period's active installs that did it) and its frequency (times
+ *  it happened per active day of those installs: all their active days, so a feature used in a burst reads lower than
+ *  one used daily). The name is only ever a value read back and shown, never part of SQL; event narrows by prefix with
+ *  substr (nameFilter). GROUP BY 1: the position, as ev has columns of many names. */
+export async function featureMatrix(c: Ctx, limit = SCATTER_LIMIT): Promise<ScatterResult> {
+	const nf = nameFilter(c);
+	const rows = await q<{ name: string; reached: number; times: number; days: number; active: number }>(
+		c,
+		`, act AS MATERIALIZED (SELECT install_id, COUNT(DISTINCT day) AS days FROM f WHERE ${IN_PERIOD} GROUP BY install_id),
+     d AS (SELECT name, install_id, COUNT(*) AS c FROM f WHERE type = 'design' AND name IS NOT NULL AND ${IN_PERIOD}${nf.sql} GROUP BY 1, 2)
+     SELECT d.name AS name, COUNT(*) AS reached, SUM(d.c) AS times, SUM(act.days) AS days, (SELECT COUNT(*) FROM act) AS active
+     FROM d JOIN act ON act.install_id = d.install_id GROUP BY 1 ORDER BY reached DESC, times DESC, name LIMIT :scatter_rows`,
+		{ ...nf.values, scatter_rows: limit + 1 },
+	);
+	return {
+		kind: "scatter",
+		points: rows.slice(0, limit).map((r) => ({
+			key: String(r.name),
+			x: round((Number(r.reached) / Math.max(1, Number(r.active))) * 100, "percent"),
+			y: round(Number(r.times) / Math.max(1, Number(r.days)), "number"),
+			n: Number(r.reached),
+		})),
+		x: { label: "Reach", unit: "percent" },
+		y: { label: "Frequency", unit: "number" },
+		...(rows.length > limit ? { note: `Showing the ${limit} most reached events; there are more.` } : {}),
+	};
+}
+
 // --- the metrics
 
 const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
@@ -1037,6 +1078,7 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
 	attempts_per_stage_dist: attemptsPerStage,
 	event_value_dist: eventValues,
 	field_value_dist: fieldValues,
+	feature_matrix: (c) => featureMatrix(c),
 	event_value: async (c) =>
 		toSeries(c, "number", await evDaily(c, "SUM(value)", "type = 'design' AND value IS NOT NULL", true), {
 			total: "total",

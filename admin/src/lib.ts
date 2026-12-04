@@ -420,3 +420,55 @@ export function binTable(h: Bins, currency: string) {
 		},
 	};
 }
+
+/** A feature matrix: labelled points, x across and y up. */
+export type Scatter = {
+	points: { key: string; x: number; y: number; n: number }[];
+	x: { label: string; unit: Unit };
+	y: { label: string; unit: Unit };
+};
+type Point = Scatter["points"][number];
+
+const median = (v: number[]) => {
+	const s = [...v].sort((a, b) => a - b);
+	const mid = s.length >> 1;
+	return !s.length ? 0 : s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+};
+
+/** Where the quadrants meet: the median of each axis, so a game's own habits set what "wide" and "often" mean. */
+export const scatterMiddle = (points: Point[]) => ({
+	x: median(points.map((p) => p.x)),
+	y: median(points.map((p) => p.y)),
+});
+
+/** What a point's place says: wide and frequent is core, narrow and frequent is niche power use, wide and rare is tried
+ *  once, and narrow and rare is rare. A point on the middle counts as high. */
+export const quadrant = (p: Point, mid: { x: number; y: number }) =>
+	p.x >= mid.x ? (p.y >= mid.y ? "core" : "tried once") : p.y >= mid.y ? "niche power use" : "rare";
+
+/** A feature matrix as a table, one row per event; `csv` is the same with plain headers. */
+export function scatterTable(s: Scatter) {
+	const mid = scatterMiddle(s.points);
+	return {
+		columns: [
+			{ key: "key", title: "Event", unit: "text" as const },
+			{ key: "reach", title: "Reach", unit: "percent" as const },
+			{ key: "frequency", title: "Per active day", unit: "number" as const },
+			{ key: "installs", title: "Installs", unit: "count" as const },
+			{ key: "reading", title: "Reading", unit: "text" as const },
+		],
+		rows: s.points.map(
+			(p): Record<string, string | number | null> => ({
+				key: p.key,
+				reach: p.x,
+				frequency: p.y,
+				installs: p.n,
+				reading: quadrant(p, mid),
+			}),
+		),
+		csv: {
+			columns: ["Event", "Reach (%)", "Frequency (per active day)", "Installs", "Reading"],
+			rows: s.points.map((p) => [p.key, p.x, p.y, p.n, quadrant(p, mid)]),
+		},
+	};
+}
