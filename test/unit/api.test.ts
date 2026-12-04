@@ -589,3 +589,92 @@ test("a deleted segment used in a dashboard widget falls back to unsegmented wit
 	assert.match(bad.body.error, /segment/);
 	await api("/games/A/dashboards/seg", { method: "DELETE" });
 });
+
+// --- saved funnels
+
+type Funnel = { rows: { step: string; installs: number; platform?: string }[] };
+const OPEN_BUY = {
+	steps: [
+		{ type: "design", name: "fn:open" },
+		{ type: "design", name: "fn:buy" },
+	],
+	window_hours: 24,
+};
+
+test("a saved funnel runs on the metric route, narrowed by a segment, in its own game only", async () => {
+	const t = Date.now() - 60000;
+	for (const [install, platform] of [
+		["install-fw", "windows"],
+		["install-fl", "linux"],
+	])
+		await post(
+			batch({
+				install,
+				session: `session-${install}`,
+				platform,
+				events: [
+					{ type: "design", name: "fn:open", ts: t },
+					{ type: "design", name: "fn:buy", ts: t + 1000 },
+				],
+			}),
+		);
+	const put = await api<{ funnel: Saved }>("/games/A/funnels/shop", {
+		method: "PUT",
+		body: { name: "Shop", def: OPEN_BUY },
+	});
+	assert.equal(put.status, 200);
+	assert.deepEqual(
+		(await api<{ funnels: Saved[] }>("/games/A/funnels")).body.funnels.map((f) => [f.id, f.name, f.def]),
+		[["shop", "Shop", OPEN_BUY]],
+	);
+	const run = (game: string, extra = "") =>
+		api<Funnel & Refusal>(`/games/${game}/metrics/custom_funnel?funnel=shop${extra}`);
+	const counts = (r: { body: Funnel }) => r.body.rows.map((x) => x.installs);
+	assert.deepEqual(counts(await run("A")), [2, 2]);
+	// A segment narrows a funnel like any metric, saved or sent along.
+	await api("/games/A/segments/linux_only", { method: "PUT", body: { name: "Linux", def: LINUX } });
+	assert.deepEqual(counts(await run("A", "&segment=linux_only")), [1, 1]);
+	assert.deepEqual(counts(await run("A", `&seg=${encodeURIComponent(JSON.stringify(LINUX))}`)), [1, 1]);
+	await api("/games/A/segments/linux_only", { method: "DELETE" });
+	const byPlatform = await run("A", "&dim=platform");
+	assert.deepEqual(
+		byPlatform.body.rows.map((r) => r.platform),
+		["linux", "linux", "windows", "windows"],
+		"larger first, then by name",
+	);
+	assert.equal((await run("A", "&dim=name")).status, 400, "only the install's own breakdowns");
+
+	// A funnel belongs to its game.
+	assert.deepEqual((await api<{ funnels: Saved[] }>("/games/B/funnels")).body.funnels, []);
+	assert.equal((await run("B")).status, 404);
+	assert.equal((await api("/games/B/funnels/shop", { method: "DELETE" })).status, 200);
+	assert.deepEqual(counts(await run("A")), [2, 2], "A's funnel is still there");
+
+	// A definition from outside is checked, and its fix is the answer.
+	for (const [def, why] of [
+		[{ ...OPEN_BUY, steps: [OPEN_BUY.steps[0]] }, /A funnel has 2 to 10 steps; this one has 1/],
+		[{ ...OPEN_BUY, window_hours: 721 }, /window_hours must be a whole number of hours from 1 to 720/],
+		[{ ...OPEN_BUY, steps: [OPEN_BUY.steps[0], { type: "click" }] }, /^Step 2: event type must be one of/],
+	] as const) {
+		const bad = await api<Refusal>("/games/A/funnels/bad", { method: "PUT", body: { name: "Bad", def } });
+		assert.equal(bad.status, 400, JSON.stringify(def));
+		assert.match(bad.body.error, why);
+	}
+	assert.equal((await api("/games/A/funnels/x", { method: "PUT", body: { name: "", def: OPEN_BUY } })).status, 400);
+	assert.equal((await api<{ funnels: Saved[] }>("/games/A/funnels")).body.funnels.length, 1, "only the good one");
+
+	// The custom funnel needs a funnel to run.
+	const none = await api<Refusal>("/games/A/metrics/custom_funnel");
+	assert.equal(none.status, 400);
+	assert.match(none.body.error, /needs a funnel: send funnel=/);
+
+	assert.equal((await api("/games/A/funnels/shop", { method: "DELETE" })).status, 200);
+	assert.equal((await run("A")).status, 404);
+});
+
+test("an unknown funnel id answers 404 with how to list funnels", async () => {
+	const res = await api<Refusal>("/games/A/metrics/custom_funnel?funnel=nope");
+	assert.equal(res.status, 404);
+	assert.equal(res.body.error, 'No funnel "nope" in this game. GET /api/games/A/funnels lists them.');
+	assert.equal((await api<Refusal>("/games/A/metrics/custom_funnel?funnel=no%20spaces")).status, 400);
+});

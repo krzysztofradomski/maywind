@@ -3,20 +3,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HealthReport as AdminHealth, Game } from "../../admin/src/lib.ts";
-import { METRICS } from "../../src/catalogue.ts";
+import { type Dim, METRICS } from "../../src/catalogue.ts";
 import { DEMO_PARTS } from "../../src/demo.ts";
 import {
 	addDays,
+	customFunnel,
+	type Filters,
 	type HealthReport,
 	type Insight,
 	LAST_EVENT_SQL,
 	type live,
+	MEDIAN_ROW_LIMIT,
 	runMetric,
 	type SeriesResult,
 	type Summary,
 	type TableResult,
 } from "../../src/metrics.ts";
-import type { SegmentDef } from "../../src/segments.ts";
+import type { FunnelDef, SegmentDef } from "../../src/segments.ts";
 import { api, batch, type Created, env, now, post, send, today, useWorker } from "../worker.ts";
 
 type Live = Awaited<ReturnType<typeof live>>;
@@ -59,9 +62,22 @@ test("the demo game seeds and every metric runs with every breakdown", async () 
 	);
 	assert.equal(after.installs, before.installs, "simulated players are installs the demo already has");
 
+	// A metric that needs a funnel (custom_funnel) runs with this one, saved on the demo game.
+	const loop: FunnelDef = {
+		steps: [{ type: "design", name: "tutorial:*" }, { type: "design", name: "shop:open" }, { type: "business" }],
+		window_hours: 168,
+	};
+	assert.equal(
+		(await api("/games/demo/funnels/loop", { method: "PUT", body: { name: "Loop", def: loop } })).status,
+		200,
+	);
 	for (const m of METRICS) {
 		for (const dim of [null, ...(m.dims ?? [])]) {
-			const qs = new URLSearchParams({ ...(dim ? { dim } : {}), ...(m.event === "custom" ? { event: "shop:*" } : {}) });
+			const qs = new URLSearchParams({
+				...(dim ? { dim } : {}),
+				...(m.event === "custom" ? { event: "shop:*" } : {}),
+				...(m.needs === "funnel" ? { funnel: "loop" } : {}),
+			});
 			const res = await api<SeriesResult>(`/games/demo/metrics/${m.id}?${qs}`);
 			assert.equal(res.status, 200, `${m.id} by ${dim}: ${JSON.stringify(res.body)}`);
 			assert.equal(res.body.kind, m.kind, m.id);
@@ -86,6 +102,7 @@ test("the demo game seeds and every metric runs with every breakdown", async () 
 					f: { from: addDays(today, -29), to: today },
 					dim: dim ?? null,
 					event: m.event === "custom" ? "shop:*" : null,
+					funnel: m.needs === "funnel" ? loop : null,
 					segment,
 				},
 				m.id,
@@ -382,4 +399,147 @@ test("the last event of each type is found by index seeks, not by reading all of
 		!lines.some((l) => /^SCAN (events|ev)\b(?!.*USING)/.test(l)),
 		`no full scan of events:\n${lines.join("\n")}`,
 	);
+});
+
+// --- custom funnels
+
+const HOUR = 3600000;
+const month = { from: addDays(today, -29), to: today };
+const newGame = async (name: string) => (await api<Created>("/games", { method: "POST", body: { name } })).body;
+const play = (key: string, install: string, events: Record<string, unknown>[], platform = "windows") =>
+	post(batch({ key, install, session: `session-${install}`, platform, events }));
+const funnelOf = async (id: string, funnel: FunnelDef, dim: Dim | null = null, f: Filters = month) =>
+	(await runMetric({ db: env.DB, id, f, dim, funnel }, "custom_funnel")) as TableResult;
+const installs = (r: TableResult) => r.rows.map((x) => x.installs);
+const open = (ts: number) => ({ type: "design", name: "shop:open", ts });
+const buy = (ts: number) => ({ type: "design", name: "shop:buy", ts });
+const OPEN_BUY: FunnelDef = {
+	steps: [
+		{ type: "design", name: "shop:open" },
+		{ type: "design", name: "shop:buy" },
+	],
+	window_hours: 24,
+};
+
+test("an ordered funnel counts only installs that did the steps in order within the window", async () => {
+	const { id, key } = await newGame("Ordered");
+	const t = now - 72 * HOUR;
+	// a: open, buy (in order); b: buy, open (wrong order); c: open, buy two days later, past the 24-hour window.
+	await play(key, "install-a", [open(t), buy(t + 60000)]);
+	await play(key, "install-b", [buy(t), open(t + 60000)]);
+	await play(key, "install-c", [open(t), buy(t + 48 * HOUR)]);
+	const r = await funnelOf(id, OPEN_BUY);
+	assert.equal(r.kind, "funnel");
+	assert.deepEqual(
+		r.columns.map((c) => c.key),
+		["step", "installs", "of_first", "of_previous", "median_seconds"],
+	);
+	assert.deepEqual(installs(r), [3, 1]);
+	assert.deepEqual(r.rows, [
+		{ step: "1. shop:open", installs: 3, of_first: 100, of_previous: null, median_seconds: null },
+		{ step: "2. shop:buy", installs: 1, of_first: 33.33, of_previous: 33.33, median_seconds: 60 },
+	]);
+	assert.deepEqual(installs(await funnelOf(id, { ...OPEN_BUY, window_hours: 72 })), [3, 2], "a wider window keeps c");
+	// The first step must fall in the period; the steps after it only in the window.
+	const before = { from: addDays(today, -40), to: addDays(today, -4) };
+	assert.deepEqual(installs(await funnelOf(id, OPEN_BUY, null, before)), [0, 0]);
+	// A game with no such events keeps the normal shape, with zeros.
+	const empty = await funnelOf((await newGame("No funnel")).id, OPEN_BUY);
+	assert.deepEqual(empty.rows, [
+		{ step: "1. shop:open", installs: 0, of_first: null, of_previous: null, median_seconds: null },
+		{ step: "2. shop:buy", installs: 0, of_first: null, of_previous: null, median_seconds: null },
+	]);
+});
+
+test("a step name with % or _ matches literally", async () => {
+	const { id, key } = await newGame("Literal");
+	const t = now - HOUR;
+	const error = (name: string, ts: number) => ({ type: "error", name, status: "error", ts });
+	await play(key, "install-l1", [error("50%_off", t), open(t + 1000)]);
+	await play(key, "install-l2", [error("50xyoff", t), open(t + 1000)]);
+	await play(key, "install-l3", [error("50%_offer", t)]);
+	const from = (name: string): FunnelDef => ({
+		steps: [
+			{ type: "error", name },
+			{ type: "design", name: "shop:open" },
+		],
+		window_hours: 1,
+	});
+	assert.deepEqual(installs(await funnelOf(id, from("50%_off"))), [1, 1], "exact: % and _ are plain characters");
+	assert.deepEqual(installs(await funnelOf(id, from("50%_*"))), [2, 1], "a prefix with % and _ is literal too");
+	assert.deepEqual(installs(await funnelOf(id, from("5_x*"))), [0, 0], "_ is not a wildcard");
+});
+
+test("prefix steps (name 'level_*') match by prefix", async () => {
+	const { id, key } = await newGame("Prefix");
+	const t = now - HOUR;
+	const progress = (name: string, status: string, ts: number) => ({ type: "progress", name, status, ts });
+	await play(key, "install-p1", [progress("level_1", "start", t), progress("level_2", "complete", t + 5000)]);
+	// LIKE 'level_%' would take this one: "_" matches any character there.
+	await play(key, "install-p2", [progress("levelA1", "start", t), progress("levelA1", "complete", t + 5000)]);
+	const r = await funnelOf(id, {
+		steps: [
+			{ type: "progress", name: "level_*", status: "start" },
+			{ type: "progress", name: "level_*", status: "complete" },
+		],
+		window_hours: 1,
+	});
+	assert.deepEqual(
+		r.rows.map((x) => [x.step, x.installs, x.median_seconds]),
+		[
+			["1. level_* (start)", 1, null],
+			["2. level_* (complete)", 1, 5],
+		],
+	);
+	const any = await funnelOf(id, {
+		steps: [{ type: "progress" }, { type: "progress", status: "complete" }],
+		window_hours: 1,
+	});
+	assert.deepEqual(
+		any.rows.map((x) => [x.step, x.installs]),
+		[
+			["1. any stage", 2],
+			["2. any stage (complete)", 2],
+		],
+	);
+});
+
+test("funnel by platform gives one row set per platform", async () => {
+	const { id, key } = await newGame("By platform");
+	const t = now - HOUR;
+	await play(key, "install-w1", [open(t), buy(t + 1000)], "windows");
+	await play(key, "install-w2", [open(t)], "windows");
+	await play(key, "install-i1", [open(t)], "ios");
+	const r = await funnelOf(id, OPEN_BUY, "platform");
+	assert.deepEqual(
+		r.columns.map((c) => c.key),
+		["platform", "step", "installs", "of_first", "of_previous", "median_seconds"],
+	);
+	assert.deepEqual(
+		r.rows.map((x) => [x.platform, x.step, x.installs, x.of_previous]),
+		[
+			["windows", "1. shop:open", 2, null],
+			["windows", "2. shop:buy", 1, 50],
+			["ios", "1. shop:open", 1, null],
+			["ios", "2. shop:buy", 0, 0],
+		],
+	);
+	assert.deepEqual(installs(await funnelOf(id, OPEN_BUY, null, { ...month, platform: "ios" })), [1, 0]);
+});
+
+test("median times are left out for steps reached by too many installs, with a note", async () => {
+	const { id, key } = await newGame("Median cut");
+	const t = now - HOUR;
+	await play(key, "install-m1", [open(t), buy(t + 10000)]);
+	await play(key, "install-m2", [open(t), buy(t + 30000)]);
+	await play(key, "install-m3", [open(t), buy(t + 20000)]);
+	assert.equal(MEDIAN_ROW_LIMIT, 100_000);
+	const c = { db: env.DB, id, f: month, funnel: OPEN_BUY };
+	const full = await customFunnel(c);
+	assert.equal(full.rows[1].median_seconds, 20, "the middle of 10, 20 and 30 seconds");
+	assert.equal(full.note, undefined);
+	const cut = await customFunnel(c, 3);
+	assert.deepEqual(installs(cut), [3, 3]);
+	assert.equal(cut.rows[1].median_seconds, null);
+	assert.match(cut.note ?? "", /Median times are left out for steps reached by 3 installs or more/);
 });

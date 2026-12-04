@@ -1,18 +1,19 @@
-// Saved definitions a game keeps for analysis: segments now, funnels later. Like dashboards they are admin tables,
+// Saved definitions a game keeps for analysis: segments and funnels. Like dashboards they are admin tables,
 // always read and written with the game's project_id, so a definition of game A is never found from game B.
-// What is stored is the checked copy of a definition (checkSegment), so reading one back needs no second check.
+// What is stored is the checked copy of a definition (checkSegment, checkFunnel), so reading one back needs no second
+// check.
 
 import { NAME } from "../sdk/wire.ts";
-import { checkSegment, type SegmentDef } from "./segments.ts";
+import { checkFunnel, checkSegment, type FunnelDef, type SegmentDef } from "./segments.ts";
 import { asText } from "./validate.ts";
 
-export type SavedKind = "segment";
-type Def = { segment: SegmentDef };
+export type SavedKind = "segment" | "funnel";
+type Def = { segment: SegmentDef; funnel: FunnelDef };
 export type Saved<K extends SavedKind = SavedKind> = { id: string; name: string; def: Def[K]; updated_at: number };
 
 // The table each kind lives in. Only these strings are written into the SQL.
-const TABLE: Record<SavedKind, string> = { segment: "segments" };
-const CHECK: { [K in SavedKind]: (def: unknown) => Def[K] } = { segment: checkSegment };
+const TABLE: Record<SavedKind, string> = { segment: "segments", funnel: "funnels" };
+const CHECK: { [K in SavedKind]: (def: unknown) => Def[K] } = { segment: checkSegment, funnel: checkFunnel };
 const MAX_NAME = 80;
 
 export class SavedError extends Error {}
@@ -37,7 +38,7 @@ export async function getSaved<K extends SavedKind>(db: D1Database, kind: K, pro
 }
 
 /** Creates or replaces one definition. Throws SavedError for a bad id or name, and the kind's own error (a
- *  SegmentError) for a definition it can't use, saying how to fix it. */
+ *  SegmentError or FunnelError) for a definition it can't use, saying how to fix it. */
 export async function putSaved<K extends SavedKind>(
 	db: D1Database,
 	kind: K,

@@ -3,11 +3,14 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { METRICS } from "../../src/catalogue.ts";
+import { METRICS, type MetricDef } from "../../src/catalogue.ts";
 import { addDays, type Ctx, runMetric, type SeriesResult } from "../../src/metrics.ts";
 import {
+	checkFunnel,
 	checkSegment,
 	compileSegment,
+	type FunnelDef,
+	FunnelError,
 	MAX_SEGMENT_VALUES,
 	matcherSql,
 	type Rule,
@@ -23,6 +26,12 @@ const DAY = 86400000;
 const period = { from: addDays(today, -29), to: today };
 const ctx = (id: string, segment: SegmentDef | null, f = period): Ctx => ({ db: env.DB, id, f, segment });
 const game = async (name: string) => (await api<Created>("/games", { method: "POST", body: { name } })).body;
+// What a metric needs beyond the period to run: a custom event's name, or a funnel.
+const SHOP: FunnelDef = { steps: [{ type: "design", name: "shop:open" }, { type: "business" }], window_hours: 24 };
+const needs = (m: MetricDef) => ({
+	event: m.event === "custom" ? "shop:*" : null,
+	funnel: m.needs === "funnel" ? SHOP : null,
+});
 const lastDau = async (id: string, segment: SegmentDef | null, f = period) =>
 	((await runMetric(ctx(id, segment, f), "dau")) as SeriesResult).series[0]?.values.at(-1) ?? 0;
 const dauTotal = async (id: string, segment: SegmentDef | null, f = period) =>
@@ -212,9 +221,8 @@ test("a segment matching nobody gives zeros with the normal shape", async () => 
 	const empty = await game("Empty");
 	const nobody: SegmentDef = { match: "all", rules: [{ kind: "attr", attr: "country", op: "is", values: ["ZZ"] }] };
 	for (const m of METRICS) {
-		const event = m.event === "custom" ? "shop:*" : null;
-		const segmented = await runMetric({ ...ctx("demo", nobody), event }, m.id);
-		const blank = await runMetric({ ...ctx(empty.id, null), event }, m.id);
+		const segmented = await runMetric({ ...ctx("demo", nobody), ...needs(m) }, m.id);
+		const blank = await runMetric({ ...ctx(empty.id, null), ...needs(m) }, m.id);
 		assert.deepEqual(segmented, blank, `${m.id}: a segment matching nobody reads like a game with no data`);
 	}
 });
@@ -303,8 +311,7 @@ test("the largest segment checkSegment accepts runs on every metric with every b
 	const def = checkSegment(largest());
 	assert.equal(Object.keys(compileSegment(def).values).length, MAX_SEGMENT_VALUES);
 	for (const m of METRICS)
-		for (const dim of [null, ...(m.dims ?? [])])
-			await runMetric({ ...ctx("demo", def), dim, event: m.event === "custom" ? "shop:*" : null }, m.id);
+		for (const dim of [null, ...(m.dims ?? [])]) await runMetric({ ...ctx("demo", def), dim, ...needs(m) }, m.id);
 	const over = { ...def, rules: [...def.rules, { kind: "first_seen", from: "2026-01-01" }] };
 	assert.throws(
 		() => checkSegment(over),
@@ -338,4 +345,69 @@ test("a segment is computed once per query, however often the query reads it", a
 test("segment values never replace a query's own values", () => {
 	assert.deepEqual(withSegmentValues({ from: "a", cur: "USD" }, { sg0: 1 }), { from: "a", cur: "USD", sg0: 1 });
 	assert.throws(() => withSegmentValues({ sg0: "mine" }, { sg0: 1 }), /sg0/);
+});
+
+// --- funnels
+
+test("checkFunnel takes 2 to 10 steps and a window of 1 to 720 hours, and says how to fix anything else", () => {
+	const step = { type: "design", name: "shop:open" };
+	const refused: [unknown, RegExp][] = [
+		[null, /A funnel is an object/],
+		[{ steps: "x", window_hours: 24 }, /steps must be a list/],
+		[{ steps: [step], window_hours: 24 }, /2 to 10 steps; this one has 1/],
+		[{ steps: Array(11).fill(step), window_hours: 24 }, /2 to 10 steps; this one has 11/],
+		[{ steps: [step, step] }, /window_hours must be a whole number of hours from 1 to 720/],
+		[{ steps: [step, step], window_hours: 0 }, /window_hours/],
+		[{ steps: [step, step], window_hours: 721 }, /window_hours/],
+		[{ steps: [step, step], window_hours: 1.5 }, /window_hours/],
+		[{ steps: [step, { type: "click" }], window_hours: 24 }, /Step 2: event type must be one of/],
+		[{ steps: [step, "shop:buy"], window_hours: 24 }, /Step 2: event must be an object/],
+		[{ steps: [{ type: "design", name: "a b" }, step], window_hours: 24 }, /Step 1: event name/],
+		[{ steps: [step, { type: "design", status: "x" }], window_hours: 24 }, /Step 2: a design event takes no status/],
+	];
+	for (const [def, why] of refused) {
+		assert.throws(() => checkFunnel(def), why, JSON.stringify(def));
+		assert.throws(() => checkFunnel(def), FunnelError);
+		assert.throws(() => checkFunnel(def), SegmentError, "the API answers 400 for both");
+	}
+	const ok = checkFunnel({
+		steps: [
+			{ type: "progress", name: "level-*", status: "complete", extra: "dropped" },
+			{ type: "error", name: "50%_off" },
+		],
+		window_hours: 720,
+		note: "dropped too",
+	});
+	assert.deepEqual(ok, {
+		steps: [
+			{ type: "progress", name: "level-*", status: "complete" },
+			{ type: "error", name: "50%_off" },
+		],
+		window_hours: 720,
+	});
+});
+
+test("the largest funnel with the largest segment runs on every breakdown, within D1's 100 values", async () => {
+	// R3-14: ten steps, each with a prefix name and a status (three values each), under a 40-value segment.
+	const funnel = checkFunnel({
+		steps: Array.from({ length: 10 }, (_, i) => ({ type: "progress", name: `level-${i}*`, status: "complete" })),
+		window_hours: 720,
+	});
+	const segment = checkSegment(largest());
+	const bound: number[] = [];
+	// Only prepare(...).bind(...).all() is used by projectQuery, so the fake counts the values and passes them on.
+	const db = {
+		prepare: (sql: string) => ({
+			bind: (...args: unknown[]) => {
+				bound.push(args.length);
+				return env.DB.prepare(sql).bind(...args);
+			},
+		}),
+	} as unknown as D1Database;
+	const custom = METRICS.find((m) => m.needs === "funnel");
+	assert.ok(custom);
+	for (const dim of [null, ...(custom.dims ?? [])])
+		await runMetric({ db, id: "demo", f: period, segment, funnel, dim }, custom.id);
+	assert.ok(bound.length > 0);
+	assert.ok(Math.max(...bound) <= 100, `at most ${Math.max(...bound)} values bound`);
 });

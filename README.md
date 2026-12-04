@@ -276,7 +276,7 @@ Retention is strict: an install counts for day N only if it played exactly N day
 | `sdk/godot/`                                | The Godot addon (`addons/maywind`), with the project its tests and smoke program run in                                                                                        |
 | `src/db.ts`                                 | The game store: `projectQuery` (the only way event data is read; queries see views already filtered to one game and may not name the real tables), `append` and `eraseProject` |
 | `src/catalogue.ts`, `src/metrics.ts`        | The KPI catalogue and the queries behind it, plus summary, findings and the live feed                                                                                          |
-| `src/segments.ts`                           | Segments: rules that pick installs, checked and compiled to SQL with named values only, which narrow every metric                                                              |
+| `src/segments.ts`                           | Segments: rules that pick installs, checked and compiled to SQL with named values only, which narrow every metric; and custom funnels' checks                                  |
 | `src/config.ts`                             | Remote config versions and A/B tests                                                                                                                                           |
 | `src/api.ts`                                | Admin JSON API and sign-in                                                                                                                                                     |
 | `src/limit.ts`                              | Rate limits: Cloudflare's bindings, or a counter per isolate where there are none (celld)                                                                                      |
@@ -303,7 +303,7 @@ Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm r
 | `db.test.ts`                                    | The game store: one game's rows only, appending, erasing                                                                          |
 | `metrics.test.ts`                               | Every metric with every breakdown, and exact headline numbers                                                                     |
 | `segments.test.ts`                              | Segment rules: refused definitions, SQL with no value text, every metric narrowed, a segment matching nobody                      |
-| `saved.test.ts`                                 | Saved segments: stored checked, per game only, refused with a fix                                                                 |
+| `saved.test.ts`                                 | Saved segments and funnels: stored checked, per game only, refused with a fix                                                     |
 | `config.test.ts`                                | Remote config and A/B tests                                                                                                       |
 | `api.test.ts`, `mcp.test.ts`                    | The admin API and sign-in; the MCP server                                                                                         |
 | `auth.test.ts`                                  | Passwords, sessions and API token authentication, including changes to member access                                              |

@@ -19,7 +19,9 @@ import { OVERVIEW, PRESETS } from "./presets.ts";
 import { Delta, defaultViz, Icon, Sheet, VIZ_OPTIONS, Widget, widgetTitle } from "./widgets.tsx";
 import { wind } from "./wind.ts";
 
-function FilterBar() {
+/** The period, platform and other filters, and the segment picker. `compare` offers the two compare switches, for
+ *  pages whose charts can show the period before or one series per segment. */
+export function FilterBar({ compare = true }: { compare?: boolean }) {
 	const { filters, setFilters, game, viewer, segments } = useApp();
 	const custom = !!(filters.from && filters.to);
 	// The demo has answers for a platform or a segment, not both at once: picking one clears the other.
@@ -88,14 +90,16 @@ function FilterBar() {
 			{game && !viewer && select("runtime", "Runtime", game.meta.runtimes)}
 			{game && !viewer && select("version", "Version", game.meta.versions.map((v) => v.version).reverse())}
 			{game && !viewer && select("country", "Country", game.meta.countries)}
-			<label class="switch">
-				<input
-					type="checkbox"
-					checked={filters.compare}
-					onChange={(e) => setFilters({ compare: e.currentTarget.checked })}
-				/>{" "}
-				Compare with the period before
-			</label>
+			{compare && (
+				<label class="switch">
+					<input
+						type="checkbox"
+						checked={filters.compare}
+						onChange={(e) => setFilters({ compare: e.currentTarget.checked })}
+					/>{" "}
+					Compare with the period before
+				</label>
+			)}
 			{segments.length > 0 && (
 				<select
 					class={`select${filters.segment ? " on" : ""}`}
@@ -113,7 +117,7 @@ function FilterBar() {
 					))}
 				</select>
 			)}
-			{segments.length > 1 && (
+			{compare && segments.length > 1 && (
 				<label class="switch">
 					<input
 						type="checkbox"
@@ -128,7 +132,7 @@ function FilterBar() {
 					Compare segments
 				</label>
 			)}
-			{filters.segments && (
+			{compare && filters.segments && (
 				// biome-ignore lint/a11y/useSemanticElements: a fieldset brings a border and legend this one-line control does not want
 				<div class="seg" role="group" aria-label={`Segments to compare, up to ${MAX_COMPARED}`}>
 					{segments.map((s) => {
@@ -259,7 +263,10 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 	const [search, setSearch] = useState("");
 	const [spec, setSpec] = useState<WidgetSpec | null>(null);
 	const def = spec ? METRIC[spec.metric] : null;
-	const found = METRICS.filter((m) => `${m.title} ${m.group} ${m.about}`.toLowerCase().includes(search.toLowerCase()));
+	// A metric that needs a saved definition (the custom funnel) lives on its own page: a widget can't hold one yet.
+	const found = METRICS.filter(
+		(m) => !m.needs && `${m.title} ${m.group} ${m.about}`.toLowerCase().includes(search.toLowerCase()),
+	);
 	return (
 		<div class="drawer" role="dialog" aria-label="Add a chart">
 			<header>

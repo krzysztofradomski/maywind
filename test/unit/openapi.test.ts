@@ -43,6 +43,7 @@ test("the metric and experiment ids say they may contain a slash", () => {
 		described("/api/games/{game}/experiments/{experiment}", "delete", "experiment") ?? "",
 		/may contain "\/"/,
 	);
+	assert.match(described("/api/games/{game}/funnels/{funnel}", "put", "funnel") ?? "", /may contain "\/"/);
 	assert.equal(described("/api/games/{game}/metrics/{metric}", "get", "game"), undefined);
 });
 
@@ -66,7 +67,7 @@ test("every operation describes its access, parameters and response", () => {
 					name,
 					in: "path",
 					required: true,
-					...(name === "metric" || name === "experiment" || name === "segment"
+					...(name === "metric" || name === "experiment" || name === "segment" || name === "funnel"
 						? { description: `The ${name} id; it may contain "/".` }
 						: {}),
 					schema: { type: "string" },

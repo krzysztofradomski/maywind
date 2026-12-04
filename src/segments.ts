@@ -2,6 +2,7 @@
 // to one (Ctx.segment in metrics.ts).
 //   checkSegment    reads a definition from outside (the API, MCP) and refuses anything it can't compile, saying how to fix it
 //   compileSegment  turns a checked definition into one SELECT over the inst and ev views
+//   checkFunnel     reads a custom funnel (its steps are the same matchers) the same way; metrics.ts runs it
 // No text from a definition ever reaches the SQL: every value is a named parameter (:sg0, :sg1, ...), and the few words
 // a rule chooses (a column, an operator) are looked up in the constant tables below, never copied from the rule.
 
@@ -277,6 +278,46 @@ export function compileSegment(def: SegmentDef): { sql: string; values: Record<s
 	const values: Record<string, unknown> = {};
 	const where = def.rules.map((r) => `(${ruleSql(r, values)})`).join(def.match === "any" ? " OR " : " AND ");
 	return { sql: `SELECT install_id FROM inst WHERE ${where}`, values };
+}
+
+// --- funnels
+
+/** A custom funnel: events installs do in this order, each within window_hours of the first. Steps are matchers, so
+ *  they compile through matcherSql like a segment's events do: no name ever reaches the SQL text. */
+export type FunnelDef = { steps: Matcher[]; window_hours: number };
+
+/** A funnel definition that can't be used. It is a SegmentError too, so the API answers it as a 400 the same way. */
+export class FunnelError extends SegmentError {}
+
+const MIN_STEPS = 2;
+const MAX_STEPS = 10;
+const MAX_WINDOW_HOURS = 720; // 30 days
+
+/** Reads a funnel definition from outside. Returns a clean copy (unknown keys dropped) or throws a FunnelError that
+ *  says what to change. */
+export function checkFunnel(def: unknown): FunnelDef {
+	if (!isObj(def))
+		throw new FunnelError(
+			'A funnel is an object like { "steps": [{ "type": "design", "name": "shop:open" }, { "type": "business" }], "window_hours": 24 }.',
+		);
+	if (!Array.isArray(def.steps))
+		throw new FunnelError("steps must be a list of events, in the order installs do them.");
+	if (def.steps.length < MIN_STEPS || def.steps.length > MAX_STEPS)
+		throw new FunnelError(
+			`A funnel has ${MIN_STEPS} to ${MAX_STEPS} steps; this one has ${def.steps.length}. Add or drop steps.`,
+		);
+	if (!isWhole(def.window_hours, 1, MAX_WINDOW_HOURS))
+		throw new FunnelError(
+			`window_hours must be a whole number of hours from 1 to ${MAX_WINDOW_HOURS}: how long after the first step the last may come.`,
+		);
+	const steps = def.steps.map((s: unknown, i) => {
+		try {
+			return checkMatcher(s);
+		} catch (e) {
+			throw e instanceof SegmentError ? new FunnelError(`Step ${i + 1}: ${e.message}`) : e;
+		}
+	});
+	return { steps, window_hours: def.window_hours };
 }
 
 /** A query's own values with a segment's added. A name both use is a bug in the caller (two helpers claiming one

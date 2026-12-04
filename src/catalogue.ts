@@ -26,6 +26,7 @@ export type MetricDef = {
 	event?: "custom" | "currency" | "text"; // needs (custom) or accepts (currency) a name to narrow it; "text" searches messages
 	good?: "up" | "down"; // which direction is good news
 	additive?: boolean; // daily values can be summed across days and across breakdown groups
+	needs?: "funnel"; // runs only with a saved funnel (funnel=<id>): it has no meaning without one
 };
 
 /** The dimensions every event and install has, which every metric can be split and filtered by. */
@@ -221,6 +222,18 @@ export const METRICS: MetricDef[] = [
 		good: "up",
 		about:
 			"Of the installs that started in this period: how many reached each stage, how many completed it, and how often they failed. The drop between stages is where players stop.",
+	},
+	{
+		id: "custom_funnel",
+		title: "Custom funnel",
+		group: "Progression",
+		unit: "count",
+		kind: "funnel",
+		dims: SEG,
+		needs: "funnel",
+		good: "up",
+		about:
+			"Of the installs that did a funnel's first step in this period, how many went on to do each next step, in order and within the funnel's time window from the first step. Shows the share converted from the first step and from the step before, and the median time between steps.",
 	},
 	{
 		id: "stage_starts",

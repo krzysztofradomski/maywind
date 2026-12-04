@@ -3,7 +3,7 @@ import { createContext } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import type { Dim, Unit } from "../../src/catalogue.ts";
 import { can, canAddGames, type Principal } from "../../src/roles.ts";
-import type { SegmentDef } from "../../src/segments.ts";
+import type { FunnelDef, SegmentDef } from "../../src/segments.ts";
 
 export { can, canAddGames };
 
@@ -267,6 +267,7 @@ export type Filters = {
 /** The most segments compared side by side: one series each. */
 export const MAX_COMPARED = 4;
 export type SavedSegment = { id: string; name: string; def: SegmentDef; updated_at: number };
+export type SavedFunnel = { id: string; name: string; def: FunnelDef; updated_at: number };
 export type WidgetSpec = {
 	metric: string;
 	viz?: string;

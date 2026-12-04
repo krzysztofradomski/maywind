@@ -3,6 +3,7 @@ import { render } from "preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import "./styles.css";
 import { METRICS } from "../../src/catalogue.ts";
+import { FunnelsPage } from "./funnels.tsx";
 import {
 	type App,
 	AppCtx,
@@ -217,6 +218,7 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 						...PRESETS.map((p) => ({ label: p.name, hint: "Dashboard", run: () => go(g(`d/${p.id}`)) })),
 						...app.dashboards.map((d) => ({ label: d.name, hint: "Your dashboard", run: () => go(g(`d/${d.id}`)) })),
 						{ label: "Segments", hint: "Page", run: () => go(g("segments")) },
+						{ label: "Funnels", hint: "Page", run: () => go(g("funnels")) },
 						...(!tune
 							? []
 							: [
@@ -228,7 +230,14 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 						...METRICS.map((m) => ({
 							label: m.title,
 							hint: `Metric in ${m.group}`,
-							run: () => go(g(`d/${PRESETS.find((p) => p.layout.some((w) => w.metric === m.id))?.id ?? "engagement"}`)),
+							run: () =>
+								go(
+									g(
+										m.needs === "funnel"
+											? "funnels"
+											: `d/${PRESETS.find((p) => p.layout.some((w) => w.metric === m.id))?.id ?? "engagement"}`,
+									),
+								),
 						})),
 					]
 				: []),
@@ -295,6 +304,8 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 			<DashboardPage id={sub} />
 		) : page === "segments" ? (
 			<SegmentsPage />
+		) : page === "funnels" ? (
+			<FunnelsPage />
 		) : page === "config" && tune ? (
 			<ConfigPage />
 		) : page === "tests" && tune ? (
@@ -376,6 +387,9 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 								)}
 								<Nav to="segments" icon="people">
 									Segments
+								</Nav>
+								<Nav to="funnels" icon="funnel">
+									Funnels
 								</Nav>
 								{!viewer && (
 									<>

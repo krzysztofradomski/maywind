@@ -1074,6 +1074,52 @@ table.data tr:hover td {
 .segcount.stale {
 	opacity: 0.5;
 }
+/* The Funnels page's result: a bar per step, as wide as the share of the first step's installs that got there. */
+.funnelresult {
+	display: grid;
+	gap: 12px;
+}
+.funnelresult.stale {
+	opacity: 0.5;
+}
+.fgroup h3 {
+	margin: 4px 0 6px;
+	font-size: 14px;
+}
+.fbars {
+	display: grid;
+	gap: 8px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.fbars li {
+	display: grid;
+	grid-template-columns: minmax(120px, 220px) 1fr;
+	gap: 2px 12px;
+	align-items: center;
+}
+.fstep {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.fbar {
+	height: 14px;
+	border-radius: 4px;
+	background: var(--line);
+	overflow: hidden;
+}
+.fbar i {
+	display: block;
+	height: 100%;
+	border-radius: 4px;
+}
+.fnums {
+	grid-column: 2;
+	font-size: 12px;
+	color: var(--ink-2);
+}
 @media (max-width: 720px) {
 	.segpage {
 		grid-template-columns: 1fr;

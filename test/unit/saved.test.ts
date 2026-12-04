@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deleteSaved, getSaved, listSaved, putSaved, SavedError } from "../../src/saved.ts";
-import { SegmentError } from "../../src/segments.ts";
+import { FunnelError, SegmentError } from "../../src/segments.ts";
 import { env, useWorker } from "../worker.ts";
 
 useWorker();
@@ -54,4 +54,27 @@ test("a bad id, name or definition is refused with how to fix it, and nothing is
 	await assert.rejects(putSaved(env.DB, "segment", "A", "x", "N".repeat(81), WINDOWS), /up to 80/);
 	await assert.rejects(putSaved(env.DB, "segment", "A", "x", "N", { match: "all", rules: [] }), SegmentError);
 	assert.equal(await getSaved(env.DB, "segment", "A", "x"), null);
+});
+
+test("a funnel is stored per game as its checked copy, apart from segments", async () => {
+	const def = {
+		steps: [{ type: "design", name: "shop:open", extra: "dropped" }, { type: "business" }],
+		window_hours: 24,
+	};
+	const saved = await putSaved(env.DB, "funnel", "A", "shop", "Shop", def);
+	assert.deepEqual(saved.def, {
+		steps: [{ type: "design", name: "shop:open" }, { type: "business" }],
+		window_hours: 24,
+	});
+	assert.deepEqual(
+		(await listSaved(env.DB, "funnel", "A")).map((f) => [f.id, f.name]),
+		[["shop", "Shop"]],
+	);
+	assert.ok(!(await listSaved(env.DB, "segment", "A")).some((s) => s.id === "shop"), "segments are kept apart");
+	assert.equal(await getSaved(env.DB, "funnel", "B", "shop"), null);
+	await assert.rejects(putSaved(env.DB, "funnel", "A", "x", "N", { steps: [], window_hours: 24 }), FunnelError);
+	await assert.rejects(putSaved(env.DB, "funnel", "A", "x", "", def), /Give the funnel a name/);
+	assert.equal(await getSaved(env.DB, "funnel", "A", "x"), null);
+	await deleteSaved(env.DB, "funnel", "A", "shop");
+	assert.deepEqual(await listSaved(env.DB, "funnel", "A"), []);
 });

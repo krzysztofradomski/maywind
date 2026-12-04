@@ -7,8 +7,8 @@ import { afterEach, test } from "node:test";
 import { DEMO_PERIODS, type DemoIndex, demoApi, demoKey, demoLive } from "../../admin/src/demo.ts";
 import { addDays, type Filters, query } from "../../admin/src/lib.ts";
 import { OVERVIEW, PRESETS } from "../../admin/src/presets.ts";
-import { METRIC } from "../../src/catalogue.ts";
-import type { HealthReport, SeriesResult, Summary } from "../../src/metrics.ts";
+import { SEGMENTS as BREAKDOWNS, METRIC } from "../../src/catalogue.ts";
+import type { HealthReport, SeriesResult, Summary, TableResult } from "../../src/metrics.ts";
 
 // `pnpm test` builds first; these are the build's files, as the Worker serves them.
 const DIR = "public/demo-data";
@@ -19,6 +19,8 @@ const today = () => new Date().toISOString().slice(0, 10);
 const PLATFORMS = (index.game as { id: string; meta: { platforms: string[] } }).meta.platforms;
 // The demo game's saved segments, as GET /games/<id>/segments lists them.
 const SEGMENTS = index.segments.segments.map((s) => s.id);
+// The demo game's saved funnels, as GET /games/<id>/funnels lists them.
+const FUNNELS = index.funnels.funnels.map((f) => f.id);
 
 // The app's fetch, pointed at the files on disk; every address asked for is written down.
 const asked: string[] = [];
@@ -91,9 +93,17 @@ test("the build makes an answer for every chart on every dashboard, for each per
 					assert.equal(compared.days.at(-1), before.to, "the period before ends where this one starts");
 				}
 			}
+			// The Funnels page: each saved funnel, as a whole and by each breakdown it offers.
+			for (const funnel of FUNNELS)
+				for (const dim of [undefined, ...BREAKDOWNS]) {
+					const data = has(`/games/demo/metrics/custom_funnel?${query(now, { funnel, dim })}`) as TableResult;
+					assert.equal(data.kind, "funnel", `${funnel} by ${dim}`);
+					assert.ok(data.rows.length >= 2, `${funnel} by ${dim} has steps`);
+				}
 		}
 	}
 	assert.ok(answers > 2000, `${answers} answers`);
+	assert.deepEqual(FUNNELS, ["tutorial_to_purchase"], "the funnels the demo shows");
 	for (const f of readdirSync(DIR))
 		assert.ok(statSync(`${DIR}/${f}`).size < 300_000, `${f} stays small enough to load at once`);
 	assert.equal(index.game.id, "demo");
@@ -141,6 +151,11 @@ test("the mock adapter answers like the API, from files only, and keeps the demo
 	assert.deepEqual(
 		segments.map((s) => s.name),
 		["Beat level 6", "Payers"],
+	);
+	const { funnels } = await demoApi<DemoIndex["funnels"]>("/games/demo/funnels");
+	assert.deepEqual(
+		funnels.map((f) => f.name),
+		["Tutorial to first purchase"],
 	);
 	const counted = await demoApi<{ installs: number; to: string }>("/games/demo/segment-count?segment=payers");
 	assert.ok(counted.installs > 0 && counted.to === today(), "the Segments page's count, ending today");

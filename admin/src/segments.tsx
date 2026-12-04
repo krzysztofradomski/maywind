@@ -40,17 +40,18 @@ const WITHIN = "Days are counted back from the last day of the chart's period.";
 const UNCONVERTED = "Without a currency, amounts in different currencies are added up as they are, without conversion.";
 
 const num = (v: string) => (v.trim() === "" ? undefined : Number(v));
-const slug = (name: string) =>
+/** An id made from a name: "Kite fliers" is kite_fliers. */
+export const slug = (name: string, fallback = "segment") =>
 	name
 		.toLowerCase()
 		.replace(/[^a-z0-9]+/g, "_")
 		.replace(/^_+|_+$/g, "")
-		.slice(0, 40) || "segment";
+		.slice(0, 40) || fallback;
 
 type Draft = { id: string | null; name: string; def: SegmentDef; edited: boolean };
 const draftOf = (s: SavedSegment): Draft => ({ id: s.id, name: s.name, def: s.def, edited: false });
 
-function Text({
+export function Text({
 	label,
 	value,
 	set,
@@ -58,6 +59,7 @@ function Text({
 	type = "text",
 	width = 110,
 	placeholder,
+	list,
 }: {
 	label: string;
 	value: string | number | undefined;
@@ -66,9 +68,12 @@ function Text({
 	type?: "text" | "number" | "date";
 	width?: number;
 	placeholder?: string;
+	/** The id of a datalist whose options the field suggests. */
+	list?: string;
 }) {
 	const common = {
 		class: "input",
+		list,
 		"aria-label": label,
 		title: label,
 		placeholder: placeholder ?? label,
@@ -87,7 +92,7 @@ function Text({
 	);
 }
 
-function Pick<T extends string>({
+export function Pick<T extends string>({
 	label,
 	value,
 	options,
@@ -118,8 +123,23 @@ function Pick<T extends string>({
 	);
 }
 
-function EventPick({ event, set, off }: { event: Matcher; set: (m: Matcher) => void; off: boolean }) {
+/** An event's type, name and status. `names` are the game's own names for that type, offered as suggestions under
+ *  the datalist id `list`. */
+export function EventPick({
+	event,
+	set,
+	off,
+	names = [],
+	list,
+}: {
+	event: Matcher;
+	set: (m: Matcher) => void;
+	off: boolean;
+	names?: string[];
+	list?: string;
+}) {
 	const statuses = (STATUS as Record<string, readonly string[] | undefined>)[event.type];
+	const suggest = list && names.length > 0 ? list : undefined;
 	return (
 		<>
 			<Pick label="Event type" value={event.type} options={TYPES} off={off} set={(type) => set({ type })} />
@@ -131,8 +151,16 @@ function EventPick({ event, set, off }: { event: Matcher; set: (m: Matcher) => v
 				}
 				value={event.name}
 				off={off}
+				list={suggest}
 				set={(name) => set({ ...event, name: name || undefined })}
 			/>
+			{suggest && (
+				<datalist id={suggest}>
+					{names.map((n) => (
+						<option key={n} value={n} />
+					))}
+				</datalist>
+			)}
 			{statuses && (
 				<Pick
 					label="Status"

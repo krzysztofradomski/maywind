@@ -9,7 +9,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { DEMO_PERIODS, type DemoIndex, demoKey, type ReelEvent } from "../admin/src/demo.ts";
 import { addDays, type Filters, query } from "../admin/src/lib.ts";
 import { OVERVIEW, PRESETS } from "../admin/src/presets.ts";
-import { METRIC } from "../src/catalogue.ts";
+import { METRIC, SEGMENTS } from "../src/catalogue.ts";
 import { DEMO_ID, DEMO_PARTS, seedDemo, simulateLive } from "../src/demo.ts";
 import worker from "../src/index.ts";
 
@@ -47,6 +47,18 @@ const DEMO_SEGMENTS = [
 		id: "beat_level_6",
 		name: "Beat level 6",
 		def: { match: "all", rules: [{ kind: "did", event: { type: "progress", name: "level-06", status: "complete" } }] },
+	},
+];
+
+// The demo game's saved funnels: the Funnels page shows these, as a whole and by each breakdown.
+const DEMO_FUNNELS = [
+	{
+		id: "tutorial_to_purchase",
+		name: "Tutorial to first purchase",
+		def: {
+			steps: [{ type: "design", name: "tutorial:*" }, { type: "design", name: "shop:open" }, { type: "business" }],
+			window_hours: 168,
+		},
 	},
 ];
 
@@ -96,6 +108,8 @@ export async function buildDemoData(out: string) {
 	const game = `/games/${DEMO_ID}`;
 	for (const { id, name, def } of DEMO_SEGMENTS)
 		await ask(`${game}/segments/${id}`, { method: "PUT", body: { name, def } });
+	for (const { id, name, def } of DEMO_FUNNELS)
+		await ask(`${game}/funnels/${id}`, { method: "PUT", body: { name, def } });
 	// The platforms the demo game has players on: its filter bar offers these and nothing else.
 	const { platforms } = ((await ask(game)) as { meta: { platforms: string[] } }).meta;
 	rmSync(out, { recursive: true, force: true }); // files for platforms the demo no longer has go too
@@ -141,6 +155,10 @@ export async function buildDemoData(out: string) {
 				if (METRIC[w.metric]?.kind === "series" && !w.dim)
 					await keep(`${game}/metrics/${w.metric}?${query(before, extra)}`);
 			}
+			// The Funnels page: each funnel as a whole and by each breakdown it offers.
+			for (const { id } of DEMO_FUNNELS)
+				for (const dim of [undefined, ...SEGMENTS])
+					await keep(`${game}/metrics/custom_funnel?${query(now, { funnel: id, dim })}`);
 			save(segment ? `${days}-segment-${segment}` : `${days}-${platform || "all"}`, answers);
 		}
 	}
@@ -169,6 +187,7 @@ export async function buildDemoData(out: string) {
 		game: (await ask(game)) as { id: string },
 		health: await ask(`${game}/health`),
 		segments: (await ask(`${game}/segments`)) as DemoIndex["segments"],
+		funnels: (await ask(`${game}/funnels`)) as DemoIndex["funnels"],
 		segment_counts: Object.fromEntries(
 			await Promise.all(
 				DEMO_SEGMENTS.map(async ({ id }) => [id, await ask(`${game}/segment-count?segment=${id}`)] as const),

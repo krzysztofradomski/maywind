@@ -1,9 +1,16 @@
 // Runs the metrics in catalogue.ts. Every read goes through projectQuery, so it is scoped to one project.
 
 import { EVENT_TYPES, TS_SDK_VERSION } from "../sdk/wire.ts";
-import { type Dim, METRIC, SEGMENTS, type Unit } from "./catalogue.ts";
+import { DIM_LABEL, type Dim, METRIC, SEGMENTS, type Unit } from "./catalogue.ts";
 import { projectQuery, today } from "./db.ts";
-import { compileSegment, type SegmentDef, withSegmentValues } from "./segments.ts";
+import {
+	compileSegment,
+	type FunnelDef,
+	type Matcher,
+	matcherSql,
+	type SegmentDef,
+	withSegmentValues,
+} from "./segments.ts";
 
 export type Filters = {
 	from: string;
@@ -22,6 +29,8 @@ export type Ctx = {
 	event?: string | null;
 	/** Narrows every metric to the installs this segment matches (a checked definition: see checkSegment). */
 	segment?: SegmentDef | null;
+	/** The custom funnel's steps and window (a checked definition: see checkFunnel). Only custom_funnel reads it. */
+	funnel?: FunnelDef | null;
 	memo?: Map<string, Promise<unknown[]>>;
 };
 
@@ -50,6 +59,7 @@ export type TableResult = {
 	kind: "table" | "funnel";
 	columns: { key: string; title: string; unit?: Unit | "text" }[];
 	rows: Record<string, string | number | null>[];
+	note?: string;
 };
 export type Result = SeriesResult | CurveResult | CohortResult | TableResult;
 
@@ -450,6 +460,116 @@ async function funnelRows(c: Ctx): Promise<FunnelRow[]> {
 	}));
 }
 
+// --- custom funnels
+
+/** Median times are worked out only for steps reached by fewer installs than this: sorting more is too slow. */
+export const MEDIAN_ROW_LIMIT = 100_000;
+// ponytail: a breakdown shows the 20 largest groups (by installs at the first step) and says nothing of the rest.
+const FUNNEL_GROUPS = 20;
+
+const ANY_EVENT: Record<Matcher["type"], string> = {
+	progress: "any stage",
+	design: "any custom event",
+	business: "any purchase",
+	resource: "any currency",
+	ad: "any ad",
+	error: "any error",
+};
+const stepLabel = (m: Matcher, i: number) =>
+	`${i + 1}. ${m.name ?? ANY_EVENT[m.type]}${m.status ? ` (${m.status})` : ""}`;
+
+// One CTE per step. s0 is each install's first matching event in the period; s1, s2, ... its first matching event
+// after the step before, while still within the window from s0. Each step reads f, so the filters and a segment
+// narrow a funnel like any metric. k is the breakdown group, read from the install's first-step event. The steps'
+// values are named :fn0, :fn1, ... (matcherSql), apart from a segment's :sg names.
+function funnelSteps(c: Ctx, def: FunnelDef) {
+	const values: Record<string, unknown> = { window_ms: def.window_hours * 3600000 };
+	const k = isSegment(c.dim) ? DIM_SQL[c.dim] : `'${ALL}'`;
+	const ctes = def.steps.map((m, i) =>
+		i === 0
+			? // One MIN() with bare columns: SQLite takes k from the row that has the minimum.
+				`s0 AS MATERIALIZED (SELECT install_id, t, t AS t0, NULL AS tp, k FROM (SELECT install_id, MIN(ts) AS t, ${k} AS k
+           FROM f WHERE ${matcherSql(m, "fn", values)} AND day BETWEEN :from AND :to GROUP BY install_id))`
+			: `s${i} AS MATERIALIZED (SELECT s.install_id, MIN(e.ts) AS t, s.t0, s.t AS tp, s.k FROM s${i - 1} s
+           JOIN f e ON e.install_id = s.install_id AND e.ts > s.t AND e.ts <= s.t0 + :window_ms
+             AND ${matcherSql(m, "fn", values, "e")}
+           GROUP BY s.install_id)`,
+	);
+	// Each later step's installs are some of s0's, so one LEFT JOIN per step lines them all up on s0's rows.
+	const joins = def.steps
+		.slice(1)
+		.map((_, j) => ` LEFT JOIN s${j + 1} ON s${j + 1}.install_id = s0.install_id`)
+		.join("");
+	return { ctes: `, ${ctes.join(",\n  ")}`, joins, values };
+}
+
+/** A custom funnel: per step (and per group, with a breakdown) the installs that reached it, their share of the first
+ *  step's and of the step before's, and the median time from the step before. */
+export async function customFunnel(c: Ctx, medianRows = MEDIAN_ROW_LIMIT): Promise<TableResult> {
+	const def = c.funnel;
+	if (!def) throw new MetricError("A custom funnel needs a funnel: send funnel=<a saved funnel's id>.");
+	const { ctes, joins, values } = funnelSteps(c, def);
+	const steps = def.steps.map((_, i) => i);
+	const counts = await q(
+		c,
+		`${ctes}
+     SELECT s0.k AS k, ${steps.map((i) => `COUNT(s${i}.install_id) AS n${i}`).join(", ")}
+     FROM s0${joins} GROUP BY s0.k ORDER BY n0 DESC, k LIMIT ${FUNNEL_GROUPS}`,
+		values,
+	);
+	const total = (i: number) => counts.reduce((n, r) => n + Number(r[`n${i}`] ?? 0), 0);
+	// The median sorts every install's time, so it runs (as a second query) only for steps it can sort quickly.
+	const timed = steps.filter((i) => i > 0 && total(i) > 0 && total(i) < medianRows);
+	const medians = timed.length
+		? await q<{ i: number; k: string; d: number }>(
+				c,
+				// The step numbers are our own, so their list is written into the SQL as it is.
+				`${ctes},
+       d AS (SELECT n.value AS i, s0.k AS k, CASE n.value ${timed.map((i) => `WHEN ${i} THEN s${i}.t - s${i}.tp`).join(" ")} END AS d
+             FROM s0${joins} JOIN json_each('${JSON.stringify(timed)}') n),
+       r AS (SELECT i, k, d, ROW_NUMBER() OVER (PARTITION BY i, k ORDER BY d) AS rn, COUNT(*) OVER (PARTITION BY i, k) AS n
+             FROM d WHERE d IS NOT NULL)
+     SELECT i, k, d FROM r WHERE rn = n / 2 + 1`,
+				values,
+			)
+		: [];
+	const median = new Map(medians.map((m) => [`${m.i}|${m.k}`, Number(m.d)]));
+	// Without a breakdown there is always one row set, zeros included; with one, a row set per group that started.
+	const groups = counts.length || c.dim ? counts : [{ k: ALL }];
+	const rows = groups.flatMap((g) => {
+		const n = steps.map((i) => Number(g[`n${i}`] ?? 0));
+		return def.steps.map((m, i) => {
+			const ms = median.get(`${i}|${g.k}`);
+			return {
+				...(c.dim ? { [c.dim]: String(g.k) } : {}),
+				step: stepLabel(m, i),
+				installs: n[i],
+				of_first: n[0] ? round((n[i] / n[0]) * 100, "percent") : null,
+				of_previous: i === 0 ? null : n[i - 1] ? round((n[i] / n[i - 1]) * 100, "percent") : null,
+				median_seconds: ms === undefined ? null : round(ms / 1000, "seconds"),
+			};
+		});
+	});
+	const slow = steps.some((i) => i > 0 && total(i) >= medianRows);
+	return {
+		kind: "funnel",
+		columns: [
+			...(c.dim ? [{ key: c.dim, title: DIM_LABEL[c.dim], unit: "text" as const }] : []),
+			{ key: "step", title: "Step", unit: "text" },
+			{ key: "installs", title: "Installs", unit: "count" },
+			{ key: "of_first", title: "Converted", unit: "percent" },
+			{ key: "of_previous", title: "From previous step", unit: "percent" },
+			{ key: "median_seconds", title: "Median time from previous step", unit: "seconds" },
+		],
+		rows,
+		...(slow
+			? {
+					note: `Median times are left out for steps reached by ${medianRows.toLocaleString("en-US")} installs or more: sorting that many takes too long.`,
+				}
+			: {}),
+	};
+}
+
 const economyRows = (c: Ctx) =>
 	q<{ currency: string; item: string; earned: number; spent: number; installs: number }>(
 		c,
@@ -554,6 +674,7 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
 		],
 		rows: await funnelRows(c),
 	}),
+	custom_funnel: (c) => customFunnel(c),
 	stage_starts: async (c) =>
 		toSeries(c, "count", await evDaily(c, "COUNT(*)", "type = 'progress' AND status = 'start'"), {
 			total: "total",
@@ -743,6 +864,10 @@ export async function runMetric(c: Ctx, metric: string): Promise<Result> {
 	const def = METRIC[metric];
 	if (!def) throw new MetricError(`Unknown metric "${metric}".`);
 	if (c.dim && !def.dims?.includes(c.dim)) throw new MetricError(`${def.title} can't be broken down by ${c.dim}.`);
+	if (def.needs === "funnel" && !c.funnel)
+		throw new MetricError(
+			`${def.title} needs a funnel: send funnel=<a saved funnel's id>. GET /api/games/${c.id}/funnels lists them.`,
+		);
 	if (def.event === "custom" && def.kind === "series" && !c.event && c.dim !== "name")
 		c = { ...c, dim: c.dim ?? "name" };
 	return RUN[metric](c);

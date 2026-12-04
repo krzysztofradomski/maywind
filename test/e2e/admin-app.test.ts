@@ -1581,6 +1581,109 @@ test("a widget whose segment was deleted says so and shows all installs", async 
 	assert.equal(text($(".big", gone)), `${fmt(all.total, "count")}avg per day`);
 });
 
+// --- funnels
+
+type SavedFunnel = { id: string; name: string; def: unknown };
+type FunnelRow = Record<string, string | number | null>;
+const savedFunnels = async () => (await server<{ funnels: SavedFunnel[] }>("/api/games/demo/funnels")).funnels;
+
+test("the Funnels page builds a funnel step by step, saves it, and shows each step's conversion and time", async () => {
+	await open("#/g/demo/funnels");
+	await until(() => text($(".head h1")) === "Funnels", "the Funnels page");
+	await click("New funnel");
+	await type("Funnel name", "Tutorial to shop");
+	const step = (n: number) => until(() => $(`[aria-label="Step ${n}"]`), `step ${n}`);
+	await type("Event type", "design", await step(1));
+	await type("Event name", "tutorial:*", await step(1));
+	await type("Event type", "design", await step(2));
+	await type("Event name", "shop:open", await step(2));
+	assert.ok(
+		$$("datalist option", await step(2)).some((o) => o.getAttribute("value") === "shop:buy"),
+		"the game's own event names are offered",
+	);
+	await click("Add a step");
+	await type("Event type", "business", await step(3));
+	await click("Add a step");
+	await click("Remove step", await step(4));
+	await until(() => !$('[aria-label="Step 4"]'), "the fourth step gone");
+	await type("Window in hours", "72");
+	assert.match(text($(".main")), /Save the funnel to see its result/);
+
+	await click("Save funnel");
+	await until(() => lastRequest("PUT /api/games/demo/funnels/tutorial_to_shop"), "the save");
+	const saved = (await savedFunnels()).find((f) => f.id === "tutorial_to_shop");
+	assert.equal(saved?.name, "Tutorial to shop");
+	assert.deepEqual(saved?.def, {
+		steps: [{ type: "design", name: "tutorial:*" }, { type: "design", name: "shop:open" }, { type: "business" }],
+		window_hours: 72,
+	});
+
+	// One bar per step, each saying what the API says.
+	const bars = await until(() => {
+		const b = $$(".fbars li");
+		return b.length === 3 ? b : null;
+	}, "a bar per step");
+	const asked = lastRequest("/metrics/custom_funnel?");
+	assert.equal(queryOf(asked).get("funnel"), "tutorial_to_shop");
+	const result = await server<{ rows: FunnelRow[] }>(`/api/games/demo/metrics/custom_funnel?${asked.split("?")[1]}`);
+	const [first, second] = result.rows;
+	assert.ok(Number(first.installs) > 0, "the demo's players finish the tutorial");
+	assert.ok(text(bars[0]).startsWith("1. tutorial:*"), text(bars[0]));
+	assert.ok(text(bars[0]).includes(`${fmt(Number(first.installs), "count")} installs`), text(bars[0]));
+	assert.ok(!text(bars[0]).includes("previous step"), "the first step has no step before it");
+	const shown = text(bars[1]);
+	for (const part of [
+		`${fmt(Number(second.installs), "count")} installs`,
+		`${fmt(Number(second.of_first), "percent")} converted`,
+		`${fmt(Number(second.of_previous), "percent")} from previous step`,
+		`median ${fmt(second.median_seconds as number | null, "seconds")} from previous step`,
+	])
+		assert.ok(shown.includes(part), `"${part}" in "${shown}"`);
+
+	// By platform: a set of bars per platform, as the API orders them.
+	await type("Breakdown", "platform");
+	await until(
+		() => queryOf(lastRequest("/metrics/custom_funnel?")).get("dim") === "platform",
+		"the breakdown asked for",
+	);
+	const byPlatform = await server<{ rows: FunnelRow[] }>(
+		`/api/games/demo/metrics/custom_funnel?${lastRequest("/metrics/custom_funnel?").split("?")[1]}`,
+	);
+	const platforms = [...new Set(byPlatform.rows.map((r) => String(r.platform)))];
+	await until(() => $$(".fgroup h3").map(text).join() === platforms.join(), "a set of bars per platform");
+	assert.equal($$(".fbars li").length, platforms.length * 3);
+
+	// The same numbers as a table.
+	await click("Show as a table");
+	await until(() => $(".funnelresult table.data"), "the table");
+	assert.deepEqual($$(".funnelresult th").map(text), [
+		"Platform",
+		"Step",
+		"Installs",
+		"Converted",
+		"From previous step",
+		"Median time from previous step",
+	]);
+
+	// Editing the steps hides the result until it is saved again.
+	await type("Window in hours", "24");
+	await until(() => /Save the funnel to see its new result/.test(text($(".main"))), "the stale result hidden");
+	await click("Delete");
+	await until(() => /No saved funnels yet/.test(text($(".main"))), "an empty list");
+	assert.ok(!(await savedFunnels()).some((f) => f.id === "tutorial_to_shop"));
+});
+
+test("a step the Worker can't use is refused with its fix, and nothing is saved", async () => {
+	await open("#/g/demo/funnels");
+	await until(() => text($(".head h1")) === "Funnels", "the Funnels page");
+	await click("New funnel");
+	await type("Funnel name", "Broken");
+	await type("Event name", "no spaces", await until(() => $('[aria-label="Step 1"]'), "step 1"));
+	await click("Save funnel");
+	await until(() => /Step 1: event name must be/.test(text($(".err"))), "the reason");
+	assert.ok(!(await savedFunnels()).some((f) => f.id === "broken"));
+});
+
 // --- the public demo
 
 test("on the public demo's address the app opens without signing in and shows canned data, asking the Worker for nothing else", async () => {
@@ -1706,6 +1809,40 @@ test("on the public demo the segment picker, comparing segments and the Segments
 		assert.equal(control("New segment"), undefined, "nothing can be added");
 		assert.equal(control("Save segment"), undefined, "or saved");
 		assert.ok(field("Segment name")?.disabled, "the rules are shown, not edited");
+		assert.deepEqual([...new Set(requests)], ["GET /api/me"], "the Worker is asked nothing else");
+	} finally {
+		env = usual;
+	}
+});
+
+test("on the public demo the Funnels page answers from canned files", async () => {
+	const usual = env;
+	const untouchable = {
+		prepare() {
+			throw new Error("the demo reached the database");
+		},
+	};
+	env = { ...env, DEMO_HOST: "x", DB: untouchable as unknown as D1Database };
+	try {
+		await open("#/", { signedIn: false, shows: ".shell" });
+		await until(() => location.hash === "#/g/demo/overview", "the demo game's overview");
+		await loaded("Daily active installs");
+		await click("Funnels", $(".side"));
+		await until(() => text($(".head h1")) === "Funnels", "the Funnels page");
+		await until(() => $$(".fbars li").length >= 2, "the canned funnel's bars");
+		assert.match(text($(".fbars li")), /installs/);
+		assert.equal(control("New funnel"), undefined, "nothing can be added");
+		assert.equal(control("Save funnel"), undefined, "or saved");
+		assert.ok(field("Funnel name")?.disabled, "the steps are shown, not edited");
+		await type("Breakdown", "platform");
+		await until(() => $$(".fgroup h3").length > 1, "a set of bars per platform");
+		await type("Platform", "ios");
+		await until(() => files.includes("/demo-data/30-ios.json"), "iOS answers");
+		await until(() => $$(".fgroup h3").map(text).join() === "ios", "the iOS bars");
+		await click("7 days");
+		await until(() => files.includes("/demo-data/7-ios.json"), "the week's answers");
+		await until(() => $$(".fbars li").length >= 2, "the week's bars");
+		assert.ok(!/no data for this view/.test(text($(".main"))), "every view on the page has an answer");
 		assert.deepEqual([...new Set(requests)], ["GET /api/me"], "the Worker is asked nothing else");
 	} finally {
 		env = usual;

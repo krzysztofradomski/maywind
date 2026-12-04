@@ -29,6 +29,7 @@ export type DemoIndex = {
 	health: unknown; // GET /games/<id>/health
 	segments: { segments: { id: string; name: string }[] }; // GET /games/<id>/segments
 	segment_counts: Record<string, unknown>; // GET /games/<id>/segment-count?segment=<id>, by segment
+	funnels: { funnels: { id: string; name: string }[] }; // GET /games/<id>/funnels
 	reelMs: number; // how long the recording of live players runs before it repeats
 	reel: ReelEvent[];
 };
@@ -48,7 +49,7 @@ export function demoKey(path: string, today: string): { file: string; key: strin
 	const back = Math.round((Date.parse(today) - Date.parse(to)) / DAY);
 	// Either the period ending today, or the one just before it (what "compare" asks for).
 	if (!DEMO_PERIODS.includes(span) || (back !== 0 && back !== span)) return null;
-	const rest = ["dim", "event"].flatMap((k) => (p.get(k) ? [`${k}=${p.get(k)}`] : [])).join("&");
+	const rest = ["dim", "event", "funnel"].flatMap((k) => (p.get(k) ? [`${k}=${p.get(k)}`] : [])).join("&");
 	return {
 		file: segment ? `${span}-segment-${segment}` : `${span}-${p.get("platform") || "all"}`,
 		key: `${url.pathname}${back ? "~before" : ""}${rest ? `?${rest}` : ""}`,
@@ -131,6 +132,7 @@ export async function demoApi<T>(path: string, method = "GET"): Promise<T> {
 	if (route === `${game}/health`) return moved(index.health, shift) as T;
 	if (route === `${game}/dashboards`) return { dashboards: [] } as T;
 	if (route === `${game}/segments`) return moved(index.segments, shift) as T;
+	if (route === `${game}/funnels`) return moved(index.funnels, shift) as T;
 	const count =
 		route === `${game}/segment-count` && index.segment_counts[new URLSearchParams(search).get("segment") ?? ""];
 	if (count) return moved(count, shift) as T;

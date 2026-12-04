@@ -280,6 +280,33 @@ export const ROUTES: Route[] = [
 	},
 	{
 		method: "GET",
+		path: "/games/:game/funnels",
+		need: "read",
+		summary: "List saved funnels.",
+		handler: (c) => api.funnels(c),
+	},
+	{
+		method: "PUT",
+		path: "/games/:game/funnels/:funnel",
+		body: {
+			name: "Funnel name, up to 80 characters.",
+			def: 'Definition: { "steps": [...], "window_hours": 1 to 720 } with 2 to 10 steps, each an event like { "type": "design", "name": "shop:open" } (a name ending in * is a prefix; status is optional).',
+		},
+		need: "analyse",
+		summary: "Save a funnel.",
+		audit: "funnel.save",
+		handler: (c) => api.saveFunnel(c),
+	},
+	{
+		method: "DELETE",
+		path: "/games/:game/funnels/:funnel",
+		need: "analyse",
+		summary: "Delete a saved funnel.",
+		audit: "funnel.delete",
+		handler: (c) => api.deleteFunnel(c),
+	},
+	{
+		method: "GET",
 		path: "/games/:game/segment-count",
 		query: segmentQuery,
 		need: "read",
@@ -324,7 +351,10 @@ export const ROUTES: Route[] = [
 	{
 		method: "GET",
 		path: "/games/:game/metrics/:metric",
-		query: metricQuery,
+		query: {
+			...metricQuery,
+			funnel: "For custom_funnel, which needs one: a saved funnel's id. An id this game has no funnel for answers 404.",
+		},
 		need: "read",
 		summary: "Read a metric.",
 		handler: (c) => api.metric(c),
@@ -382,14 +412,16 @@ function match(pattern: string, path: string): Record<string, string> | null {
 			continue;
 		}
 		const key = segment.slice(1);
-		// Experiment and segment ids allow slashes (they are NAMEs); metric suffixes also reach the metric engine unchanged.
-		const tail = i === template.length - 1 && (key === "experiment" || key === "metric" || key === "segment");
+		// Experiment, segment and funnel ids allow slashes (they are NAMEs); metric suffixes also reach the metric engine
+		// unchanged.
+		const tail =
+			i === template.length - 1 && (key === "experiment" || key === "metric" || key === "segment" || key === "funnel");
 		const value = tail ? parts.slice(i).join("/") : parts[i];
 		if (!value) return null;
 		if (key === "game" && !/^[A-Za-z0-9_-]{1,64}$/.test(value)) return null;
 		if (key === "dashboard" && !/^[A-Za-z0-9_-]{1,40}$/.test(value)) return null;
 		if (key === "experiment" && !/^[A-Za-z0-9_.:/-]{1,64}$/.test(value)) return null;
-		if (key === "segment" && !NAME.test(value)) return null;
+		if ((key === "segment" || key === "funnel") && !NAME.test(value)) return null;
 		params[key] = value;
 		if (tail) return params;
 	}
@@ -442,7 +474,8 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 			if (typeof published.version === "number") detail.version = published.version;
 		}
 		let game = params.game ?? null;
-		let target = params.user ?? params.token ?? params.dashboard ?? params.experiment ?? params.segment ?? null;
+		let target =
+			params.user ?? params.token ?? params.dashboard ?? params.experiment ?? params.segment ?? params.funnel ?? null;
 		// A creation has no id in its address: read it from the reply. The token or link itself is never stored.
 		if (CREATIONS.has(route.audit)) {
 			const made: { id?: unknown } = await response

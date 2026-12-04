@@ -26,7 +26,7 @@ import {
 import { can, canAddGames } from "./roles.ts";
 import { dispatch, type PublicCtx, type RouteCtx } from "./routes.ts";
 import { deleteSaved, getSaved, listSaved, putSaved, SavedError } from "./saved.ts";
-import { checkSegment, type SegmentDef, SegmentError } from "./segments.ts";
+import { checkSegment, type FunnelDef, type SegmentDef, SegmentError } from "./segments.ts";
 import { asText } from "./validate.ts";
 
 export const json = (data: unknown, init?: { status?: number; headers?: Record<string, string> }) =>
@@ -109,6 +109,17 @@ async function requestSegment(c: RouteCtx): Promise<SegmentDef | null> {
 		throw new HttpError(400, 'seg must be a segment definition as JSON, like {"match":"all","rules":[...]}.');
 	}
 	return checkSegment(def);
+}
+
+// The funnel a custom_funnel request runs: a saved one, looked up in this game only.
+async function requestFunnel(c: RouteCtx): Promise<FunnelDef | null> {
+	const id = c.url.searchParams.get("funnel") || null;
+	if (!id) return null;
+	if (!NAME.test(id)) throw new HttpError(400, "funnel must be a saved funnel's id.");
+	const saved = await getSaved(c.env.DB, "funnel", c.params.game, id);
+	if (!saved)
+		throw new HttpError(404, `No funnel "${id}" in this game. GET /api/games/${c.params.game}/funnels lists them.`);
+	return saved.def;
 }
 
 async function metricCtx(c: RouteCtx): Promise<Ctx> {
@@ -289,6 +300,22 @@ export async function segmentCount(c: RouteCtx): Promise<Response> {
 	return json({ installs, from, to });
 }
 
+// --- saved funnels
+
+export async function funnels(c: RouteCtx): Promise<Response> {
+	return json({ funnels: await listSaved(c.env.DB, "funnel", c.params.game) });
+}
+
+export async function saveFunnel(c: RouteCtx): Promise<Response> {
+	const b = await body(c.req);
+	return json({ funnel: await putSaved(c.env.DB, "funnel", c.params.game, c.params.funnel, b.name, b.def) });
+}
+
+export async function deleteFunnel(c: RouteCtx): Promise<Response> {
+	await deleteSaved(c.env.DB, "funnel", c.params.game, c.params.funnel);
+	return json({ ok: true });
+}
+
 export async function saveDashboard(c: RouteCtx): Promise<Response> {
 	const { req, env } = c;
 	const id = c.params.game;
@@ -354,7 +381,7 @@ export async function readGame(c: RouteCtx): Promise<Response> {
 }
 
 export async function metric(c: RouteCtx): Promise<Response> {
-	return json(await runMetric(await metricCtx(c), c.params.metric));
+	return json(await runMetric({ ...(await metricCtx(c)), funnel: await requestFunnel(c) }, c.params.metric));
 }
 
 export async function gameLive(c: RouteCtx): Promise<Response> {
