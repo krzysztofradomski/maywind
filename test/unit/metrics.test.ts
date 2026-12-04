@@ -6,15 +6,18 @@ import type { HealthReport as AdminHealth, Game } from "../../admin/src/lib.ts";
 import { METRICS } from "../../src/catalogue.ts";
 import { DEMO_PARTS } from "../../src/demo.ts";
 import {
+	addDays,
 	type HealthReport,
 	type Insight,
 	LAST_EVENT_SQL,
 	type live,
+	runMetric,
 	type SeriesResult,
 	type Summary,
 	type TableResult,
 } from "../../src/metrics.ts";
-import { api, batch, type Created, env, now, post, send, useWorker } from "../worker.ts";
+import type { SegmentDef } from "../../src/segments.ts";
+import { api, batch, type Created, env, now, post, send, today, useWorker } from "../worker.ts";
 
 type Live = Awaited<ReturnType<typeof live>>;
 
@@ -73,6 +76,20 @@ test("the demo game seeds and every metric runs with every breakdown", async () 
 					m.id,
 				);
 			}
+			// Every metric runs narrowed to a segment too (spent >= 0 is everyone, so the SQL runs on real rows).
+			const segment: SegmentDef = { match: "all", rules: [{ kind: "spent", op: ">=", amount: 0 }] };
+			const narrowed = await runMetric(
+				{
+					db: env.DB,
+					id: "demo",
+					f: { from: addDays(today, -29), to: today },
+					dim: dim ?? null,
+					event: m.event === "custom" ? "shop:*" : null,
+					segment,
+				},
+				m.id,
+			);
+			assert.equal(narrowed.kind, m.kind, `${m.id} by ${dim} with a segment`);
 		}
 	}
 	// The demo game has data for all of these, so the numbers are read as numbers; a gap would fail the comparison.
