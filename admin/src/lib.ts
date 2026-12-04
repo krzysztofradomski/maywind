@@ -38,7 +38,10 @@ export async function api<T = unknown>(path: string, init?: { method?: string; b
 	return data as T;
 }
 
-// Fetches `path` and refetches when it changes. Keeps showing the previous data while the next loads.
+const scope = (p: string | null) => p?.split("?")[0];
+
+// Fetches `path` and refetches when it changes. When only the query changes (the part after `?`), keeps showing the
+// previous data, as stale, while the next loads; when the path itself changes (another game), shows none.
 export function useApi<T>(path: string | null, refreshMs = 0) {
 	const [state, set] = useState<{ data: T | null; error: string | null; loading: boolean; path: string | null }>({
 		data: null,
@@ -54,7 +57,8 @@ export function useApi<T>(path: string | null, refreshMs = 0) {
 		api<T>(path).then(
 			(data) => alive && set({ data, error: null, loading: false, path }),
 			(e: Error) =>
-				alive && set((s) => ({ data: s.path === path ? s.data : null, error: e.message, loading: false, path })),
+				alive &&
+				set((s) => ({ data: scope(s.path) === scope(path) ? s.data : null, error: e.message, loading: false, path })),
 		);
 		const timer = refreshMs ? setInterval(() => setTick((t) => t + 1), refreshMs) : 0;
 		return () => {
@@ -62,9 +66,9 @@ export function useApi<T>(path: string | null, refreshMs = 0) {
 			clearInterval(timer);
 		};
 	}, [path, tick]);
-	// What the state holds belongs to the path it was fetched for: after the path changes, that is not this one, and
+	// What the state holds belongs to the path it was fetched for: after the path (not just its query) changes, that is not this one, and
 	// switching games must never show the old game's report while the new one loads.
-	const mine = state.path === path;
+	const mine = scope(state.path) === scope(path);
 	const data = mine ? state.data : null;
 	return {
 		data,

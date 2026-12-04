@@ -1194,6 +1194,46 @@ test("the SDK list shows the busiest 20 and says how many more there were", asyn
 	assert.match(text(card), /and 3 more/);
 });
 
+test("useApi keeps the previous data, as stale, when only the query changes", async () => {
+	const g = await server<Created>("/api/games", { method: "POST", body: { name: "Query Only" } });
+	await ingest(g.key, `install-${g.id}`, [{ type: "design", name: "kept:event" }]);
+	await mount((_c, h) => h("div", null));
+	const parts = charts;
+	const root = appRoot();
+	const { h, render } = preact;
+	const shown: [query: string, firstEvent: string | null, stale: boolean][] = [];
+	const Probe = ({ query }: { query: string }) => {
+		const r = parts.useApi(`/games/${g.id}/health?${query}`) as {
+			data: { events: { name: string }[] } | null;
+			stale: boolean;
+		};
+		shown.push([query, r.data?.events[0]?.name ?? null, r.stale]);
+		return null;
+	};
+	render(h(Probe, { query: "a=1" }), root);
+	await until(() => shown.some(([q, n]) => q === "a=1" && n === "kept:event"), "the first report");
+	// Hold the second request back, so the render in between is certain to happen.
+	const fetchNow = globalThis.fetch;
+	let release: () => void = () => {};
+	const held = new Promise<void>((r) => {
+		release = r;
+	});
+	const slow: typeof fetch = async (input, init) => {
+		if ((input instanceof Request ? input.url : String(input)).includes("a=2")) await held;
+		return fetchNow(input, init);
+	};
+	Object.assign(globalThis, { fetch: slow });
+	render(h(Probe, { query: "a=2" }), root);
+	await until(() => shown.some(([q, n, st]) => q === "a=2" && n === "kept:event" && st), "the old data, stale");
+	Object.assign(globalThis, { fetch: fetchNow });
+	release();
+	await until(() => shown.some(([q, n, st]) => q === "a=2" && n === "kept:event" && !st), "the second report");
+	assert.ok(
+		shown.some(([q, n, st]) => q === "a=2" && n === "kept:event" && st),
+		"between the two, the old data showed as stale",
+	);
+});
+
 test("useApi never shows the data of the path it had before", async () => {
 	const one = await server<Created>("/api/games", { method: "POST", body: { name: "Switch One" } });
 	const two = await server<Created>("/api/games", { method: "POST", body: { name: "Switch Two" } });
