@@ -1,5 +1,5 @@
 import { METRIC } from "./catalogue.ts";
-import { contains, type Principal, type Role, type ShareAsk } from "./roles.ts";
+import { can, contains, type Principal, type Role, type ShareAsk } from "./roles.ts";
 import { listSaved } from "./saved.ts";
 
 export { type Action, can, type Principal, type Role, seesGame } from "./roles.ts";
@@ -245,13 +245,35 @@ export const SHARE_HEADER = "x-maywind-share";
 /** A share link's token: mws_ and 32 random bytes as hex. It is shown once, in the link, and stored as its hash. */
 const SHARE_TOKEN = /^mws_[0-9a-f]{64}$/;
 
-/** The principal a share link's token stands for, or null when no live link has it: unknown, revoked, expired, or
- *  its dashboard deleted. It reads one game as a viewer, without writes, and only what its dashboard shows. */
+/** Who made a share link, as shares.created_by stores it: the admin token, or a member by id. The two can't be
+ *  confused: a member's id is always behind the prefix. */
+export const sharedBy = (p: Principal) => (p.kind === "admin_token" ? "admin_token" : `user:${p.id}`);
+
+// Whether a link's maker could still make it (R3-22): the admin token while the deployment has one; a member while
+// they are enabled and can analyse the link's game. Anything else stored there is no maker at all.
+async function makerMayShare(env: Env, by: string, game: string): Promise<boolean> {
+	if (by === "admin_token") return !!env.ADMIN_TOKEN;
+	if (!by.startsWith("user:")) return false;
+	const id = by.slice(5);
+	const user = await env.DB.prepare("SELECT role, games, disabled_at FROM users WHERE id = ?")
+		.bind(id)
+		.first<Pick<SessionUser, "role" | "games" | "disabled_at">>();
+	const games = user && user.disabled_at === null ? parseGames(user.games) : null;
+	return (
+		!!user &&
+		games !== null &&
+		can({ kind: "user", id, name: "", role: user.role, games, write: true }, "analyse", game)
+	);
+}
+
+/** The principal a share link's token stands for, or null when no live link has it: unknown, revoked, expired, its
+ *  dashboard deleted, or its maker no longer able to make it. It reads one game as a viewer, without writes, and only
+ *  what its dashboard shows. */
 export async function authenticateShare(env: Env, token: string): Promise<Principal | null> {
 	if (!SHARE_TOKEN.test(token)) return null;
 	// Looked up by hash across games, as API tokens are; the dashboard is joined in its own game only.
 	const row = await env.DB.prepare(
-		`SELECT s.id, s.project_id, s.dashboard, s.expires_at, s.revoked_at, d.layout FROM shares s
+		`SELECT s.id, s.project_id, s.dashboard, s.created_by, s.expires_at, s.revoked_at, d.layout FROM shares s
 		 JOIN dashboards d ON d.project_id = s.project_id AND d.id = s.dashboard WHERE s.token_hash = ?`,
 	)
 		.bind(await digest(token))
@@ -259,11 +281,13 @@ export async function authenticateShare(env: Env, token: string): Promise<Princi
 			id: string;
 			project_id: string;
 			dashboard: string;
+			created_by: string;
 			expires_at: number | null;
 			revoked_at: number | null;
 			layout: string;
 		}>();
 	if (!row || row.revoked_at !== null || (row.expires_at !== null && row.expires_at <= Date.now())) return null;
+	if (!(await makerMayShare(env, row.created_by, row.project_id))) return null;
 	const asks = await shareAsks(env.DB, row.project_id, JSON.parse(row.layout) as Record<string, unknown>[]);
 	return {
 		kind: "share",

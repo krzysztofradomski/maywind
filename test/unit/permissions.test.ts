@@ -87,9 +87,12 @@ for (const route of ROUTES) {
 			const tokenRefused =
 				principal.kind === "api_token" &&
 				((route.method !== "GET" && route.path.startsWith("/users")) ||
-					(route.method === "POST" && route.path === "/tokens"));
+					(route.method === "POST" && route.path === "/tokens") ||
+					(route.method === "POST" && route.path === "/games/:game/shares"));
 			if (tokenRefused && route.path.startsWith("/users"))
 				assert.equal(onA.body.error, "Manage members while signed in.");
+			if (tokenRefused && route.path === "/games/:game/shares")
+				assert.equal(onA.body.error, "Create share links while signed in.");
 			const allowed = tokenRefused
 				? false
 				: role === "read-only token"

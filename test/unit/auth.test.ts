@@ -425,7 +425,7 @@ describe("share links", () => {
 			.bind(JSON.stringify(layout))
 			.run();
 		await env.DB.prepare(
-			"INSERT INTO shares (project_id, id, token_hash, dashboard, created_by, created_at) VALUES ('A', 's1', ?, 'shown', 'u', 0)",
+			"INSERT INTO shares (project_id, id, token_hash, dashboard, created_by, created_at) VALUES ('A', 's1', ?, 'shown', 'admin_token', 0)",
 		)
 			.bind(hash)
 			.run();
@@ -465,6 +465,19 @@ describe("share links", () => {
 		assert.equal(await authenticateShare(env, token), null);
 		await env.DB.prepare("UPDATE shares SET revoked_at = NULL WHERE id = 's1'").run();
 		assert.ok(await authenticateShare(env, token));
+		// The maker is read from created_by: a member by "user:" and id, or the admin token. Nothing else is a maker.
+		assert.equal(await authenticateShare({ ...env, ADMIN_TOKEN: "" }, token), null, "the admin token is gone");
+		await env.DB.prepare(
+			"INSERT INTO users (id, email, name, role, games, created_at) VALUES ('admin_token', 'm@example.test', 'M', 'owner', '*', 0)",
+		).run();
+		for (const by of ["admin_token", "user:admin_token", "u", "user:", "user:nobody"]) {
+			await env.DB.prepare("UPDATE shares SET created_by = ? WHERE id = 's1'").bind(by).run();
+			const works = by === "admin_token" || by === "user:admin_token";
+			assert.equal(!!(await authenticateShare(env, token)), works, by);
+		}
+		// A member whose id reads like the marker is still that member: their link needs no admin token.
+		await env.DB.prepare("UPDATE shares SET created_by = 'user:admin_token' WHERE id = 's1'").run();
+		assert.ok(await authenticateShare({ ...env, ADMIN_TOKEN: "" }, token));
 		await env.DB.prepare("DELETE FROM dashboards WHERE id = 'shown'").run();
 		assert.equal(await authenticateShare(env, token), null);
 	});

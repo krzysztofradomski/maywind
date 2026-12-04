@@ -1379,6 +1379,72 @@ test("a share token is not an API token, and /mcp doesn't take the share header"
 	assert.equal(rpc.status, 401);
 });
 
+test("only a signed-in member or the admin token makes a share link, and it lives while its maker could make it", async () => {
+	await account("share-maker");
+	const set = (sql: string) => env.DB.prepare(`UPDATE users SET ${sql} WHERE id = 'share-maker'`).run();
+	await set("role = 'editor'");
+	const cookie = `mw_session=${await userSession(env, "share-maker", 0)}`;
+	await api("/games/A/dashboards/share_maker", { method: "PUT", body: { name: "Maker", layout: [{ metric: "dau" }] } });
+	const made = await api<ShareLink & Refusal>("/games/A/shares", {
+		method: "POST",
+		token: null,
+		headers: { cookie },
+		body: { dashboard: "share_maker" },
+	});
+	assert.equal(made.status, 201, made.body.error);
+	const token = made.body.link.split("#/s/")[1];
+	const row = await env.DB.prepare("SELECT created_by FROM shares WHERE id = ?")
+		.bind(made.body.id)
+		.first<{ created_by: string }>();
+	assert.equal(row?.created_by, "user:share-maker", "a member, told apart from the admin token");
+	const status = async () => (await asShare(token, "/me")).status;
+	assert.equal(await status(), 200);
+	for (const [change, back] of [
+		["disabled_at = 1", "disabled_at = NULL"],
+		["role = 'viewer'", "role = 'editor'"],
+		["games = '[\"B\"]'", "games = '[\"A\"]'"],
+	]) {
+		await set(change);
+		assert.equal(await status(), 404, change);
+		await set(back);
+		assert.equal(await status(), 200, back);
+	}
+	await env.DB.prepare("DELETE FROM users WHERE id = 'share-maker'").run();
+	assert.equal(await status(), 404, "a deleted maker");
+
+	// An API token, even one that writes, never makes a link: a link would outlive and exceed it.
+	const writer = "mw_share_writer_secret";
+	await env.DB.prepare(
+		"INSERT INTO api_tokens (id, hash, name, role, games, write, created_at) VALUES ('share_writer', ?, 'w', 'admin', '*', 1, 0)",
+	)
+		.bind(await hashOf(writer))
+		.run();
+	const refused = await api<Refusal>("/games/A/shares", {
+		method: "POST",
+		token: writer,
+		body: { dashboard: "share_maker" },
+	});
+	assert.equal(refused.status, 403);
+	assert.equal(refused.body.error, "Create share links while signed in.");
+	assert.equal((await api("/games/A/shares", { token: writer })).status, 200, "it may still list them");
+
+	// The admin token's links live while the deployment has an admin token.
+	const s = await shared("A", "share_admin", [{ metric: "dau" }]);
+	assert.equal(
+		(await env.DB.prepare("SELECT created_by FROM shares WHERE id = ?").bind(s.id).first<{ created_by: string }>())
+			?.created_by,
+		"admin_token",
+	);
+	assert.equal((await asShare(s.token, "/me")).status, 200);
+	const saved = env.ADMIN_TOKEN;
+	env.ADMIN_TOKEN = "";
+	try {
+		assert.equal((await asShare(s.token, "/me")).status, 404);
+	} finally {
+		env.ADMIN_TOKEN = saved;
+	}
+});
+
 test("a template saved in game A creates the same layout in game B", async () => {
 	await api("/games/A/segments/tpl_seg", { method: "PUT", body: { name: "Only in A", def: LINUX } });
 	await api("/games/A/funnels/tpl_fn", { method: "PUT", body: { name: "Only in A", def: OPEN_BUY } });

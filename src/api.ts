@@ -1,7 +1,7 @@
 // Admin JSON API handlers and sign-in, used by the admin app.
 
 import { isPlatform, isRuntime, NAME, PLATFORMS, RUNTIMES } from "../sdk/wire.ts";
-import { COOKIE, digest, same, seesGame, sessionResponse, sessionValue, signIn } from "./auth.ts";
+import { COOKIE, digest, same, seesGame, sessionResponse, sessionValue, sharedBy, signIn } from "./auth.ts";
 import { type Dim, METRIC } from "./catalogue.ts";
 import { ConfigError, deleteExperiment, getConfig, listExperiments, publishConfig, saveExperiment } from "./config.ts";
 import { eraseProject, listProjects, projectQuery, randomHex, renameProject, setUpGame } from "./db.ts";
@@ -439,7 +439,7 @@ export async function createShare(c: RouteCtx): Promise<Response> {
 		`INSERT INTO shares (project_id, id, token_hash, dashboard, created_by, created_at, expires_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 	)
-		.bind(game, id, await digest(token), dashboard, c.p.id ?? c.p.kind, Date.now(), expires_at)
+		.bind(game, id, await digest(token), dashboard, sharedBy(c.p), Date.now(), expires_at)
 		.run();
 	return json({ id, dashboard, expires_at, link: `${c.url.origin}/#/s/${token}` }, { status: 201 });
 }

@@ -541,6 +541,14 @@ export function managesTeamWhileSignedIn(p: Principal, need: Action | "public", 
 	return need !== "manage_team" || method === "GET" || p.kind === "user" || p.kind === "admin_token";
 }
 
+// False when the principal may not make a share link: only members and the admin token do (R3-22). A link lives
+// while its maker could still make it (see authenticateShare), so one made by a token or a link would outlive it.
+function sharesWhileSignedIn(p: Principal, route: Route): boolean {
+	return (
+		!(route.method === "POST" && route.path === "/games/:game/shares") || p.kind === "user" || p.kind === "admin_token"
+	);
+}
+
 // What a share link may read: its game's name, its own dashboard, and (see shareAsked) what that dashboard's charts ask.
 const SHARE_READS = new Set(["GET /me", "GET /games/:game", "GET /games/:game/dashboards"]);
 const SHARE_METRIC = "GET /games/:game/metrics/:metric";
@@ -603,6 +611,7 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 	}
 	// Only a signed-in member or the admin token manages members: links and accounts would outlive a token or share.
 	if (!managesTeamWhileSignedIn(p, route.need, req.method)) throw new HttpError(403, "Manage members while signed in.");
+	if (!sharesWhileSignedIn(p, route)) throw new HttpError(403, "Create share links while signed in.");
 	if (!shareMayUse(route, params, url, p))
 		throw new HttpError(403, "A share link shows its own dashboard's charts only, as they are drawn there.");
 	if (!can(p, route.need, params.game)) throw new HttpError(403, "Your role can't do that.");
