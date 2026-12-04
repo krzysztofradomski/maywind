@@ -646,6 +646,28 @@ fn windows_home(s: &str) -> bool {
 		&& slash(b[8])
 }
 
+/// R2-38, one scan over what follows `://`, as sdk/wire.ts does it. The authority runs to the first `/`; the query
+/// starts at the first `?` or `#`. An `@` in the authority at or after that start can't be told apart from an `@` in a
+/// query, so all of the URL goes. Otherwise credentials go, through the last `@` of the authority, then the query.
+fn redact_url(url: &str) -> std::borrow::Cow<'_, str> {
+	let b = url.as_bytes();
+	let (mut query, mut at, mut i) = (None, None, 0);
+	while i < b.len() && b[i] != b'/' {
+		match b[i] {
+			b'@' if query.is_some() => return "redacted".into(),
+			b'@' => at = Some(i),
+			b'?' | b'#' if query.is_none() => query = Some(i),
+			_ => {}
+		}
+		i += 1;
+	}
+	// No query in the authority: it starts in the path, if anywhere.
+	let query = query
+		.or_else(|| b[i..].iter().position(|&c| c == b'?' || c == b'#').map(|q| i + q))
+		.unwrap_or(b.len());
+	url[at.map_or(0, |a| a + 1)..query].into()
+}
+
 /// The same bounded scheme and sequential path replacements as sdk/wire.ts.
 fn redact_error_text(s: &str) -> String {
 	let mut urls = String::new();
@@ -659,23 +681,11 @@ fn redact_error_text(s: &str) -> String {
 				.take_while(|b| b.is_ascii_alphanumeric() || b"+.-".contains(b))
 				.count();
 			if rest[scheme..].starts_with("://") {
-				// The URL runs to whitespace: its authority to the first `/` (a `?`, `#` or `)` there may be part of
-				// a password), then its path, `)` included, so a `)` can't end it before its query.
+				// The URL runs to whitespace, `)` included, so a `)` can't end it before its query.
 				let host = scheme + 3;
-				let to =
-					|from: usize, stop: fn(char) -> bool| from + rest[from..].find(stop).unwrap_or(rest.len() - from);
-				let path = to(host, |c| js_space(c) || c == '/');
-				let end = to(path, js_space);
-				// Credentials first, everything up to the last @ in the authority; then only the host characters
-				// that lead what remains, so an @ in a query or fragment can't pass the rest of it off as a host;
-				// then the query and fragment.
-				let from = rest[host..path].rfind('@').map_or(host, |at| host + at + 1);
-				let name = rest[from..path]
-					.find(|c: char| c.is_ascii() && !(c.is_ascii_alphanumeric() || "._~%:[]-".contains(c)))
-					.map_or(path, |n| from + n);
+				let end = host + rest[host..].find(js_space).unwrap_or(rest.len() - host);
 				urls.push_str(&rest[..host]);
-				urls.push_str(&rest[from..name]);
-				urls.push_str(rest[path..end].split(['?', '#']).next().unwrap());
+				urls.push_str(&redact_url(&rest[host..end]));
 				rest = &rest[end..];
 				continue;
 			}

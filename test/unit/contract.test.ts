@@ -217,9 +217,10 @@ test("home folders with spaces, at the end of the text, and URL credentials are 
 		["https://user:pass@x.test/a", "https://x.test/a"],
 		["https://user:p@ss@x.test/a?k=1 ftp://anon@host/b", "https://x.test/a ftp://host/b"],
 		["https://x.test/a@b", "https://x.test/a@b"],
-		// Credentials go before the query and fragment are cut: a `?`, `#` or `)` in them doesn't end the host.
-		["https://user:pa#ss@x.test/a", "https://x.test/a"],
-		["https://u:p?q@x.test/a?t=1", "https://x.test/a"],
+		// Credentials go before the query and fragment are cut: a `)` in them doesn't end the host. A `?` or `#` before
+		// an @ in the authority makes the URL ambiguous (R2-38), so all of it goes.
+		["https://user:pa#ss@x.test/a", "https://redacted"],
+		["https://u:p?q@x.test/a?t=1", "https://redacted"],
 		["https://u:p)q@x.test/a", "https://x.test/a"],
 		["https://x.test/a?b=c@d", "https://x.test/a"],
 		["f\u0130le:///C:/Users/ana/x", "f\u0130le:///~\\x"],
@@ -242,38 +243,84 @@ test("home folders with spaces, at the end of the text, and URL credentials are 
 	assert.equal(cleanDetail("a\r\n\u0301b\r\u{1F3FB}c"), "a\n\u0301b\n\u{1F3FB}c");
 });
 
-test("an @ in a query or fragment, or a ) in a path, never lets the query through", () => {
+test("R2-38: an @ at or after the authority's first ? or # redacts the whole URL; one rule in every SDK", () => {
 	const contracted = [...contract().cleanDetail, ...contract().cleanMessage];
-	const inContract = (input: string) =>
+	const cases = [
+		["https://user:pa#ss@x.test/a", "https://redacted"],
+		["https://u:p?q@x.test/a?t=1", "https://redacted"],
+		["https://u:p)q@x.test/a", "https://x.test/a"],
+		["https://x.test/a?b=c@d", "https://x.test/a"],
+		["https://x.test?email=ana@mail.test&token=SECRET", "https://redacted"],
+		["https://x.test#state=a@b&access_token=SECRET", "https://redacted"],
+		["https://x.test?e=a@b/c&t=SECRET", "https://redacted"],
+		["(see https://x.test?e=a@b&sig=SECRET)", "(see https://redacted"],
+		["https://[::1]?e=a@b&t=SECRET", "https://redacted"],
+		["https://x.test\\?e=a@b&t=SECRET", "https://redacted"],
+		["ws://u:p@h?x@y&t=SECRET", "ws://redacted"],
+		["https://user:pw@[::1]:8080/a?t=1", "https://[::1]:8080/a"],
+		// The path runs to whitespace: a ) in it doesn't end the URL before its query.
+		["https://x.test/a(b)?t=SECRET", "https://x.test/a(b)"],
+		["https://x.test/a)?t=SECRET", "https://x.test/a)"],
+		["https://x.test/a@b", "https://x.test/a@b"],
+		["(see https://user:pw@x.test/a)", "(see https://x.test/a)"],
+		["(see https://x.test/a?t=1)", "(see https://x.test/a"],
+		// A / in the query or fragment of a path-less URL doesn't start a path.
+		["https://x.test?next=/a&t=SECRET", "https://x.test"],
+		["https://x.test#/a&t=SECRET", "https://x.test"],
+		["https://u:p@x.test?next=/a&t=SECRET", "https://x.test"],
+		// Only ASCII letters start a scheme: the Kelvin sign and the long s are not k and s.
+		["\u212a://u:p@x.test/a?t=SECRET", "\u212a://u:p@x.test/a?t=SECRET"],
+		["http\u017f://u:p@x.test/a", "http\u017f://u:p@x.test/a"],
+	];
+	for (const [input, expect] of cases) {
+		for (const clean of [cleanDetail, cleanMessage]) assert.equal(clean(input), expect, input);
 		assert.ok(
 			contracted.some((c) => c.input === input),
 			`contract case: ${input}`,
 		);
-	// After the last @ only host characters stay, so an @ in a query can't pass the rest of it off as a host.
-	for (const input of [
-		"https://x.test?email=ana@mail.test&token=SECRET",
-		"https://x.test#state=a@b&access_token=SECRET",
-		"(see https://x.test?e=a@b&sig=SECRET)",
-		"https://[::1]?e=a@b&t=SECRET",
-		"https://x.test\\?e=a@b&t=SECRET",
-		"ws://u:p@h?x@y&t=SECRET",
-		// The path runs to whitespace: a ) in it doesn't end the URL before its query.
-		"https://x.test/a(b)?t=SECRET",
-		"https://x.test/a)?t=SECRET",
-	]) {
-		for (const clean of [cleanDetail, cleanMessage]) assert.doesNotMatch(clean(input), /SECRET/, input);
-		inContract(input);
 	}
-	assert.equal(cleanDetail("https://x.test/a(b)?t=SECRET"), "https://x.test/a(b)");
-	assert.equal(cleanDetail("https://x.test/a)?t=SECRET"), "https://x.test/a)");
-	assert.equal(cleanDetail("https://user:pw@[::1]:8080/a?t=1"), "https://[::1]:8080/a");
-	assert.doesNotMatch(cleanDetail("(see https://x.test/a?t=1)"), /t=1/);
-	inContract("(see https://x.test/a?t=1)");
-	// Only ASCII letters start a scheme: the Kelvin sign and the long s are not k and s.
-	for (const input of ["\u212a://u:p@x.test/a?t=SECRET", "http\u017f://u:p@x.test/a"]) {
-		assert.equal(cleanDetail(input), input);
-		inContract(input);
-	}
+});
+
+// A small seeded generator (mulberry32), so a failure names a URL that reproduces.
+const random = (seed: number) => () => {
+	seed = (seed + 0x6d2b79f5) | 0;
+	let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+	t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+	return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+// URLs with the marker `SECRET` in their userinfo, query or fragment, among `@ / ? # )`. Userinfo never holds a `/` or
+// a space: such a password isn't a valid URL, and the README says it may survive.
+const secretURLs = (count: number, seed: number): string[] => {
+	const next = random(seed);
+	const pick = <T>(xs: readonly T[]): T => xs[Math.floor(next() * xs.length)];
+	const marks = ["@", "/", "?", "#", ")", "(", "a", "b.c", ":", "=", "&", "%40", "x@y"];
+	const noSlash = marks.filter((m) => m !== "/");
+	const part = (secret: boolean, allowed: readonly string[]) => {
+		const bits = Array.from({ length: Math.floor(next() * 6) }, () => pick(allowed));
+		if (secret) bits.splice(Math.floor(next() * (bits.length + 1)), 0, "SECRET");
+		return bits.join("");
+	};
+	return Array.from({ length: count }, () => {
+		const where = Array.from({ length: 1 + Math.floor(next() * 3) }, () => pick(["user", "query", "fragment"]));
+		const user = where.includes("user") || next() < 0.3 ? `${part(where.includes("user"), noSlash)}@` : "";
+		const host = pick(["x.test", "[::1]:8080", "h", "", "x.test:1", part(false, noSlash)]);
+		// Half the URLs have no path, so a / in their query or fragment comes before any path.
+		const path = next() < 0.5 ? "" : `/${part(false, marks)}`;
+		const query = where.includes("query") || next() < 0.3 ? `?${part(where.includes("query"), marks)}` : "";
+		const hash = where.includes("fragment") || next() < 0.3 ? `#${part(where.includes("fragment"), marks)}` : "";
+		const url = `${pick(["https", "ws", "x", "HTTP", "a+b.c-d"])}://${user}${host}${path}${query}${hash}`;
+		return pick([url, `(see ${url})`, `at ${url} next`, `${url}\n${url}`]);
+	});
+};
+
+test("property: no URL keeps the secret from its userinfo, query or fragment", () => {
+	const urls = secretURLs(20_000, 38);
+	assert.ok(urls.every((url) => url.includes("SECRET")));
+	const slashAfterQuery = urls.filter((url) => /:\/\/[^/\s]*[?#]\S*\//.test(url));
+	assert.ok(slashAfterQuery.length > 1000, "path-less URLs with a / in their query or fragment");
+	for (const url of urls)
+		for (const clean of [cleanDetail, cleanMessage]) assert.doesNotMatch(clean(url), /SECRET/, url);
 });
 
 test("redaction stays linear on 4 million characters of adversarial input", () => {

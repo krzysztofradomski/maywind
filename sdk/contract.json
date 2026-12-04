@@ -218,11 +218,11 @@
 		},
 		{
 			"input": "https://user:pa#ss@x.test/a",
-			"expect": "https://x.test/a"
+			"expect": "https://redacted"
 		},
 		{
 			"input": "https://u:p?q@x.test/a?t=1",
-			"expect": "https://x.test/a"
+			"expect": "https://redacted"
 		},
 		{
 			"input": "https://u:p)q@x.test/a",
@@ -234,31 +234,51 @@
 		},
 		{
 			"input": "https://x.test?email=ana@mail.test&token=SECRET",
-			"expect": "https://mail.test"
+			"expect": "https://redacted"
 		},
 		{
 			"input": "https://x.test#state=a@b&access_token=SECRET",
-			"expect": "https://b"
+			"expect": "https://redacted"
+		},
+		{
+			"input": "https://x.test?e=a@b/c&t=SECRET",
+			"expect": "https://redacted"
 		},
 		{
 			"input": "(see https://x.test?e=a@b&sig=SECRET)",
-			"expect": "(see https://b"
+			"expect": "(see https://redacted"
 		},
 		{
 			"input": "https://[::1]?e=a@b&t=SECRET",
-			"expect": "https://b"
+			"expect": "https://redacted"
 		},
 		{
 			"input": "https://x.test\\?e=a@b&t=SECRET",
-			"expect": "https://b"
+			"expect": "https://redacted"
 		},
 		{
 			"input": "ws://u:p@h?x@y&t=SECRET",
-			"expect": "ws://y"
+			"expect": "ws://redacted"
 		},
 		{
 			"input": "https://user:pw@[::1]:8080/a?t=1",
 			"expect": "https://[::1]:8080/a"
+		},
+		{
+			"input": "(see https://user:pw@x.test/a)",
+			"expect": "(see https://x.test/a)"
+		},
+		{
+			"input": "https://x.test?next=/a&t=SECRET",
+			"expect": "https://x.test"
+		},
+		{
+			"input": "https://x.test#/a&t=SECRET",
+			"expect": "https://x.test"
+		},
+		{
+			"input": "https://u:p@x.test?next=/a&t=SECRET",
+			"expect": "https://x.test"
 		},
 		{
 			"input": "https://x.test/a(b)?t=SECRET",

@@ -473,14 +473,21 @@ export function contract() {
 			"https://u:p?q@x.test/a?t=1",
 			"https://u:p)q@x.test/a",
 			"https://x.test/a?b=c@d",
-			// After the last @ only host characters stay: an @ in a query or fragment can't make the rest a host.
+			// R2-38: an @ in the authority at or after its first ? or # can't be told apart from a query, so the
+			// whole URL becomes scheme://redacted.
 			"https://x.test?email=ana@mail.test&token=SECRET",
 			"https://x.test#state=a@b&access_token=SECRET",
+			"https://x.test?e=a@b/c&t=SECRET",
 			"(see https://x.test?e=a@b&sig=SECRET)",
 			"https://[::1]?e=a@b&t=SECRET",
 			"https://x.test\\?e=a@b&t=SECRET",
 			"ws://u:p@h?x@y&t=SECRET",
 			"https://user:pw@[::1]:8080/a?t=1",
+			"(see https://user:pw@x.test/a)",
+			// A / in the query or fragment of a path-less URL doesn't start a path.
+			"https://x.test?next=/a&t=SECRET",
+			"https://x.test#/a&t=SECRET",
+			"https://u:p@x.test?next=/a&t=SECRET",
 			// The path runs to whitespace: a ) in it can't end the URL before its query.
 			"https://x.test/a(b)?t=SECRET",
 			"https://x.test/a)?t=SECRET",

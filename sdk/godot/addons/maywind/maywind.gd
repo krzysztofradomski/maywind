@@ -350,41 +350,40 @@ static func _error_pattern(pattern: String) -> RegEx:
 	return RegEx.create_from_string(pattern.replace(r"\s", ERROR_WHITESPACE))
 
 
-## What a host may hold: ASCII letters and digits, ._~%:[]- and any non-ASCII character.
-static func _is_host_char(c: int) -> bool:
-	var letter := (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
-	return c >= 128 or letter or (c >= 48 and c <= 57) or c in [0x2E, 0x5F, 0x7E, 0x25, 0x3A, 0x5B, 0x5D, 0x2D]
+## R2-38, one scan over what follows ://, as sdk/wire.ts does it. The authority runs to the first /; the query starts
+## at the first ? or #. An @ in the authority at or after that start can't be told apart from an @ in a query, so all
+## of the URL goes. Otherwise credentials go, through the last @ of the authority, then the query.
+static func _redact_url(url: String) -> String:
+	var host := url.find("://") + 3
+	var query := -1
+	var at := -1
+	var i := host
+	while i < url.length() and url[i] != "/":
+		if url[i] == "@":
+			if query >= 0:
+				return url.substr(0, host) + "redacted"
+			at = i
+		elif query < 0 and (url[i] == "?" or url[i] == "#"):
+			query = i
+		i += 1
+	# No query in the authority: it starts in the path, if anywhere.
+	while query < 0 and i < url.length():
+		if url[i] == "?" or url[i] == "#":
+			query = i
+		i += 1
+	if query < 0:
+		query = url.length()
+	var from := host if at < 0 else at + 1
+	return url.substr(0, host) + url.substr(from, query - from)
 
 
 static func _redact_error_text(text: String) -> String:
-	# Match the whole URL first, then redact it in code: one pass, no backtracking. It runs to whitespace: its authority
-	# to the first / (a ?, # or ")" there may be part of a password), then its path, ")" included, so a ")" can't end
-	# it before its query. The scheme's letters are ASCII only, as in sdk/wire.ts.
+	# Match the whole URL first, then redact it in code: one pass, no backtracking. It runs to whitespace, ")"
+	# included, so a ")" can't end it before its query. The scheme's letters are ASCII only, as in sdk/wire.ts.
 	var cleaned := ""
 	var last := 0
 	for m in _error_pattern(r"[A-Za-z][A-Za-z0-9+.-]{0,31}://[^\s]*").search_all(text):
-		var url := m.get_string()
-		# Credentials first: everything up to the last @ in the authority. Then only the host characters that lead
-		# what remains, so an @ in a query or fragment can't pass the rest of it off as a host.
-		var host := url.find("://") + 3
-		var path := url.find("/", host)
-		if path < 0:
-			path = url.length()
-		var from := url.rfind("@", path - 1) + 1
-		if from <= host:
-			from = host
-		var name := from
-		while name < path and _is_host_char(url.unicode_at(name)):
-			name += 1
-		url = url.substr(0, host) + url.substr(from, name - from) + url.substr(path)
-		# Then the query and fragment.
-		var cut := url.length()
-		for mark in ["?", "#"]:
-			var found := url.find(mark)
-			if found >= 0:
-				cut = mini(cut, found)
-		url = url.substr(0, cut)
-		cleaned += text.substr(last, m.get_start() - last) + url
+		cleaned += text.substr(last, m.get_start() - last) + _redact_url(m.get_string())
 		last = m.get_end()
 	cleaned += text.substr(last)
 	return _redact_homes(cleaned)

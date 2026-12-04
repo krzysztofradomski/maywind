@@ -410,41 +410,45 @@ func isControl(_ c: Unicode.Scalar) -> Bool {
 	c.value <= 0x1F || (0x7F...0x9F).contains(c.value) || c.value == 0x2028 || c.value == 0x2029
 }
 
-/// A URL runs to whitespace: its authority to the first `/` (a `?`, `#` or `)` there may be part of a password), then
-/// its path, `)` included, so a `)` can't end it before its query. The match never backtracks, so the work stays
-/// linear. The scheme's letters are spelled out, without the caseless option: ICU's caseless `[a-z]` also matches the
+/// A URL runs to whitespace, `)` included, so a `)` can't end it before its query. The match never backtracks, so the
+/// work stays linear. The scheme's letters are spelled out, without the caseless option: ICU's caseless `[a-z]` also matches the
 /// Kelvin sign and the long s, which JavaScript's doesn't.
 private let urlPattern = try! NSRegularExpression(pattern: #"[A-Za-z][A-Za-z0-9+.-]{0,31}://[^\s\uFEFF]*"#)
 
-/// What a host may hold: ASCII letters and digits, `.-_~%:[]`, and any non-ASCII character.
-private func isHostScalar(_ c: Unicode.Scalar) -> Bool {
-	!c.isASCII || ("a"..."z").contains(c) || ("A"..."Z").contains(c) || ("0"..."9").contains(c)
-		|| "._~%:[]-".unicodeScalars.contains(c)
+/// R2-38, one scan over what follows `://`, as sdk/wire.ts does it. The authority runs to the first `/`; the query
+/// starts at the first `?` or `#`. An `@` in the authority at or after that start can't be told apart from an `@` in a
+/// query, so all of the URL goes. Otherwise credentials go, through the last `@` of the authority, then the query.
+/// Scalars, not characters: a combining mark after `?` must not hide it inside one grapheme.
+private func redactURL(_ url: [Unicode.Scalar]) -> [Unicode.Scalar] {
+	// The scheme has no colon, so the first one ends it.
+	guard let colon = url.firstIndex(of: ":") else { return url }
+	let host = colon + 3
+	var query: Int?
+	var at: Int?
+	var i = host
+	while i < url.count, url[i] != "/" {
+		if url[i] == "@" {
+			if query != nil { return Array(url[..<host]) + "redacted".unicodeScalars }
+			at = i
+		} else if query == nil, url[i] == "?" || url[i] == "#" {
+			query = i
+		}
+		i += 1
+	}
+	// No query in the authority: it starts in the path, if anywhere.
+	let end = query ?? url[i...].firstIndex { $0 == "?" || $0 == "#" } ?? url.count
+	return Array(url[..<host]) + url[(at.map { $0 + 1 } ?? host)..<end]
 }
 
-/// Remove a URL's credentials and anything after its host in the authority, then cut it at its first `?` or `#`.
+/// Redact every URL in the text by R2-38.
 private func redactURLs(_ text: String) -> String {
 	let ns = text as NSString
 	var out = ""
 	var last = 0
 	for m in urlPattern.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-		let url = ns.substring(with: m.range)
-		// Search scalars: a combining mark after `?` must not hide it inside one grapheme.
-		var scalars = Array(url.unicodeScalars)
-		// Credentials first: everything up to the last @ in the authority. The scheme has no colon, so the first ends it.
-		// Then only the host characters that lead what remains, so an @ in a query or fragment can't pass the rest of it
-		// off as a host.
-		if let colon = scalars.firstIndex(of: ":") {
-			let host = colon + 3
-			let path = scalars[host...].firstIndex(of: "/") ?? scalars.endIndex
-			let from = scalars[host..<path].lastIndex(of: "@").map { $0 + 1 } ?? host
-			let name = scalars[from..<path].firstIndex { !isHostScalar($0) } ?? path
-			scalars.removeSubrange(name..<path)
-			scalars.removeSubrange(host..<from)
-		}
-		scalars.removeSubrange((scalars.firstIndex { $0 == "?" || $0 == "#" } ?? scalars.endIndex)...)
+		let url = redactURL(Array(ns.substring(with: m.range).unicodeScalars))
 		out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
-			+ String(String.UnicodeScalarView(scalars))
+			+ String(String.UnicodeScalarView(url))
 		last = m.range.location + m.range.length
 	}
 	return out + ns.substring(from: last)

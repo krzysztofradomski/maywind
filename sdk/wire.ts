@@ -124,21 +124,27 @@ const FILE_HOME = new RegExp(`file:///${WINDOWS}`, "gi");
 const WINDOWS_HOME = new RegExp(WINDOWS, "gi");
 const UNIX_HOME = new RegExp(`/(?:Users|home)/(?:${FOLDER}(?=/)|${AT_END})`, "g");
 
-// A URL runs to whitespace: its authority to the first `/` (a `?`, `#` or `)` there may be part of a password), then
-// its path, `)` included, so a `)` can't end it before its query. The match never backtracks, so the work stays linear.
+// A URL runs to whitespace, `)` included, so a `)` can't end it before its query. The match never backtracks, so the
+// work stays linear.
 const URL_TEXT = /[a-z][a-z0-9+.-]{0,31}:\/\/\S*/gi;
-// What a host may hold: ASCII letters and digits, `.-_~%:[]`, and any non-ASCII character.
-const HOST = /^[\w.~%:[\]\u0080-\uffff-]*/;
 
-// Credentials first, everything up to the last `@` in the authority; then only the host characters that lead what
-// remains, so an `@` in a query or fragment can't pass the rest of it off as a host; then the query and fragment.
+// R2-38, one scan. The authority runs from `://` to the first `/`; the query starts at the first `?` or `#`. An `@` in
+// the authority at or after that start can't be told apart from an `@` in a query, so all of the URL goes. Otherwise
+// credentials go, through the last `@` of the authority, and then the query and fragment.
 const redactURL = (url: string): string => {
 	const host = url.indexOf("://") + 3;
-	const slash = url.indexOf("/", host);
-	const path = slash < 0 ? url.length : slash;
-	const authority = url.slice(host, path);
-	const hostname = HOST.exec(authority.slice(authority.lastIndexOf("@") + 1))?.[0] ?? "";
-	return url.slice(0, host) + hostname + url.slice(path).split(/[?#]/, 1)[0];
+	let query = -1;
+	let at = -1;
+	let i = host;
+	for (; i < url.length && url[i] !== "/"; i++) {
+		if (url[i] === "@") {
+			if (query >= 0) return `${url.slice(0, host)}redacted`;
+			at = i;
+		} else if (query < 0 && (url[i] === "?" || url[i] === "#")) query = i;
+	}
+	// No query in the authority: it starts in the path, if anywhere.
+	for (; query < 0 && i < url.length; i++) if (url[i] === "?" || url[i] === "#") query = i;
+	return url.slice(0, host) + url.slice(at < 0 ? host : at + 1, query < 0 ? url.length : query);
 };
 
 // Query strings, fragments and credentials leave URLs; home folders become `~`. Run on bounded text only.
