@@ -126,6 +126,10 @@ test("only real game keys are counted by the rate limit: a made-up key is refuse
 	const req = (b: unknown) => new Request("http://x/v1/e", { method: "POST", body: JSON.stringify(b) });
 	assert.equal((await handle(req(batch({ key: "pk_made_up" })), watched)).status, 403);
 	assert.equal((await handle(new Request("http://x/v1/c?k=pk_made_up"), watched)).status, 403);
+	assert.equal(
+		(await handle(new Request("http://x/v1/e?k=pk_made_up", { method: "POST", body: "{}" }), watched)).status,
+		403,
+	);
 	assert.deepEqual(counted, []);
 	assert.equal((await handle(req(batch()), watched)).status, 204);
 	assert.equal((await handle(new Request("http://x/v1/c?k=pk_a"), watched)).status, 200);
@@ -356,6 +360,9 @@ test("old /v1/c?k= requests get the same answer as before", async () => {
 	assert.equal(old.status, 200);
 	assert.equal(asked.status, 200);
 	assert.equal(await asked.text(), await old.text());
+	for (const h of ["cache-control", "access-control-allow-origin"]) {
+		assert.equal(asked.headers.get(h), old.headers.get(h), h);
+	}
 	assert.equal((await send("/v1/c")).status, 400);
 	assert.equal((await send("/v1/c?k=pk_nope&p=ios")).status, 403);
 });
@@ -364,15 +371,22 @@ test("old /v1/c?k= requests get the same answer as before", async () => {
 
 const padded = (bytes: number) => JSON.stringify(batch({ pad: "x".repeat(bytes) }));
 
+const unread = () =>
+	new ReadableStream({
+		pull() {
+			throw new Error("the body was read");
+		},
+	});
+const unreadPost = (k: string) =>
+	new Request(`http://x/v1/e?k=${k}`, { method: "POST", body: unread(), duplex: "half" } as RequestInit);
+
+test("with ?k= an empty or over-long key is a 400, without reading the body", async () => {
+	assert.equal((await handle(unreadPost(""), env)).status, 400);
+	assert.equal((await handle(unreadPost("k".repeat(65)), env)).status, 400);
+});
+
 test("with ?k= an unknown key is refused before the body is read, and a limited key too", async () => {
-	const unread = () =>
-		new ReadableStream({
-			pull() {
-				throw new Error("the body was read");
-			},
-		});
-	const req = (k: string) =>
-		new Request(`http://x/v1/e?k=${k}`, { method: "POST", body: unread(), duplex: "half" } as RequestInit);
+	const req = unreadPost;
 	assert.equal((await handle(req("pk_made_up"), env)).status, 403);
 	const limited = { ...env, LIMITER: { limit: async () => ({ success: false }) } };
 	assert.equal((await handle(req("pk_a"), limited)).status, 429);

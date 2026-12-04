@@ -161,11 +161,12 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 	useEffect(() => {
 		document.title = game ? `${game.name} · Maywind` : "Maywind";
 	}, [game?.name]);
-	// A visitor has one place to be: the demo game.
+	// A visitor has one place to be: the demo game. This runs on every hash change, not only when the game
+	// changes: two quick changes can arrive as one, and the game may be the same before and after.
 	const demoId = account?.demo_id ?? "demo";
 	useEffect(() => {
 		if (viewer && gameId !== demoId) go(`#/g/${demoId}/overview`);
-	}, [viewer, gameId, demoId]);
+	}, [viewer, hash, gameId, demoId]);
 
 	const toggleTheme = () => {
 		const next = theme === "dark" ? "light" : "dark";

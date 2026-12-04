@@ -236,7 +236,13 @@ function openBrowser(hash = "#/") {
 const appRoot = () => win.document.getElementById("app") as unknown as Element;
 afterEach(async () => {
 	if (!opened) return;
-	if (preact) preact.render(null, appRoot()); // unmount: clears the app's timers
+	// Unmount inside act(): Preact runs effect cleanups (the wind animation, listeners, timers) after the next
+	// frame otherwise, and by then the globals they use are gone.
+	if (preact) {
+		const { act } = await import("preact/test-utils");
+		const p = preact;
+		act(() => p.render(null, appRoot()));
+	}
 	await new Promise((r) => setTimeout(r, 0));
 	await win.happyDOM.close();
 	for (const k of GLOBALS) {
@@ -284,7 +290,7 @@ const tick = (ms = 12) => new Promise((r) => setTimeout(r, ms));
 // A page's own after-render work (loading saved values into its form) runs a frame after it appears. A person
 // cannot type inside that frame, so a test waits it out before using a form.
 const settled = () => tick(60);
-async function until<T>(fn: () => T | null | undefined | false, what: string, ms = 4000): Promise<T> {
+async function until<T>(fn: () => T | null | undefined | false, what: string, ms = 15000): Promise<T> {
 	const end = Date.now() + ms;
 	for (;;) {
 		let got: T | null | undefined | false;

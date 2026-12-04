@@ -1034,7 +1034,7 @@ fn read_file(path: &Path) -> Option<String> {
 	fs::read_to_string(path).ok()
 }
 
-/// The key as a query parameter.
+/// A query value, percent-encoded: every byte outside A-Z a-z 0-9 - _ . ~.
 fn encode(s: &str) -> String {
 	s.bytes()
 		.map(|b| match b {

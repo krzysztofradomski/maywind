@@ -473,8 +473,6 @@ static func variant_for(install: String, experiment: Dictionary) -> Variant:
 	return variants[0]
 
 
-## The OS: from Godot's own name for it, or on a web export from the browser's. iPadOS Safari says it is a Mac; a Mac
-## has no touch screen.
 ## The query of a config request: the key and who is asking (contract: configQuery). uri_encode leaves only
 ## A-Z a-z 0-9 - _ . ~, the bytes the TS SDK's cases give.
 static func config_query(key: String, install: String, platform: String, runtime: String, version: String) -> String:
@@ -489,6 +487,8 @@ static func event_query(key: String) -> String:
 	return "k=%s" % key.uri_encode()
 
 
+## The OS: from Godot's own name for it, or on a web export from the browser's. iPadOS Safari says it is a Mac; a Mac
+## has no touch screen.
 static func detect_platform() -> String:
 	if OS.has_feature("web"):
 		if OS.has_feature("web_android"):

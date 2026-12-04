@@ -419,9 +419,19 @@ function onVisibility() {
 	}
 }
 
+// A key with a lone surrogate cannot be put in a URL: encodeURIComponent throws on it, and a send must never throw.
+function encodable(s: string): boolean {
+	try {
+		encodeURIComponent(s);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export function init(o: Options): void {
 	if (opts) return;
-	if (!o.key || !o.version) throw new Error("maywind.init needs key and version");
+	if (!o.key || !o.version || !encodable(o.key)) throw new Error("maywind.init needs key and version");
 	opts = { endpoint: DEFAULT_ENDPOINT, flushInterval: FLUSH_INTERVAL_MS, performance: true, errors: true, ...o };
 	where = detect();
 	opts.endpoint = opts.endpoint.replace(/\/+$/, "");

@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { after, afterEach, before, beforeEach, type TestContext, test } from "node:test";
 import { getPlatformProxy } from "wrangler";
 import type { Options } from "../../sdk/maywind.ts";
-import { SDK_ID } from "../../sdk/wire.ts";
+import { isPlatform, SDK_ID } from "../../sdk/wire.ts";
 import { type Created, handle } from "../worker.ts";
 
 type Sdk = typeof import("../../sdk/maywind.ts");
@@ -263,6 +263,8 @@ test("init needs a key and a version, runs once, and detects Capacitor", async (
 	const game = await newGame();
 	const sdk = await load();
 	assert.throws(() => sdk.init({ key: "", version: "1" }), /key and version/);
+	// A key that cannot go in a URL is as unusable as a missing one, and is refused up front so a send never throws.
+	assert.throws(() => sdk.init({ key: "pk_\uD800", version: "1" }), /key and version/);
 	sdk.design("too-early"); // before init: ignored
 	Object.assign(globalThis, { Capacitor: { isNativePlatform: () => true, getPlatform: () => "ios" } });
 	sdk.init({ key: game.key, version: "1.0.0", endpoint: ENDPOINT });
@@ -986,12 +988,17 @@ test("sdk sends i, p, r, v on the config request, and ?k= on every event post", 
 	assert.equal(net.configs.length, 1);
 	const asked = new URLSearchParams(net.configs[0]);
 	assert.match(net.configs[0], /^k=[^&]+&i=[^&]+&p=[a-z]+&r=browser&v=2\.3\.4$/, "in this order");
+	sdk.design("x");
+	await sdk.flush();
+	const platform = asked.get("p");
+	assert.ok(isPlatform(platform), `${platform} is a platform`);
+	assert.equal(platform, net.posts[0]?.body.platform, "the config request names the platform the batches name");
 	assert.equal(
 		net.configs[0],
 		configQuery({
 			key: game.key,
 			install: "install-abc12345",
-			platform: asked.get("p") as "other",
+			platform,
 			runtime: "browser",
 			version: "2.3.4",
 		}),

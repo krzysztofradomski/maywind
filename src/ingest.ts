@@ -1,7 +1,8 @@
 // The public endpoints games talk to.
 //   POST /v1/e          batched events, as text/plain JSON (no CORS preflight, works with navigator.sendBeacon)
 //   POST /v1/e?k=<key>  the same, with the key in the URL so it is checked before the body is read
-//   GET  /v1/c?k=<key>  the game's remote config and running experiments
+//   GET  /v1/c?k=<key>&i=<install>&p=<platform>&r=<runtime>&v=<version>  the game's remote config and running experiments
+//        (i, p, r and v say who is asking; only k is required)
 // IP addresses and user agents are never read. Country is Cloudflare's two-letter edge lookup or, off Cloudflare
 // (celld), the x-client-country header your TLS proxy sets from its own GeoIP lookup.
 import {

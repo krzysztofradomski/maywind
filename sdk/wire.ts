@@ -64,7 +64,7 @@ export const MAX_FIELD_TEXT = 100;
 /** The most bytes the event endpoint reads from one request whose URL carries the key (`/v1/e?k=<key>`). */
 export const MAX_BODY_BYTES = 4_194_304;
 /** The cap for a request without `?k=` (older builds): the key is only known after the body is read, so it stays small.
- *  Enough for any valid batch of ASCII text. */
+ *  Fits any batch of printable ASCII without quotes or backslashes; JSON escaping can make a batch larger. */
 export const LEGACY_BODY_BYTES = 1_048_576;
 
 // Every byte but A-Z a-z 0-9 - _ . ~ becomes %XX (upper-case hex), so each port's own encoder gives the same bytes.
