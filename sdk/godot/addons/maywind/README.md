@@ -51,6 +51,23 @@ Maywind.error("Boss fight crashed", "critical")  # "info" | "warning" | "error" 
 Names are letters, digits and `_ . : / -`, up to 64 characters; an event that breaks a rule (a misspelt status
 included) is dropped with a warning. Error messages are cut to 300 characters and written to disk at once.
 
+## Event fields
+
+Every event function accepts a last optional `fields: Dictionary = {}` argument:
+
+```gdscript
+Maywind.design("hero:pick", null, {hero = "mage", lvl = 3, boss = true})
+Maywind.progress("level-3", "complete", 980, {hero = "mage"})
+Maywind.error("Boss fight crashed", "critical", {hero = "mage"})
+```
+
+Attach up to 16 named values. Keys are Strings following the event-name rule above (1–64 characters). Values must
+be a String, int, finite float or bool; null, arrays, dictionaries and other types are refused. Too many fields, an
+invalid key or an invalid value drops the whole event with the usual warning. The SDK copies the dictionary when
+queueing and saves it offline as a JSON object. Empty fields are omitted. The server replaces control characters
+in string values with spaces and cuts them to 100 characters; the SDK leaves them unchanged. Existing calls can
+omit the argument; use `null` for preceding optional arguments when needed.
+
 ## Remote config and A/B tests
 
 ```gdscript

@@ -5,7 +5,7 @@ import { createHmac } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { getPlatformProxy } from "wrangler";
-import { batch, handle, type Rpc } from "../worker.ts";
+import { handle, now, type Rpc, today } from "../worker.ts";
 
 const TOKEN = "s3cret";
 let proxy: Awaited<ReturnType<typeof getPlatformProxy<Env>>>;
@@ -35,8 +35,20 @@ before(async () => {
 		"INSERT INTO projects (id, name, created_at, public_key) VALUES ('A', 'Game A', 0, 'pk_a')",
 	).run();
 	await env.KEYS.put("pk_a", "A");
-	const sent = await handle(new Request("http://x/v1/e", { method: "POST", body: JSON.stringify(batch()) }), env);
-	assert.equal(sent.status, 204, "the old schema still takes events");
+	// Seed what the old deployment stored, without asking today's ingest code to write to its schema.
+	const seeded = await env.DB.prepare(
+		`INSERT INTO events (project_id, install_id, session_id, platform, runtime, version, type, name, status, ts, day)
+		 VALUES ('A', 'install-0001', 'session-0001', 'windows', 'browser', '1.0.0', 'progress', 'level-1', 'complete', ?, ?)`,
+	)
+		.bind(now, today)
+		.run();
+	assert.equal(seeded.success, true, "the old schema still takes events");
+	await env.DB.prepare(
+		`INSERT INTO install_log (project_id, install_id, first_day, platform, runtime, version)
+		 VALUES ('A', 'install-0001', ?, 'windows', 'browser', '1.0.0')`,
+	)
+		.bind(today)
+		.run();
 	// Everything from accounts onward, as `wrangler d1 migrations apply` would.
 	await apply(migrations.filter((f) => f >= "0004"));
 });

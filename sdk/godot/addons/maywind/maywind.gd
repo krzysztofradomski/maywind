@@ -34,6 +34,7 @@ const CONFIG_PATH := "/v1/c"
 const MAX_EVENTS := 100
 const MAX_QUEUE := 500
 const MAX_MESSAGE := 300
+const MAX_FIELDS := 16
 const FLUSH_INTERVAL_MS := 10000
 const NEW_SESSION_AFTER_MS := 5 * 60 * 1000
 const EVENT_TYPES := [
@@ -133,39 +134,43 @@ func start(options: Dictionary) -> bool:
 
 
 ## Progress through a stage or level: status "start", "complete" or "fail". value is optional: a score, or seconds.
-func progress(stage: String, status: String, value: Variant = null) -> void:
-	_push({type = "progress", name = stage, status = status, value = value})
+func progress(stage: String, status: String, value: Variant = null, fields: Dictionary = {}) -> void:
+	_push({type = "progress", name = stage, status = status, value = value, fields = fields})
 
 
 ## A custom event, such as design("shop:open") or design("boss:damage", 120). Names: letters, digits and _ . : / -,
 ## up to 64 characters.
-func design(event_name: String, value: Variant = null) -> void:
-	_push({type = "design", name = event_name, value = value})
+func design(event_name: String, value: Variant = null, fields: Dictionary = {}) -> void:
+	_push({type = "design", name = event_name, value = value, fields = fields})
 
 
 ## A real-money purchase. amount is in whole currency units (1.99), currency an ISO code ("USD"). place is optional.
-func purchase(item: String, amount: float, currency: String, place: Variant = null) -> void:
-	_push({type = "business", name = item, value = amount, currency = currency.to_upper(), item = place})
+func purchase(item: String, amount: float, currency: String, place: Variant = null, fields: Dictionary = {}) -> void:
+	_push(
+		{type = "business", name = item, value = amount, currency = currency.to_upper(), item = place, fields = fields}
+	)
 
 
 ## In-game currency given to the player, such as earn("coins", 50, "level_reward").
-func earn(currency: String, amount: float, where: Variant = null) -> void:
-	_push({type = "resource", name = currency, status = "source", value = amount, item = where})
+func earn(currency: String, amount: float, where: Variant = null, fields: Dictionary = {}) -> void:
+	_push({type = "resource", name = currency, status = "source", value = amount, item = where, fields = fields})
 
 
 ## In-game currency the player spent, such as spend("coins", 200, "powerup").
-func spend(currency: String, amount: float, where: Variant = null) -> void:
-	_push({type = "resource", name = currency, status = "sink", value = amount, item = where})
+func spend(currency: String, amount: float, where: Variant = null, fields: Dictionary = {}) -> void:
+	_push({type = "resource", name = currency, status = "sink", value = amount, item = where, fields = fields})
 
 
 ## An ad event: action "show", "click", "reward" or "fail". revenue is optional, in your main currency.
-func ad(placement: String, action: String, network: Variant = null, revenue: Variant = null) -> void:
-	_push({type = "ad", name = placement, status = action, value = revenue, item = network})
+func ad(
+	placement: String, action: String, network: Variant = null, revenue: Variant = null, fields: Dictionary = {}
+) -> void:
+	_push({type = "ad", name = placement, status = action, value = revenue, item = network, fields = fields})
 
 
 ## An error, cut to 300 characters: severity "info", "warning", "error" or "critical". Written to disk at once.
-func error(message: String, severity: String = "error") -> void:
-	_push({type = "error", name = message.substr(0, MAX_MESSAGE), status = severity})
+func error(message: String, severity: String = "error", fields: Dictionary = {}) -> void:
+	_push({type = "error", name = message.substr(0, MAX_MESSAGE), status = severity, fields = fields})
 	_save()
 
 
@@ -277,6 +282,24 @@ func problem(e: Dictionary) -> String:
 		return "resource needs a value > 0"
 	if type == "perf" and (not number or value < 0):
 		return "perf needs a value >= 0"
+	return _fields_problem(e.fields) if e.has("fields") else ""
+
+
+func _fields_problem(fields: Variant) -> String:
+	if not fields is Dictionary:
+		return "bad field value"
+	if fields.size() > MAX_FIELDS:
+		return "too many fields"
+	for key in fields:
+		# Godot 4.7 uses StringName keys for {hero = "mage"} literals; both encode as JSON strings.
+		if typeof(key) not in [TYPE_STRING, TYPE_STRING_NAME] or not _is_name(String(key)):
+			return "bad field name"
+		var v = fields[key]
+		if typeof(v) in [TYPE_INT, TYPE_FLOAT]:
+			if not is_finite(v):
+				return "bad field value"
+		elif typeof(v) not in [TYPE_STRING, TYPE_BOOL]:
+			return "bad field value"
 	return ""
 
 
@@ -382,6 +405,12 @@ func _push(e: Dictionary) -> void:
 	if why != "":
 		push_warning("maywind: dropped a %s event: %s" % [e.type, why])
 		return
+	if e.has("fields"):
+		if e.fields.is_empty():
+			e.erase("fields")
+		else:
+			# Callers may reuse their dictionary; queued values describe the time of the event.
+			e.fields = e.fields.duplicate()
 	e.ts = _now()
 	e.s = _session
 	e.v = _version

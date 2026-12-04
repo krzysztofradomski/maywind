@@ -35,6 +35,10 @@ export const NAME = /^[A-Za-z0-9_.:/-]{1,64}$/;
 /** The most events one batch may carry. */
 export const MAX_EVENTS = 100;
 
+/** The most named values an event may carry. */
+export const MAX_FIELDS = 16;
+export type Fields = Record<string, string | number | boolean>;
+
 /** The statuses each event type takes. Types not listed here take none. */
 export const STATUS = {
 	progress: ["start", "complete", "fail"],
@@ -72,8 +76,9 @@ export const problem = (e: {
 	value?: unknown;
 	item?: unknown;
 	currency?: unknown;
+	fields?: unknown;
 }): string | null => {
-	const { type, name, status, value, item, currency } = e;
+	const { type, name, status, value, item, currency, fields } = e;
 	if (typeof type !== "string" || !EVENT_TYPES.includes(type)) return "bad event type";
 	if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value))) return "bad value";
 	if (item !== undefined && (typeof item !== "string" || !NAME.test(item))) return "bad item";
@@ -94,6 +99,20 @@ export const problem = (e: {
 	if (type === "resource" && (typeof value !== "number" || value <= 0)) return "resource needs a value > 0";
 	// A measurement the SDK takes itself: a web vital in milliseconds, a layout-shift score, a frame rate.
 	if (type === "perf" && (typeof value !== "number" || value < 0)) return "perf needs a value >= 0";
+	if (fields !== undefined) {
+		if (!fields || typeof fields !== "object" || Array.isArray(fields)) return "bad field value";
+		const entries = Object.entries(fields);
+		if (entries.length > MAX_FIELDS) return "too many fields";
+		for (const [key, value] of entries) {
+			if (!NAME.test(key)) return "bad field name";
+			if (
+				typeof value !== "string" &&
+				typeof value !== "boolean" &&
+				(typeof value !== "number" || !Number.isFinite(value))
+			)
+				return "bad field value";
+		}
+	}
 	return null;
 };
 
@@ -107,6 +126,7 @@ export type WireEvent = {
 	value?: number;
 	item?: string;
 	currency?: string;
+	fields?: Fields;
 	ts: number;
 };
 export type WireBatch = {

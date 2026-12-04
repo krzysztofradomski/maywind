@@ -13,6 +13,7 @@ import {
 	leadingRun,
 	MAX_EVENTS,
 	MAX_EXPERIMENTS,
+	MAX_FIELDS,
 	MAX_MESSAGE,
 	MAX_QUEUE,
 	NAME,
@@ -27,11 +28,33 @@ import {
 	variantFor,
 } from "../sdk/wire.ts";
 
-type Event = { type: string; name?: string; status?: string; value?: number; item?: string; currency?: string };
+type Event = {
+	type: string;
+	name?: string;
+	status?: string;
+	value?: number;
+	item?: string;
+	currency?: string;
+	fields?: unknown;
+};
 
 // One event per branch of problem(), and the edges of each rule. (NaN and infinity can't be written in JSON: each
 // SDK tests those in its own unit tests.)
 const EVENTS: Event[] = [
+	{
+		type: "design",
+		name: "x",
+		fields: Object.fromEntries(Array.from({ length: MAX_FIELDS + 1 }, (_, i) => [`k${i}`, i])),
+	},
+	{ type: "design", name: "x", fields: Object.fromEntries(Array.from({ length: MAX_FIELDS }, (_, i) => [`k${i}`, i])) },
+	{ type: "design", name: "x", fields: { "bad key": 1 } },
+	{ type: "design", name: "x", fields: { k: { nested: 1 } } },
+	{ type: "design", name: "x", fields: null },
+	{ type: "design", name: "x", fields: [] },
+	{ type: "design", name: "x", fields: { hero: "mage", lvl: 3, boss: true } },
+	{ type: "design", name: "x", fields: { hero: "x".repeat(200), empty: "", flag: false } },
+	{ type: "error", name: "boom", fields: { hero: "mage" } },
+	{ type: "design", name: "x", fields: {} },
 	{ type: "session_start" },
 	{ type: "session_end", value: 1200 },
 	{ type: "teleport" },
@@ -151,20 +174,77 @@ const batchSizes = (runs: [string, string, number][]) => {
 };
 
 /** The calls each SDK has, by its own name. `-` where an SDK has none; a call the TS SDK lacks says why. */
-export const API: { ts: string; rust: string; swift: string; godot: string; cpp: string; why?: string }[] = [
+export const API: {
+	ts: string;
+	rust: string;
+	swift: string;
+	godot: string;
+	cpp: string;
+	why?: string;
+	note?: string;
+}[] = [
 	{ ts: "init", rust: "init", swift: "start", godot: "start", cpp: "init" },
 	{ ts: "ready", rust: "wait_ready", swift: "ready", godot: "config_ready", cpp: "wait_ready" },
 	{ ts: "config", rust: "config", swift: "config", godot: "config", cpp: "config" },
 	{ ts: "onConfig", rust: "on_config", swift: "onConfig", godot: "config_changed", cpp: "on_config" },
 	{ ts: "variant", rust: "variant", swift: "variant", godot: "variant", cpp: "variant" },
 	{ ts: "flush", rust: "flush", swift: "flush", godot: "flush", cpp: "flush" },
-	{ ts: "progress", rust: "progress", swift: "progress", godot: "progress", cpp: "progress" },
-	{ ts: "design", rust: "design", swift: "design", godot: "design", cpp: "design" },
-	{ ts: "purchase", rust: "purchase", swift: "purchase", godot: "purchase", cpp: "purchase" },
-	{ ts: "earn", rust: "earn", swift: "earn", godot: "earn", cpp: "earn" },
-	{ ts: "spend", rust: "spend", swift: "spend", godot: "spend", cpp: "spend" },
-	{ ts: "ad", rust: "ad", swift: "ad", godot: "ad", cpp: "ad" },
-	{ ts: "error", rust: "error", swift: "error", godot: "error", cpp: "error" },
+	{
+		ts: "progress",
+		rust: "progress",
+		swift: "progress",
+		godot: "progress",
+		cpp: "progress",
+		note: "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr; build with maywind_fields_new, maywind_fields_str, maywind_fields_num, maywind_fields_bool, maywind_fields_free or maywind::Fields",
+	},
+	{
+		ts: "design",
+		rust: "design",
+		swift: "design",
+		godot: "design",
+		cpp: "design",
+		note: "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr",
+	},
+	{
+		ts: "purchase",
+		rust: "purchase",
+		swift: "purchase",
+		godot: "purchase",
+		cpp: "purchase",
+		note: "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr",
+	},
+	{
+		ts: "earn",
+		rust: "earn",
+		swift: "earn",
+		godot: "earn",
+		cpp: "earn",
+		note: "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr",
+	},
+	{
+		ts: "spend",
+		rust: "spend",
+		swift: "spend",
+		godot: "spend",
+		cpp: "spend",
+		note: "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr",
+	},
+	{
+		ts: "ad",
+		rust: "ad",
+		swift: "ad",
+		godot: "ad",
+		cpp: "ad",
+		note: "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr",
+	},
+	{
+		ts: "error",
+		rust: "error",
+		swift: "error",
+		godot: "error",
+		cpp: "error",
+		note: "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr",
+	},
 	{ ts: "optOut", rust: "opt_out", swift: "optOut", godot: "opt_out", cpp: "opt_out" },
 	{ ts: "isOptedOut", rust: "is_opted_out", swift: "isOptedOut", godot: "is_opted_out", cpp: "is_opted_out" },
 	{
@@ -215,6 +295,7 @@ export function contract() {
 		name: NAME.source,
 		maxEvents: MAX_EVENTS,
 		maxExperiments: MAX_EXPERIMENTS,
+		maxFields: MAX_FIELDS,
 		maxQueue: MAX_QUEUE,
 		maxMessage: MAX_MESSAGE,
 		flushIntervalMs: FLUSH_INTERVAL_MS,

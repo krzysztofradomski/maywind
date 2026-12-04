@@ -36,6 +36,7 @@ func event(_ json: [String: Any]) -> Event {
 	#expect(contract["maxEvents"] as? Int == Contract.maxEvents)
 	#expect(contract["maxQueue"] as? Int == Contract.maxQueue)
 	#expect(contract["maxMessage"] as? Int == Contract.maxMessage)
+	#expect(contract["maxFields"] as? Int == Contract.maxFields)
 	#expect(contract["flushIntervalMs"] as? Double == Contract.flushInterval * 1000)
 	#expect((contract["newSessionAfterMs"] as? NSNumber)?.int64Value == Contract.newSessionAfterMs)
 	#expect(contract["eventTypes"] as? [String] == Contract.eventTypes)
@@ -44,7 +45,10 @@ func event(_ json: [String: Any]) -> Event {
 	let storage = contract["storage"] as! [String: String]
 	#expect(
 		[storage["queue"], storage["install"], storage["optOut"], storage["config"], storage["ab"]]
-			== [Contract.queueFile, Contract.installFile, Contract.optOutFile, Contract.configFile, Contract.abFile])
+			== [
+				Contract.queueFile, Contract.installFile, Contract.optOutFile, Contract.configFile,
+				Contract.abFile,
+			])
 	#expect((contract["platforms"] as! [String]).contains(Contract.platform))
 	#expect((contract["runtimes"] as! [String]).contains(Contract.runtime))
 }
@@ -53,7 +57,23 @@ func event(_ json: [String: Any]) -> Event {
 	let cases = contract["problem"] as! [[String: Any]]
 	#expect(cases.count >= 30)
 	for c in cases {
-		#expect(problem(event(c["event"] as! [String: Any])) == c["expect"] as? String, "\(c["event"]!)")
+		let raw = c["event"] as! [String: Any]
+		var e = event(raw)
+		var got: String?
+		if let fields = raw["fields"] {
+			// The typed API cannot construct null, arrays or nested values: its decoder must refuse them.
+			do {
+				let data = try JSONSerialization.data(
+					withJSONObject: fields, options: .fragmentsAllowed)
+				e.fields = try JSONDecoder().decode([String: MaywindField].self, from: data)
+				got = problem(e)
+			} catch {
+				got = "bad field value"
+			}
+		} else {
+			got = problem(e)
+		}
+		#expect(got == c["expect"] as? String, "\(raw)")
 	}
 	// What JSON can't carry.
 	for v in [Double.nan, .infinity, -.infinity] {
@@ -112,7 +132,9 @@ final class Fake: @unchecked Sendable {  // unchecked: its fields are only touch
 	var posts: [[String: Any]] { lock.withLock { _posts } }
 	/// Each event sent: its type and name.
 	var sent: [String] {
-		posts.flatMap { ($0["events"] as! [[String: Any]]).map { "\($0["type"]!):\($0["name"] as? String ?? "")" } }
+		posts.flatMap {
+			($0["events"] as! [[String: Any]]).map { "\($0["type"]!):\($0["name"] as? String ?? "")" }
+		}
 	}
 
 	func answer(_ path: String, _ body: Data) -> (Int, Data) {
@@ -154,7 +176,8 @@ final class FakeProtocol: URLProtocol, @unchecked Sendable {
 			stream.close()
 		}
 		let (status, data) = fake.answer(url.path, body)
-		let res = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!
+		let res = HTTPURLResponse(
+			url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!
 		client?.urlProtocol(self, didReceive: res, cacheStoragePolicy: .notAllowed)
 		client?.urlProtocol(self, didLoad: data)
 		client?.urlProtocolDidFinishLoading(self)
@@ -162,13 +185,17 @@ final class FakeProtocol: URLProtocol, @unchecked Sendable {
 }
 
 func tempDir() -> URL {
-	FileManager.default.temporaryDirectory.appendingPathComponent("maywind-swift-\(UUID().uuidString)")
+	FileManager.default.temporaryDirectory.appendingPathComponent(
+		"maywind-swift-\(UUID().uuidString)")
 }
 
 /// An SDK with no timer: the test sends when it wants to. Listeners run on `callbacks`.
-func open(_ fake: Fake, _ dir: URL, callbacks: DispatchQueue = DispatchQueue(label: "test")) throws -> Core {
+func open(_ fake: Fake, _ dir: URL, callbacks: DispatchQueue = DispatchQueue(label: "test")) throws
+	-> Core
+{
 	try Core(
-		key: "pk_test", version: "1.2.3", endpoint: fake.endpoint, directory: dir, session: fake.session(),
+		key: "pk_test", version: "1.2.3", endpoint: fake.endpoint, directory: dir,
+		session: fake.session(),
 		callbacks: callbacks)
 }
 
@@ -253,7 +280,8 @@ func kinds(_ core: Core) -> [String] { core.locked { $0.queue.map(\.e.type) } }
 	core.push(Event("design", name: "ignored"))
 	core.send(wait: 5)
 	#expect(fake.posts.isEmpty)
-	#expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent(Contract.queueFile).path))
+	#expect(
+		!FileManager.default.fileExists(atPath: dir.appendingPathComponent(Contract.queueFile).path))
 	let again = try open(fake, dir)
 	#expect(again.locked { $0.optedOut })
 	#expect(kinds(again).isEmpty, "no session for a player who opted out")
@@ -333,4 +361,45 @@ func kinds(_ core: Core) -> [String] { core.locked { $0.queue.map(\.e.type) } }
 	#expect(throws: Maywind.StartError.self) {
 		try Core(key: "", version: "1", endpoint: Contract.defaultEndpoint, directory: tempDir())
 	}
+}
+
+@Test func eventFieldsSurviveStorageAndSendingAndInvalidFieldsAreDropped() throws {
+	let fake = Fake()
+	let dir = tempDir()
+	let core = try open(fake, dir)
+	let fields: [String: MaywindField] = [
+		"hero": .string("ma\u{0}ge" + String(repeating: "x", count: 200)),
+		"lvl": .number(3), "boss": .bool(true), "flag": .bool(false),
+	]
+	core.push(Event("design", name: "pick", fields: fields))
+	core.push(Event("design", name: "empty", fields: [:]))
+	core.push(Event("design", name: "legacy"))
+	let limit = contract["maxFields"] as! Int
+	let atLimit = Dictionary(
+		uniqueKeysWithValues: (0..<limit).map { ("k\($0)", MaywindField.number(Double($0))) })
+	core.push(Event("design", name: "boundary", fields: atLimit))
+	var tooMany = atLimit
+	tooMany["extra"] = .bool(true)
+	core.push(Event("design", name: "refused", fields: tooMany))
+	for key in ["", "bad key", String(repeating: "x", count: 65), "é"] {
+		core.push(Event("design", name: "refused", fields: [key: .number(1)]))
+	}
+	for n in [Double.nan, .infinity, -.infinity] {
+		let e = Event("design", name: "refused", fields: ["n": .number(n)])
+		#expect(problem(e) == "bad field value")
+		core.push(e)
+	}
+	#expect(kinds(core) == ["session_start", "design", "design", "design", "design"])
+	core.save()
+	let again = try open(fake, dir)
+	#expect(again.locked { $0.queue[1].e.fields } == fields)
+	again.send(wait: 5)
+	let events = fake.posts[0]["events"] as! [[String: Any]]
+	let sent = events[1]["fields"] as! [String: Any]
+	#expect(sent["hero"] as? String == "ma\u{0}ge" + String(repeating: "x", count: 200))
+	#expect(sent["lvl"] as? Double == 3)
+	#expect(sent["boss"] as? Bool == true && sent["flag"] as? Bool == false)
+	#expect((events[2]["fields"] as? [String: Any])?.isEmpty == true)
+	#expect(events[3]["fields"] == nil)
+	#expect((events[4]["fields"] as? [String: Any])?.count == limit)
 }

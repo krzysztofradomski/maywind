@@ -184,3 +184,49 @@ test("with DEMO_READ_ONLY set, the demo game takes no events from outside; other
 	);
 	assert.equal(await count("demo"), 1);
 });
+
+test("field text is stripped of control characters and cut to 100", async () => {
+	assert.equal(
+		(await post(batch({}, { type: "design", name: "pick", fields: { hero: "ma\u0000ge" + "x".repeat(200) } }))).status,
+		204,
+	);
+	const row = await oneRow<{ fields: string }>("SELECT fields FROM events WHERE project_id = 'A' AND name = 'pick'");
+	assert.equal((JSON.parse(row.fields) as { hero: string }).hero, ("ma ge" + "x".repeat(200)).slice(0, 100));
+});
+
+test("a batch without the new fields is stored as before", async () => {
+	const before = await count("A");
+	assert.equal((await post(batch({}, { name: "legacy-fields" }))).status, 204);
+	assert.equal(await count("A"), before + 1);
+	assert.equal(
+		(
+			await oneRow<{ fields: string | null }>(
+				"SELECT fields FROM events WHERE project_id = 'A' AND name = 'legacy-fields'",
+			)
+		).fields,
+		null,
+	);
+	assert.equal((await post(batch({}, { name: "empty-fields", fields: {} }))).status, 204);
+	assert.equal(
+		(
+			await oneRow<{ fields: string | null }>(
+				"SELECT fields FROM events WHERE project_id = 'A' AND name = 'empty-fields'",
+			)
+		).fields,
+		null,
+	);
+});
+
+test("invalid event fields reject the batch without writing", async () => {
+	const before = await count("A");
+	for (const [fields, error] of [
+		[Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`k${i}`, i])), "too many fields"],
+		[{ "bad key": 1 }, "bad field name"],
+		[{ k: { nested: 1 } }, "bad field value"],
+	] as [Record<string, unknown>, string][]) {
+		const reply = await post(batch({}, { fields }));
+		assert.equal(reply.status, 400);
+		assert.deepEqual(await reply.json(), { error });
+	}
+	assert.equal(await count("A"), before);
+});

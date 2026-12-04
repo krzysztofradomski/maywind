@@ -56,6 +56,32 @@ maywind::error("Boss fight crashed", maywind::Severity::Critical); // Info | War
 Names are letters, digits and `_ . : / -`, up to 64 characters; an event that breaks a rule is dropped. Error
 messages are cut to 300 characters and written to disk at once.
 
+## Event fields
+
+Each C++ event call takes an optional final `const maywind::Fields*` (defaults to `nullptr`):
+
+```cpp
+maywind::Fields fields;
+fields.str("hero", "mage").num("lvl", 3).boolean("boss", true);
+maywind::design("pick", std::nullopt, &fields);
+```
+
+The builder owns its handle and can be moved. Fields are copied during the event call, so the builder can be
+reused or destroyed afterwards. Up to 16 names follow the event name rule; values are strings, finite numbers or
+booleans. Invalid fields drop the event with a warning. Strings are sent unchanged for the Worker to clean and
+limit to 100 characters.
+
+In C, use `maywind_fields_new`, `maywind_fields_str`, `maywind_fields_num`, `maywind_fields_bool` and
+`maywind_fields_free`. Setters copy strings and replace values with the same name. Every C event takes a final
+`const maywind_fields*`; pass `NULL` for none. Do not mutate or free a handle while another thread uses it:
+
+```c
+maywind_fields *fields = maywind_fields_new();
+maywind_fields_str(fields, "hero", "mage");
+maywind_design("pick", NULL, fields);
+maywind_fields_free(fields);
+```
+
 ## Remote config and A/B tests
 
 ```cpp
@@ -96,8 +122,8 @@ buffer is big enough.
 ```c
 double score = 980;
 maywind_init("pk_...", "1.0.0", "https://your-maywind.example", NULL); /* 0 when started */
-maywind_progress("level-3", MAYWIND_COMPLETE, &score);
-maywind_design("shop:open", NULL);
+maywind_progress("level-3", MAYWIND_COMPLETE, &score, NULL);
+maywind_design("shop:open", NULL, NULL);
 
 double speed = 1.0;
 maywind_config_double("level6_wind_speed", &speed); /* left as it is when not set */

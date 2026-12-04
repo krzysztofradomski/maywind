@@ -14,13 +14,13 @@
 //! })
 //! .expect("a key, a version and a folder for the queue");
 //!
-//! maywind::progress("level-3", Progress::Complete, Some(980.0));
-//! maywind::design("shop:open", None);
-//! maywind::purchase("coin_pack", 1.99, "USD", None);
-//! maywind::earn("coins", 50.0, Some("level_reward"));
-//! maywind::spend("coins", 200.0, Some("powerup"));
-//! maywind::ad("level_end", AdAction::Show, Some("admob"), Some(0.01));
-//! maywind::error("Boss fight crashed", Severity::Error);
+//! maywind::progress("level-3", Progress::Complete, Some(980.0), None);
+//! maywind::design("shop:open", None, None);
+//! maywind::purchase("coin_pack", 1.99, "USD", None, None);
+//! maywind::earn("coins", 50.0, Some("level_reward"), None);
+//! maywind::spend("coins", 200.0, Some("powerup"), None);
+//! maywind::ad("level_end", AdAction::Show, Some("admob"), Some(0.01), None);
+//! maywind::error("Boss fight crashed", Severity::Error, None);
 //!
 //! let speed: f64 = maywind::config("level6_wind_speed", 1.0);
 //! maywind::frame(); // once per frame, for frame rate on the Performance dashboard
@@ -54,6 +54,7 @@ const RUNTIME: &str = "app";
 const MAX_EVENTS: usize = 100;
 const MAX_QUEUE: usize = 500;
 const MAX_MESSAGE: usize = 300;
+const MAX_FIELDS: usize = 16;
 const FLUSH_INTERVAL: Duration = Duration::from_millis(10_000);
 const NEW_SESSION_AFTER_MS: u64 = 5 * 60 * 1000;
 const EVENT_TYPES: [&str; 9] = [
@@ -279,62 +280,76 @@ pub fn flush() {
 }
 
 /// Progress through a stage or level. `value` is optional: a score, or seconds taken.
-pub fn progress(stage: &str, status: Progress, value: Option<f64>) {
-	push(Event::new("progress").name(stage).status(status.as_str()).value(value));
+pub fn progress(stage: &str, status: Progress, value: Option<f64>, fields: Option<&Fields>) {
+	push(
+		Event::new("progress")
+			.name(stage)
+			.status(status.as_str())
+			.value(value)
+			.fields(fields),
+	);
 }
 
-/// A custom event, such as `design("shop:open", None)` or `design("boss:damage", Some(120.0))`. Names: letters,
+/// A custom event, such as `design("shop:open", None, None)` or `design("boss:damage", Some(120.0), None)`. Names: letters,
 /// digits and `_ . : / -`, up to 64 characters.
-pub fn design(name: &str, value: Option<f64>) {
-	push(Event::new("design").name(name).value(value));
+pub fn design(name: &str, value: Option<f64>, fields: Option<&Fields>) {
+	push(Event::new("design").name(name).value(value).fields(fields));
 }
 
 /// A real-money purchase. `amount` is in whole currency units (1.99), `currency` an ISO code ("USD"). `place` is
 /// optional: "shop", "level_fail".
-pub fn purchase(item: &str, amount: f64, currency: &str, place: Option<&str>) {
+pub fn purchase(item: &str, amount: f64, currency: &str, place: Option<&str>, fields: Option<&Fields>) {
 	let mut e = Event::new("business").name(item).value(Some(amount)).item(place);
 	e.currency = Some(currency.to_uppercase());
-	push(e);
+	push(e.fields(fields));
 }
 
-/// In-game currency given to the player, such as `earn("coins", 50.0, Some("level_reward"))`.
-pub fn earn(currency: &str, amount: f64, from: Option<&str>) {
+/// In-game currency given to the player, such as `earn("coins", 50.0, Some("level_reward"), None)`.
+pub fn earn(currency: &str, amount: f64, from: Option<&str>, fields: Option<&Fields>) {
 	push(
 		Event::new("resource")
 			.name(currency)
 			.status("source")
 			.value(Some(amount))
-			.item(from),
+			.item(from)
+			.fields(fields),
 	);
 }
 
-/// In-game currency the player spent, such as `spend("coins", 200.0, Some("powerup"))`.
-pub fn spend(currency: &str, amount: f64, on: Option<&str>) {
+/// In-game currency the player spent, such as `spend("coins", 200.0, Some("powerup"), None)`.
+pub fn spend(currency: &str, amount: f64, on: Option<&str>, fields: Option<&Fields>) {
 	push(
 		Event::new("resource")
 			.name(currency)
 			.status("sink")
 			.value(Some(amount))
-			.item(on),
+			.item(on)
+			.fields(fields),
 	);
 }
 
 /// An ad event. `revenue` is optional, in your main currency, if the ad network reports it.
-pub fn ad(placement: &str, action: AdAction, network: Option<&str>, revenue: Option<f64>) {
+pub fn ad(placement: &str, action: AdAction, network: Option<&str>, revenue: Option<f64>, fields: Option<&Fields>) {
 	push(
 		Event::new("ad")
 			.name(placement)
 			.status(action.as_str())
 			.value(revenue)
-			.item(network),
+			.item(network)
+			.fields(fields),
 	);
 }
 
 /// An error, cut to 300 characters. It is written to disk at once, so a crash right after doesn't lose it.
-pub fn error(message: &str, severity: Severity) {
+pub fn error(message: &str, severity: Severity, fields: Option<&Fields>) {
 	let message: String = message.chars().take(MAX_MESSAGE).collect();
 	with(|c| {
-		c.push(Event::new("error").name(&message).status(severity.as_str()));
+		c.push(
+			Event::new("error")
+				.name(&message)
+				.status(severity.as_str())
+				.fields(fields),
+		);
 		c.save();
 	});
 }
@@ -371,6 +386,18 @@ pub fn shutdown() {
 	with(|c| c.shutdown());
 }
 
+/// Named values attached to an event. Strings are cleaned by the Worker.
+pub type Fields = BTreeMap<String, FieldValue>;
+
+/// One event field: text, a finite number, or a boolean.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FieldValue {
+	Str(String),
+	Num(f64),
+	Bool(bool),
+}
+
 // --- events
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -387,6 +414,8 @@ struct Event {
 	item: Option<String>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	currency: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	fields: Option<Fields>,
 	#[serde(default)]
 	ts: u64,
 	// The session and version it happened in: kept in the queue, left out of what is sent.
@@ -397,6 +426,10 @@ struct Event {
 }
 
 impl Event {
+	fn fields(mut self, fields: Option<&Fields>) -> Self {
+		self.fields = fields.cloned();
+		self
+	}
 	fn new(kind: &str) -> Self {
 		Self {
 			kind: kind.into(),
@@ -473,6 +506,19 @@ fn problem(e: &Event) -> Option<&'static str> {
 	}
 	if kind == "perf" && e.value.is_none_or(|v| v < 0.0) {
 		return Some("perf needs a value >= 0");
+	}
+	if let Some(fields) = &e.fields {
+		if fields.len() > MAX_FIELDS {
+			return Some("too many fields");
+		}
+		for (name, value) in fields {
+			if !is_name(name) {
+				return Some("bad field name");
+			}
+			if matches!(value, FieldValue::Num(n) if !n.is_finite()) {
+				return Some("bad field value");
+			}
+		}
 	}
 	None
 }

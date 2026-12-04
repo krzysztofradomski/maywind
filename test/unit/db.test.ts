@@ -81,6 +81,7 @@ test("append derives each install's first day and starting platform from its ear
 		value: null,
 		item: null,
 		currency: null,
+		fields: null,
 		country: "PL",
 		ts,
 		day: new Date(ts).toISOString().slice(0, 10),
@@ -144,6 +145,7 @@ test("append writes nothing for a game that does not exist, so late events canno
 		value: null,
 		item: null,
 		currency: null,
+		fields: null,
 		country: null,
 		ts: now,
 		day: today,
@@ -218,4 +220,46 @@ test("setUpGame checks permission before creating, but still resolves an existin
 	const retry = await setUpGame(env.DB, env.KEYS, "Ignored", "guarded-existing-game", undefined, refuse);
 	assert.equal(retry.created, false);
 	assert.equal(retry.id, first.id);
+});
+
+test("append stores JSON fields for bound and generated rows, readable only in the game's view", async () => {
+	for (const generated of [false, true]) {
+		const name = generated ? "generated-fields" : "bound-fields";
+		const fields = JSON.stringify({ hero: "mage's", lvl: 3, boss: true });
+		await append(
+			env.DB,
+			"A",
+			[
+				{
+					install_id: "fields-0001",
+					session_id: "fields-session",
+					platform: "windows",
+					runtime: "browser",
+					version: "1",
+					type: "design",
+					name,
+					status: null,
+					value: null,
+					item: null,
+					currency: null,
+					country: null,
+					fields,
+					ts: now,
+					day: today,
+				},
+			],
+			[],
+			{ generated },
+		);
+		assert.deepEqual(
+			await projectQuery(
+				env.DB,
+				"A",
+				"SELECT fields, json_extract(fields, '$.' || :field) AS hero FROM ev WHERE name = :name",
+				{ field: "hero", name },
+			),
+			[{ fields, hero: "mage's" }],
+		);
+		assert.deepEqual(await projectQuery(env.DB, "B", "SELECT fields FROM ev WHERE name = :name", { name }), []);
+	}
 });

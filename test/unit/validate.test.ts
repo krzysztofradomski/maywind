@@ -77,6 +77,7 @@ test("validate keeps only known fields and strips control characters from error 
 	assert.deepEqual(Object.keys(b.rows[0]).sort(), [
 		"currency",
 		"day",
+		"fields",
 		"install_id",
 		"item",
 		"name",
@@ -184,5 +185,79 @@ test("a performance measurement is a named number, zero or more", () => {
 	] as [Record<string, unknown>, string][]) {
 		assert.equal(problem(e), why);
 		assert.equal(validate(batch({}, { status: undefined, name: undefined, ...e }), now), why);
+	}
+});
+
+test("problem() refuses more than MAX_FIELDS fields and bad keys", () => {
+	const many = Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`k${i}`, i]));
+	assert.equal(problem({ type: "design", name: "x", fields: many }), "too many fields");
+	assert.equal(problem({ type: "design", name: "x", fields: { "bad key": 1 } }), "bad field name");
+	assert.equal(problem({ type: "design", name: "x", fields: { k: { nested: 1 } } }), "bad field value");
+	assert.equal(problem({ type: "design", name: "x", fields: { hero: "mage", lvl: 3, boss: true } }), null);
+});
+
+test("fields accept flat primitive values, finite numbers and NAME keys only", () => {
+	for (const fields of [
+		null,
+		[],
+		"x",
+		1,
+		true,
+		{ k: null },
+		{ k: undefined },
+		{ k: [] },
+		{ k: NaN },
+		{ k: Infinity },
+		{ k: -Infinity },
+	]) {
+		assert.equal(problem({ type: "design", name: "x", fields }), "bad field value");
+	}
+	for (const key of ["", "x".repeat(65), "bad\nkey", "é"]) {
+		assert.equal(problem({ type: "design", name: "x", fields: { [key]: 1 } }), "bad field name");
+	}
+	assert.equal(
+		problem({
+			type: "design",
+			name: "x",
+			fields: Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`k${i}`, i])),
+		}),
+		null,
+	);
+	assert.equal(
+		problem({
+			type: "design",
+			name: "x",
+			fields: { ["x".repeat(64)]: "x".repeat(500), empty: "", zero: 0, negative: -1, flag: false },
+		}),
+		null,
+	);
+});
+
+test("validate cleans field strings without trimming and stores absent or empty fields as null", () => {
+	const hero = " ma\u0000ge" + "x".repeat(200);
+	const row = accepted(batch({}, { fields: { hero, lvl: 3, boss: true, empty: "", spaces: "  " } })).rows[0];
+	assert.deepEqual(JSON.parse(row.fields ?? "null"), {
+		hero: (" ma ge" + "x".repeat(200)).slice(0, 100),
+		lvl: 3,
+		boss: true,
+		empty: "",
+		spaces: "  ",
+	});
+	assert.equal(accepted(batch()).rows[0].fields, null);
+	assert.equal(accepted(batch({}, { fields: {} })).rows[0].fields, null);
+});
+
+test("fields are accepted on every named event type and error", () => {
+	for (const event of [
+		{ type: "progress", status: "start" },
+		{ type: "design" },
+		{ type: "business", value: 1, currency: "USD" },
+		{ type: "resource", status: "source", value: 1 },
+		{ type: "ad", status: "show" },
+		{ type: "perf", value: 1 },
+		{ type: "error" },
+	]) {
+		const b = accepted(batch({ events: [{ name: "x", ts: now, ...event, fields: { hero: "mage" } }] }));
+		assert.equal(b.rows[0].fields, '{"hero":"mage"}', event.type);
 	}
 });

@@ -27,6 +27,17 @@ enum maywind_progress { MAYWIND_START = 0, MAYWIND_COMPLETE = 1, MAYWIND_FAIL = 
 enum maywind_ad_action { MAYWIND_AD_SHOW = 0, MAYWIND_AD_CLICK = 1, MAYWIND_AD_REWARD = 2, MAYWIND_AD_FAIL = 3 };
 enum maywind_severity { MAYWIND_INFO = 0, MAYWIND_WARNING = 1, MAYWIND_ERROR = 2, MAYWIND_CRITICAL = 3 };
 
+/* Owned event fields. Setters copy strings and replace a value with the same name; NULL handles do nothing.
+ * Do not mutate or free a handle while another thread uses it. Events copy fields during the call, so the
+ * handle can be reused or freed immediately afterwards. NULL on any event means no fields.
+ * Up to 16 names (the event name rule), with string, finite number or boolean values; invalid events are dropped. */
+typedef struct maywind_fields maywind_fields;
+maywind_fields *maywind_fields_new(void);
+void maywind_fields_str(maywind_fields *fields, const char *name, const char *value);
+void maywind_fields_num(maywind_fields *fields, const char *name, double value);
+void maywind_fields_bool(maywind_fields *fields, const char *name, bool value);
+void maywind_fields_free(maywind_fields *fields);
+
 /* Starts the SDK: a session, the remote config download and the sending thread. Runs once; later calls do nothing.
  * endpoint: your Maywind, or NULL for the default. data_dir: where the queue, install id and cached config are kept,
  * or NULL for the OS's app-data folder (required on Android: the app's files directory).
@@ -37,19 +48,19 @@ int maywind_init(const char *key, const char *version, const char *endpoint, con
 bool maywind_wait_ready(uint64_t timeout_ms);
 
 /* Progress through a stage or level. value: a score or seconds taken, or NULL. */
-void maywind_progress(const char *stage, int status /* enum maywind_progress */, const double *value);
+void maywind_progress(const char *stage, int status /* enum maywind_progress */, const double *value, const maywind_fields *fields);
 /* A custom event: letters, digits and _ . : / -, up to 64 characters. value or NULL. */
-void maywind_design(const char *name, const double *value);
+void maywind_design(const char *name, const double *value, const maywind_fields *fields);
 /* A real-money purchase: amount in whole units (1.99), currency an ISO code ("USD"), place or NULL. */
-void maywind_purchase(const char *item, double amount, const char *currency, const char *place);
+void maywind_purchase(const char *item, double amount, const char *currency, const char *place, const maywind_fields *fields);
 /* In-game currency given to the player; from: where, or NULL. */
-void maywind_earn(const char *currency, double amount, const char *from);
+void maywind_earn(const char *currency, double amount, const char *from, const maywind_fields *fields);
 /* In-game currency the player spent; on: what, or NULL. */
-void maywind_spend(const char *currency, double amount, const char *on);
+void maywind_spend(const char *currency, double amount, const char *on, const maywind_fields *fields);
 /* An ad event. network or NULL; revenue in your main currency, or NULL. */
-void maywind_ad(const char *placement, int action /* enum maywind_ad_action */, const char *network, const double *revenue);
+void maywind_ad(const char *placement, int action /* enum maywind_ad_action */, const char *network, const double *revenue, const maywind_fields *fields);
 /* An error, cut to 300 characters, written to disk at once. */
-void maywind_error(const char *message, int severity /* enum maywind_severity */);
+void maywind_error(const char *message, int severity /* enum maywind_severity */, const maywind_fields *fields);
 
 /* A remote config value of one type, into *out. False (and *out untouched) when the key isn't set or is another type. */
 bool maywind_config_double(const char *key, double *out);

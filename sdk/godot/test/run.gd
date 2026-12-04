@@ -34,6 +34,8 @@ func _run() -> void:
 	_constants()
 	_test("it judges every event as the TS SDK does")
 	_problems()
+	_test("event fields are validated, copied and serialized")
+	_fields()
 	_test("it picks the variant the TS SDK picks")
 	_assign()
 	_test("it splits a queue into the batches the TS SDK sends")
@@ -98,6 +100,7 @@ func _constants() -> void:
 	check(c.paths.events == SDK.EVENTS_PATH and c.paths.config == SDK.CONFIG_PATH, "paths")
 	check(c.maxEvents == SDK.MAX_EVENTS and c.maxQueue == SDK.MAX_QUEUE, "limits")
 	check(c.maxMessage == SDK.MAX_MESSAGE, "message length")
+	check(c.maxFields == SDK.MAX_FIELDS, "field limit")
 	check(c.flushIntervalMs == SDK.FLUSH_INTERVAL_MS, "flush interval")
 	check(c.newSessionAfterMs == SDK.NEW_SESSION_AFTER_MS, "session timeout")
 	check(c.eventTypes == SDK.EVENT_TYPES and c.named == SDK.NAMED, "event types")
@@ -297,3 +300,37 @@ func _sessions() -> void:
 	check(sdk._session != session and _kinds(sdk)[-1] == "session_start", "a new session after a long break")
 	sdk.queue_free()
 	fake.queue_free()
+
+
+func _fields() -> void:
+	var sdk: Node = SDK.new()
+	# Exercise queueing and disk/batch serialization without a listener.
+	sdk._started = true
+	sdk._dir = ProjectSettings.globalize_path("res://.godot/fields-%d" % Time.get_ticks_usec())
+	DirAccess.make_dir_recursive_absolute(sdk._dir)
+	var fields := {hero = "ma\u0001ge" + "x".repeat(200), lvl = 3, boss = true, flag = false, ratio = 1.5}
+	sdk.design("pick", null, fields)
+	fields.hero = "changed"
+	sdk.design("legacy")
+	var boundary := {}
+	for i in int(_contract.maxFields):
+		boundary["k%d" % i] = i
+	sdk.design("boundary", null, boundary)
+	boundary.extra = true
+	sdk.design("refused", null, boundary)
+	for key in ["", "bad key", "x".repeat(65), "é", 42]:
+		sdk.design("refused", null, {key: 1})
+	for value in [NAN, INF, -INF, null, [], {}, Vector2.ZERO, StringName("mage")]:
+		check(sdk.problem({type = "design", name = "x", fields = {k = value}}) == "bad field value", str(value))
+		sdk.design("refused", null, {k = value})
+	check(sdk._queue.size() == 3, "invalid fields drop the whole event")
+	sdk._save()
+	var saved: Array = JSON.parse_string(FileAccess.get_file_as_string(sdk._dir.path_join("mw_q")))
+	check(saved[0].fields.hero == "ma\u0001ge" + "x".repeat(200), "copied without cleaning or truncating")
+	var batch: Dictionary = JSON.parse_string(sdk._next_batch().body)
+	check(batch.events[0].fields == saved[0].fields, "fields serialize as a JSON object")
+	check(batch.events[0].fields.lvl == 3 and batch.events[0].fields.boss == true, "primitive values")
+	check(batch.events[0].fields.flag == false and batch.events[0].fields.ratio == 1.5, "false and floats")
+	check(not batch.events[1].has("fields") or batch.events[1].fields == {}, "legacy call still works")
+	check(batch.events[2].fields.size() == int(_contract.maxFields), "boundary accepted and copied")
+	sdk.free()

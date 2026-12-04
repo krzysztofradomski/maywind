@@ -18,6 +18,7 @@
 	"name": "^[A-Za-z0-9_.:/-]{1,64}$",
 	"maxEvents": 100,
 	"maxExperiments": 10,
+	"maxFields": 16,
 	"maxQueue": 500,
 	"maxMessage": 300,
 	"flushIntervalMs": 10000,
@@ -30,6 +31,137 @@
 		"ab": "mw_ab"
 	},
 	"problem": [
+		{
+			"event": {
+				"type": "design",
+				"name": "x",
+				"fields": {
+					"k0": 0,
+					"k1": 1,
+					"k2": 2,
+					"k3": 3,
+					"k4": 4,
+					"k5": 5,
+					"k6": 6,
+					"k7": 7,
+					"k8": 8,
+					"k9": 9,
+					"k10": 10,
+					"k11": 11,
+					"k12": 12,
+					"k13": 13,
+					"k14": 14,
+					"k15": 15,
+					"k16": 16
+				}
+			},
+			"expect": "too many fields"
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "x",
+				"fields": {
+					"k0": 0,
+					"k1": 1,
+					"k2": 2,
+					"k3": 3,
+					"k4": 4,
+					"k5": 5,
+					"k6": 6,
+					"k7": 7,
+					"k8": 8,
+					"k9": 9,
+					"k10": 10,
+					"k11": 11,
+					"k12": 12,
+					"k13": 13,
+					"k14": 14,
+					"k15": 15
+				}
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "x",
+				"fields": {
+					"bad key": 1
+				}
+			},
+			"expect": "bad field name"
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "x",
+				"fields": {
+					"k": {
+						"nested": 1
+					}
+				}
+			},
+			"expect": "bad field value"
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "x",
+				"fields": null
+			},
+			"expect": "bad field value"
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "x",
+				"fields": []
+			},
+			"expect": "bad field value"
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "x",
+				"fields": {
+					"hero": "mage",
+					"lvl": 3,
+					"boss": true
+				}
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "x",
+				"fields": {
+					"hero": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+					"empty": "",
+					"flag": false
+				}
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "error",
+				"name": "boom",
+				"fields": {
+					"hero": "mage"
+				}
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "x",
+				"fields": {}
+			},
+			"expect": null
+		},
 		{
 			"event": {
 				"type": "session_start"
@@ -699,49 +831,56 @@
 			"rust": "progress",
 			"swift": "progress",
 			"godot": "progress",
-			"cpp": "progress"
+			"cpp": "progress",
+			"note": "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr; build with maywind_fields_new, maywind_fields_str, maywind_fields_num, maywind_fields_bool, maywind_fields_free or maywind::Fields"
 		},
 		{
 			"ts": "design",
 			"rust": "design",
 			"swift": "design",
 			"godot": "design",
-			"cpp": "design"
+			"cpp": "design",
+			"note": "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr"
 		},
 		{
 			"ts": "purchase",
 			"rust": "purchase",
 			"swift": "purchase",
 			"godot": "purchase",
-			"cpp": "purchase"
+			"cpp": "purchase",
+			"note": "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr"
 		},
 		{
 			"ts": "earn",
 			"rust": "earn",
 			"swift": "earn",
 			"godot": "earn",
-			"cpp": "earn"
+			"cpp": "earn",
+			"note": "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr"
 		},
 		{
 			"ts": "spend",
 			"rust": "spend",
 			"swift": "spend",
 			"godot": "spend",
-			"cpp": "spend"
+			"cpp": "spend",
+			"note": "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr"
 		},
 		{
 			"ts": "ad",
 			"rust": "ad",
 			"swift": "ad",
 			"godot": "ad",
-			"cpp": "ad"
+			"cpp": "ad",
+			"note": "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr"
 		},
 		{
 			"ts": "error",
 			"rust": "error",
 			"swift": "error",
 			"godot": "error",
-			"cpp": "error"
+			"cpp": "error",
+			"note": "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr"
 		},
 		{
 			"ts": "optOut",

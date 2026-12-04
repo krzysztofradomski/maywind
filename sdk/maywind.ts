@@ -24,6 +24,7 @@
 import {
 	type AdAction,
 	DEFAULT_ENDPOINT,
+	type Fields,
 	FLUSH_INTERVAL_MS,
 	leadingRun,
 	MAX_MESSAGE,
@@ -420,37 +421,42 @@ export function init(o: Options): void {
 // --- events
 
 /** Progress through a stage or level. `value` is optional: a score, or seconds taken. */
-export function progress(stage: string, status: ProgressStatus, value?: number): void {
-	push({ type: "progress", name: stage, status, value });
+export function progress(stage: string, status: ProgressStatus, value?: number, fields?: Fields): void {
+	push({ type: "progress", name: stage, status, value, fields });
 }
 
 /** A custom event, e.g. design("shop:open") or design("boss:damage", 120). Names: letters, digits and _ . : / - up to 64 chars. */
-export function design(name: string, value?: number): void {
-	push({ type: "design", name, value });
+export function design(name: string, value?: number, fields?: Fields): void {
+	push({ type: "design", name, value, fields });
 }
 
 /** A real-money purchase. `amount` is in whole currency units (1.99), `currency` an ISO code ("USD"). `where` is optional: "shop", "level_fail". */
-export function purchase(item: string, amount: number, currency: string, where?: string): void {
-	push({ type: "business", name: item, value: amount, currency: currency.toUpperCase(), item: where });
+export function purchase(item: string, amount: number, currency: string, where?: string, fields?: Fields): void {
+	push({ type: "business", name: item, value: amount, currency: currency.toUpperCase(), item: where, fields });
 }
 
 /** In-game currency given to the player, e.g. earn("coins", 50, "level_reward"). */
-export function earn(currency: string, amount: number, from?: string): void {
-	push({ type: "resource", name: currency, status: "source", value: amount, item: from });
+export function earn(currency: string, amount: number, from?: string, fields?: Fields): void {
+	push({ type: "resource", name: currency, status: "source", value: amount, item: from, fields });
 }
 
 /** In-game currency the player spent, e.g. spend("coins", 200, "powerup"). */
-export function spend(currency: string, amount: number, on?: string): void {
-	push({ type: "resource", name: currency, status: "sink", value: amount, item: on });
+export function spend(currency: string, amount: number, on?: string, fields?: Fields): void {
+	push({ type: "resource", name: currency, status: "sink", value: amount, item: on, fields });
 }
 
 /** An ad event. `revenue` is optional, in your main currency, if the ad network reports it. */
-export function ad(placement: string, action: AdAction, o: { network?: string; revenue?: number } = {}): void {
-	push({ type: "ad", name: placement, status: action, value: o.revenue, item: o.network });
+export function ad(
+	placement: string,
+	action: AdAction,
+	o: { network?: string; revenue?: number } = {},
+	fields?: Fields,
+): void {
+	push({ type: "ad", name: placement, status: action, value: o.revenue, item: o.network, fields });
 }
 
-export function error(message: string, severity: Severity = "error"): void {
-	push({ type: "error", name: String(message).slice(0, MAX_MESSAGE), status: severity });
+export function error(message: string, severity: Severity = "error", fields?: Fields): void {
+	push({ type: "error", name: String(message).slice(0, MAX_MESSAGE), status: severity, fields });
 }
 
 /** true: stop sending and drop queued events (remembered). false: resume. */

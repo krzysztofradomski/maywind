@@ -36,6 +36,33 @@ import Foundation
 
 // MARK: - The public API
 
+/// One named value attached to an event. Encoded as a JSON primitive.
+public enum MaywindField: Codable, Equatable, Sendable {
+	case string(String)
+	case number(Double)
+	case bool(Bool)
+
+	public init(from decoder: any Decoder) throws {
+		let c = try decoder.singleValueContainer()
+		if let b = try? c.decode(Bool.self) {
+			self = .bool(b)
+		} else if let n = try? c.decode(Double.self) {
+			self = .number(n)
+		} else {
+			self = .string(try c.decode(String.self))
+		}
+	}
+
+	public func encode(to encoder: any Encoder) throws {
+		var c = encoder.singleValueContainer()
+		switch self {
+		case .string(let s): try c.encode(s)
+		case .number(let n): try c.encode(n)
+		case .bool(let b): try c.encode(b)
+		}
+	}
+}
+
 public enum Maywind {
 	/// Where the player is in a stage or level.
 	public enum Progress: String, Sendable { case start, complete, fail }
@@ -105,41 +132,68 @@ public enum Maywind {
 	}
 
 	/// Progress through a stage or level. `value` is optional: a score, or seconds taken.
-	public static func progress(_ stage: String, _ status: Progress, value: Double? = nil) {
-		push(Event("progress", name: stage, status: status.rawValue, value: value))
+	public static func progress(
+		_ stage: String, _ status: Progress, value: Double? = nil, fields: [String: MaywindField]? = nil
+	) {
+		push(Event("progress", name: stage, status: status.rawValue, value: value, fields: fields))
 	}
 
 	/// A custom event, such as `design("shop:open")` or `design("boss:damage", value: 120)`. Names: letters, digits and
 	/// `_ . : / -`, up to 64 characters.
-	public static func design(_ name: String, value: Double? = nil) {
-		push(Event("design", name: name, value: value))
+	public static func design(
+		_ name: String, value: Double? = nil, fields: [String: MaywindField]? = nil
+	) {
+		push(Event("design", name: name, value: value, fields: fields))
 	}
 
 	/// A real-money purchase. `amount` is in whole currency units (1.99), `currency` an ISO code ("USD"). `place` is
 	/// optional: "shop", "level_fail".
-	public static func purchase(_ item: String, amount: Double, currency: String, place: String? = nil) {
-		push(Event("business", name: item, value: amount, item: place, currency: currency.uppercased()))
+	public static func purchase(
+		_ item: String, amount: Double, currency: String, place: String? = nil,
+		fields: [String: MaywindField]? = nil
+	) {
+		push(
+			Event(
+				"business", name: item, value: amount, item: place, currency: currency.uppercased(),
+				fields: fields))
 	}
 
 	/// In-game currency given to the player, such as `earn("coins", 50, from: "level_reward")`.
-	public static func earn(_ currency: String, _ amount: Double, from: String? = nil) {
-		push(Event("resource", name: currency, status: "source", value: amount, item: from))
+	public static func earn(
+		_ currency: String, _ amount: Double, from: String? = nil, fields: [String: MaywindField]? = nil
+	) {
+		push(
+			Event("resource", name: currency, status: "source", value: amount, item: from, fields: fields)
+		)
 	}
 
 	/// In-game currency the player spent, such as `spend("coins", 200, on: "powerup")`.
-	public static func spend(_ currency: String, _ amount: Double, on: String? = nil) {
-		push(Event("resource", name: currency, status: "sink", value: amount, item: on))
+	public static func spend(
+		_ currency: String, _ amount: Double, on: String? = nil, fields: [String: MaywindField]? = nil
+	) {
+		push(Event("resource", name: currency, status: "sink", value: amount, item: on, fields: fields))
 	}
 
 	/// An ad event. `revenue` is optional, in your main currency, if the ad network reports it.
-	public static func ad(_ placement: String, _ action: AdAction, network: String? = nil, revenue: Double? = nil) {
-		push(Event("ad", name: placement, status: action.rawValue, value: revenue, item: network))
+	public static func ad(
+		_ placement: String, _ action: AdAction, network: String? = nil, revenue: Double? = nil,
+		fields: [String: MaywindField]? = nil
+	) {
+		push(
+			Event(
+				"ad", name: placement, status: action.rawValue, value: revenue, item: network,
+				fields: fields))
 	}
 
 	/// An error, cut to 300 characters. It is written to disk at once, so a crash right after doesn't lose it.
-	public static func error(_ message: String, severity: Severity = .error) {
+	public static func error(
+		_ message: String, severity: Severity = .error, fields: [String: MaywindField]? = nil
+	) {
 		guard let core = shared.value else { return }
-		core.push(Event("error", name: String(message.prefix(Contract.maxMessage)), status: severity.rawValue))
+		core.push(
+			Event(
+				"error", name: String(message.prefix(Contract.maxMessage)), status: severity.rawValue,
+				fields: fields))
 		core.save()
 	}
 
@@ -168,10 +222,12 @@ public enum Contract {
 	static let maxEvents = 100
 	static let maxQueue = 500
 	static let maxMessage = 300
+	static let maxFields = 16
 	static let flushInterval: TimeInterval = 10
 	static let newSessionAfterMs: Int64 = 5 * 60 * 1000
 	static let eventTypes = [
-		"session_start", "session_end", "progress", "design", "error", "business", "resource", "ad", "perf",
+		"session_start", "session_end", "progress", "design", "error", "business", "resource", "ad",
+		"perf",
 	]
 	static let named = ["progress", "design", "business", "resource", "ad", "perf"]
 	static let status: [String: [String]] = [
@@ -235,14 +291,16 @@ struct Event: Codable, Equatable, Sendable {
 	var value: Double?
 	var item: String?
 	var currency: String?
+	var fields: [String: MaywindField]?
 	var ts: Int64 = 0
 	// The session and version it happened in: kept in the queue, left out of what is sent.
 	var s: String?
 	var v: String?
 
 	init(
-		_ type: String, name: String? = nil, status: String? = nil, value: Double? = nil, item: String? = nil,
-		currency: String? = nil
+		_ type: String, name: String? = nil, status: String? = nil, value: Double? = nil,
+		item: String? = nil,
+		currency: String? = nil, fields: [String: MaywindField]? = nil
 	) {
 		self.type = type
 		self.name = name
@@ -250,6 +308,7 @@ struct Event: Codable, Equatable, Sendable {
 		self.value = value
 		self.item = item
 		self.currency = currency
+		self.fields = fields
 	}
 }
 
@@ -257,7 +316,8 @@ struct Event: Codable, Equatable, Sendable {
 func isName(_ s: String) -> Bool {
 	(1...64).contains(s.utf8.count)
 		&& s.utf8.allSatisfy { b in
-			(b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || "_.:/-".utf8.contains(b)
+			(b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+				|| "_.:/-".utf8.contains(b)
 		}
 }
 
@@ -281,7 +341,9 @@ func problem(_ e: Event) -> String? {
 	}
 	// JS's trim also takes the byte order mark.
 	let blank = { (s: String) in
-		s.unicodeScalars.allSatisfy { isControl($0) || $0.properties.isWhitespace || $0.value == 0xFEFF }
+		s.unicodeScalars.allSatisfy {
+			isControl($0) || $0.properties.isWhitespace || $0.value == 0xFEFF
+		}
 	}
 	if type == "error", e.name.map(blank) ?? true { return "bad error message" }
 	if type == "business" {
@@ -291,6 +353,13 @@ func problem(_ e: Event) -> String? {
 	}
 	if type == "resource", !((e.value ?? 0) > 0) { return "resource needs a value > 0" }
 	if type == "perf", !((e.value ?? -1) >= 0) { return "perf needs a value >= 0" }
+	if let fields = e.fields {
+		if fields.count > Contract.maxFields { return "too many fields" }
+		for (key, value) in fields {
+			if !isName(key) { return "bad field name" }
+			if case .number(let n) = value, !n.isFinite { return "bad field value" }
+		}
+	}
 	return nil
 }
 
@@ -466,12 +535,15 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 		} catch {
 			throw Maywind.StartError.dataDirectory(error)
 		}
-		let saved = Core.read(dir, Contract.installFile)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+		let saved =
+			Core.read(dir, Contract.installFile)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 		install = saved.isEmpty ? randomId() : saved
 		if saved.isEmpty { Core.write(dir, Contract.installFile, install) }
 		// A damaged queue is dropped: starting empty beats not starting.
 		let queued =
-			Core.read(dir, Contract.queueFile).flatMap { try? JSONDecoder().decode([Event].self, from: Data($0.utf8)) }
+			Core.read(dir, Contract.queueFile).flatMap {
+				try? JSONDecoder().decode([Event].self, from: Data($0.utf8))
+			}
 			?? []
 		state.queue = queued.enumerated().map { (id: $0.offset, e: $0.element) }
 		state.nextId = queued.count
@@ -531,7 +603,9 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 		e.v = version
 		st.queue.append((id: st.nextId, e: e))
 		st.nextId += 1
-		if st.queue.count > Contract.maxQueue { st.queue.removeFirst(st.queue.count - Contract.maxQueue) }
+		if st.queue.count > Contract.maxQueue {
+			st.queue.removeFirst(st.queue.count - Contract.maxQueue)
+		}
 		st.dirty = true
 	}
 
@@ -565,7 +639,9 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 	}
 
 	func config<T: Decodable>(_ key: String, as: T.Type) -> T? {
-		guard let v = locked({ $0.values[key] }), let data = try? JSONEncoder().encode(v) else { return nil }
+		guard let v = locked({ $0.values[key] }), let data = try? JSONEncoder().encode(v) else {
+			return nil
+		}
 		return try? JSONDecoder().decode(T.self, from: data)
 	}
 
@@ -598,9 +674,11 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 	}
 
 	func loadConfig() {
-		var url = URLComponents(url: endpoint.appendingPathComponent(Contract.configPath), resolvingAgainstBaseURL: false)
+		var url = URLComponents(
+			url: endpoint.appendingPathComponent(Contract.configPath), resolvingAgainstBaseURL: false)
 		url?.queryItems = [URLQueryItem(name: "k", value: key)]
-		if let u = url?.url, let reply = request(URLRequest(url: u, timeoutInterval: 30)), reply.status == 200,
+		if let u = url?.url, let reply = request(URLRequest(url: u, timeoutInterval: 30)),
+			reply.status == 200,
 			let remote = try? JSONDecoder().decode(Remote.self, from: reply.data)
 		{
 			Core.write(dir, Contract.configFile, String(decoding: reply.data, as: UTF8.self))
@@ -660,7 +738,9 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 			let next: (ids: [Int], body: Data, ab: String?)? = locked { st in
 				guard !st.optedOut, let first = st.queue.first?.e else { return nil }
 				let n = leadingRun(st.queue.map { ($0.e.s ?? "", $0.e.v ?? "") })
-				let ab = (try? encoder.encode(st.assigned)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+				let ab =
+					(try? encoder.encode(st.assigned)).map { String(decoding: $0, as: UTF8.self) }
+					?? "{}"
 				let report = ab != "{}" && Core.read(dir, Contract.abFile) != ab
 				let events = st.queue.prefix(n).map {
 					var e = $0.e
@@ -670,12 +750,14 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 				}
 				let batch = Batch(
 					key: key, install: install, session: first.s ?? "", platform: Contract.platform,
-					runtime: Contract.runtime, version: first.v ?? "", events: events, ab: report ? st.assigned : nil)
+					runtime: Contract.runtime, version: first.v ?? "", events: events,
+					ab: report ? st.assigned : nil)
 				guard let body = try? encoder.encode(batch) else { return nil }
 				return (st.queue.prefix(n).map(\.id), body, report ? ab : nil)
 			}
 			guard let next else { return }
-			var req = URLRequest(url: endpoint.appendingPathComponent(Contract.eventsPath), timeoutInterval: wait)
+			var req = URLRequest(
+				url: endpoint.appendingPathComponent(Contract.eventsPath), timeoutInterval: wait)
 			req.httpMethod = "POST"
 			req.setValue("text/plain", forHTTPHeaderField: "content-type")
 			req.httpBody = next.body
@@ -689,7 +771,11 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 				return !ok && !st.warned
 			}
 			// A refusal is nearly always a setup mistake (wrong key, odd version string): say so once.
-			if warn { print("maywind: the server refused events: \(String(decoding: reply.data, as: UTF8.self))") }
+			if warn {
+				print(
+					"maywind: the server refused events: \(String(decoding: reply.data, as: UTF8.self))"
+				)
+			}
 			if ok, let ab = next.ab { Core.write(dir, Contract.abFile, ab) }
 			save()
 		}
@@ -728,7 +814,11 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 			if f.n >= 60 {
 				let round = { (x: Double) in (x * 1000).rounded() / 1000 }
 				push(&st, Event("perf", name: "fps", value: round(Double(f.n) * 1000 / f.ms)))
-				push(&st, Event("perf", name: "slow_frames", value: round(Double(f.slow) / Double(f.n) * 100)))
+				push(
+					&st,
+					Event(
+						"perf", name: "slow_frames",
+						value: round(Double(f.slow) / Double(f.n) * 100)))
 			}
 			push(&st, Event("session_end", value: Double(now - st.sessionStart)))
 		}
@@ -777,11 +867,17 @@ enum Lifecycle {
 				// Time to finish sending once the app is in the background.
 				MainActor.assumeIsolated {
 					let id = Locked(UIBackgroundTaskIdentifier.invalid)
-					id.update { $0 = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(id.value) } }
+					id.update {
+						$0 = UIApplication.shared.beginBackgroundTask {
+							UIApplication.shared.endBackgroundTask(id.value)
+						}
+					}
 					core.queue.async {
 						core.send(wait: 25)
 						DispatchQueue.main.async {
-							MainActor.assumeIsolated { UIApplication.shared.endBackgroundTask(id.value) }
+							MainActor.assumeIsolated {
+								UIApplication.shared.endBackgroundTask(id.value)
+							}
 						}
 					}
 				}

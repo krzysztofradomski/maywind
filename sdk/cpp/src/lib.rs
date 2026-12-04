@@ -12,6 +12,54 @@ use std::time::Duration;
 
 use maywind::{AdAction, ConfigListener, InitError, Options, Progress, Severity};
 
+/// Opaque C handle. The header defines its ownership and synchronization rules.
+#[allow(non_camel_case_types)]
+pub struct maywind_fields(maywind::Fields);
+
+fn opt_fields<'a>(fields: *const maywind_fields) -> Option<&'a maywind::Fields> {
+	// SAFETY: the caller keeps the handle alive and does not mutate it during an event call.
+	unsafe { fields.as_ref() }.map(|f| &f.0)
+}
+
+fn set_field(fields: *mut maywind_fields, name: *const c_char, value: maywind::FieldValue) {
+	// SAFETY: the caller owns this handle and serializes changes, as maywind.h says.
+	if let Some(f) = unsafe { fields.as_mut() } {
+		f.0.insert(text(name), value);
+	}
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn maywind_fields_new() -> *mut maywind_fields {
+	Box::into_raw(Box::new(maywind_fields(maywind::Fields::new())))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn maywind_fields_str(fields: *mut maywind_fields, name: *const c_char, value: *const c_char) {
+	set_field(fields, name, maywind::FieldValue::Str(text(value)));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn maywind_fields_num(fields: *mut maywind_fields, name: *const c_char, value: f64) {
+	set_field(fields, name, maywind::FieldValue::Num(value));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn maywind_fields_bool(fields: *mut maywind_fields, name: *const c_char, value: bool) {
+	set_field(fields, name, maywind::FieldValue::Bool(value));
+}
+
+/// Releases an owned handle; NULL is allowed.
+///
+/// # Safety
+/// A non-NULL handle must come from maywind_fields_new, be freed only once, and have no concurrent users.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn maywind_fields_free(fields: *mut maywind_fields) {
+	if !fields.is_null() {
+		// SAFETY: the caller frees a handle from maywind_fields_new exactly once, after all uses end.
+		drop(unsafe { Box::from_raw(fields) });
+	}
+}
+
 /// A string from C: "" for NULL, invalid UTF-8 replaced.
 fn text(s: *const c_char) -> String {
 	opt_text(s).unwrap_or_default()
@@ -73,38 +121,71 @@ pub extern "C" fn maywind_wait_ready(timeout_ms: u64) -> bool {
 
 /// `status`: 0 start, 1 complete, 2 fail.
 #[unsafe(no_mangle)]
-pub extern "C" fn maywind_progress(stage: *const c_char, status: c_int, value: *const f64) {
+pub extern "C" fn maywind_progress(
+	stage: *const c_char,
+	status: c_int,
+	value: *const f64,
+	fields: *const maywind_fields,
+) {
 	let status = match status {
 		0 => Progress::Start,
 		1 => Progress::Complete,
 		_ => Progress::Fail,
 	};
-	maywind::progress(&text(stage), status, opt_number(value));
+	maywind::progress(&text(stage), status, opt_number(value), opt_fields(fields));
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn maywind_design(name: *const c_char, value: *const f64) {
-	maywind::design(&text(name), opt_number(value));
+pub extern "C" fn maywind_design(name: *const c_char, value: *const f64, fields: *const maywind_fields) {
+	maywind::design(&text(name), opt_number(value), opt_fields(fields));
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn maywind_purchase(item: *const c_char, amount: f64, currency: *const c_char, place: *const c_char) {
-	maywind::purchase(&text(item), amount, &text(currency), opt_text(place).as_deref());
+pub extern "C" fn maywind_purchase(
+	item: *const c_char,
+	amount: f64,
+	currency: *const c_char,
+	place: *const c_char,
+	fields: *const maywind_fields,
+) {
+	maywind::purchase(
+		&text(item),
+		amount,
+		&text(currency),
+		opt_text(place).as_deref(),
+		opt_fields(fields),
+	);
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn maywind_earn(currency: *const c_char, amount: f64, from: *const c_char) {
-	maywind::earn(&text(currency), amount, opt_text(from).as_deref());
+pub extern "C" fn maywind_earn(
+	currency: *const c_char,
+	amount: f64,
+	from: *const c_char,
+	fields: *const maywind_fields,
+) {
+	maywind::earn(&text(currency), amount, opt_text(from).as_deref(), opt_fields(fields));
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn maywind_spend(currency: *const c_char, amount: f64, on: *const c_char) {
-	maywind::spend(&text(currency), amount, opt_text(on).as_deref());
+pub extern "C" fn maywind_spend(
+	currency: *const c_char,
+	amount: f64,
+	on: *const c_char,
+	fields: *const maywind_fields,
+) {
+	maywind::spend(&text(currency), amount, opt_text(on).as_deref(), opt_fields(fields));
 }
 
 /// `action`: 0 show, 1 click, 2 reward, 3 fail.
 #[unsafe(no_mangle)]
-pub extern "C" fn maywind_ad(placement: *const c_char, action: c_int, network: *const c_char, revenue: *const f64) {
+pub extern "C" fn maywind_ad(
+	placement: *const c_char,
+	action: c_int,
+	network: *const c_char,
+	revenue: *const f64,
+	fields: *const maywind_fields,
+) {
 	let action = match action {
 		0 => AdAction::Show,
 		1 => AdAction::Click,
@@ -116,19 +197,20 @@ pub extern "C" fn maywind_ad(placement: *const c_char, action: c_int, network: *
 		action,
 		opt_text(network).as_deref(),
 		opt_number(revenue),
+		opt_fields(fields),
 	);
 }
 
 /// `severity`: 0 info, 1 warning, 2 error, 3 critical.
 #[unsafe(no_mangle)]
-pub extern "C" fn maywind_error(message: *const c_char, severity: c_int) {
+pub extern "C" fn maywind_error(message: *const c_char, severity: c_int, fields: *const maywind_fields) {
 	let severity = match severity {
 		0 => Severity::Info,
 		1 => Severity::Warning,
 		2 => Severity::Error,
 		_ => Severity::Critical,
 	};
-	maywind::error(&text(message), severity);
+	maywind::error(&text(message), severity, opt_fields(fields));
 }
 
 /// A remote config value of one type, written to `out`. False, and `out` untouched, when the key isn't set or holds
@@ -247,4 +329,29 @@ pub extern "C" fn maywind_frame() {
 #[unsafe(no_mangle)]
 pub extern "C" fn maywind_shutdown() {
 	maywind::shutdown();
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn fields_copy_replace_and_free() {
+		let f = maywind_fields_new();
+		maywind_fields_str(f, c"hero".as_ptr(), c"mage".as_ptr());
+		maywind_fields_num(f, c"lvl".as_ptr(), 3.0);
+		maywind_fields_bool(f, c"boss".as_ptr(), true);
+		maywind_fields_num(f, c"lvl".as_ptr(), 4.0);
+		let fields = opt_fields(f).unwrap();
+		assert_eq!(fields.len(), 3);
+		assert_eq!(fields["hero"], maywind::FieldValue::Str("mage".into()));
+		assert_eq!(fields["lvl"], maywind::FieldValue::Num(4.0));
+		assert_eq!(fields["boss"], maywind::FieldValue::Bool(true));
+		assert!(opt_fields(std::ptr::null()).is_none());
+		// SAFETY: this test owns f, and all borrows ended above.
+		unsafe {
+			maywind_fields_free(f);
+			maywind_fields_free(std::ptr::null_mut());
+		}
+	}
 }

@@ -2,6 +2,7 @@
 // The rules the SDK must also follow (names, platforms, statuses, batch size) live in sdk/wire.ts.
 import {
 	CONTROL,
+	type Fields,
 	isPlatform,
 	isRuntime,
 	MAX_EVENTS,
@@ -62,7 +63,7 @@ export function validate(body: unknown, now = Date.now()): Batch | string {
 	const rows: Row[] = [];
 	for (const e of b.events as unknown[]) {
 		if (!e || typeof e !== "object") return "bad event";
-		const { type, name, status, value, item, currency, ts } = e as Record<string, unknown>;
+		const { type, name, status, value, item, currency, fields, ts } = e as Record<string, unknown>;
 		const why = problem(e as Record<string, unknown>);
 		// The order below matches what games have always been told: type, then time, then the rest.
 		if (why === "bad event type") return why;
@@ -86,6 +87,17 @@ export function validate(body: unknown, now = Date.now()): Batch | string {
 			value: typeof value === "number" ? value : null,
 			item: typeof item === "string" ? item : null,
 			currency: c,
+			fields:
+				fields && Object.keys(fields).length
+					? JSON.stringify(
+							Object.fromEntries(
+								Object.entries(fields as Fields).map(([key, value]) => [
+									key,
+									typeof value === "string" ? value.replace(CONTROL, " ").slice(0, 100) : value,
+								]),
+							),
+						)
+					: null,
 			ts,
 			day: new Date(ts).toISOString().slice(0, 10),
 		});

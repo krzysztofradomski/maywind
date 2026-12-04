@@ -22,6 +22,7 @@
 #define MAYWIND_HPP
 
 #include <chrono>
+#include <memory>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -35,6 +36,25 @@ namespace maywind {
 enum class Progress { Start = MAYWIND_START, Complete = MAYWIND_COMPLETE, Fail = MAYWIND_FAIL };
 enum class AdAction { Show = MAYWIND_AD_SHOW, Click = MAYWIND_AD_CLICK, Reward = MAYWIND_AD_REWARD, Fail = MAYWIND_AD_FAIL };
 enum class Severity { Info = MAYWIND_INFO, Warning = MAYWIND_WARNING, Error = MAYWIND_ERROR, Critical = MAYWIND_CRITICAL };
+
+/// Owned, movable event fields. Setters replace existing names and return this builder.
+class Fields {
+  public:
+	Fields() : fields_(maywind_fields_new(), maywind_fields_free) {}
+	Fields &str(const std::string &name, const std::string &value) {
+		maywind_fields_str(fields_.get(), name.c_str(), value.c_str()); return *this;
+	}
+	Fields &num(const std::string &name, double value) {
+		maywind_fields_num(fields_.get(), name.c_str(), value); return *this;
+	}
+	Fields &boolean(const std::string &name, bool value) {
+		maywind_fields_bool(fields_.get(), name.c_str(), value); return *this;
+	}
+	const maywind_fields *get() const { return fields_.get(); }
+
+  private:
+	std::unique_ptr<maywind_fields, decltype(&maywind_fields_free)> fields_;
+};
 
 namespace detail {
 inline const char *or_null(const std::optional<std::string> &s) { return s ? s->c_str() : nullptr; }
@@ -61,28 +81,28 @@ inline bool wait_ready(std::chrono::milliseconds timeout) {
 	return maywind_wait_ready(static_cast<uint64_t>(timeout.count()));
 }
 
-inline void progress(const std::string &stage, Progress status, std::optional<double> value = std::nullopt) {
-	maywind_progress(stage.c_str(), static_cast<int>(status), detail::or_null(value));
+inline void progress(const std::string &stage, Progress status, std::optional<double> value = std::nullopt, const Fields *fields = nullptr) {
+	maywind_progress(stage.c_str(), static_cast<int>(status), detail::or_null(value), fields ? fields->get() : nullptr);
 }
-inline void design(const std::string &name, std::optional<double> value = std::nullopt) {
-	maywind_design(name.c_str(), detail::or_null(value));
+inline void design(const std::string &name, std::optional<double> value = std::nullopt, const Fields *fields = nullptr) {
+	maywind_design(name.c_str(), detail::or_null(value), fields ? fields->get() : nullptr);
 }
 inline void purchase(const std::string &item, double amount, const std::string &currency,
-					 std::optional<std::string> place = std::nullopt) {
-	maywind_purchase(item.c_str(), amount, currency.c_str(), detail::or_null(place));
+					 std::optional<std::string> place = std::nullopt, const Fields *fields = nullptr) {
+	maywind_purchase(item.c_str(), amount, currency.c_str(), detail::or_null(place), fields ? fields->get() : nullptr);
 }
-inline void earn(const std::string &currency, double amount, std::optional<std::string> from = std::nullopt) {
-	maywind_earn(currency.c_str(), amount, detail::or_null(from));
+inline void earn(const std::string &currency, double amount, std::optional<std::string> from = std::nullopt, const Fields *fields = nullptr) {
+	maywind_earn(currency.c_str(), amount, detail::or_null(from), fields ? fields->get() : nullptr);
 }
-inline void spend(const std::string &currency, double amount, std::optional<std::string> on = std::nullopt) {
-	maywind_spend(currency.c_str(), amount, detail::or_null(on));
+inline void spend(const std::string &currency, double amount, std::optional<std::string> on = std::nullopt, const Fields *fields = nullptr) {
+	maywind_spend(currency.c_str(), amount, detail::or_null(on), fields ? fields->get() : nullptr);
 }
 inline void ad(const std::string &placement, AdAction action, std::optional<std::string> network = std::nullopt,
-			   std::optional<double> revenue = std::nullopt) {
-	maywind_ad(placement.c_str(), static_cast<int>(action), detail::or_null(network), detail::or_null(revenue));
+			   std::optional<double> revenue = std::nullopt, const Fields *fields = nullptr) {
+	maywind_ad(placement.c_str(), static_cast<int>(action), detail::or_null(network), detail::or_null(revenue), fields ? fields->get() : nullptr);
 }
-inline void error(const std::string &message, Severity severity = Severity::Error) {
-	maywind_error(message.c_str(), static_cast<int>(severity));
+inline void error(const std::string &message, Severity severity = Severity::Error, const Fields *fields = nullptr) {
+	maywind_error(message.c_str(), static_cast<int>(severity), fields ? fields->get() : nullptr);
 }
 
 /// A remote config value, or `fallback` when the key isn't set, nothing has arrived yet, or it is another type.

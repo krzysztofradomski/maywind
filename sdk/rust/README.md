@@ -44,19 +44,36 @@ use (`NoDataDir`, Android without `data_dir`) or when it can't be made (`DataDir
 ## Events
 
 ```rust
-maywind::progress("level-3", Progress::Start, None);
-maywind::progress("level-3", Progress::Complete, Some(score)); // Start | Complete | Fail, and an optional number
-maywind::design("shop:open", None);                           // a custom event, with an optional number
-maywind::purchase("coin_pack", 1.99, "USD", Some("shop"));    // real money: amount, ISO currency, where
-maywind::earn("coins", 50.0, Some("level_reward"));           // in-game currency in
-maywind::spend("coins", 200.0, Some("powerup"));              // and out
-maywind::ad("level_end", AdAction::Show, Some("admob"), Some(0.01)); // Show | Click | Reward | Fail
-maywind::error("Boss fight crashed", Severity::Critical);     // Info | Warning | Error | Critical
+maywind::progress("level-3", Progress::Start, None, None);
+maywind::progress("level-3", Progress::Complete, Some(score), None); // Start | Complete | Fail, and an optional number
+maywind::design("shop:open", None, None);                           // a custom event, with an optional number
+maywind::purchase("coin_pack", 1.99, "USD", Some("shop"), None);    // real money: amount, ISO currency, where
+maywind::earn("coins", 50.0, Some("level_reward"), None);           // in-game currency in
+maywind::spend("coins", 200.0, Some("powerup"), None);              // and out
+maywind::ad("level_end", AdAction::Show, Some("admob"), Some(0.01), None); // Show | Click | Reward | Fail
+maywind::error("Boss fight crashed", Severity::Critical, None);     // Info | Warning | Error | Critical
 ```
 
 Names are letters, digits and `_ . : / -`, up to 64 characters; an event that breaks a rule is dropped with a
 `log::warn!`. Error messages are cut to 300 characters and written to disk at once, so a crash right after doesn't
 lose them.
+
+## Event fields
+
+Each event call takes a final `Option<&Fields>` (`None` for no fields):
+
+```rust
+let fields = maywind::Fields::from([
+	("hero".into(), maywind::FieldValue::Str("mage".into())),
+	("lvl".into(), maywind::FieldValue::Num(3.0)),
+	("boss".into(), maywind::FieldValue::Bool(true)),
+]);
+maywind::design("pick", None, Some(&fields));
+```
+
+Fields are copied when queued. Up to 16 names follow the event name rule; values are strings, finite numbers or
+booleans. Invalid fields drop the event with a warning. Strings are sent unchanged; the Worker removes control
+characters and limits them to 100 characters.
 
 ## Remote config and A/B tests
 

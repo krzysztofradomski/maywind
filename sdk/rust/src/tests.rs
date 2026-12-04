@@ -30,6 +30,7 @@ fn the_constants_are_the_contracts() {
 	assert_eq!(c["maxEvents"], MAX_EVENTS);
 	assert_eq!(c["maxQueue"], MAX_QUEUE);
 	assert_eq!(c["maxMessage"], MAX_MESSAGE);
+	assert_eq!(c["maxFields"], MAX_FIELDS);
 	assert_eq!(c["flushIntervalMs"], FLUSH_INTERVAL.as_millis() as u64);
 	assert_eq!(c["newSessionAfterMs"], NEW_SESSION_AFTER_MS);
 	assert_eq!(strings(&c["eventTypes"]), EVENT_TYPES);
@@ -60,8 +61,19 @@ fn it_judges_every_event_as_the_ts_sdk_does() {
 	let cases = c["problem"].as_array().expect("cases");
 	assert!(cases.len() >= 30);
 	for case in cases {
-		let e: Event = serde_json::from_value(case["event"].clone()).expect("an event");
-		assert_eq!(problem(&e), case["expect"].as_str(), "{}", case["event"]);
+		// The typed API cannot construct null, arrays or nested field values. Check that the
+		// same field deserializer refuses those contract cases, then judge representable events.
+		let mut raw = case["event"].clone();
+		let fields = raw.as_object_mut().unwrap().remove("fields");
+		let mut e: Event = serde_json::from_value(raw).expect("an event");
+		let got = match fields.map(serde_json::from_value::<Fields>).transpose() {
+			Ok(fields) => {
+				e.fields = fields;
+				problem(&e)
+			}
+			Err(_) => Some("bad field value"),
+		};
+		assert_eq!(got, case["expect"].as_str(), "{}", case["event"]);
 	}
 	// What JSON can't carry.
 	for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
@@ -463,4 +475,32 @@ fn shutdown_ends_the_session_and_sends_what_is_queued() {
 	let sent: Vec<String> = fake.sent().into_iter().map(|(t, _)| t).collect();
 	assert_eq!(sent, ["session_start", "design", "session_end"]);
 	assert!(lock(&core.state).stopped);
+}
+
+#[test]
+fn fields_preserve_types_and_text_and_refuse_non_finite_numbers() {
+	let fields = Fields::from([
+		("hero".into(), FieldValue::Str("ma\0ge".repeat(100))),
+		("lvl".into(), FieldValue::Num(3.0)),
+		("boss".into(), FieldValue::Bool(false)),
+	]);
+	let e = Event::new("design").name("pick").fields(Some(&fields));
+	assert_eq!(problem(&e), None);
+	let json = serde_json::to_value(&e).unwrap();
+	assert_eq!(json["fields"]["hero"], "ma\0ge".repeat(100));
+	assert_eq!(json["fields"]["lvl"], 3.0);
+	assert_eq!(json["fields"]["boss"], false);
+	assert!(
+		serde_json::to_value(Event::new("design"))
+			.unwrap()
+			.get("fields")
+			.is_none()
+	);
+	for n in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+		let fields = Fields::from([("n".into(), FieldValue::Num(n))]);
+		assert_eq!(
+			problem(&Event::new("design").name("x").fields(Some(&fields))),
+			Some("bad field value")
+		);
+	}
 }

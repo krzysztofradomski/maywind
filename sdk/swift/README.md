@@ -59,6 +59,21 @@ Maywind.error("Boss fight crashed", severity: .critical)        // .info | .warn
 Names are letters, digits and `_ . : / -`, up to 64 characters; an event that breaks a rule is dropped with a
 printed warning. Error messages are cut to 300 characters and written to disk at once.
 
+## Event fields
+
+Every event call accepts a last optional `fields: [String: MaywindField]? = nil` parameter:
+
+```swift
+Maywind.design("hero:pick", fields: ["hero": .string("mage"), "lvl": .number(3), "boss": .bool(true)])
+Maywind.progress("level-3", .complete, value: 980, fields: ["hero": .string("mage")])
+```
+
+Attach up to 16 named values. Keys follow the event-name rule above (1–64 characters); values are
+`.string(String)`, `.number(Double)` or `.bool(Bool)`. Too many fields, an invalid key or a non-finite number drops
+the whole event with the usual warning. Fields travel as a JSON object and stay with events saved offline. The
+server replaces control characters in string values with spaces and cuts them to 100 characters; the SDK leaves
+them unchanged. Omit `fields` for existing calls.
+
 ## Remote config and A/B tests
 
 ```swift

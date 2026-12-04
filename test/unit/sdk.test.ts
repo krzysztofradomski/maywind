@@ -784,3 +784,24 @@ test("only what the browser can measure is sent, and performance: false sends no
 		b.restore();
 	}
 });
+
+test("every SDK event call queues optional fields and drops invalid fields", async () => {
+	const sdk = await start(await newGame());
+	net.mode = "offline";
+	const fields = { hero: "mage", lvl: 3, boss: true };
+	sdk.progress("stage", "complete", 1, fields);
+	sdk.design("pick", 1, fields);
+	sdk.purchase("pack", 1, "USD", undefined, fields);
+	sdk.earn("coins", 1, undefined, fields);
+	sdk.spend("coins", 1, undefined, fields);
+	sdk.ad("ad", "show", undefined, fields);
+	sdk.error("boom", undefined, fields);
+	const queued = JSON.parse(page.storage.get("mw_q") ?? "[]") as { fields?: Record<string, unknown> }[];
+	assert.equal(queued.length, 7);
+	for (const event of queued) assert.deepEqual(event.fields, fields);
+	sdk.design("refused", 1, { "bad key": 1 });
+	sdk.design("refused", 1, { k: Infinity });
+	sdk.design("refused", 1, Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`k${i}`, i])));
+	assert.equal((JSON.parse(page.storage.get("mw_q") ?? "[]") as unknown[]).length, 7);
+	assert.equal(warnings.length, 3);
+});

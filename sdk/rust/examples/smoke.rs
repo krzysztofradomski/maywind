@@ -15,13 +15,13 @@ fn main() {
 	})
 	.expect("starts");
 	maywind::wait_ready(Duration::from_secs(10));
-	maywind::progress("level-1", Progress::Complete, Some(980.0));
-	maywind::design("smoke:rust", None);
-	maywind::purchase("coin_pack", 1.99, "USD", Some("shop"));
-	maywind::earn("coins", 50.0, Some("level_reward"));
-	maywind::spend("coins", 20.0, Some("powerup"));
-	maywind::ad("level_end", AdAction::Show, Some("admob"), Some(0.01));
-	maywind::error("Smoke test error", Severity::Warning);
+	maywind::progress("level-1", Progress::Complete, Some(980.0), None);
+	maywind::design("smoke:rust", None, None);
+	maywind::purchase("coin_pack", 1.99, "USD", Some("shop"), None);
+	maywind::earn("coins", 50.0, Some("level_reward"), None);
+	maywind::spend("coins", 20.0, Some("powerup"), None);
+	maywind::ad("level_end", AdAction::Show, Some("admob"), Some(0.01), None);
+	maywind::error("Smoke test error", Severity::Warning, None);
 	println!("variant={}", maywind::variant("smoke_test").unwrap_or_default());
 	println!("speed={}", maywind::config("speed", 0.0));
 	maywind::shutdown();

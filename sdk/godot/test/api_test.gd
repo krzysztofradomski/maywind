@@ -21,13 +21,16 @@ func run(t) -> void:
 	var changed := [0]
 	maywind.config_changed.connect(func(): changed[0] += 1)
 	maywind.progress("level-1", "start")
-	maywind.progress("level-1", "complete", 980)
-	maywind.design("shop:open")
-	maywind.purchase("coin_pack", 1.99, "usd", "shop")
-	maywind.earn("coins", 50, "level_reward")
-	maywind.spend("coins", 20)
-	maywind.ad("level_end", "reward", "admob", 0.01)
-	maywind.error("Boss fight crashed", "critical")
+	var fields := {hero = "mage", lvl = 3, boss = true}
+	maywind.progress("level-1", "complete", 980, fields)
+	maywind.design("shop:open", null, fields)
+	maywind.purchase("coin_pack", 1.99, "usd", "shop", fields)
+	maywind.earn("coins", 50, "level_reward", fields)
+	maywind.spend("coins", 20, null, fields)
+	maywind.ad("level_end", "reward", "admob", 0.01, fields)
+	maywind.error("Boss fight crashed", "critical", fields)
+	for e in maywind._queue.slice(-7):
+		t.check(e.fields == fields, "each event call forwards fields")
 	t.check(maywind.config("missing", 7) == 7, "a missing key's fallback")
 	t.check(maywind.variant("nothing_running") == null, "no variant")
 	t.check(not maywind.is_opted_out(), "not opted out")

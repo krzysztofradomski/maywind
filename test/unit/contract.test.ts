@@ -48,3 +48,15 @@ test("each port's API test calls every function the table gives that port", () =
 		}
 	}
 });
+
+test("the contract records the field limit, validation cases and optional fields on every event call", () => {
+	const c = contract();
+	assert.equal(c.maxFields, 16);
+	for (const why of ["too many fields", "bad field name", "bad field value"])
+		assert.ok(
+			c.problem.some((x) => x.expect === why),
+			why,
+		);
+	for (const call of ["progress", "design", "purchase", "earn", "spend", "ad", "error"])
+		assert.match(c.api.find((row) => row.ts === call)?.note ?? "", /optional fields/);
+});

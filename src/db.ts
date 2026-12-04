@@ -96,6 +96,7 @@ export type EventRow = {
 	value: number | null;
 	item: string | null;
 	currency: string | null;
+	fields: string | null;
 	country: string | null;
 	ts: number;
 	day: string;
@@ -153,7 +154,7 @@ export async function append(
 	await db.batch([
 		...inserts(
 			db,
-			"events (project_id, install_id, session_id, platform, runtime, version, type, name, status, value, item, currency, country, ts, day)",
+			"events (project_id, install_id, session_id, platform, runtime, version, type, name, status, value, item, currency, fields, country, ts, day)",
 			"",
 			events.map((e) => [
 				projectId,
@@ -168,6 +169,7 @@ export async function append(
 				e.value,
 				e.item,
 				e.currency,
+				e.fields,
 				e.country,
 				e.ts,
 				e.day,
