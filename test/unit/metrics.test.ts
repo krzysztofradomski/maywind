@@ -658,6 +658,23 @@ test("retention cohorts group by day offset even when events carry a sequence nu
 	assert.equal(series[0].values[1], 25);
 });
 
+test("the economy table keeps each in-game currency apart", async () => {
+	const { id, key } = await newGame("Two currencies");
+	// ev has its own currency column (NULL for resource events): grouping by that name would merge gold and gems.
+	await play(key, "install-econ", [
+		{ type: "resource", name: "gold", status: "source", value: 10, item: "quest", ts: now },
+		{ type: "resource", name: "gems", status: "source", value: 5, item: "quest", ts: now },
+	]);
+	const { rows } = (await runMetric({ db: env.DB, id, f: month, dim: null }, "economy")) as TableResult;
+	assert.deepEqual(
+		rows.map((r) => [r.currency, r.item, r.earned]),
+		[
+			["gold", "quest", 10],
+			["gems", "quest", 5],
+		],
+	);
+});
+
 const TUTORIAL: Matcher = { type: "design", name: "tutorial_done" };
 const LAUNCH: Matcher = { type: "session_start" };
 

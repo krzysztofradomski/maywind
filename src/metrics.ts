@@ -625,7 +625,8 @@ const economyRows = (c: Ctx) =>
 		`SELECT name AS currency, COALESCE(item, 'other') AS item,
      SUM(CASE WHEN status = 'source' THEN value ELSE 0 END) AS earned, SUM(CASE WHEN status = 'sink' THEN value ELSE 0 END) AS spent,
      COUNT(DISTINCT install_id) AS installs
-   FROM f WHERE type = 'resource' AND day BETWEEN :from AND :to GROUP BY currency, item ORDER BY earned + spent DESC LIMIT 80`,
+   FROM f WHERE type = 'resource' AND day BETWEEN :from AND :to GROUP BY 1, 2 ORDER BY earned + spent DESC LIMIT 80`,
+		// GROUP BY position: ev has its own currency column (NULL here), which GROUP BY currency would mean.
 	);
 
 // A measurement the SDK takes itself (a web vital), as its 75th percentile per day and over the whole period:
