@@ -659,21 +659,23 @@ fn redact_error_text(s: &str) -> String {
 				.take_while(|b| b.is_ascii_alphanumeric() || b"+.-".contains(b))
 				.count();
 			if rest[scheme..].starts_with("://") {
-				// The authority runs to the first `/` or whitespace (a `?`, `#` or `)` there may be part of a
-				// password), then the path to whitespace or `)`. Each part is scanned once.
+				// The URL runs to whitespace: its authority to the first `/` (a `?`, `#` or `)` there may be part of
+				// a password), then its path, `)` included, so a `)` can't end it before its query.
 				let host = scheme + 3;
 				let to =
 					|from: usize, stop: fn(char) -> bool| from + rest[from..].find(stop).unwrap_or(rest.len() - from);
 				let path = to(host, |c| js_space(c) || c == '/');
-				let end = if rest[path..].starts_with('/') {
-					to(path, |c| js_space(c) || c == ')')
-				} else {
-					path
-				};
-				// Credentials first, everything up to the last @ in the authority; then the query and fragment.
+				let end = to(path, js_space);
+				// Credentials first, everything up to the last @ in the authority; then only the host characters
+				// that lead what remains, so an @ in a query or fragment can't pass the rest of it off as a host;
+				// then the query and fragment.
 				let from = rest[host..path].rfind('@').map_or(host, |at| host + at + 1);
+				let name = rest[from..path]
+					.find(|c: char| c.is_ascii() && !(c.is_ascii_alphanumeric() || "._~%:[]-".contains(c)))
+					.map_or(path, |n| from + n);
 				urls.push_str(&rest[..host]);
-				urls.push_str(rest[from..end].split(['?', '#']).next().unwrap());
+				urls.push_str(&rest[from..name]);
+				urls.push_str(rest[path..end].split(['?', '#']).next().unwrap());
 				rest = &rest[end..];
 				continue;
 			}

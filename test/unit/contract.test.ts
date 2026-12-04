@@ -103,7 +103,8 @@ test("the error contract includes detail cleaning, validation and automatic capt
 
 test("the shared detail contract covers URL and home-directory privacy", () => {
 	const cases = [
-		["https://game.test/a?token=secret#frag)", "https://game.test/a)"],
+		// The path runs to whitespace, so a ) after a query goes with it.
+		["https://game.test/a?token=secret#frag)", "https://game.test/a"],
 		["custom://host/a#frag next", "custom://host/a next"],
 		["file:///C:/Users/alice/Users/bob/x.ts", "file://~~/x.ts"],
 		["https://x/a?q=secret\u0085after", "https://x/a after"],
@@ -241,6 +242,40 @@ test("home folders with spaces, at the end of the text, and URL credentials are 
 	assert.equal(cleanDetail("a\r\n\u0301b\r\u{1F3FB}c"), "a\n\u0301b\n\u{1F3FB}c");
 });
 
+test("an @ in a query or fragment, or a ) in a path, never lets the query through", () => {
+	const contracted = [...contract().cleanDetail, ...contract().cleanMessage];
+	const inContract = (input: string) =>
+		assert.ok(
+			contracted.some((c) => c.input === input),
+			`contract case: ${input}`,
+		);
+	// After the last @ only host characters stay, so an @ in a query can't pass the rest of it off as a host.
+	for (const input of [
+		"https://x.test?email=ana@mail.test&token=SECRET",
+		"https://x.test#state=a@b&access_token=SECRET",
+		"(see https://x.test?e=a@b&sig=SECRET)",
+		"https://[::1]?e=a@b&t=SECRET",
+		"https://x.test\\?e=a@b&t=SECRET",
+		"ws://u:p@h?x@y&t=SECRET",
+		// The path runs to whitespace: a ) in it doesn't end the URL before its query.
+		"https://x.test/a(b)?t=SECRET",
+		"https://x.test/a)?t=SECRET",
+	]) {
+		for (const clean of [cleanDetail, cleanMessage]) assert.doesNotMatch(clean(input), /SECRET/, input);
+		inContract(input);
+	}
+	assert.equal(cleanDetail("https://x.test/a(b)?t=SECRET"), "https://x.test/a(b)");
+	assert.equal(cleanDetail("https://x.test/a)?t=SECRET"), "https://x.test/a)");
+	assert.equal(cleanDetail("https://user:pw@[::1]:8080/a?t=1"), "https://[::1]:8080/a");
+	assert.doesNotMatch(cleanDetail("(see https://x.test/a?t=1)"), /t=1/);
+	inContract("(see https://x.test/a?t=1)");
+	// Only ASCII letters start a scheme: the Kelvin sign and the long s are not k and s.
+	for (const input of ["\u212a://u:p@x.test/a?t=SECRET", "http\u017f://u:p@x.test/a"]) {
+		assert.equal(cleanDetail(input), input);
+		inContract(input);
+	}
+});
+
 test("redaction stays linear on 4 million characters of adversarial input", () => {
 	const hostile = [
 		"/Users/".repeat(600_000),
@@ -249,6 +284,7 @@ test("redaction stays linear on 4 million characters of adversarial input", () =
 		"https://a:".repeat(400_000),
 		"x://)".repeat(800_000),
 		"x://a)@".repeat(600_000),
+		"x://h?a@".repeat(500_000),
 		`file:///C:/Users/${"x".repeat(70)}`.repeat(46_000),
 		`/Users/${"x".repeat(63)}`.repeat(58_000),
 	];

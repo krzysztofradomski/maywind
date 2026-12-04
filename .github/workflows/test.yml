@@ -118,9 +118,12 @@ jobs:
           gdformat --check -l 120 .
           gdlint .
       - name: Tests
+        # The runner exits 1 on a script error it sees; one before it starts (a parse error) is caught in the log.
         run: |
+          set -o pipefail
           godot --headless --path sdk/godot --import
-          godot --headless --path sdk/godot -s test/run.gd
+          godot --headless --path sdk/godot -s test/run.gd 2>&1 | tee godot.log
+          ! grep -q "SCRIPT ERROR" godot.log
 
   # The C++ SDK: the C ABI built by cargo through CMake, the binding tests, and the C header compiled as C.
   cpp:

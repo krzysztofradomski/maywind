@@ -126,7 +126,7 @@
 		},
 		{
 			"input": "https://game.test/a?token=secret#frag)",
-			"expect": "https://game.test/a)"
+			"expect": "https://game.test/a"
 		},
 		{
 			"input": "custom://host/a#frag next",
@@ -170,7 +170,7 @@
 		},
 		{
 			"input": "at spawn (https://game.test/index.js?key=private#frag)\n/home/alice/game.ts",
-			"expect": "at spawn (https://game.test/index.js)\n~/game.ts"
+			"expect": "at spawn (https://game.test/index.js\n~/game.ts"
 		},
 		{
 			"input": "/Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/ /Users/bob/         /Users/alice/game.ts more",
@@ -231,6 +231,54 @@
 		{
 			"input": "https://x.test/a?b=c@d",
 			"expect": "https://x.test/a"
+		},
+		{
+			"input": "https://x.test?email=ana@mail.test&token=SECRET",
+			"expect": "https://mail.test"
+		},
+		{
+			"input": "https://x.test#state=a@b&access_token=SECRET",
+			"expect": "https://b"
+		},
+		{
+			"input": "(see https://x.test?e=a@b&sig=SECRET)",
+			"expect": "(see https://b"
+		},
+		{
+			"input": "https://[::1]?e=a@b&t=SECRET",
+			"expect": "https://b"
+		},
+		{
+			"input": "https://x.test\\?e=a@b&t=SECRET",
+			"expect": "https://b"
+		},
+		{
+			"input": "ws://u:p@h?x@y&t=SECRET",
+			"expect": "ws://y"
+		},
+		{
+			"input": "https://user:pw@[::1]:8080/a?t=1",
+			"expect": "https://[::1]:8080/a"
+		},
+		{
+			"input": "https://x.test/a(b)?t=SECRET",
+			"expect": "https://x.test/a(b)"
+		},
+		{
+			"input": "https://x.test/a)?t=SECRET",
+			"expect": "https://x.test/a)"
+		},
+		{
+			"input": "(see https://x.test/a?t=1)",
+			"expect": "(see https://x.test/a"
+		},
+		{
+			"input": "K://u:p@x.test/a?t=SECRET",
+			"expect": "K://u:p@x.test/a?t=SECRET"
+		},
+		{
+			"input": "httpſ://u:p@x.test/a",
+			"expect": "httpſ://u:p@x.test/a"
 		},
 		{
 			"input": "fİle:///C:/Users/ana/x",

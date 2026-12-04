@@ -10,10 +10,41 @@ const ApiTest := preload("res://test/api_test.gd")
 var failures := 0
 var _current := ""
 var _contract: Dictionary
+var _errors := ScriptErrors.new()
+
+
+## Counts script errors. A test a script error stops never reaches its remaining checks, and Godot carries on and exits
+## 0, so each one is a failure. Only script errors count: the suite's own push_error calls are expected.
+class ScriptErrors:
+	extends Logger
+	var count := 0
+
+	func _log_error(
+		_function: String,
+		_file: String,
+		_line: int,
+		_code: String,
+		_rationale: String,
+		_editor_notify: bool,
+		error_type: int,
+		_script_backtraces: Array[ScriptBacktrace]
+	) -> void:
+		if error_type == ERROR_TYPE_SCRIPT:
+			count += 1
 
 
 func _initialize() -> void:
+	OS.add_logger(_errors)
 	_run.call_deferred()
+
+
+## Script errors count as failures; exits 1 on any.
+func _finish(passed: String) -> void:
+	if _errors.count:
+		failures += _errors.count
+		printerr("%d script errors" % _errors.count)
+	print("%d failed" % failures if failures else passed)
+	quit(1 if failures else 0)
 
 
 func check(ok: bool, what: String) -> void:
@@ -48,8 +79,7 @@ func _run() -> void:
 	_test("detail preserves stack lines and is bounded")
 	_detail()
 	if "--contract-only" in OS.get_cmdline_user_args():
-		print("%d failed" % failures if failures else "all passed (contract only)")
-		quit(1 if failures else 0)
+		_finish("all passed (contract only)")
 		return
 	_test("it picks the variant the TS SDK picks")
 	_assign()
@@ -85,8 +115,7 @@ func _run() -> void:
 	await _boot_and_memory()
 	_test("every call in the API table")
 	await ApiTest.new().run(self)
-	print("%d failed" % failures if failures else "all passed")
-	quit(1 if failures else 0)
+	_finish("all passed")
 
 
 # --- helpers

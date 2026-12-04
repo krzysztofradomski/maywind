@@ -473,6 +473,21 @@ export function contract() {
 			"https://u:p?q@x.test/a?t=1",
 			"https://u:p)q@x.test/a",
 			"https://x.test/a?b=c@d",
+			// After the last @ only host characters stay: an @ in a query or fragment can't make the rest a host.
+			"https://x.test?email=ana@mail.test&token=SECRET",
+			"https://x.test#state=a@b&access_token=SECRET",
+			"(see https://x.test?e=a@b&sig=SECRET)",
+			"https://[::1]?e=a@b&t=SECRET",
+			"https://x.test\\?e=a@b&t=SECRET",
+			"ws://u:p@h?x@y&t=SECRET",
+			"https://user:pw@[::1]:8080/a?t=1",
+			// The path runs to whitespace: a ) in it can't end the URL before its query.
+			"https://x.test/a(b)?t=SECRET",
+			"https://x.test/a)?t=SECRET",
+			"(see https://x.test/a?t=1)",
+			// Only ASCII letters make a scheme: not the Kelvin sign, not the long s.
+			"\u212a://u:p@x.test/a?t=SECRET",
+			"http\u017f://u:p@x.test/a",
 			"f\u0130le:///C:/Users/ana/x",
 			"file:///C:/Users/John Smith/game.ts",
 			"file:///C:/Users/ana",

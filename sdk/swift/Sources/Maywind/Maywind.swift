@@ -410,12 +410,19 @@ func isControl(_ c: Unicode.Scalar) -> Bool {
 	c.value <= 0x1F || (0x7F...0x9F).contains(c.value) || c.value == 0x2028 || c.value == 0x2029
 }
 
-/// A URL: its authority runs to the first `/` or whitespace (a `?`, `#` or `)` there may be part of a password), then
-/// its path to whitespace or `)`. Each part is scanned once and the match never backtracks, so the work stays linear.
-private let urlPattern = try! NSRegularExpression(
-	pattern: #"[a-z][a-z0-9+.-]{0,31}://[^\s\uFEFF/]*(?:/[^\s\uFEFF)]*)?"#, options: .caseInsensitive)
+/// A URL runs to whitespace: its authority to the first `/` (a `?`, `#` or `)` there may be part of a password), then
+/// its path, `)` included, so a `)` can't end it before its query. The match never backtracks, so the work stays
+/// linear. The scheme's letters are spelled out, without the caseless option: ICU's caseless `[a-z]` also matches the
+/// Kelvin sign and the long s, which JavaScript's doesn't.
+private let urlPattern = try! NSRegularExpression(pattern: #"[A-Za-z][A-Za-z0-9+.-]{0,31}://[^\s\uFEFF]*"#)
 
-/// Remove a URL's credentials, then cut it at its first `?` or `#`.
+/// What a host may hold: ASCII letters and digits, `.-_~%:[]`, and any non-ASCII character.
+private func isHostScalar(_ c: Unicode.Scalar) -> Bool {
+	!c.isASCII || ("a"..."z").contains(c) || ("A"..."Z").contains(c) || ("0"..."9").contains(c)
+		|| "._~%:[]-".unicodeScalars.contains(c)
+}
+
+/// Remove a URL's credentials and anything after its host in the authority, then cut it at its first `?` or `#`.
 private func redactURLs(_ text: String) -> String {
 	let ns = text as NSString
 	var out = ""
@@ -425,10 +432,15 @@ private func redactURLs(_ text: String) -> String {
 		// Search scalars: a combining mark after `?` must not hide it inside one grapheme.
 		var scalars = Array(url.unicodeScalars)
 		// Credentials first: everything up to the last @ in the authority. The scheme has no colon, so the first ends it.
+		// Then only the host characters that lead what remains, so an @ in a query or fragment can't pass the rest of it
+		// off as a host.
 		if let colon = scalars.firstIndex(of: ":") {
 			let host = colon + 3
 			let path = scalars[host...].firstIndex(of: "/") ?? scalars.endIndex
-			if let at = scalars[host..<path].lastIndex(of: "@") { scalars.removeSubrange(host...at) }
+			let from = scalars[host..<path].lastIndex(of: "@").map { $0 + 1 } ?? host
+			let name = scalars[from..<path].firstIndex { !isHostScalar($0) } ?? path
+			scalars.removeSubrange(name..<path)
+			scalars.removeSubrange(host..<from)
 		}
 		scalars.removeSubrange((scalars.firstIndex { $0 == "?" || $0 == "#" } ?? scalars.endIndex)...)
 		out += ns.substring(with: NSRange(location: last, length: m.range.location - last))

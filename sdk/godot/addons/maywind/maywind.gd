@@ -350,19 +350,33 @@ static func _error_pattern(pattern: String) -> RegEx:
 	return RegEx.create_from_string(pattern.replace(r"\s", ERROR_WHITESPACE))
 
 
+## What a host may hold: ASCII letters and digits, ._~%:[]- and any non-ASCII character.
+static func _is_host_char(c: int) -> bool:
+	var letter := (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+	return c >= 128 or letter or (c >= 48 and c <= 57) or c in [0x2E, 0x5F, 0x7E, 0x25, 0x3A, 0x5B, 0x5D, 0x2D]
+
+
 static func _redact_error_text(text: String) -> String:
-	# Match the whole URL first, then redact it in code: one pass, no backtracking. Its authority runs to the first / or
-	# whitespace (a ?, # or ")" there may be part of a password), then its path to whitespace or ")".
+	# Match the whole URL first, then redact it in code: one pass, no backtracking. It runs to whitespace: its authority
+	# to the first / (a ?, # or ")" there may be part of a password), then its path, ")" included, so a ")" can't end
+	# it before its query. The scheme's letters are ASCII only, as in sdk/wire.ts.
 	var cleaned := ""
 	var last := 0
-	for m in _error_pattern(r"(?i)[a-z][a-z0-9+.-]{0,31}://[^\s/]*(?:/[^\s)]*)?").search_all(text):
+	for m in _error_pattern(r"[A-Za-z][A-Za-z0-9+.-]{0,31}://[^\s]*").search_all(text):
 		var url := m.get_string()
-		# Credentials first: everything up to the last @ in the authority.
+		# Credentials first: everything up to the last @ in the authority. Then only the host characters that lead
+		# what remains, so an @ in a query or fragment can't pass the rest of it off as a host.
 		var host := url.find("://") + 3
 		var path := url.find("/", host)
-		var at := url.rfind("@", (path if path >= 0 else url.length()) - 1)
-		if at >= host:
-			url = url.substr(0, host) + url.substr(at + 1)
+		if path < 0:
+			path = url.length()
+		var from := url.rfind("@", path - 1) + 1
+		if from <= host:
+			from = host
+		var name := from
+		while name < path and _is_host_char(url.unicode_at(name)):
+			name += 1
+		url = url.substr(0, host) + url.substr(from, name - from) + url.substr(path)
 		# Then the query and fragment.
 		var cut := url.length()
 		for mark in ["?", "#"]:
