@@ -192,7 +192,7 @@ public enum Maywind {
 		guard let core = shared.value else { return }
 		core.push(
 			Event(
-				"error", name: String(String.UnicodeScalarView(message.unicodeScalars.prefix(Contract.maxMessage))), status: severity.rawValue,
+				"error", name: message, status: severity.rawValue,
 				fields: fields, detail: detail))
 		core.save()
 	}
@@ -231,7 +231,8 @@ public enum Maywind {
 				previous.update { $0 = NSGetUncaughtExceptionHandler() }
 				NSSetUncaughtExceptionHandler { exception in
 					ExceptionCapture.report(exception)
-					ExceptionCapture.previous.value?(exception)
+					let previous = ExceptionCapture.previous.tryUpdate { $0 } ?? nil
+					previous?(exception)
 				}
 				installed = true
 			}
@@ -239,8 +240,9 @@ public enum Maywind {
 
 		static func report(_ exception: NSException) {
 			let message = [exception.name.rawValue, exception.reason].compactMap { $0 }.joined(separator: ": ")
-			Maywind.error(message, severity: .critical, detail: exception.callStackSymbols.joined(separator: "\n"))
-			Maywind.shared.value?.sendNow(within: 2)
+			guard let core = Maywind.shared.tryUpdate({ $0 }) ?? nil else { return }
+			guard core.capture(Event("error", name: message, status: "critical", detail: exception.callStackSymbols.joined(separator: "\n"))) else { return }
+			core.sendNow(within: 2)
 		}
 	}
 #endif
@@ -309,6 +311,12 @@ final class Locked<T>: @unchecked Sendable {  // unchecked: `value` is only read
 	private var stored: T
 	init(_ value: T) { stored = value }
 	var value: T { lock.withLock { stored } }
+	/// An exception can interrupt the thread that holds this lock.
+	func tryUpdate<R>(_ f: (inout T) -> R) -> R? {
+		guard lock.try() else { return nil }
+		defer { lock.unlock() }
+		return f(&stored)
+	}
 	func update<R>(_ f: (inout T) throws -> R) rethrows -> R {
 		lock.lock()
 		defer { lock.unlock() }
@@ -360,9 +368,17 @@ func isControl(_ c: Unicode.Scalar) -> Bool {
 	c.value <= 0x1F || (0x7F...0x9F).contains(c.value) || c.value == 0x2028 || c.value == 0x2029
 }
 
+/// Match the reference SDK's privacy rules before truncating either messages or stacks.
+func redactErrorText(_ text: String) -> String {
+	text.replacingOccurrences(of: #"(?i)([a-z][a-z0-9+.-]*://[^\s)?#]*)[?#][^\s)]*"#, with: "$1", options: .regularExpression)
+		.replacingOccurrences(of: #"(?i)file:///[a-z]:[\\/]Users[\\/][^\\/\s]+[\\/]"#, with: "file://~/", options: .regularExpression)
+		.replacingOccurrences(of: #"(?i)[a-z]:[\\/]Users[\\/][^\\/\s]+[\\/]"#, with: #"~\\"#, options: .regularExpression)
+		.replacingOccurrences(of: #"/(?:Users|home)/[^/\s]+/"#, with: "~/", options: .regularExpression)
+}
+
 /// Keep stack lines and tabs, normalize line endings, then bound Unicode scalars.
 func cleanDetail(_ text: String) -> String {
-	let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+	let normalized = redactErrorText(text).replacingOccurrences(of: "\r\n", with: "\n")
 		.replacingOccurrences(of: "\r", with: "\n")
 	let scalars = normalized.unicodeScalars.map { c -> Unicode.Scalar in
 		if c.value == 0x2028 || c.value == 0x2029 { return "\n" }
@@ -628,6 +644,17 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 		timer = t
 	}
 
+	/// Skip capture when a crash interrupts SDK state mutation on this thread.
+	func capture(_ event: Event) -> Bool {
+		guard lock.try() else { return false }
+		push(&state, event)
+		let data = try? JSONEncoder().encode(state.queue.map(\.e))
+		state.dirty = false
+		lock.unlock()
+		if let data { Core.write(dir, Contract.queueFile, String(decoding: data, as: UTF8.self)) }
+		return true
+	}
+
 	func push(_ e: Event) {
 		locked { push(&$0, e) }
 	}
@@ -639,6 +666,10 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 			return
 		}
 		var e = event
+		if e.type == "error", let name = e.name {
+			let cleaned = redactErrorText(name).replacingOccurrences(of: #"[\u0000-\u001f\u007f-\u009f\u2028\u2029]+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+			e.name = String(String.UnicodeScalarView(cleaned.unicodeScalars.prefix(Contract.maxMessage)))
+		}
 		if let detail = e.detail {
 			let cleaned = cleanDetail(detail)
 			e.detail = cleaned.isEmpty ? nil : cleaned

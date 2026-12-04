@@ -29,10 +29,16 @@ func _test(test_name: String) -> void:
 
 func _run() -> void:
 	var path := ProjectSettings.globalize_path("res://").path_join("../contract.json").simplify_path()
-	# Godot's JSON parser replaces NUL with U+FFFD. SOH has the identical cleaning rule,
-	# so preserve that contract case's meaning instead of testing the parser's replacement.
-	var contract_text := FileAccess.get_file_as_string(path).replace("\\u0000", "\\u0001")
+	var contract_text := FileAccess.get_file_as_string(path)
 	_contract = JSON.parse_string(contract_text)
+	# Only cleanDetail inputs need the equivalent SOH character: Godot replaces JSON NUL.
+	var raw_details := RegEx.create_from_string(r'"cleanDetail"\s*:\s*(\[[\s\S]*?\])').search(contract_text)
+	if raw_details != null:
+		var inputs := RegEx.create_from_string(r'"input"\s*:\s*("(?:\\.|[^"\\])*")').search_all(
+			raw_details.get_string(1)
+		)
+		for i in inputs.size():
+			_contract.cleanDetail[i].input = JSON.parse_string(inputs[i].get_string(1).replace("\\u0000", "\\u0001"))
 	_test("the constants are the contract's")
 	_constants()
 	_test("it judges every event as the TS SDK does")
@@ -372,7 +378,20 @@ func _fields() -> void:
 
 func _detail() -> void:
 	for c in _contract.cleanDetail:
-		check(SDK.clean_detail(c.input) == c.expect, "contract cleaning")
+		check(
+			SDK.clean_detail(c.input) == c.expect,
+			"contract cleaning: %s => %s, expected %s" % [c.input, SDK.clean_detail(c.input), c.expect]
+		)
+		if c.input.contains("://") or c.input.contains("Users") or c.input.contains("/home/"):
+			var message_sdk: Node = SDK.new()
+			message_sdk._started = true
+			message_sdk._dir = _dir()
+			message_sdk.error(c.input)
+			check(
+				message_sdk._queue[0].name == c.expect.replace("\n", " "),
+				"message privacy: %s => %s" % [c.input, message_sdk._queue[0].name]
+			)
+			message_sdk.free()
 	check(SDK.clean_detail("😀" + "á".repeat(3000)).length() == int(_contract.maxDetail), "scalar limit")
 	var sdk: Node = SDK.new()
 	sdk._started = true

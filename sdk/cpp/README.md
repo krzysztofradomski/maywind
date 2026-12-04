@@ -78,7 +78,7 @@ maywind_capture_panics();
 Both capture functions install the Rust SDK's panic hook. It reports Rust panic messages as critical errors with
 a forced backtrace, makes a best-effort disk save for the next launch, then calls the previous hook. It respects
 opt-out, skips busy SDK locks and tolerates failed writes; it does not send synchronously. A panic cannot unwind
-across the C boundary: this covers Rust panics inside the library or Rust code linking it, not C++ exceptions,
+across the C boundary: `maywind_capture_panics` covers Rust panics inside the maywind library only, not C++ exceptions,
 signals or native crashes. The previous hook keeps its own behavior, including terminating the process.
 
 ## Event fields

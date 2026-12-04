@@ -3,6 +3,7 @@
 import {
 	CONTROL,
 	cleanDetail,
+	cleanMessage,
 	type Fields,
 	isPlatform,
 	isRuntime,
@@ -10,7 +11,6 @@ import {
 	MAX_EVENTS,
 	MAX_EXPERIMENTS,
 	MAX_FIELD_TEXT,
-	MAX_MESSAGE,
 	NAME,
 	NAMED,
 	problem,
@@ -35,8 +35,6 @@ export type Batch = { key: string; rows: Row[]; ab: [experiment: string, variant
 // Text from a request body: a string or number as written, anything else (an object, a list) as "",
 // so "[object Object]" never becomes a game's or an experiment's name.
 export const asText = (v: unknown): string => (typeof v === "string" || typeof v === "number" ? String(v) : "");
-
-const cleanText = (s: string, max = MAX_MESSAGE) => s.replace(CONTROL, " ").trim().slice(0, max);
 
 // Returns the batch or an error message. One bad event rejects the whole batch (the SDK drops 4xx batches).
 export function validate(body: unknown, now = Date.now()): Batch | string {
@@ -73,7 +71,7 @@ export function validate(body: unknown, now = Date.now()): Batch | string {
 			return "bad ts";
 		if (why) return why;
 		const t = type as string;
-		const n = t === "error" ? cleanText(name as string) : NAMED.includes(t) ? (name as string) : null;
+		const n = t === "error" ? cleanMessage(name as string) : NAMED.includes(t) ? (name as string) : null;
 		const s = t === "error" ? ((status as string | undefined) ?? "error") : t in STATUS ? (status as string) : null;
 		const c = t === "business" ? (currency as string) : null;
 
@@ -89,7 +87,7 @@ export function validate(body: unknown, now = Date.now()): Batch | string {
 			value: typeof value === "number" ? value : null,
 			item: typeof item === "string" ? item : null,
 			currency: c,
-			detail: typeof detail === "string" ? cleanDetail(detail) : null,
+			detail: typeof detail === "string" ? cleanDetail(detail) || null : null,
 			fields:
 				fields && Object.keys(fields).length
 					? JSON.stringify(

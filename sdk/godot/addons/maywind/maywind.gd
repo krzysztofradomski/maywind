@@ -173,7 +173,13 @@ func ad(
 
 ## An error, cut to 300 characters: severity "info", "warning", "error" or "critical". Written to disk at once.
 func error(message: String, severity: String = "error", fields: Dictionary = {}, detail: String = "") -> void:
-	var e := {type = "error", name = message.substr(0, MAX_MESSAGE), status = severity, fields = fields}
+	var cleaned := (
+		RegEx
+		. create_from_string(r"[\x00-\x1f\x7f-\x9f\x{2028}\x{2029}]+")
+		. sub(_redact_error_text(message), " ", true)
+		. strip_edges()
+	)
+	var e := {type = "error", name = cleaned.substr(0, MAX_MESSAGE), status = severity, fields = fields}
 	if not detail.is_empty():
 		e.detail = clean_detail(detail)
 	_push(e)
@@ -296,9 +302,18 @@ func problem(e: Dictionary) -> String:
 	return _fields_problem(e.fields) if e.has("fields") else ""
 
 
+static func _redact_error_text(text: String) -> String:
+	var cleaned := RegEx.create_from_string(r"(?i)([a-z][a-z0-9+.-]*://[^\s)?#]*)[?#][^\s)]*").sub(text, "$1", true)
+	cleaned = RegEx.create_from_string(r"(?i)file:///[a-z]:[\\/]Users[\\/][^\\/\s]+[\\/]").sub(
+		cleaned, "file://~/", true
+	)
+	cleaned = RegEx.create_from_string(r"(?i)[a-z]:[\\/]Users[\\/][^\\/\s]+[\\/]").sub(cleaned, "~\\", true)
+	return RegEx.create_from_string(r"/(?:Users|home)/[^/\s]+/").sub(cleaned, "~/", true)
+
+
 ## Keep stack lines and tabs; Godot strings are indexed by Unicode scalar.
 static func clean_detail(text: String) -> String:
-	var normalized := text.replace("\r\n", "\n").replace("\r", "\n")
+	var normalized := _redact_error_text(text).replace("\r\n", "\n").replace("\r", "\n")
 	var cleaned := ""
 	for i in normalized.length():
 		if cleaned.length() == MAX_DETAIL:

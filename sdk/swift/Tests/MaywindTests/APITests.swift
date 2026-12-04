@@ -2,11 +2,18 @@
 // test/unit/contract.test.ts checks this file names each of them.
 
 import Foundation
-@testable import Maywind
+import Maywind
 import Testing
 
 #if canImport(ObjectiveC)
-	let chainedExceptions = Locked(0)
+	// unchecked: all counter access is guarded by its own lock.
+	final class ExceptionCounter: @unchecked Sendable {
+		private let lock = NSLock()
+		private var count = 0
+		func increment() { lock.withLock { count += 1 } }
+		var value: Int { lock.withLock { count } }
+	}
+	let chainedExceptions = ExceptionCounter()
 #endif
 
 @Test func everyCallInTheAPITable() async throws {
@@ -53,7 +60,7 @@ import Testing
 	#expect(message == String(String.UnicodeScalarView(combining.unicodeScalars.prefix(300))))
 	#if canImport(ObjectiveC)
 		let previous = NSGetUncaughtExceptionHandler()
-		NSSetUncaughtExceptionHandler { _ in chainedExceptions.update { $0 += 1 } }
+		NSSetUncaughtExceptionHandler { _ in chainedExceptions.increment() }
 		Maywind.captureExceptions()
 		Maywind.captureExceptions()
 		let exception = NSException(name: .init("BossException"), reason: "missing enemy", userInfo: nil)

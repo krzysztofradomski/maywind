@@ -134,3 +134,21 @@ test("sdk: manual errors preserve fields and severity and clean/cap optional det
 	assert.equal(page.events()[1].detail, (" a\nb\nc\nd\n\t\n  " + "x".repeat(4100)).slice(0, 4000));
 	assert.equal(page.events()[1].status, "error");
 });
+
+test("sdk: empty detail is omitted and message/detail share privacy cleaning", async () => {
+	const page = await start();
+	page.sdk.error("https://game.test/a?secret=1#x /Users/alice/game.ts", "error", undefined, "");
+	assert.equal(page.events()[0].name, "https://game.test/a ~/game.ts");
+	assert.equal(Object.hasOwn(page.events()[0], "detail"), false);
+	page.sdk.error("boom", "error", undefined, "file:///C:/Users/alice/game.ts?secret=1#x");
+	assert.equal(page.events()[1].detail, "file://~/game.ts");
+});
+
+test("sdk: opaque cross-origin errors are ignored without consuming the capture budget", async () => {
+	const page = await start();
+	for (let i = 0; i < 20; i++) page.emit("error", { message: "Script error." });
+	assert.equal(page.events().length, 0);
+	page.emit("error", { message: "Script error.", error: { stack: "at spawn (game.js:1:2)" } });
+	page.emit("error", { message: "Script error" });
+	assert.equal(page.events().length, 2);
+});

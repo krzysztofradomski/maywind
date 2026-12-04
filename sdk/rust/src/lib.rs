@@ -344,7 +344,7 @@ pub fn ad(placement: &str, action: AdAction, network: Option<&str>, revenue: Opt
 
 /// An error, cut to 300 characters. It is written to disk at once, so a crash right after doesn't lose it.
 pub fn error(message: &str, severity: Severity, fields: Option<&Fields>, detail: Option<&str>) {
-	let message: String = message.chars().take(MAX_MESSAGE).collect();
+	let message = clean_message(message);
 	with(|c| {
 		c.push(
 			Event::new("error")
@@ -521,9 +521,131 @@ fn is_control(c: char) -> bool {
 	matches!(c, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{2028}' | '\u{2029}')
 }
 
+/// Match the reference SDK's URL and home-directory redaction before any truncation.
+fn redact_error_text(s: &str) -> String {
+	let mut urls = String::new();
+	let mut rest = s;
+	while !rest.is_empty() {
+		let c = rest.chars().next().unwrap();
+		if c.is_ascii_alphabetic() {
+			let scheme = rest
+				.find(|c: char| !c.is_ascii_alphanumeric() && !"+.-".contains(c))
+				.unwrap_or(rest.len());
+			if rest[scheme..].starts_with("://") {
+				let end = rest.find(|c: char| c.is_whitespace() || c == ')').unwrap_or(rest.len());
+				let url = &rest[..end];
+				urls.push_str(url.split(['?', '#']).next().unwrap());
+				rest = &rest[end..];
+				continue;
+			}
+			urls.push_str(&rest[..scheme]);
+			rest = &rest[scheme..];
+		} else {
+			urls.push(c);
+			rest = &rest[c.len_utf8()..];
+		}
+	}
+	let mut out = String::new();
+	let mut rest = urls.as_str();
+	while !rest.is_empty() {
+		let file_drive = rest.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("file:///"));
+		let path = if file_drive { &rest[8..] } else { rest };
+		let b = path.as_bytes();
+		let slash = |c: u8| c == b'/' || c == b'\\';
+		let windows = b.len() >= 9
+			&& b[0].is_ascii_alphabetic()
+			&& b[1] == b':'
+			&& slash(b[2])
+			&& b[3..8].eq_ignore_ascii_case(b"Users")
+			&& slash(b[8]);
+		let prefix = if windows {
+			9
+		} else if rest.starts_with("/Users/") {
+			7
+		} else if rest.starts_with("/home/") {
+			6
+		} else {
+			0
+		};
+		if prefix > 0 {
+			let path = if windows { path } else { rest };
+			let name = &path[prefix..];
+			let end = name.find(|c: char| c.is_whitespace() || c == '/' || (windows && c == '\\'));
+			if let Some(end) = end.filter(|end| *end > 0) {
+				let sep = name.as_bytes()[end];
+				if sep == b'/' || (windows && sep == b'\\') {
+					out.push_str(if windows && file_drive {
+						"file://~/"
+					} else if windows {
+						"~\\"
+					} else {
+						"~/"
+					});
+					rest = &path[prefix + end + 1..];
+					continue;
+				}
+			}
+		}
+		let c = rest.chars().next().unwrap();
+		out.push(c);
+		rest = &rest[c.len_utf8()..];
+	}
+	out
+}
+
+fn clean_message(s: &str) -> String {
+	let mut control_run = false;
+	let text: String = redact_error_text(s)
+		.chars()
+		.filter_map(|c| {
+			let control = is_control(c);
+			let keep = !control || !control_run;
+			control_run = control;
+			keep.then_some(if control { ' ' } else { c })
+		})
+		.collect();
+	text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+		.chars()
+		.take(MAX_MESSAGE)
+		.collect()
+}
+
+/// Keep the game's frames after the leading panic/hook machinery, including their source lines.
+fn panic_detail(stack: &str) -> &str {
+	let mut offset = 0;
+	let mut dropping = false;
+	for line in stack.split_inclusive('\n') {
+		let frame = line
+			.trim_start()
+			.split_once(": ")
+			.filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+		if let Some((_, symbol)) = frame {
+			let machinery = [
+				"core::panicking",
+				"std::panicking",
+				"std::backtrace",
+				"rust_begin_unwind",
+				"__rust_",
+				"maywind::Core::report_panic",
+				"maywind::capture_panics",
+			]
+			.iter()
+			.any(|name| symbol.contains(name));
+			if machinery {
+				dropping = true;
+			} else {
+				return &stack[offset..];
+			}
+		}
+		offset += line.len();
+	}
+	if dropping { "" } else { stack }
+}
+
 /// Preserve stack lines and tabs, normalize line endings, then cut by Unicode scalars.
 fn clean_detail(s: &str) -> String {
-	let mut chars = s.chars().peekable();
+	let redacted = redact_error_text(s);
+	let mut chars = redacted.chars().peekable();
 	std::iter::from_fn(|| {
 		chars.next().map(|c| match c {
 			'\r' => {
@@ -812,7 +934,7 @@ impl Core {
 		if st.opted_out || st.next_id == u64::MAX {
 			return;
 		}
-		let message: String = message.chars().take(MAX_MESSAGE).collect();
+		let message = clean_message(message);
 		let message = if message
 			.chars()
 			.all(|c| is_control(c) || c.is_whitespace() || c == '\u{feff}')
@@ -825,7 +947,7 @@ impl Core {
 		let event = Event::new("error")
 			.name(message)
 			.status("critical")
-			.detail(Some(&stack));
+			.detail(Some(panic_detail(&stack)));
 		// This event is valid, so push_locked cannot call the logger. The counter cannot overflow.
 		self.push_locked(&mut st, event);
 		let events: Vec<&Event> = st.queue.iter().map(|q| &q.e).collect();

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
+import { cleanDetail, MAX_DETAIL } from "../../sdk/wire.ts";
 import { fingerprint } from "../../src/fingerprint.ts";
 
 test("messages that differ only in numbers and ids share a fingerprint", async () => {
@@ -19,7 +20,7 @@ test("messages that differ only in numbers and ids share a fingerprint", async (
 test("fingerprints use the first game frame and omit locations' line and column numbers", async () => {
 	const fp = await fingerprint("x", "at spawn (game.js:10:3)");
 	assert.match(fp, /^[0-9a-f]{16}$/);
-	assert.equal(fp, createHash("sha256").update("x\nat spawn (game.js)").digest("hex").slice(0, 16));
+	assert.equal(fp, createHash("sha256").update("x\nspawn@game.js").digest("hex").slice(0, 16));
 	assert.equal(
 		fp,
 		await fingerprint("x", "Error: x\n at report (maywind.js:1:2)\n at spawn (game.js:99:1)\n at boss (other.js:1)"),
@@ -32,4 +33,59 @@ test("fingerprints use the first game frame and omit locations' line and column 
 		await fingerprint("x", "spawn@https://game.test/game.js:99:1"),
 	);
 	assert.equal(await fingerprint("x", "Error: x"), await fingerprint("x", null));
+});
+
+test("frame identity handles JS, Rust and Apple stacks and skips only SDK/runtime frames", async () => {
+	const expected = await fingerprint("boom", "at spawn (game.js:1:2)");
+	for (const detail of [
+		"spawn@https://maywind.example/game.js:99:2",
+		"spawn@file:///Users/alice/game.js:99:2",
+		"at https://maywind.example/game.js:99:2",
+		"0: std::backtrace::capture\n at /rust/std.rs:1:2\n1: core::panicking::panic\n at /rust/core.rs:3:4\n2: spawn\n at /home/alice/game.js:9:2",
+		"0 CoreFoundation 0x1234 exception + 1\n1 libobjc 0x1234 exception + 2\n2 Foundation 0x1234 exception + 3\n3 libsystem_kernel 0x1234 exception + 4\n4 libdyld 0x1234 exception + 5\n5 Maywind 0x1234 report + 6\n6 game.js 0x1234 spawn + 42",
+		"at report (maywind.ts:1:2)\nat Maywind.error (other.js:1:2)\nat maywind::error (other.js:1:2)\nat spawn (game.js:9:2)",
+	]) {
+		const actual = await fingerprint("boom", detail);
+		if (detail === "at https://maywind.example/game.js:99:2")
+			assert.equal(actual, await fingerprint("boom", "at game.js:1:2"));
+		else assert.equal(actual, expected, detail);
+	}
+	assert.notEqual(expected, await fingerprint("boom", "0 game.js 0x1234 boss + 42"));
+});
+
+test("bundle hashes, queries, directories and locations do not split the same bug", async () => {
+	assert.equal(
+		await fingerprint("boom", "at spawn (file:///Users/alice/index-3f9a1c2b.js?secret=1#x:1:2)"),
+		await fingerprint("boom", "spawn@file:///home/bob/index-987defab.js?secret=2#y:99:4"),
+	);
+	assert.equal(
+		await fingerprint("boom", "at spawn (chunk12.js:1:2)"),
+		await fingerprint("boom", "at spawn (chunk98.js:3:4)"),
+	);
+	assert.notEqual(
+		await fingerprint("boom", "at spawn (game.js:1:2)"),
+		await fingerprint("boom", "at boss (game.js:1:2)"),
+	);
+});
+
+test("fingerprint scans only 50 lines and 300 characters per line within its CPU budget", async () => {
+	const empty = await fingerprint("boom", null);
+	assert.equal(await fingerprint("boom", "ignored\n".repeat(50) + "at spawn (game.js:1:2)"), empty);
+	assert.equal(await fingerprint("boom", " ".repeat(300) + "at spawn (game.js:1:2)"), empty);
+	for (const detail of ["@".repeat(MAX_DETAIL), "@:1".repeat(1333) + "x"]) {
+		const start = performance.now();
+		for (let i = 0; i < 20; i++) await fingerprint("boom", detail);
+		assert.ok((performance.now() - start) / 20 < 5, "average fingerprint time must be below 5 ms");
+	}
+});
+
+test("redacted URL frames still retain their symbol and file identity", async () => {
+	const expected = await fingerprint("boom", "at spawn (index-abc123de.js:1:2)");
+	for (const raw of [
+		"at spawn (file:///Users/alice/index-3f9a1c2b.js?secret=1#x:1:2)",
+		"spawn@file:///home/bob/index-987defab.js?secret=2#y:99:4",
+	])
+		assert.equal(await fingerprint("boom", cleanDetail(raw)), expected);
+	const apple = "0 libobjc.A.dylib 0x1234 error + 2\n1 libdyld.dylib 0x1234 start + 3\n2 game 0x1234 spawn + 1";
+	assert.equal(await fingerprint("boom", apple), await fingerprint("boom", "0 game 0x5678 spawn + 22"));
 });

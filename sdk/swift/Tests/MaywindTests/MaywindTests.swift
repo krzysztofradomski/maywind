@@ -449,3 +449,29 @@ func kinds(_ core: Core) -> [String] { core.locked { $0.queue.map(\.e.type) } }
 	#expect(wire[1]["detail"] as? String == "one\n\tstack  ", "detail survives restart and sending")
 	#expect(wire[2]["detail"] == nil && wire[3]["detail"] == nil)
 }
+
+@Test func exceptionCaptureSkipsBusyLocks() throws {
+	let shared = Locked(7)
+	shared.update { _ in
+		#expect(shared.tryUpdate { $0 } == nil)
+	}
+	#expect(shared.tryUpdate { $0 } == 7)
+	let core = try open(Fake(), tempDir())
+	let crash = Event("error", name: "crash", status: "critical", detail: "at boss()")
+	core.locked { state in
+		let before = state.queue.count
+		#expect(!core.capture(crash))
+		#expect(state.queue.count == before)
+	}
+	#expect(core.capture(crash))
+	#expect(core.locked { $0.queue.last?.e.name } == "crash")
+}
+
+@Test func errorMessagesShareDetailPrivacyRules() throws {
+	let core = try open(Fake(), tempDir())
+	for c in contract["cleanDetail"] as! [[String: String]] where !c["input"]!.contains("\n") && c["input"]!.count < 300 {
+		core.push(Event("error", name: c["input"]!))
+		let expected = c["expect"]!.replacingOccurrences(of: #"[\u0000-\u001f\u007f-\u009f\u2028\u2029]+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+		if !expected.isEmpty { #expect(core.locked { $0.queue.last?.e.name } == expected) }
+	}
+}

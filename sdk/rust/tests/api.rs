@@ -62,6 +62,12 @@ fn every_call_in_the_api_table() {
 	);
 	maywind::error("saved", Severity::Error, None, None);
 	maywind::error("empty detail", Severity::Error, None, Some(""));
+	maywind::error(
+		"/home/alice/game.rs https://game.test/a?token=secret#frag",
+		Severity::Error,
+		None,
+		None,
+	);
 	let queue: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("mw_q")).unwrap()).unwrap();
 	let events = queue.as_array().unwrap();
 	let with_fields: Vec<_> = events.iter().filter(|e| e.get("fields").is_some()).collect();
@@ -70,6 +76,7 @@ fn every_call_in_the_api_table() {
 		assert_eq!(e["fields"], serde_json::json!({"hero":"mage", "lvl":3.0, "boss":true}));
 	}
 	assert!(!events.iter().any(|e| e["name"] == "refused"));
+	assert!(events.iter().any(|e| e["name"] == "~/game.rs https://game.test/a"));
 	assert_eq!(
 		events.iter().find(|e| e["name"] == "Boss fight crashed").unwrap()["detail"],
 		"Error\n\tat spawn \nnext\nlast\nend"
@@ -108,6 +115,16 @@ fn every_call_in_the_api_table() {
 	let stack = panics[0]["detail"].as_str().unwrap();
 	assert!(!stack.is_empty() && !stack.contains("disabled backtrace"));
 	assert!(stack.chars().count() <= 4000);
+	assert!(
+		stack
+			.lines()
+			.next()
+			.unwrap()
+			.contains("api::every_call_in_the_api_table"),
+		"{stack}"
+	);
+	assert!(!stack.contains("maywind::Core::report_panic"), "{stack}");
+	assert!(stack.contains("api::every_call_in_the_api_table"), "{stack}");
 	maywind::opt_out(true);
 	assert!(std::panic::catch_unwind(|| panic!("opted out panic")).is_err());
 	assert_eq!(previous_calls.load(std::sync::atomic::Ordering::SeqCst), 2);

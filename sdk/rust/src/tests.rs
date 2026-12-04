@@ -602,3 +602,22 @@ fn panic_reporting_skips_a_held_lock_and_failed_storage_without_panicking() {
 			.is_some_and(|s| !s.is_empty())
 	);
 }
+
+#[test]
+fn error_messages_share_details_privacy_rules() {
+	for case in contract()["cleanDetail"].as_array().unwrap().iter().skip(3) {
+		let expected = case["expect"].as_str().unwrap().replace('\n', " ");
+		assert_eq!(clean_message(case["input"].as_str().unwrap()), expected);
+	}
+}
+
+#[test]
+fn panic_detail_drops_machinery_before_the_character_limit() {
+	let prefix = format!(
+		"   0: maywind::Core::report_panic\n             at /home/sdk/lib.rs:1:2\n   1: maywind::capture_panics::{{{{closure}}}}\n   2: std::panicking::rust_panic_with_hook\n   3: __rust_start_panic\n   4: rust_begin_unwind\n   5: core::panicking::panic_fmt\n             at {}:1:2\n",
+		"x".repeat(MAX_DETAIL)
+	);
+	let game = "   6: game::boss\n             at /home/alice/game.rs:12:3\n   7: game::run\n   8: std::panicking::catch_unwind\n";
+	assert_eq!(panic_detail(&(prefix + game)), game);
+	assert_eq!(panic_detail(game), game);
+}

@@ -323,3 +323,11 @@ test("detail is only accepted as text on errors and cleaned without losing stack
 	assert.equal(Reflect.get(row, "detail"), (" a\nb\nc\nd\n\t\n    " + "x".repeat(4100)).slice(0, 4000));
 	assert.equal(Reflect.get(accepted(batch()).rows[0], "detail"), null);
 });
+
+test("error messages and detail redact URL secrets and home directories; empty detail is null", () => {
+	const text = "failed https://game.test/a?token=private#secret at /home/alice/game.ts";
+	const row = accepted(batch({}, { type: "error", name: text, status: "error", detail: text })).rows[0];
+	assert.equal(row.name, "failed https://game.test/a at ~/game.ts");
+	assert.equal(row.detail, row.name);
+	assert.equal(accepted(batch({}, { type: "error", name: "boom", status: "error", detail: "" })).rows[0].detail, null);
+});

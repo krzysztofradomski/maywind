@@ -25,12 +25,12 @@ import {
 	type AdAction,
 	CONTROL,
 	cleanDetail,
+	cleanMessage,
 	DEFAULT_ENDPOINT,
 	type Fields,
 	FLUSH_INTERVAL_MS,
 	leadingRun,
 	MAX_FIELD_TEXT,
-	MAX_MESSAGE,
 	MAX_QUEUE,
 	NEW_SESSION_AFTER_MS,
 	PATHS,
@@ -451,7 +451,10 @@ function captureErrors() {
 			reporting = false;
 		}
 	};
-	window.addEventListener("error", (event) => capture(() => ({ message: event.message, stack: event.error?.stack })));
+	window.addEventListener("error", (event) => {
+		if (event.message === "Script error." && !event.error) return;
+		capture(() => ({ message: event.message, stack: event.error?.stack }));
+	});
 	window.addEventListener("unhandledrejection", (event) =>
 		capture(() => {
 			// Rejection reasons can be any value; only strings from message/stack go on the wire.
@@ -503,10 +506,10 @@ export function ad(
 export function error(message: string, severity: Severity = "error", fields?: Fields, detail?: string): void {
 	push({
 		type: "error",
-		name: String(message).slice(0, MAX_MESSAGE),
+		name: cleanMessage(String(message)),
 		status: severity,
 		fields,
-		detail: detail === undefined ? undefined : cleanDetail(detail),
+		detail: detail ? cleanDetail(detail) || undefined : undefined,
 	});
 }
 

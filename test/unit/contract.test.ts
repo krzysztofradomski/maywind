@@ -80,3 +80,23 @@ test("the error contract includes detail cleaning, validation and automatic capt
 	assert.match(row?.why ?? "", /GDScript has no hook for script errors/);
 	assert.match(c.api.find((r) => r.ts === "error")?.note ?? "", /detail/);
 });
+
+test("the shared detail contract covers URL and home-directory privacy", () => {
+	const cases = [
+		["https://game.test/a?token=secret#frag)", "https://game.test/a)"],
+		["custom://host/a#frag next", "custom://host/a next"],
+		["C:\\Users\\alice\\game.ts", "~\\game.ts"],
+		["D:/Users/bob/game.ts", "~\\game.ts"],
+		["/Users/alice/game.ts", "~/game.ts"],
+		["/home/bob/game.ts", "~/game.ts"],
+		["file:///C:/Users/alice/game.ts?key=secret#frag", "file://~/game.ts"],
+		["file:///Users/bob/game.ts#frag", "file://~/game.ts"],
+	];
+	for (const [input, expect] of cases) {
+		assert.equal(cleanDetail(input), expect);
+		assert.ok(
+			contract().cleanDetail.some((c) => c.input === input && c.expect === expect),
+			input,
+		);
+	}
+});
