@@ -14,6 +14,7 @@
 //   maywind.onConfig(() => applySettings());                 // called when fresh values arrive
 //   maywind.variant("level6_difficulty");                    // "control" | "easier" | null
 //
+//   maywind.playable();                              // the game can be played: sends the time since init, once per session
 //   maywind.optOut(true); // stops sending and clears queued events, remembered across launches
 //
 // Load time, web vitals and frame rate are measured in the browser and sent by themselves; init({ performance: false }) turns that off.
@@ -34,6 +35,7 @@ import {
 	MAX_QUEUE,
 	NEW_SESSION_AFTER_MS,
 	PATHS,
+	PERF_BOOT,
 	type Platform,
 	type ProgressStatus,
 	problem,
@@ -70,6 +72,8 @@ let queue: Event[] = [];
 let seq = 0; // the next event number in this session
 let session = "";
 let sessionStart = 0;
+let bootStart = 0; // performance.now() when this session started
+let bootSent = false;
 let hiddenAt = 0;
 let sending = false;
 let inFlight: Event[] = []; // what flush is waiting on a reply for
@@ -181,6 +185,8 @@ function startSession() {
 	session = randomId();
 	seq = 0; // n counts events within a session, so two tabs or processes (each with its own session) never share a key
 	sessionStart = Date.now();
+	bootStart = performance.now();
+	bootSent = false;
 	push({ type: "session_start" });
 }
 
@@ -518,6 +524,13 @@ export function error(message: string, severity: Severity = "error", fields?: Fi
 		fields,
 		detail: detail ? cleanDetail(detail) || undefined : undefined,
 	});
+}
+
+/** Call when the game can be played (menu shown, first level loaded). Sends the time since start, once per session. */
+export function playable(): void {
+	if (!opts || bootSent) return;
+	bootSent = true;
+	push({ type: "perf", name: PERF_BOOT, value: Math.round((performance.now() - bootStart) * 1000) / 1000 });
 }
 
 /** true: stop sending and drop queued events (remembered). false: resume. */

@@ -17,6 +17,8 @@
 //   let speed = Maywind.config("level6_wind_speed", default: 1.0)  // the default if missing or another type
 //   Maywind.onConfig { applySettings() }                           // on the main queue
 //   Maywind.variant("level6_difficulty")                           // nil when not running
+//   Maywind.playable()                                             // the game can be played: sends the time since start, once per session
+//   Maywind.memory(412.5)                                          // resident memory in MB (also sampled every 60 seconds)
 //   Maywind.optOut(true)
 //
 // The platform (ios, macos, tvos, visionos) and the runtime (app) are detected; an iPad game on a Mac is macos. The
@@ -93,11 +95,13 @@ public enum Maywind {
 		version: String,
 		endpoint: URL = Contract.defaultEndpoint,
 		performance: Bool = true,
-		dataDirectory: URL? = nil
+		dataDirectory: URL? = nil,
+		memory: Bool = true
 	) throws {
 		try shared.update { current in
 			guard current == nil else { return }
-			let core = try Core(key: key, version: version, endpoint: endpoint, directory: dataDirectory)
+			let core = try Core(
+				key: key, version: version, endpoint: endpoint, directory: dataDirectory, memory: memory)
 			core.run()
 			Lifecycle.watch(core, performance: performance)
 			current = core
@@ -129,6 +133,18 @@ public enum Maywind {
 	/// Sends queued events now. Failed sends stay queued and are retried later.
 	public static func flush() async {
 		await shared.value?.flush()
+	}
+
+	/// Call when the game can be played (menu shown, first level loaded): sends the seconds since `start` as
+	/// milliseconds, once per session. After a new session starts, the next call measures from that session's start.
+	public static func playable() {
+		shared.value?.playable()
+	}
+
+	/// Reports resident memory in megabytes (one decimal) from the game's own measurement. The SDK also samples it
+	/// itself every 60 seconds while the game is in front (`start(memory: false)` turns that off).
+	public static func memory(_ mb: Double) {
+		push(memoryEvent(mb))
 	}
 
 	/// Progress through a stage or level. `value` is optional: a score, or seconds taken.
@@ -282,6 +298,10 @@ public enum Contract {
 	static let configFile = "mw_cfg"
 	static let abFile = "mw_ab"
 	/// The most an event number may be: JavaScript's largest safe integer, which the server also accepts.
+	/// The `perf` event names every SDK shares (PERF_BOOT and PERF_MEMORY in sdk/wire.ts).
+	static let perfBoot = "boot"
+	static let perfMemory = "memory_mb"
+	static let memoryInterval: Double = 60
 	static let maxSeq: Int64 = 9_007_199_254_740_991
 
 	/// The OS this runs on, as the contract names it: where it runs, not what it was built for.
@@ -597,6 +617,10 @@ struct State {
 	var values: [String: JSON] = [:]
 	var assigned: [String: String] = [:]
 	var frames = Frames()
+	/// When this session started on the monotonic clock (seconds), and whether `boot` has been sent in it.
+	var bootStart: Double = 0
+	var bootSent = false
+	var lastMemory: Double?
 	var warned = false
 	var dirty = false
 	var loaded = false
@@ -605,6 +629,29 @@ struct State {
 }
 
 func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+
+/// A clock that only goes forward, in seconds.
+func uptime() -> Double { ProcessInfo.processInfo.systemUptime }
+
+func memoryEvent(_ mb: Double) -> Event {
+	Event("perf", name: Contract.perfMemory, value: (mb * 10).rounded() / 10)
+}
+
+/// This process's memory footprint in MB, where the platform tells it.
+func residentMB() -> Double? {
+	#if canImport(Darwin)
+		var info = task_vm_info_data_t()
+		var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+		let result = withUnsafeMutablePointer(to: &info) { pointer in
+			pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+				task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+			}
+		}
+		return result == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : nil
+	#else
+		return nil
+	#endif
+}
 
 func randomId() -> String {
 	var g = SystemRandomNumberGenerator()
@@ -629,13 +676,15 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 	let queue = DispatchQueue(label: "app.maywind.sdk")
 	/// Where `onConfig` functions run.
 	let callbacks: DispatchQueue
+	/// Whether the timer samples resident memory.
+	let memory: Bool
 	private let lock = NSLock()
 	private var state = State()
 	private var timer: DispatchSourceTimer?
 
 	init(
 		key: String, version: String, endpoint: URL, directory: URL?, session: URLSession = .shared,
-		callbacks: DispatchQueue = .main
+		callbacks: DispatchQueue = .main, memory: Bool = true
 	) throws {
 		guard !key.isEmpty, !version.isEmpty else { throw Maywind.StartError.missingKeyOrVersion }
 		self.key = key
@@ -643,6 +692,7 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 		self.endpoint = endpoint
 		self.session = session
 		self.callbacks = callbacks
+		self.memory = memory
 		let fm = FileManager.default
 		// ponytail: tvOS keeps no Application Support between launches, so there the folder is Caches, which the
 		// system may empty; a lost queue there costs unsent events, nothing more.
@@ -701,6 +751,7 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 		t.schedule(deadline: .now() + interval, repeating: interval)
 		t.setEventHandler { [weak self] in
 			self?.send(wait: 30)
+			if self?.memory == true { self?.sampleMemory(at: uptime(), read: residentMB) }
 			self?.save()
 		}
 		t.resume()
@@ -765,7 +816,29 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 		st.session = randomId()
 		st.seq = 0
 		st.sessionStart = nowMs()
+		st.bootStart = uptime()
+		st.bootSent = false
 		push(&st, Event("session_start"))
+	}
+
+	/// Sends `boot`, the time since the session started, the first time it is called in a session.
+	func playable(at now: Double = uptime()) {
+		locked { st in
+			guard !st.bootSent else { return }
+			st.bootSent = true
+			let ms = (now - st.bootStart) * 1000
+			push(&st, Event("perf", name: Contract.perfBoot, value: (max(ms, 0) * 1000).rounded() / 1000))
+		}
+	}
+
+	/// Queues the process's resident memory once 60 seconds have passed since the last sample, unless paused.
+	func sampleMemory(at now: Double, read: () -> Double?) {
+		locked { st in
+			let last = st.lastMemory ?? st.bootStart
+			guard st.pausedAt == nil, now - last >= Contract.memoryInterval else { return }
+			st.lastMemory = now
+			if let mb = read() { push(&st, memoryEvent(mb)) }
+		}
 	}
 
 	func save() {

@@ -127,6 +127,11 @@ deploy.
 | Config cached, last values used offline                          | Same                                                                                                                                                                                                                                          |
 | Web vitals and frame rate                                        | Frame rate and slow-frame share only (`fps`, `slow_frames`, same names, same >50 ms rule). Rust: the game calls `frame()` once per frame. Swift: `CADisplayLink` on iOS, tvOS and visionOS, automatic. No load timings: there is no page load |
 
+Time to playable and memory: `playable()` sends the `perf` event `boot` (milliseconds since init or start, on a monotonic
+clock), once per session; `memory(mb)` sends `memory_mb` and every 60 seconds a native SDK samples it while a session is
+active: Rust on Linux and Android only (`/proc/self/status`), Swift from `task_info`, Godot from
+`OS.get_static_memory_usage()`. The TS SDK has `playable()` and no `memory`.
+
 C++ behaves exactly as Rust, being Rust. Godot differs in three places: storage is `user://maywind/` (IndexedDB on
 the web, so it works in a browser too); the timer, lifecycle and frame rate come from the autoload node itself
 (`_process` for frames, `NOTIFICATION_APPLICATION_FOCUS_OUT`/`IN` and `PAUSED`/`RESUMED` for hidden and shown,

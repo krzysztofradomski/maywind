@@ -117,6 +117,12 @@ maywind::frame();    // once per frame, if you want frame rate on the Performanc
 maywind::shutdown(); // before exit: ends the session and sends, waiting at most 2 seconds
 ```
 
+`playable()` sends the milliseconds since `init` as the `boot` performance number, once per session; call it when
+the game can be played. `memory(mb)` sends resident memory as `memory_mb`. The SDK also samples it every 60 seconds
+while the game is in front on Linux and Android (from `/proc/self/status`; `Options { memory: false, .. }` turns that
+off). On macOS, iOS and Windows it sends nothing by itself, because reading memory there needs the `libc` or Windows
+crates, which this crate doesn't depend on: call `memory(mb)` yourself.
+
 `pause` ends the session, reports frame rate (once there are 60 frames) and sends what is queued. Whatever
 `shutdown` can't send in time is sent at the next launch. In Bevy, call `pause` and `resume` from the window focus
 and `AppLifecycle` events, `frame` from a system in `Update`, and `shutdown` on `AppExit`.

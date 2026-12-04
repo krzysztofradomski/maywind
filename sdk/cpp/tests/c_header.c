@@ -16,6 +16,9 @@ int main(void) {
 	maywind_earn("coins", 1, NULL, fields);
 	maywind_spend("coins", 1, NULL, fields);
 	maywind_ad("end", MAYWIND_AD_SHOW, NULL, NULL, fields);
+	maywind_set_auto_memory(true);
+	maywind_playable();
+	maywind_memory(1.5);
 	maywind_capture_panics();
 	maywind_capture_panics();
 	maywind_error("oops", MAYWIND_ERROR, fields, "at spawn\n\tat boss");

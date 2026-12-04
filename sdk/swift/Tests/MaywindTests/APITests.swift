@@ -72,6 +72,8 @@ import Testing
 		#expect(captured.last?["status"] as? String == "critical")
 		NSSetUncaughtExceptionHandler(previous)
 	#endif
+	Maywind.playable()
+	Maywind.memory(256)
 	#expect(!Maywind.isOptedOut())
 	Maywind.optOut(true)
 	#expect(Maywind.isOptedOut())

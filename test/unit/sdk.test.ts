@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { after, afterEach, before, beforeEach, test } from "node:test";
+import { after, afterEach, before, beforeEach, type TestContext, test } from "node:test";
 import { getPlatformProxy } from "wrangler";
 import type { Options } from "../../sdk/maywind.ts";
 import { SDK_ID } from "../../sdk/wire.ts";
@@ -573,6 +573,58 @@ test("going to the background ends the session with its length; coming back afte
 		net.posts.at(-1)?.body.events.map((e) => e.n),
 		[0, 1],
 		"a session that starts after a break counts from 0",
+	);
+});
+
+// The monotonic clock, set by hand: playable() measures with performance.now(), not the wall clock.
+function clock(t: TestContext) {
+	let now = 1000;
+	t.mock.method(performance, "now", () => now);
+	return (to: number) => {
+		now = to;
+	};
+}
+const boots = async (id: string) => (await stored(id)).filter((r) => r.type === "perf" && r.name === "boot");
+
+test("playable() sends boot once per session", async (t) => {
+	const game = await newGame();
+	const setNow = clock(t);
+	const sdk = await start(game);
+	setNow(1000 + 2345.6789);
+	sdk.playable();
+	setNow(1000 + 9000);
+	sdk.playable(); // a second call in the same session does nothing
+	await sdk.flush();
+	const rows = await boots(game.id);
+	assert.deepEqual(
+		rows.map((r) => r.value),
+		[2345.679],
+		"milliseconds since init",
+	);
+	assert.ok(
+		net.posts.every((p) => p.status === 204),
+		"the Worker accepts it",
+	);
+});
+
+test("a new session can send boot again, measured from when that session started", async (t) => {
+	const game = await newGame();
+	t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	const setNow = clock(t);
+	const sdk = await start(game);
+	setNow(1500);
+	sdk.playable();
+	hide();
+	await drain();
+	t.mock.timers.tick(6 * 60000);
+	setNow(500_000);
+	show(); // a new session starts here
+	setNow(500_250);
+	sdk.playable();
+	await sdk.flush();
+	assert.deepEqual(
+		(await boots(game.id)).map((r) => r.value),
+		[500, 250],
 	);
 });
 

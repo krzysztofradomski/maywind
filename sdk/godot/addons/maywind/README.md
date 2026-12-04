@@ -111,6 +111,10 @@ Maywind.is_opted_out()
   `auto_accept_quit` behind your back. The autoload keeps working while the scene tree is paused.
 - **Frame rate.** Counted from this node's `_process`, with the share of frames slower than 50 ms, and sent with the
   session's end once there are 60 frames. `performance = false` turns it off.
+- **Time to playable and memory.** `Maywind.playable()` sends the milliseconds since `start` as the `boot`
+  performance number, once per session (call it when the game can be played). `Maywind.memory(mb)` sends resident
+  memory as `memory_mb`; every 60 seconds while the game is in front the SDK samples `OS.get_static_memory_usage()`
+  by itself. `memory = false` in the start options turns the sampling off.
 - **Storage.** Files in the data folder (IndexedDB on the web): `mw_q`, `mw_id`, `mw_cfg`, `mw_off`, `mw_ab`, each
   written through a temporary file.
 - **Platform.** The OS from `OS.get_name()`; on a web export, from the browser (`web_windows`, `web_macos` and the

@@ -117,6 +117,10 @@ Maywind.isOptedOut()
   also sent every 10 seconds.
 - **Frame rate.** A `CADisplayLink` counts the frames shown while the game is in front, and the share slower than
   50 ms; both go with the session's end once there are 60 frames. `performance: false` turns it off. Not on macOS.
+- **Time to playable and memory.** `Maywind.playable()` sends the milliseconds since `start` as the `boot`
+  performance number, once per session (call it when the game can be played). `Maywind.memory(mb)` sends resident
+  memory as `memory_mb`; every 60 seconds while the game is in front the SDK samples the app's footprint
+  (`task_info`, `phys_footprint`) by itself. `memory: false` in `start` turns the sampling off.
 - **Storage.** Files in the data folder: `mw_q` (the queue), `mw_id` (the install id), `mw_cfg` (the cached config),
   `mw_off` (opted out) and `mw_ab` (the variants last reported), each written atomically. No `UserDefaults`.
 - **Platform.** Where it runs, not what it was built for: `ios` on iPhone and iPad (and an iPad app running as it is

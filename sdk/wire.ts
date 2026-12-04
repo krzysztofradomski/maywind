@@ -43,6 +43,11 @@ export const STORAGE = {
  *  window draws its own random session id, so two of them never share a key. */
 export const SEQ_RULE = "0 at the start of a session, +1 per event";
 
+/** The `perf` event names every SDK shares: time from start to the first playable moment (milliseconds), and resident
+ *  memory (megabytes, one decimal; native SDKs only). */
+export const PERF_BOOT = "boot";
+export const PERF_MEMORY = "memory_mb";
+
 /** Names of events, stages, items and experiments: letters, digits and _ . : / - up to 64 characters. */
 export const NAME = /^[A-Za-z0-9_.:/-]{1,64}$/;
 

@@ -14,6 +14,8 @@
 //   double speed = maywind::config("level6_wind_speed", 1.0);  // double, int, int64_t, bool, std::string
 //   maywind::on_config([] { reload_settings(); });  // runs on the SDK's thread
 //   std::optional<std::string> v = maywind::variant("level6_difficulty");
+//   maywind::playable();  // the game can be played: sends the time since init, once per session
+//   maywind::memory(412.5); // resident memory in MB (also sampled every 60 seconds on Linux and Android)
 //   maywind::frame();     // once per frame, optional
 //   maywind::pause();     // background or lost focus
 //   maywind::resume();
@@ -162,6 +164,10 @@ inline bool is_opted_out() { return maywind_is_opted_out(); }
 inline void pause() { maywind_pause(); }
 inline void resume() { maywind_resume(); }
 inline void frame() { maywind_frame(); }
+inline void playable() { maywind_playable(); }
+inline void memory(double mb) { maywind_memory(mb); }
+/// Turns the 60-second memory sampling on (the default) or off. Call it before init.
+inline void set_auto_memory(bool on) { maywind_set_auto_memory(on); }
 inline void shutdown() { maywind_shutdown(); }
 
 }  // namespace maywind

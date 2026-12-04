@@ -134,6 +134,10 @@
 		"ab": "mw_ab"
 	},
 	"seqRule": "0 at the start of a session, +1 per event",
+	"perf": {
+		"boot": "boot",
+		"memory": "memory_mb"
+	},
 	"sdkId": {
 		"pattern": "^(ts|rust|swift|godot|cpp)\\/[0-9A-Za-z.+-]{1,20}$",
 		"cases": [
@@ -1159,6 +1163,23 @@
 			"godot": "error",
 			"cpp": "error",
 			"note": "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr; optional detail; TS error(message, severity = \"error\", fields?, detail?) keeps existing callers working"
+		},
+		{
+			"ts": "playable",
+			"rust": "playable",
+			"swift": "playable",
+			"godot": "playable",
+			"cpp": "playable",
+			"note": "sends one perf event `boot` (milliseconds since init or start, monotonic clock) per session; a new session measures from its own start"
+		},
+		{
+			"ts": "-",
+			"rust": "memory",
+			"swift": "memory",
+			"godot": "memory",
+			"cpp": "memory",
+			"why": "browsers don't expose memory reliably",
+			"note": "memory(mb) sends one perf event `memory_mb` (MB, one decimal); native SDKs also sample it every 60 seconds while a session is active where the platform allows, and start options can turn that off"
 		},
 		{
 			"ts": "optOut",

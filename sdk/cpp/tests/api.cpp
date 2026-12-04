@@ -91,6 +91,8 @@ int main() {
 	auto listener = maywind::on_config([] {});
 	listener.stop();
 
+	maywind::playable();
+	maywind::memory(256.0);
 	maywind::frame();
 	maywind::pause();
 	maywind::resume();

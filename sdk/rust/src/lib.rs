@@ -23,6 +23,8 @@
 //! maywind::error("Boss fight crashed", Severity::Error, None, None);
 //!
 //! let speed: f64 = maywind::config("level6_wind_speed", 1.0);
+//! maywind::playable(); // the game can be played: sends the time since init, once per session
+//! maywind::memory(412.5); // resident memory in MB; it is also sampled every 60 seconds on Linux and Android
 //! maywind::frame(); // once per frame, for frame rate on the Performance dashboard
 //! maywind::pause(); // the window lost focus or the app went to the background
 //! maywind::resume();
@@ -72,6 +74,11 @@ const EVENT_TYPES: [&str; 9] = [
 	"ad",
 	"perf",
 ];
+/// The `perf` event names every SDK shares (`PERF_BOOT` and `PERF_MEMORY` in sdk/wire.ts).
+const PERF_BOOT: &str = "boot";
+const PERF_MEMORY: &str = "memory_mb";
+/// How often resident memory is sampled while a session is active.
+const MEMORY_INTERVAL: Duration = Duration::from_secs(60);
 const NAMED: [&str; 6] = ["progress", "design", "business", "resource", "ad", "perf"];
 const STATUS: [(&str, &[&str]); 4] = [
 	("progress", &["start", "complete", "fail"]),
@@ -186,6 +193,9 @@ pub struct Options {
 	/// (`%APPDATA%`, `~/Library/Application Support`, `$XDG_DATA_HOME` or `~/.local/share`), then `maywind/<key>`.
 	/// Android has no such folder that a library can find: pass the app's files directory there.
 	pub data_dir: Option<PathBuf>,
+	/// Sample resident memory every 60 seconds while the game is in front. Default true. It reads `/proc` on Linux
+	/// and Android and sends nothing elsewhere (Apple platforms would need the `libc` crate): call `memory` yourself.
+	pub memory: bool,
 }
 
 impl Default for Options {
@@ -196,6 +206,7 @@ impl Default for Options {
 			endpoint: DEFAULT_ENDPOINT.into(),
 			flush_interval: FLUSH_INTERVAL,
 			data_dir: None,
+			memory: true,
 		}
 	}
 }
@@ -419,6 +430,43 @@ pub fn pause() {
 /// Call when the game comes back. After more than 5 minutes away, a new session starts.
 pub fn resume() {
 	with(|c| c.resume());
+}
+
+/// Call when the game can be played (menu shown, first level loaded): sends the milliseconds since `init`, once per
+/// session. After a new session starts, the next call measures from that session's start.
+pub fn playable() {
+	with(|c| c.playable(Instant::now()));
+}
+
+/// Reports resident memory in megabytes (one decimal) from the game's own measurement. The SDK also samples it
+/// itself every 60 seconds where it can read it; see `Options::memory`.
+pub fn memory(mb: f64) {
+	push(memory_event(mb));
+}
+
+fn memory_event(mb: f64) -> Event {
+	Event::new("perf")
+		.name(PERF_MEMORY)
+		.value(Some((mb * 10.0).round() / 10.0))
+}
+
+/// This process's resident memory in MB, where it can be read without a new dependency.
+fn resident_mb() -> Option<f64> {
+	if cfg!(any(target_os = "linux", target_os = "android")) {
+		// VmRSS is in kB whatever the page size, which statm's page count needs libc to learn.
+		let status = read_file(Path::new("/proc/self/status"))?;
+		let kb: f64 = status
+			.lines()
+			.find_map(|l| l.strip_prefix("VmRSS:"))?
+			.trim()
+			.trim_end_matches("kB")
+			.trim()
+			.parse()
+			.ok()?;
+		Some(kb / 1024.0)
+	} else {
+		None
+	}
 }
 
 /// Call once per frame to report frame rate and the share of slow frames (over 50 ms). Optional.
@@ -891,6 +939,10 @@ struct State {
 	values: Map<String, Value>,
 	assigned: BTreeMap<String, String>,
 	frames: Frames,
+	/// When this session started, on the monotonic clock, and whether `boot` has been sent in it.
+	boot_start: Option<Instant>,
+	boot_sent: bool,
+	last_memory: Option<Instant>,
 	warned: bool,
 	dirty: bool,
 	kick: bool,
@@ -904,6 +956,7 @@ struct Core {
 	version: String,
 	endpoint: String,
 	flush_interval: Duration,
+	memory: bool,
 	dir: PathBuf,
 	install: String,
 	agent: ureq::Agent,
@@ -1081,6 +1134,7 @@ impl Core {
 			version: o.version,
 			endpoint: o.endpoint.trim_end_matches('/').to_string(),
 			flush_interval: o.flush_interval,
+			memory: o.memory,
 			install,
 			agent,
 			state: Mutex::new(State {
@@ -1126,7 +1180,35 @@ impl Core {
 			st.kick = false;
 			drop(st);
 			self.flush(REQUEST_WAIT);
+			if self.memory {
+				self.sample_memory(Instant::now(), resident_mb);
+			}
 			self.save();
+		}
+	}
+
+	/// Sends `boot`, the time since the session started, the first time it is called in a session.
+	fn playable(&self, now: Instant) {
+		let mut st = lock(&self.state);
+		let Some(start) = st.boot_start.filter(|_| !st.boot_sent) else {
+			return;
+		};
+		st.boot_sent = true;
+		let ms = now.saturating_duration_since(start).as_secs_f64() * 1000.0;
+		let e = Event::new("perf").name(PERF_BOOT).value(Some((ms * 1000.0).round() / 1000.0));
+		self.push_locked(&mut st, e);
+	}
+
+	/// Queues the process's resident memory once 60 seconds have passed since the last sample, unless paused.
+	fn sample_memory(&self, now: Instant, read: impl FnOnce() -> Option<f64>) {
+		let mut st = lock(&self.state);
+		let last = st.last_memory.or(st.boot_start).unwrap_or(now);
+		if st.paused_at.is_some() || now.saturating_duration_since(last) < MEMORY_INTERVAL {
+			return;
+		}
+		st.last_memory = Some(now);
+		if let Some(mb) = read() {
+			self.push_locked(&mut st, memory_event(mb));
 		}
 	}
 
@@ -1161,6 +1243,8 @@ impl Core {
 		st.session = random_id();
 		st.seq = 0;
 		st.session_start = now_ms();
+		st.boot_start = Some(Instant::now());
+		st.boot_sent = false;
 		self.push_locked(st, Event::new("session_start"));
 	}
 

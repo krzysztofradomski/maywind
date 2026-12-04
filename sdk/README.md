@@ -42,7 +42,7 @@ What every SDK does the same way:
 
 ## TypeScript
 
-One file with no dependencies, about 5 KB compressed. Download `maywind.js` (and `maywind.d.ts` for its types) from
+One file with no dependencies, about 6 KB compressed. Download `maywind.js` (and `maywind.d.ts` for its types) from
 your admin's Setup page, or from `/sdk/maywind.js` on your deployment.
 
 SDK version: **1.0.0**. Every batch says which SDK and version sent it (`ts/1.0.0`; the others send `rust/`, `swift/`,
@@ -127,6 +127,9 @@ maywind.isOptedOut();
 - **Performance.** Time to first byte, first and largest contentful paint, page load, interaction delay, layout
   shift, frame rate and the share of slow frames (over 50 ms), sent when the page is hidden. A browser that can't
   measure one of them sends the rest. They appear on the Performance dashboard.
+- **Time to playable.** Call `maywind.playable()` when the game can be played (menu shown, first level loaded). It
+  sends the milliseconds since `init` as the `boot` performance number, once per session; after a new session starts,
+  the next call measures from that session's start. There is no memory call: browsers don't expose memory reliably.
 - **Detection.** The OS comes from the browser's client hint (`navigator.userAgentData.platform`) where there is one,
   else from the user agent; Safari on an iPad says it is a Mac, and its touch screen gives it away. A page in
   Capacitor's native shell, Electron or Tauri is an `app`; everything else is a `browser`.

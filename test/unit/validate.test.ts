@@ -178,6 +178,7 @@ test("the SDK and the Worker read the wire format from one file, and the built S
 		"isOptedOut",
 		"onConfig",
 		"optOut",
+		"playable",
 		"progress",
 		"purchase",
 		"ready",

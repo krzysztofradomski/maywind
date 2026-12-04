@@ -86,6 +86,14 @@ bool maywind_is_opted_out(void);
 void maywind_pause(void);
 /* The game is back. After more than 5 minutes away, a new session starts. */
 void maywind_resume(void);
+/* The game can be played (menu shown, first level loaded): sends the milliseconds since maywind_init, once per
+ * session. After a new session starts, the next call measures from that session's start. */
+void maywind_playable(void);
+/* Resident memory in megabytes, from the game's own measurement. The SDK also samples it every 60 seconds where it
+ * can read it (Linux and Android) while a session is active. */
+void maywind_memory(double mb);
+/* Turns that 60-second sampling on (the default) or off. Call it before maywind_init. */
+void maywind_set_auto_memory(bool on);
 /* Once per frame, optional: frame rate and the share of slow frames on the Performance dashboard. */
 void maywind_frame(void);
 /* Before the game exits: ends the session and sends, waiting at most 2 seconds. The rest goes at the next launch. */

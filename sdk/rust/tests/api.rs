@@ -136,6 +136,8 @@ fn every_call_in_the_api_table() {
 	listener.stop();
 	assert_eq!(maywind::config("missing", 7), 7);
 	assert_eq!(maywind::variant("nothing_running"), None);
+	maywind::playable();
+	maywind::memory(256.0);
 	maywind::frame();
 	maywind::pause();
 	maywind::resume();

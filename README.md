@@ -7,7 +7,7 @@ Open game analytics you run yourself, with remote config and A/B tests. Built fo
 - **Admin app.** An overview that says in plain words what changed, eight default dashboards, a live view, and custom dashboards you build from 47 metrics.
 - **Remote config and A/B tests.** Change a number in the admin and players get it on their next launch, with no new build.
 - **MCP server.** Claude, ChatGPT, Cursor and other agents can answer "where do players quit?" and tune the config.
-- **SDK.** One TypeScript file, no dependencies, about 5 KB compressed.
+- **SDK.** One TypeScript file, no dependencies, about 6 KB compressed.
 
 It is one Cloudflare Worker with a D1 (SQLite) database. One deployment serves every game you make.
 

@@ -33,6 +33,8 @@ func run(t) -> void:
 		t.check(e.fields == fields, "each event call forwards fields")
 	t.check(maywind.config("missing", 7) == 7, "a missing key's fallback")
 	t.check(maywind.variant("nothing_running") == null, "no variant")
+	maywind.playable()
+	maywind.memory(256.0)
 	t.check(not maywind.is_opted_out(), "not opted out")
 	maywind.opt_out(true)
 	t.check(maywind.is_opted_out(), "opted out")

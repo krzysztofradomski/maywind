@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
@@ -14,6 +15,9 @@ use maywind::{AdAction, ConfigListener, InitError, Options, Progress, Severity};
 
 /// What each batch's `sdk` says (see SDK_ID in sdk/wire.ts).
 const SDK_ID: &str = concat!("cpp/", env!("CARGO_PKG_VERSION"));
+
+/// Whether the SDK samples memory by itself, set by maywind_set_auto_memory before maywind_init.
+static AUTO_MEMORY: AtomicBool = AtomicBool::new(true);
 
 /// Opaque C handle. The header defines its ownership and synchronization rules.
 #[allow(non_camel_case_types)]
@@ -110,6 +114,7 @@ pub extern "C" fn maywind_init(
 	if let Some(e) = opt_text(endpoint).filter(|e| !e.is_empty()) {
 		o.endpoint = e;
 	}
+	o.memory = AUTO_MEMORY.load(Ordering::Relaxed);
 	o.data_dir = opt_text(data_dir).filter(|d| !d.is_empty()).map(PathBuf::from);
 	match maywind::init(o) {
 		Ok(()) => 0,
@@ -342,6 +347,22 @@ pub extern "C" fn maywind_resume() {
 	maywind::resume();
 }
 
+/// Turns the 60-second memory sampling on or off. Call it before maywind_init.
+#[unsafe(no_mangle)]
+pub extern "C" fn maywind_set_auto_memory(on: bool) {
+	AUTO_MEMORY.store(on, Ordering::Relaxed);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn maywind_playable() {
+	maywind::playable();
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn maywind_memory(mb: f64) {
+	maywind::memory(mb);
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn maywind_frame() {
 	maywind::frame();
@@ -434,11 +455,38 @@ mod tests {
 		let endpoint = std::ffi::CString::new(endpoint).unwrap();
 		let dir = std::ffi::CString::new(dir.to_str().unwrap()).unwrap();
 		assert_eq!(maywind_init(key, version, endpoint.as_ptr(), dir.as_ptr()), 0);
+		maywind_playable();
+		maywind_playable(); // once per session
+		maywind_memory(12.34);
 		maywind_flush();
 		let body = batches.recv_timeout(Duration::from_secs(10)).expect("a batch");
 		let sent: serde_json::Value = serde_json::from_str(&body).unwrap();
 		assert_eq!(sent["sdk"], concat!("cpp/", env!("CARGO_PKG_VERSION")));
 		assert!(is_sdk_id(sent["sdk"].as_str().unwrap()));
+		// The sending thread may have sent the first batch before the calls above: collect until memory_mb arrives.
+		let mut perf: Vec<(String, f64)> = Vec::new();
+		let mut next = Some(sent);
+		while let Some(batch) = next.take() {
+			for e in batch["events"].as_array().unwrap() {
+				if e["type"] == "perf" {
+					perf.push((e["name"].as_str().unwrap().into(), e["value"].as_f64().unwrap()));
+				}
+			}
+			if !perf.iter().any(|(name, _)| name == "memory_mb") {
+				let more = batches.recv_timeout(Duration::from_secs(10)).expect("another batch");
+				next = Some(serde_json::from_str(&more).unwrap());
+			}
+		}
+		assert_eq!(perf.iter().filter(|(name, _)| name == "boot").count(), 1);
+		assert!(perf.contains(&("memory_mb".into(), 12.3)));
+	}
+
+	#[test]
+	fn automatic_memory_sampling_can_be_turned_off_before_init() {
+		assert!(AUTO_MEMORY.load(Ordering::Relaxed), "on by default");
+		maywind_set_auto_memory(false);
+		assert!(!AUTO_MEMORY.load(Ordering::Relaxed));
+		maywind_set_auto_memory(true);
 	}
 
 	#[test]

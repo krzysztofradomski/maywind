@@ -71,6 +71,8 @@ func _run() -> void:
 	await _config()
 	_test("going to the background ends the session with its frame rate")
 	await _sessions()
+	_test("playable sends boot once per session; memory is sent and sampled")
+	await _boot_and_memory()
 	_test("every call in the API table")
 	await ApiTest.new().run(self)
 	print("%d failed" % failures if failures else "all passed")
@@ -129,6 +131,7 @@ func _constants() -> void:
 	check(c.seqRule == "0 at the start of a session, +1 per event", "the n rule")
 	check(c.platforms.has(SDK.detect_platform()), "the platform is one of the contract's")
 	check(c.runtimes.has("app") and c.runtimes.has("browser"), "runtimes")
+	check(c.perf.boot == SDK.PERF_BOOT and c.perf.memory == SDK.PERF_MEMORY, "perf names")
 	_sdk_id()
 
 
@@ -360,6 +363,56 @@ func _sessions() -> void:
 	check(sdk._session != session and _kinds(sdk)[-1] == "session_start", "a new session after a long break")
 	sdk.queue_free()
 	fake.queue_free()
+
+
+func _perf(sdk: Node, perf_name: String) -> Array:
+	var out := []
+	for e in sdk._queue:
+		if e.type == "perf" and e.name == perf_name:
+			out.append(e.value)
+	return out
+
+
+func _boot_and_memory() -> void:
+	var fake := _fake()
+	fake.status = 503
+	var sdk := await _open(fake, _dir())
+	var start: int = sdk._boot_start
+	sdk._playable_at(start + 2345)
+	sdk._playable_at(start + 9000)  # the second call in a session does nothing
+	check(_perf(sdk, "boot") == [2345.0], "boot once: %s" % [_perf(sdk, "boot")])
+	check(sdk.problem(sdk._queue[-1]) == "", "the Worker would accept it")
+	sdk._hidden()
+	sdk._paused_at -= SDK.NEW_SESSION_AFTER_MS + 1
+	sdk._shown()  # a new session starts here
+	sdk._boot_start = start + 100000
+	sdk._playable_at(start + 100250)
+	check(_perf(sdk, "boot") == [2345.0, 250.0], "boot again in a new session: %s" % [_perf(sdk, "boot")])
+
+	sdk.memory(412.349)
+	check(_perf(sdk, "memory_mb") == [412.3], "memory rounded to one decimal: %s" % [_perf(sdk, "memory_mb")])
+
+	var fresh := await _open(fake, _dir())
+	var t0: int = fresh._boot_start
+	fresh._sample_memory(t0 + 59000, 100 * 1048576)
+	check(_perf(fresh, "memory_mb").is_empty(), "not sampled before 60 seconds")
+	fresh._sample_memory(t0 + 60000, 100 * 1048576)
+	fresh._sample_memory(t0 + 119000, 200 * 1048576)
+	check(_perf(fresh, "memory_mb") == [100.0], "sampled once per 60 seconds: %s" % [_perf(fresh, "memory_mb")])
+	fresh._hidden()
+	fresh._sample_memory(t0 + 300000, 300 * 1048576)
+	check(_perf(fresh, "memory_mb") == [100.0], "paused: no sample")
+	fresh._shown()
+	fresh._sample_memory(t0 + 300000, 300 * 1048576)
+	check(_perf(fresh, "memory_mb") == [100.0, 300.0], "sampled again once back")
+
+	check(fresh._memory, "automatic sampling is on by default")
+	var off: Node = SDK.new()
+	root.add_child(off)
+	off.start({key = "pk_off", version = "1", endpoint = fake.endpoint, dir = _dir(), flush_interval = 3600, memory = false})
+	check(not off._memory, "memory = false turns automatic sampling off")
+	for node in [off, fresh, sdk, fake]:
+		node.queue_free()
 
 
 func _fields() -> void:

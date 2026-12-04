@@ -763,3 +763,95 @@ fn bounded_error_text_drops_partial_private_tokens() {
 		assert_eq!(clean(&"x".repeat(2 * limit)), "x".repeat(limit));
 	}
 }
+
+// --- time to playable and memory
+
+fn perf(core: &Core, name: &str) -> Vec<f64> {
+	lock(&core.state)
+		.queue
+		.iter()
+		.filter(|q| q.e.kind == "perf" && q.e.name.as_deref() == Some(name))
+		.filter_map(|q| q.e.value)
+		.collect()
+}
+
+#[test]
+fn the_perf_names_are_the_contracts() {
+	assert_eq!(PERF_BOOT, "boot");
+	assert_eq!(PERF_MEMORY, "memory_mb");
+	let c = contract();
+	assert_eq!(c["perf"]["boot"], PERF_BOOT);
+	assert_eq!(c["perf"]["memory"], PERF_MEMORY);
+}
+
+#[test]
+fn playable_sends_boot_once_per_session_and_again_in_a_new_one() {
+	let fake = Fake::new();
+	let core = open(&fake, &temp_dir());
+	let start = lock(&core.state).boot_start.unwrap();
+	core.playable(start + Duration::from_micros(2_345_678));
+	core.playable(start + Duration::from_secs(9)); // the second call in a session does nothing
+	assert_eq!(perf(&core, "boot"), [2345.678]);
+	assert!(lock(&core.state).queue.iter().all(|q| problem(&q.e).is_none()));
+
+	core.record_pause();
+	lock(&core.state).paused_at = Some(now_ms() - NEW_SESSION_AFTER_MS - 1);
+	core.resume(); // a new session starts here
+	let again = lock(&core.state).boot_start.unwrap();
+	assert!(again >= start);
+	core.playable(again + Duration::from_millis(250));
+	assert_eq!(perf(&core, "boot"), [2345.678, 250.0]);
+}
+
+#[test]
+fn memory_sends_memory_mb_rounded_to_one_decimal() {
+	let fake = Fake::new();
+	let core = open(&fake, &temp_dir());
+	core.push(memory_event(412.349));
+	core.push(memory_event(f64::NAN)); // refused by problem(), not queued
+	assert_eq!(perf(&core, "memory_mb"), [412.3]);
+}
+
+#[test]
+fn memory_is_sampled_every_60_seconds_while_in_front() {
+	let fake = Fake::new();
+	let core = open(&fake, &temp_dir());
+	let start = lock(&core.state).boot_start.unwrap();
+	core.sample_memory(start + Duration::from_secs(59), || Some(100.0));
+	assert!(perf(&core, "memory_mb").is_empty(), "not yet");
+	core.sample_memory(start + Duration::from_secs(60), || Some(100.04));
+	core.sample_memory(start + Duration::from_secs(119), || Some(200.0));
+	assert_eq!(perf(&core, "memory_mb"), [100.0]);
+	core.sample_memory(start + Duration::from_secs(120), || None); // unreadable: nothing is sent
+	core.record_pause();
+	core.sample_memory(start + Duration::from_secs(300), || Some(300.0));
+	assert_eq!(perf(&core, "memory_mb"), [100.0], "paused: no sample");
+	core.resume();
+	core.sample_memory(start + Duration::from_secs(300), || Some(300.0));
+	assert_eq!(perf(&core, "memory_mb"), [100.0, 300.0]);
+}
+
+#[test]
+fn resident_memory_is_read_on_linux_and_android_only() {
+	let mb = resident_mb();
+	if cfg!(any(target_os = "linux", target_os = "android")) {
+		assert!(mb.is_some_and(|m| m > 0.0));
+	} else {
+		assert_eq!(mb, None);
+	}
+}
+
+#[test]
+fn automatic_memory_sampling_can_be_turned_off() {
+	let fake = Fake::new();
+	assert!(open(&fake, &temp_dir()).memory, "on by default");
+	let off = Core::open(Options {
+		key: "pk_test".into(),
+		version: "1".into(),
+		data_dir: Some(temp_dir()),
+		memory: false,
+		..Options::default()
+	})
+	.unwrap();
+	assert!(!off.memory);
+}

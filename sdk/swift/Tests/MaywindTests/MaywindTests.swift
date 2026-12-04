@@ -558,3 +558,71 @@ func queuedNs(_ core: Core) -> [Int64] { core.locked { $0.queue.map { $0.e.n! } 
 	#expect(ContinuousClock.now - start < .milliseconds(50))
 }
 
+
+// MARK: - Time to playable and memory
+
+func perf(_ core: Core, _ name: String) -> [Double] {
+	core.locked { $0.queue.filter { $0.e.type == "perf" && $0.e.name == name }.compactMap(\.e.value) }
+}
+
+@Test func thePerfNamesAreTheContracts() {
+	let perf = contract["perf"] as! [String: String]
+	#expect(perf["boot"] == Contract.perfBoot)
+	#expect(perf["memory"] == Contract.perfMemory)
+}
+
+@Test func playableSendsBootOncePerSessionAndAgainInANewOne() throws {
+	let core = try open(Fake(), tempDir())
+	let start = core.locked { $0.bootStart }
+	core.playable(at: start + 2.345678)
+	core.playable(at: start + 9)  // the second call in a session does nothing
+	#expect(perf(core, "boot") == [2345.678])
+	#expect(core.locked { $0.queue.allSatisfy { problem($0.e) == nil } })
+
+	core.hidden()
+	core.locked { $0.pausedAt = nowMs() - Contract.newSessionAfterMs - 1 }
+	core.shown()  // a new session starts here
+	let again = core.locked { $0.bootStart }
+	#expect(again >= start)
+	core.playable(at: again + 0.25)
+	#expect(perf(core, "boot") == [2345.678, 250])
+}
+
+@Test func memorySendsMemoryMbRoundedToOneDecimal() throws {
+	let core = try open(Fake(), tempDir())
+	core.push(memoryEvent(412.349))
+	core.push(memoryEvent(.nan))  // refused by problem(), not queued
+	#expect(perf(core, "memory_mb") == [412.3])
+}
+
+@Test func memoryIsSampledEvery60SecondsWhileInFront() throws {
+	let core = try open(Fake(), tempDir())
+	let start = core.locked { $0.bootStart }
+	core.sampleMemory(at: start + 59) { 100 }
+	#expect(perf(core, "memory_mb").isEmpty, "not yet")
+	core.sampleMemory(at: start + 60) { 100.04 }
+	core.sampleMemory(at: start + 119) { 200 }
+	#expect(perf(core, "memory_mb") == [100])
+	core.sampleMemory(at: start + 120) { nil }  // unreadable: nothing is sent
+	core.hidden()
+	core.sampleMemory(at: start + 300) { 300 }
+	#expect(perf(core, "memory_mb") == [100], "paused: no sample")
+	core.shown()
+	core.sampleMemory(at: start + 300) { 300 }
+	#expect(perf(core, "memory_mb") == [100, 300])
+}
+
+@Test func residentMemoryIsReadOnApplePlatformsOnly() {
+	#if canImport(Darwin)
+		#expect((residentMB() ?? 0) > 0)
+	#else
+		#expect(residentMB() == nil)
+	#endif
+}
+
+@Test func automaticMemorySamplingCanBeTurnedOff() throws {
+	#expect(try open(Fake(), tempDir()).memory, "on by default")
+	let off = try Core(
+		key: "pk_test", version: "1", endpoint: Contract.defaultEndpoint, directory: tempDir(), memory: false)
+	#expect(!off.memory)
+}
