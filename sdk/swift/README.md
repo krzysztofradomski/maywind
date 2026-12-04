@@ -71,8 +71,7 @@ Maywind.progress("level-3", .complete, value: 980, fields: ["hero": .string("mag
 Attach up to 16 named values. Keys follow the event-name rule above (1–64 characters); values are
 `.string(String)`, `.number(Double)` or `.bool(Bool)`. Too many fields, an invalid key or a non-finite number drops
 the whole event with the usual warning. Fields travel as a JSON object and stay with events saved offline. The
-server replaces control characters in string values with spaces and cuts them to 100 characters; the SDK leaves
-them unchanged. Omit `fields` for existing calls.
+server replaces control characters in string values with spaces and cuts them to 100 characters; the SDK cuts them to 100 characters before queueing. Omit `fields` for existing calls.
 
 ## Remote config and A/B tests
 
