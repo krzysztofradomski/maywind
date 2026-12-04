@@ -668,28 +668,48 @@ fn redact_url(url: &str) -> std::borrow::Cow<'_, str> {
 	url[at.map_or(0, |a| a + 1)..query].into()
 }
 
+/// The length of the scheme (`[A-Za-z][A-Za-z0-9+.-]{0,31}`, ASCII only) that `s` starts with, when `://` follows it.
+fn scheme_at(s: &str) -> Option<usize> {
+	let b = s.as_bytes();
+	if !b.first()?.is_ascii_alphabetic() {
+		return None;
+	}
+	let scheme = b
+		.iter()
+		.take(32)
+		.take_while(|b| b.is_ascii_alphanumeric() || b"+.-".contains(b))
+		.count();
+	s[scheme..].starts_with("://").then_some(scheme)
+}
+
+/// Where a URL ends, given the text after its `://`. It runs to whitespace, `)` included, so a `)` can't end it before
+/// its query. Before its query, a scheme ends it (R2-39): a URL joined to it or nested in its path starts there and is
+/// redacted on its own. After the query nothing splits. The scheme check looks at most 35 bytes ahead: still linear.
+fn url_end(rest: &str) -> usize {
+	let mut query = false;
+	for (i, c) in rest.char_indices() {
+		if js_space(c) || (!query && scheme_at(&rest[i..]).is_some()) {
+			return i;
+		}
+		query = query || c == '?' || c == '#';
+	}
+	rest.len()
+}
+
 /// The same bounded scheme and sequential path replacements as sdk/wire.ts.
 fn redact_error_text(s: &str) -> String {
 	let mut urls = String::new();
 	let mut rest = s;
 	while !rest.is_empty() {
-		let c = rest.chars().next().unwrap();
-		if c.is_ascii_alphabetic() {
-			let scheme = rest
-				.bytes()
-				.take(32)
-				.take_while(|b| b.is_ascii_alphanumeric() || b"+.-".contains(b))
-				.count();
-			if rest[scheme..].starts_with("://") {
-				// The URL runs to whitespace, `)` included, so a `)` can't end it before its query.
-				let host = scheme + 3;
-				let end = host + rest[host..].find(js_space).unwrap_or(rest.len() - host);
-				urls.push_str(&rest[..host]);
-				urls.push_str(&redact_url(&rest[host..end]));
-				rest = &rest[end..];
-				continue;
-			}
+		if let Some(scheme) = scheme_at(rest) {
+			let host = scheme + 3;
+			let end = host + url_end(&rest[host..]);
+			urls.push_str(&rest[..host]);
+			urls.push_str(&redact_url(&rest[host..end]));
+			rest = &rest[end..];
+			continue;
 		}
+		let c = rest.chars().next().unwrap();
 		urls.push(c);
 		rest = &rest[c.len_utf8()..];
 	}

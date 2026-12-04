@@ -410,10 +410,14 @@ func isControl(_ c: Unicode.Scalar) -> Bool {
 	c.value <= 0x1F || (0x7F...0x9F).contains(c.value) || c.value == 0x2028 || c.value == 0x2029
 }
 
-/// A URL runs to whitespace, `)` included, so a `)` can't end it before its query. The match never backtracks, so the
-/// work stays linear. The scheme's letters are spelled out, without the caseless option: ICU's caseless `[a-z]` also matches the
-/// Kelvin sign and the long s, which JavaScript's doesn't.
-private let urlPattern = try! NSRegularExpression(pattern: #"[A-Za-z][A-Za-z0-9+.-]{0,31}://[^\s\uFEFF]*"#)
+/// A URL runs to whitespace, `)` included, so a `)` can't end it before its query. Before its query, a scheme ends it
+/// (R2-39): a URL joined to it or nested in its path starts there, as a new match, and loses its own credentials. After
+/// the query nothing splits. The match never backtracks, and the scheme check looks at most 35 characters ahead, so the
+/// work stays linear. The scheme's letters are spelled out, without the caseless option: ICU's caseless `[a-z]` also
+/// matches the Kelvin sign and the long s, which JavaScript's doesn't.
+private let schemePattern = #"[A-Za-z][A-Za-z0-9+.-]{0,31}://"#
+private let urlPattern = try! NSRegularExpression(
+	pattern: schemePattern + #"(?:(?!"# + schemePattern + #")[^\s\uFEFF?#])*(?:[?#][^\s\uFEFF]*)?"#)
 
 /// R2-38, one scan over what follows `://`, as sdk/wire.ts does it. The authority runs to the first `/`; the query
 /// starts at the first `?` or `#`. An `@` in the authority at or after that start can't be told apart from an `@` in a

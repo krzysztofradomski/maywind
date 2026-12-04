@@ -124,9 +124,12 @@ const FILE_HOME = new RegExp(`file:///${WINDOWS}`, "gi");
 const WINDOWS_HOME = new RegExp(WINDOWS, "gi");
 const UNIX_HOME = new RegExp(`/(?:Users|home)/(?:${FOLDER}(?=/)|${AT_END})`, "g");
 
-// A URL runs to whitespace, `)` included, so a `)` can't end it before its query. The match never backtracks, so the
+// A URL runs to whitespace, `)` included, so a `)` can't end it before its query. Before its query, a scheme ends it
+// (R2-39): a URL joined to it or nested in its path starts there, as a new match, and loses its own credentials. After
+// the query nothing splits. The match never backtracks, and the scheme check looks at most 35 characters ahead, so the
 // work stays linear.
-const URL_TEXT = /[a-z][a-z0-9+.-]{0,31}:\/\/\S*/gi;
+const SCHEME = String.raw`[a-z][a-z0-9+.-]{0,31}:\/\/`;
+const URL_TEXT = new RegExp(String.raw`${SCHEME}(?:(?!${SCHEME})[^\s?#])*(?:[?#]\S*)?`, "gi");
 
 // R2-38, one scan. The authority runs from `://` to the first `/`; the query starts at the first `?` or `#`. An `@` in
 // the authority at or after that start can't be told apart from an `@` in a query, so all of the URL goes. Otherwise

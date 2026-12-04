@@ -281,6 +281,38 @@ test("R2-38: an @ at or after the authority's first ? or # redacts the whole URL
 	}
 });
 
+test("R2-39: a scheme before the query starts a new URL, so a joined or nested URL loses its own credentials", () => {
+	const contracted = [...contract().cleanDetail, ...contract().cleanMessage];
+	const cases = [
+		["https://x.test/a,https://u:SECRET@y.test/b", "https://x.test/a,https://y.test/b"],
+		['["https://x.test/a","https://u:SECRET@y.test/b"]', '["https://x.test/a","https://y.test/b"]'],
+		['{"a":"https://x.test","b":"https://u:SECRET@y.test/q"}', '{"a":"https://x.test","b":"https://y.test/q"}'],
+		['<a href="https://x.test/">https://u:SECRET@y.test/</a>', '<a href="https://x.test/">https://y.test/</a>'],
+		["url=https://x.test/a&proxy=http://u:SECRET@p.test:8080", "url=https://x.test/a&proxy=http://p.test:8080"],
+		["https://web.archive.org/web/2020/https://u:SECRET@y.test/", "https://web.archive.org/web/2020/https://y.test/"],
+		["https://x.test/a,https://u:SECRET@y.test/b?q=1", "https://x.test/a,https://y.test/b"],
+		// After the query starts nothing splits: all of it is cut.
+		["https://x.test/a?next=https://y.test/b&t=SECRET", "https://x.test/a"],
+		// Invisible separators aren't whitespace, but a scheme after them still starts a URL.
+		["https://x.test/a\u00adhttps://u:SECRET@y.test/b", "https://x.test/a\u00adhttps://y.test/b"],
+		["https://x.test/a\u200bhttps://u:SECRET@y.test/b", "https://x.test/a\u200bhttps://y.test/b"],
+		["https://x.test/a\u2060https://u:SECRET@y.test/b", "https://x.test/a\u2060https://y.test/b"],
+		["https://https://u:SECRET@y.test", "https://https://y.test"],
+		// The scheme is the longest that starts with a letter and has at most 32 characters, as at the top level.
+		["https://x.test/1a+b.c-d://u:SECRET@y", "https://x.test/1a+b.c-d://y"],
+		[`https://x.test/${"a".repeat(40)}://u:SECRET@y.test/`, `https://x.test/${"a".repeat(40)}://y.test/`],
+		// Only ASCII letters make a scheme, so nothing splits here.
+		["https://x.test/a,\u212a://u:p@y", "https://x.test/a,\u212a://u:p@y"],
+	];
+	for (const [input, expect] of cases) {
+		for (const clean of [cleanDetail, cleanMessage]) assert.equal(clean(input), expect, input);
+		assert.ok(
+			contracted.some((c) => c.input === input),
+			`contract case: ${input}`,
+		);
+	}
+});
+
 // A small seeded generator (mulberry32), so a failure names a URL that reproduces.
 const random = (seed: number) => () => {
 	seed = (seed + 0x6d2b79f5) | 0;
@@ -289,8 +321,9 @@ const random = (seed: number) => () => {
 	return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 
-// URLs with the marker `SECRET` in their userinfo, query or fragment, among `@ / ? # )`. Userinfo never holds a `/` or
-// a space: such a password isn't a valid URL, and the README says it may survive.
+// URLs with the marker `SECRET` in their userinfo, query or fragment, among `@ / ? # )`, joined to each other or nested
+// in another URL's path. Userinfo never holds a `/` or a space: such a password isn't a valid URL, and the README says
+// it may survive.
 const secretURLs = (count: number, seed: number): string[] => {
 	const next = random(seed);
 	const pick = <T>(xs: readonly T[]): T => xs[Math.floor(next() * xs.length)];
@@ -301,7 +334,7 @@ const secretURLs = (count: number, seed: number): string[] => {
 		if (secret) bits.splice(Math.floor(next() * (bits.length + 1)), 0, "SECRET");
 		return bits.join("");
 	};
-	return Array.from({ length: count }, () => {
+	const one = () => {
 		const where = Array.from({ length: 1 + Math.floor(next() * 3) }, () => pick(["user", "query", "fragment"]));
 		const user = where.includes("user") || next() < 0.3 ? `${part(where.includes("user"), noSlash)}@` : "";
 		const host = pick(["x.test", "[::1]:8080", "h", "", "x.test:1", part(false, noSlash)]);
@@ -309,16 +342,30 @@ const secretURLs = (count: number, seed: number): string[] => {
 		const path = next() < 0.5 ? "" : `/${part(false, marks)}`;
 		const query = where.includes("query") || next() < 0.3 ? `?${part(where.includes("query"), marks)}` : "";
 		const hash = where.includes("fragment") || next() < 0.3 ? `#${part(where.includes("fragment"), marks)}` : "";
-		const url = `${pick(["https", "ws", "x", "HTTP", "a+b.c-d"])}://${user}${host}${path}${query}${hash}`;
-		return pick([url, `(see ${url})`, `at ${url} next`, `${url}\n${url}`]);
+		return `${pick(["https", "ws", "x", "HTTP", "a+b.c-d"])}://${user}${host}${path}${query}${hash}`;
+	};
+	return Array.from({ length: count }, () => {
+		// Up to three URLs, joined by a newline or with no whitespace at all (R2-39); or one nested in another's path.
+		let text = one();
+		for (let n = Math.floor(next() * 3); n > 0; n--) text += pick(JOINS) + one();
+		if (next() < 0.2) text = `${pick(["https://x.test/", "ws://h/a/", "x://u:p@h/b"])}${part(false, noSlash)}/${text}`;
+		return pick([text, `(see ${text})`, `at ${text} next`]);
 	});
 };
+const JOINS = ["\n", ",", ";", "|", "'", '"', ")(", "\u00ad", "\u200b", "\u2060"];
 
 test("property: no URL keeps the secret from its userinfo, query or fragment", () => {
 	const urls = secretURLs(20_000, 38);
 	assert.ok(urls.every((url) => url.includes("SECRET")));
 	const slashAfterQuery = urls.filter((url) => /:\/\/[^/\s]*[?#]\S*\//.test(url));
 	assert.ok(slashAfterQuery.length > 1000, "path-less URLs with a / in their query or fragment");
+	for (const join of JOINS.slice(1)) {
+		const joined = urls.filter((url) =>
+			[...url.matchAll(/[a-zA-Z][a-zA-Z0-9+.-]*:\/\//g)].some((m) => url.slice(0, m.index).endsWith(join)),
+		);
+		assert.ok(joined.length > 500, `URLs joined by ${JSON.stringify(join)}`);
+	}
+	assert.ok(urls.filter((url) => /:\/\/[^\s?#]*\/[a-zA-Z+.-]+:\/\//.test(url)).length > 1000, "nested URLs");
 	for (const url of urls)
 		for (const clean of [cleanDetail, cleanMessage]) assert.doesNotMatch(clean(url), /SECRET/, url);
 });

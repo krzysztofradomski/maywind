@@ -379,14 +379,20 @@ static func _redact_url(url: String) -> String:
 
 static func _redact_error_text(text: String) -> String:
 	# Match the whole URL first, then redact it in code: one pass, no backtracking. It runs to whitespace, ")"
-	# included, so a ")" can't end it before its query. The scheme's letters are ASCII only, as in sdk/wire.ts.
-	var cleaned := ""
+	# included, so a ")" can't end it before its query. Before its query, a scheme ends it (R2-39): a URL joined to it
+	# or nested in its path starts there, as a new match, and loses its own credentials. After the query nothing
+	# splits. The scheme check looks at most 35 characters ahead, so the work stays linear. The scheme's letters are
+	# ASCII only, as in sdk/wire.ts.
+	var scheme := r"[A-Za-z][A-Za-z0-9+.-]{0,31}://"
+	# Parts are joined once at the end: adding each to one string would copy it again for every URL.
+	var parts := PackedStringArray()
 	var last := 0
-	for m in _error_pattern(r"[A-Za-z][A-Za-z0-9+.-]{0,31}://[^\s]*").search_all(text):
-		cleaned += text.substr(last, m.get_start() - last) + _redact_url(m.get_string())
+	for m in _error_pattern(scheme + r"(?:(?!" + scheme + r")[^\s?#])*(?:[?#][^\s]*)?").search_all(text):
+		parts.append(text.substr(last, m.get_start() - last))
+		parts.append(_redact_url(m.get_string()))
 		last = m.get_end()
-	cleaned += text.substr(last)
-	return _redact_homes(cleaned)
+	parts.append(text.substr(last))
+	return _redact_homes("".join(parts))
 
 
 ## Home folders become ~, in three passes as sdk/wire.ts runs them, each over the last one's output: file:///C:/Users/,

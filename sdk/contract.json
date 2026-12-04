@@ -293,6 +293,66 @@
 			"expect": "(see https://x.test/a"
 		},
 		{
+			"input": "https://x.test/a,https://u:SECRET@y.test/b",
+			"expect": "https://x.test/a,https://y.test/b"
+		},
+		{
+			"input": "[\"https://x.test/a\",\"https://u:SECRET@y.test/b\"]",
+			"expect": "[\"https://x.test/a\",\"https://y.test/b\"]"
+		},
+		{
+			"input": "{\"a\":\"https://x.test\",\"b\":\"https://u:SECRET@y.test/q\"}",
+			"expect": "{\"a\":\"https://x.test\",\"b\":\"https://y.test/q\"}"
+		},
+		{
+			"input": "<a href=\"https://x.test/\">https://u:SECRET@y.test/</a>",
+			"expect": "<a href=\"https://x.test/\">https://y.test/</a>"
+		},
+		{
+			"input": "url=https://x.test/a&proxy=http://u:SECRET@p.test:8080",
+			"expect": "url=https://x.test/a&proxy=http://p.test:8080"
+		},
+		{
+			"input": "https://web.archive.org/web/2020/https://u:SECRET@y.test/",
+			"expect": "https://web.archive.org/web/2020/https://y.test/"
+		},
+		{
+			"input": "https://x.test/a,https://u:SECRET@y.test/b?q=1",
+			"expect": "https://x.test/a,https://y.test/b"
+		},
+		{
+			"input": "https://x.test/a?next=https://y.test/b&t=SECRET",
+			"expect": "https://x.test/a"
+		},
+		{
+			"input": "https://x.test/a­https://u:SECRET@y.test/b",
+			"expect": "https://x.test/a­https://y.test/b"
+		},
+		{
+			"input": "https://x.test/a​https://u:SECRET@y.test/b",
+			"expect": "https://x.test/a​https://y.test/b"
+		},
+		{
+			"input": "https://x.test/a⁠https://u:SECRET@y.test/b",
+			"expect": "https://x.test/a⁠https://y.test/b"
+		},
+		{
+			"input": "https://https://u:SECRET@y.test",
+			"expect": "https://https://y.test"
+		},
+		{
+			"input": "https://x.test/1a+b.c-d://u:SECRET@y",
+			"expect": "https://x.test/1a+b.c-d://y"
+		},
+		{
+			"input": "https://x.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa://u:SECRET@y.test/",
+			"expect": "https://x.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa://y.test/"
+		},
+		{
+			"input": "https://x.test/a,K://u:p@y",
+			"expect": "https://x.test/a,K://u:p@y"
+		},
+		{
 			"input": "K://u:p@x.test/a?t=SECRET",
 			"expect": "K://u:p@x.test/a?t=SECRET"
 		},

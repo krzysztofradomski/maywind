@@ -492,6 +492,23 @@ export function contract() {
 			"https://x.test/a(b)?t=SECRET",
 			"https://x.test/a)?t=SECRET",
 			"(see https://x.test/a?t=1)",
+			// R2-39: before the query, a scheme ends the URL and starts a new one, redacted on its own; after the
+			// query nothing splits.
+			"https://x.test/a,https://u:SECRET@y.test/b",
+			'["https://x.test/a","https://u:SECRET@y.test/b"]',
+			'{"a":"https://x.test","b":"https://u:SECRET@y.test/q"}',
+			'<a href="https://x.test/">https://u:SECRET@y.test/</a>',
+			"url=https://x.test/a&proxy=http://u:SECRET@p.test:8080",
+			"https://web.archive.org/web/2020/https://u:SECRET@y.test/",
+			"https://x.test/a,https://u:SECRET@y.test/b?q=1",
+			"https://x.test/a?next=https://y.test/b&t=SECRET",
+			"https://x.test/a\u00adhttps://u:SECRET@y.test/b",
+			"https://x.test/a\u200bhttps://u:SECRET@y.test/b",
+			"https://x.test/a\u2060https://u:SECRET@y.test/b",
+			"https://https://u:SECRET@y.test",
+			"https://x.test/1a+b.c-d://u:SECRET@y",
+			`https://x.test/${"a".repeat(40)}://u:SECRET@y.test/`,
+			"https://x.test/a,\u212a://u:p@y",
 			// Only ASCII letters make a scheme: not the Kelvin sign, not the long s.
 			"\u212a://u:p@x.test/a?t=SECRET",
 			"http\u017f://u:p@x.test/a",
