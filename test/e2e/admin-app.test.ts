@@ -17,6 +17,15 @@ import type { ComponentChild } from "preact";
 import { build } from "vite";
 import { getPlatformProxy } from "wrangler";
 import { type App, type Dashboard, fmt, type Game, type GameListItem } from "../../admin/src/lib.ts";
+import {
+	EVENTS_RATE,
+	MAX_AGE_MS,
+	MAX_EVENTS,
+	MAX_EXPERIMENTS,
+	MAX_SKEW_MS,
+	NAME_MAX,
+	REFUSAL_REASONS,
+} from "../../sdk/wire.ts";
 import { METRIC, type Unit } from "../../src/catalogue.ts";
 import type { Experiment } from "../../src/config.ts";
 import { DEMO_PARTS } from "../../src/demo.ts";
@@ -1109,7 +1118,7 @@ test("Setup shows what arrived, a refusal with its reason, sample and fix, the S
 	assert.deepEqual(
 		lines.map(([t, c]) => [t.replace(/( ts\/| last seen| not seen).*/, ""), c]),
 		[
-			["First event", "done"],
+			["Events", "done"],
 			["Sessions", "done"],
 			["Progress", ""],
 			["Purchases", ""],
@@ -1142,36 +1151,7 @@ test("Setup shows what arrived, a refusal with its reason, sample and fix, the S
 
 test("every refusal reason the Worker counts has its own fix line, and an unknown one gets the general advice", async () => {
 	const { id } = await server<Created>("/api/games", { method: "POST", body: { name: "Health Fixes" } });
-	const reasons = [
-		"bad event type",
-		"bad name",
-		"bad item",
-		"bad field name",
-		"bad status",
-		"bad value",
-		"bad n",
-		"bad error message",
-		"detail is only for errors",
-		"bad detail",
-		"business needs a value >= 0",
-		"business needs an ISO 4217 currency",
-		"resource needs a value > 0",
-		"perf needs a value >= 0",
-		"too many fields",
-		"bad field value",
-		"old timestamp",
-		"too far in the future",
-		"rate limited",
-		"key mismatch",
-		"bad key",
-		"bad install",
-		"bad session",
-		"bad platform",
-		"bad runtime",
-		"bad version",
-		"bad ab",
-		"bad event",
-	];
+	const reasons = [...REFUSAL_REASONS];
 	const day = new Date().toISOString().slice(0, 10);
 	for (const reason of [...reasons, "something new"])
 		await env.DB.prepare("INSERT INTO ingest_health (project_id, day, reason, n, sample) VALUES (?, ?, ?, 2, NULL)")
@@ -1189,6 +1169,65 @@ test("every refusal reason the Worker counts has its own fix line, and an unknow
 	}
 	assert.ok(fixes.size >= reasons.length - 3, "fix lines are not all the same");
 	assert.equal(text($(".fix", $('.health [data-reason="something new"]'))), GENERIC_FIX);
+
+	// The numbers in the advice are the Worker's own.
+	const fixOf = (reason: string) => text($(".fix", $(`.health [data-reason="${reason}"]`)));
+	assert.match(fixOf("old timestamp"), new RegExp(`${MAX_AGE_MS / 86400000} days`));
+	assert.match(fixOf("too far in the future"), new RegExp(`${MAX_SKEW_MS / 3600000} hour`));
+	assert.match(
+		fixOf("rate limited"),
+		new RegExp(`${EVENTS_RATE.limit.toLocaleString("en")} requests in ${EVENTS_RATE.period} seconds`),
+	);
+	assert.match(fixOf("bad name"), new RegExp(`up to ${NAME_MAX} characters`));
+	assert.match(fixOf(`events must be 1-${MAX_EVENTS} items`), new RegExp(`${MAX_EVENTS}`));
+	assert.match(fixOf(`ab: at most ${MAX_EXPERIMENTS} experiments`), new RegExp(`${MAX_EXPERIMENTS}`));
+});
+
+test("the SDK list shows the busiest 20 and says how many more there were", async () => {
+	const { id } = await server<Created>("/api/games", { method: "POST", body: { name: "Health Many" } });
+	const day = new Date().toISOString().slice(0, 10);
+	for (let i = 0; i < 23; i++)
+		await env.DB.prepare("INSERT INTO ingest_health (project_id, day, reason, n) VALUES (?, ?, ?, ?)")
+			.bind(id, day, `sdk:ts/1.0.${i}`, i + 1)
+			.run();
+	await open(`#/g/${id}/setup`);
+	await until(() => /Set up Health Many/.test(text($(".head"))), "the setup page");
+	await click("Show health");
+	const card = await until(
+		() => $$(".health h3").find((h) => /SDK versions/.test(text(h)))?.parentElement,
+		"the SDK list",
+	);
+	assert.equal($$("b", card).filter((b) => text(b).startsWith("ts/1.0.")).length, 20);
+	assert.match(text(card), /and 3 more/);
+});
+
+test("useApi never shows the data of the path it had before", async () => {
+	const one = await server<Created>("/api/games", { method: "POST", body: { name: "Switch One" } });
+	const two = await server<Created>("/api/games", { method: "POST", body: { name: "Switch Two" } });
+	for (const [g, name] of [
+		[one, "only:in:one"],
+		[two, "only:in:two"],
+	] as const)
+		await ingest(g.key, `install-${g.id}`, [{ type: "design", name }]);
+	await mount((_c, h) => h("div", null));
+	const parts = charts;
+	const root = appRoot();
+	const { h, render } = preact;
+	const shown: [path: string, firstEvent: string][] = []; // every render: the game asked for, and what the hook gave
+	const Probe = ({ game }: { game: string }) => {
+		const { data } = parts.useApi(`/games/${game}/health`) as { data: { events: { name: string }[] } | null };
+		shown.push([game, data?.events[0]?.name ?? "nothing"]);
+		return null;
+	};
+	render(h(Probe, { game: one.id }), root);
+	await until(() => shown.some(([g, n]) => g === one.id && n === "only:in:one"), "the first game's report");
+	render(h(Probe, { game: two.id }), root);
+	await until(() => shown.some(([g, n]) => g === two.id && n === "only:in:two"), "the second game's report");
+	assert.deepEqual(
+		shown.filter(([g, n]) => g === two.id && n === "only:in:one"),
+		[],
+		"the second game's path never showed the first game's data",
+	);
 });
 
 test("the event inspector refreshes every 5 seconds while the card is open, and stops when it closes or the tab hides", async (t) => {

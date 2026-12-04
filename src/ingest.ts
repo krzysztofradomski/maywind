@@ -6,10 +6,14 @@
 // IP addresses and user agents are never read. Country is Cloudflare's two-letter edge lookup or, off Cloudflare
 // (celld), the x-client-country header your TLS proxy sets from its own GeoIP lookup.
 import {
+	CONTROL,
+	cleanDetail,
+	cleanMessage,
 	isPlatform,
 	isRuntime,
 	LEGACY_BODY_BYTES,
 	MAX_BODY_BYTES,
+	MAX_FIELD_TEXT,
 	PATHS,
 	type Platform,
 	type Runtime,
@@ -60,11 +64,50 @@ const reply = (status: number, error?: string) =>
 		headers: error ? { ...CORS, "content-type": "application/json" } : CORS,
 	});
 
+// A refused event as the Setup page shows it. It is the client's own text, so it gets the cleaning an accepted event
+// gets before it is stored: no query strings or home directories in an error's message or stack, no control characters.
+function scrub(v: unknown, key = "", type?: unknown, depth = 0): unknown {
+	if (typeof v === "string") {
+		if (key === "detail") return cleanDetail(v);
+		if (key === "name" && type === "error") return cleanMessage(v);
+		return v.replace(CONTROL, " ").slice(0, MAX_FIELD_TEXT);
+	}
+	if (!v || typeof v !== "object") return v;
+	if (depth >= 3) return "…";
+	if (Array.isArray(v)) return v.slice(0, 20).map((x) => scrub(x, "", undefined, depth + 1));
+	const own = v as Record<string, unknown>;
+	return Object.fromEntries(
+		Object.entries(own)
+			.slice(0, 40)
+			.map(([k, x]) => [k.replace(CONTROL, " ").slice(0, MAX_FIELD_TEXT), scrub(x, k, own.type, depth + 1)]),
+	);
+}
+
 // Counts an outcome on a game's health. On an instance others can reach, the demo game stays as it was loaded.
 async function note(env: Env, projectId: string, reason: string, sample?: unknown) {
 	if (projectId === DEMO_ID && env.DEMO_READ_ONLY === "true") return;
-	await recordHealth(env.DB, projectId, reason, sample === undefined ? null : JSON.stringify(sample));
+	await recordHealth(env.DB, projectId, reason, sample === undefined ? null : JSON.stringify(scrub(sample)));
 }
+
+// "rate limited" is written at most once a minute per game per isolate: a flood of limited requests would otherwise
+// write to the database on every one. Bounded like src/limit.ts: when full, the oldest game makes room.
+const NOTE_EVERY_MS = 60_000;
+const NOTED_CAP = 10_000;
+const noted = new Map<string, number>(); // game id -> when it was last noted, oldest first
+
+export function shouldNoteLimited(projectId: string, now = Date.now()): boolean {
+	const last = noted.get(projectId);
+	if (last !== undefined && now - last < NOTE_EVERY_MS) return false;
+	noted.delete(projectId); // a renewed note moves to the back
+	for (const oldest of noted.keys()) {
+		if (noted.size < NOTED_CAP) break;
+		noted.delete(oldest);
+	}
+	noted.set(projectId, now);
+	return true;
+}
+
+export const limitedNoted = () => noted.size;
 
 // `limited` is told about a game's key that is over its limit, so the event path can count it on the game's health.
 async function project(
@@ -96,7 +139,9 @@ async function events(req: Request, env: Env, url: URL): Promise<Response> {
 	let known: string | null = null;
 	if (urlKey !== null) {
 		if (!urlKey || urlKey.length > 64) return reply(400, "bad key");
-		const found = await project(env, urlKey, (id) => note(env, id, "rate limited"));
+		const found = await project(env, urlKey, async (id) => {
+			if (shouldNoteLimited(id)) await note(env, id, "rate limited");
+		});
 		if (found instanceof Response) return found;
 		known = found;
 	}

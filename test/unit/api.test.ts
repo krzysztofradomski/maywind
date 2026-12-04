@@ -31,6 +31,10 @@ test("sign-in tries are limited per address", async () => {
 		[{ token: "wrong" }, "203.0.113.9"],
 		[{ email: "missing@example.test", password: "wrong" }, "203.0.113.10"],
 	] as const) {
+		// Miniflare's rate limiter counts in wall-clock minutes, so a loop that crosses a minute boundary starts a new
+		// count and gets more than ten 401s. Near the end of a minute, wait for the next one to start.
+		const left = 60_000 - (Date.now() % 60_000);
+		if (left < 10_000) await new Promise((r) => setTimeout(r, left + 50));
 		const statuses: number[] = [];
 		for (let i = 0; i < 12; i++)
 			statuses.push(

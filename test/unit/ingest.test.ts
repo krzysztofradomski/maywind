@@ -10,7 +10,7 @@ import {
 	MAX_FIELDS,
 	MAX_MESSAGE,
 } from "../../sdk/wire.ts";
-import { configAsk } from "../../src/ingest.ts";
+import { configAsk, limitedNoted, shouldNoteLimited } from "../../src/ingest.ts";
 import { api, batch, type Created, count, env, handle, now, oneRow, post, send, today, useWorker } from "../worker.ts";
 
 useWorker({ seed: false });
@@ -503,12 +503,25 @@ test("an accepted batch's health rows go in the same db.batch as its events", as
 	assert.deepEqual(sizes, [4]);
 });
 
+// The Worker notes "rate limited" once a minute per game, from memory: a test that checks it uses a game of its own.
+async function newGame(id: string) {
+	await env.DB.prepare("INSERT INTO projects (id, name, created_at, public_key) VALUES (?1, ?1, 0, ?2)")
+		.bind(id, `pk_${id}`)
+		.run();
+	await env.KEYS.put(`pk_${id}`, id);
+}
+const limitedCount = (id: string) =>
+	oneRow<{ n: number | null }>(
+		"SELECT SUM(n) AS n FROM ingest_health WHERE project_id = ? AND reason = 'rate limited'",
+		id,
+	);
+
 test("a rate-limited ?k= request counts as rate limited", async () => {
-	await fresh();
+	await newGame("C");
 	const limited = { ...env, LIMITER: { limit: async () => ({ success: false }) } };
-	const res = await handle(new Request("http://x/v1/e?k=pk_a", { method: "POST", body: "{}" }), limited);
+	const res = await handle(new Request("http://x/v1/e?k=pk_C", { method: "POST", body: "{}" }), limited);
 	assert.equal(res.status, 429);
-	assert.deepEqual(await health("rate limited"), { n: 1, sample: null });
+	assert.deepEqual(await limitedCount("C"), { n: 1 });
 });
 
 test("a refusal for a game that no longer exists writes nothing", async () => {
@@ -516,4 +529,70 @@ test("a refusal for a game that no longer exists writes nothing", async () => {
 	await env.KEYS.put("pk_gone", "gone");
 	await post(batch({ key: "pk_gone" }, { type: "design", name: "bad name" }));
 	assert.equal((await oneRow("SELECT COUNT(*) AS n FROM ingest_health WHERE project_id = 'gone'")).n, 0);
+});
+
+test("a flood of rate-limited requests counts once a minute, not once per request", async () => {
+	await newGame("D");
+	const limited = { ...env, LIMITER: { limit: async () => ({ success: false }) } };
+	for (let i = 0; i < 50; i++)
+		assert.equal(
+			(await handle(new Request("http://x/v1/e?k=pk_D", { method: "POST", body: "{}" }), limited)).status,
+			429,
+		);
+	assert.deepEqual(await limitedCount("D"), { n: 1 });
+});
+
+test("the rate-limit note is made again after a minute, and its memory stays bounded", () => {
+	const t = Date.parse("2026-12-03T12:00:00Z");
+	assert.equal(shouldNoteLimited("g1", t), true);
+	assert.equal(shouldNoteLimited("g1", t + 59_999), false);
+	assert.equal(shouldNoteLimited("g1", t + 60_000), true);
+	for (let i = 0; i < 10_050; i++) shouldNoteLimited(`flood-${i}`, t + 120_000);
+	assert.ok(limitedNoted() <= 10_000);
+});
+
+test("only a well-formed SDK version adds an sdk: row", async () => {
+	await fresh();
+	const sdks = [
+		"ts/1.0.0",
+		"ts/1.2.3-beta.1",
+		"ts/1.2.3+build5",
+		"ts/latest",
+		"ts/1",
+		"ts/1.0",
+		"ts/1.0.0.0",
+		"rust/0.1.0",
+	];
+	for (const [i, sdk] of sdks.entries()) await post(batch({ sdk, session: `session-v${i}` }));
+	const rows = await env.DB.prepare("SELECT reason FROM ingest_health WHERE reason LIKE 'sdk:%' ORDER BY reason").all<{
+		reason: string;
+	}>();
+	assert.deepEqual(
+		rows.results.map((r) => r.reason),
+		["sdk:rust/0.1.0", "sdk:ts/1.0.0", "sdk:ts/1.2.3+build5", "sdk:ts/1.2.3-beta.1"],
+	);
+	assert.equal((await health("ok"))?.n, 8, "the batches themselves are all accepted");
+});
+
+test("a sample is cleaned like an event: no query strings, no home directories, no control characters", async () => {
+	await fresh();
+	await post(
+		batch(
+			{},
+			{
+				type: "error",
+				name: "boom at https://x/a?token=SECRET\u0007",
+				status: "bogus",
+				detail: "at https://x/a?token=SECRET /Users/alice/g.js",
+				fields: { note: "line\nbreak" },
+			},
+		),
+	);
+	const r = await health("bad status");
+	assert.ok(r?.sample);
+	assert.doesNotMatch(r.sample, /SECRET|alice|\\u0007/);
+	const sample = JSON.parse(r.sample) as { name: string; detail: string; fields?: Record<string, string> };
+	assert.match(sample.name, /^boom at https:\/\/x\/a/);
+	assert.match(sample.detail, /~\//);
+	assert.doesNotMatch(JSON.stringify(sample.fields ?? {}), /\\n/);
 });

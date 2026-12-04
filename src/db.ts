@@ -150,7 +150,8 @@ function inserts(db: D1Database, into: string, tail: string, rows: Value[][], in
 // How the batches a game sends fared today, counted by reason. The first sample of the day is kept, cut short, so the
 // Setup page can show what was wrong without a row per refused batch.
 const SAMPLE_CHARS = 500;
-const today = () => new Date().toISOString().slice(0, 10);
+/** Today as "2026-12-03" (UTC). */
+export const today = () => new Date().toISOString().slice(0, 10);
 function healthRow(db: D1Database, projectId: string, { reason, sample }: Health) {
 	return db
 		.prepare(

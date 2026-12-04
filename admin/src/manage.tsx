@@ -1,5 +1,6 @@
 // Games, remote config, experiments, setup and sign-in.
 import { useEffect, useRef, useState } from "preact/hooks";
+import { EVENTS_RATE, MAX_AGE_MS, MAX_EVENTS, MAX_EXPERIMENTS, MAX_SKEW_MS, NAME_MAX } from "../../sdk/wire.ts";
 import { Spark } from "./charts.tsx";
 import {
 	ago,
@@ -779,7 +780,9 @@ export function ExperimentsPage() {
 const HEALTH_REFRESH_MS = 5000;
 
 // One line of advice for each reason the Worker counts a refusal under (what `problem()` and `validate` say).
-const NAME_RULE = "Names use letters, digits and _ . : / - only, up to 64 characters: no spaces.";
+const NAME_RULE = `Names use letters, digits and _ . : / - only, up to ${NAME_MAX} characters: no spaces.`;
+const DAYS = MAX_AGE_MS / 86400000;
+const HOURS = MAX_SKEW_MS / 3600000;
 const FIXES: Record<string, string> = {
 	"bad event type":
 		"Send only the events the SDK has calls for, and update the SDK if you call it through your own wrapper.",
@@ -799,14 +802,13 @@ const FIXES: Record<string, string> = {
 	"perf needs a value >= 0": "A measurement is zero or more.",
 	"too many fields": "Send fewer custom fields with the event.",
 	"bad field value": "A field is text, a number or true/false, not a list or an object.",
-	"old timestamp":
-		"These events are over 30 days old: a device that was offline for weeks. They are dropped, as intended.",
-	"too far in the future":
-		"The device's clock is more than an hour ahead. Nothing to fix in the game; it is the player's clock.",
-	"rate limited":
-		"The game sent over 1,000 requests in 10 seconds. Send fewer, larger batches: the SDK does this itself.",
+	"old timestamp": `These events are over ${DAYS} days old: a device that was offline for weeks. They are dropped, as intended.`,
+	"too far in the future": `The device's clock is more than ${HOURS} ${HOURS === 1 ? "hour" : "hours"} ahead. Nothing to fix in the game; it is the player's clock.`,
+	"rate limited": `The game sent over ${EVENTS_RATE.limit.toLocaleString("en")} requests in ${EVENTS_RATE.period} seconds. Send fewer, larger batches: the SDK does this itself.`,
 	"key mismatch": "The key in the address and the key in the body differ. Use the SDK, which sends one key.",
-	"bad key": "The key is missing or too long. Copy it from the Key box on this page.",
+	"bad ts": "An event's time is whole milliseconds since 1970. The SDK stamps it; don't pass your own.",
+	[`events must be 1-${MAX_EVENTS} items`]: `A batch carries 1 to ${MAX_EVENTS} events. The SDK splits them itself; don't send your own batches.`,
+	[`ab: at most ${MAX_EXPERIMENTS} experiments`]: `A batch reports at most ${MAX_EXPERIMENTS} experiments: run fewer at once.`,
 	"bad install": "The install id is 8 to 64 letters, digits, _ or -. The SDK makes it; don't pass your own.",
 	"bad session": "The session id is 8 to 64 letters, digits, _ or -. The SDK makes it; don't pass your own.",
 	"bad platform": "Use one of ios, android, windows, macos, linux, tvos, visionos or other.",
@@ -853,7 +855,7 @@ function HealthCard({ gameId }: { gameId: string }) {
 		.sort()
 		.at(-1);
 	const checks: [string, string | null][] = [
-		["First event", seen(...Object.keys(h?.last_event ?? {}))],
+		["Events", seen(...Object.keys(h?.last_event ?? {}))],
 		["Sessions", seen("session_start")],
 		["Progress", seen("progress")],
 		["Purchases", seen("business")],
@@ -928,6 +930,7 @@ function HealthCard({ gameId }: { gameId: string }) {
 								</div>
 							);
 						})}
+						{h.sdks_more > 0 && <p class="muted">and {h.sdks_more} more</p>}
 					</div>
 					<div class="stack">
 						<h3>Event inspector</h3>

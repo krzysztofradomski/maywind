@@ -1,8 +1,8 @@
 // Runs the metrics in catalogue.ts. Every read goes through projectQuery, so it is scoped to one project.
 
-import { TS_SDK_VERSION } from "../sdk/wire.ts";
+import { EVENT_TYPES, TS_SDK_VERSION } from "../sdk/wire.ts";
 import { type Dim, METRIC, SEGMENTS, type Unit } from "./catalogue.ts";
-import { projectQuery } from "./db.ts";
+import { projectQuery, today } from "./db.ts";
 
 export type Filters = {
 	from: string;
@@ -54,7 +54,8 @@ export class MetricError extends Error {}
 
 const DAY = 86400000;
 const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-export const today = () => iso(Date.now());
+
+export { today };
 export const addDays = (day: string, n: number) => iso(Date.parse(day) + n * DAY);
 const dayList = (from: string, to: string) => {
 	const out: string[] = [];
@@ -1014,32 +1015,49 @@ export type InspectedEvent = {
 	ts: number;
 };
 
+const SDK_ROWS = 20; // the SDK ids a report lists; the rest are counted
+
+// The time of the last event of each type, one scalar subquery per type: each is a seek on events_by_type_ts
+// (project_id, type, ts), so the cost doesn't grow with the size of the game's history. The types are constants.
+export const LAST_EVENT_SQL = `SELECT ${EVENT_TYPES.map((t) => `(SELECT MAX(ts) FROM ev WHERE type = '${t}') AS ${t}`).join(", ")}`;
+
 export async function health(db: D1Database, id: string) {
 	const since = addDays(today(), -6);
-	const [counts, last, events] = await Promise.all([
+	const [counts, sdks, [sdkTotal], [last], events] = await Promise.all([
 		projectQuery<{ day: string; reason: string; n: number; sample: string | null }>(
 			db,
 			id,
-			"SELECT day, reason, n, sample FROM health WHERE day >= :since ORDER BY day, reason",
+			"SELECT day, reason, n, sample FROM health WHERE day >= :since AND reason NOT LIKE 'sdk:%' ORDER BY day, reason",
 			{ since },
 		),
-		projectQuery<{ type: string; ts: number }>(db, id, "SELECT type, MAX(ts) AS ts FROM ev GROUP BY type"),
+		projectQuery<{ sdk: string; n: number; last_day: string }>(
+			db,
+			id,
+			`SELECT substr(reason, 5) AS sdk, SUM(n) AS n, MAX(day) AS last_day FROM health
+       WHERE day >= :since AND reason LIKE 'sdk:%' GROUP BY reason ORDER BY SUM(n) DESC, reason LIMIT ${SDK_ROWS}`,
+			{ since },
+		),
+		projectQuery<{ n: number }>(
+			db,
+			id,
+			"SELECT COUNT(DISTINCT reason) AS n FROM health WHERE day >= :since AND reason LIKE 'sdk:%'",
+			{ since },
+		),
+		projectQuery<Record<string, number | null>>(db, id, LAST_EVENT_SQL),
 		projectQuery<InspectedEvent>(
 			db,
 			id,
 			"SELECT type, name, status, value, item, currency, fields, detail, platform, runtime, version, country, ts FROM ev ORDER BY ts DESC LIMIT 50",
 		),
 	]);
-	const sdkRows = counts.filter((c) => c.reason.startsWith("sdk:"));
 	return {
 		// Batches by reason and day ("ok" and the refusals), oldest day first. The sample is the day's first.
-		counts: counts.filter((c) => !c.reason.startsWith("sdk:")),
-		// "ts/1.0.0" and the like, with the batches counted over the week and the last day seen.
-		sdks: [...new Set(sdkRows.map((c) => c.reason.slice(4)))].map((sdk) => {
-			const rows = sdkRows.filter((c) => c.reason === `sdk:${sdk}`);
-			return { sdk, n: rows.reduce((t, r) => t + r.n, 0), last_day: rows.at(-1)?.day ?? since };
-		}),
-		last_event: Object.fromEntries(last.map((r) => [r.type, r.ts])),
+		counts,
+		// "ts/1.0.0" and the like, busiest first, with the batches counted over the week and the last day seen.
+		sdks,
+		// How many more ids there were than the report lists.
+		sdks_more: Math.max(0, Number(sdkTotal?.n ?? 0) - SDK_ROWS),
+		last_event: Object.fromEntries(Object.entries(last ?? {}).filter((e): e is [string, number] => e[1] !== null)),
 		latest_ts_sdk: TS_SDK_VERSION,
 		events,
 	};

@@ -53,7 +53,8 @@ export function useApi<T>(path: string | null, refreshMs = 0) {
 		set((s) => ({ ...s, loading: true }));
 		api<T>(path).then(
 			(data) => alive && set({ data, error: null, loading: false, path }),
-			(e: Error) => alive && set((s) => ({ ...s, error: e.message, loading: false })),
+			(e: Error) =>
+				alive && set((s) => ({ data: s.path === path ? s.data : null, error: e.message, loading: false, path })),
 		);
 		const timer = refreshMs ? setInterval(() => setTick((t) => t + 1), refreshMs) : 0;
 		return () => {
@@ -61,7 +62,17 @@ export function useApi<T>(path: string | null, refreshMs = 0) {
 			clearInterval(timer);
 		};
 	}, [path, tick]);
-	return { ...state, stale: state.loading && state.data !== null, reload: () => setTick((t) => t + 1) };
+	// What the state holds belongs to the path it was fetched for: after the path changes, that is not this one, and
+	// switching games must never show the old game's report while the new one loads.
+	const mine = state.path === path;
+	const data = mine ? state.data : null;
+	return {
+		data,
+		error: mine ? state.error : null,
+		loading: mine ? state.loading : !!path,
+		stale: state.loading && data !== null,
+		reload: () => setTick((t) => t + 1),
+	};
 }
 
 export function useSize<T extends HTMLElement>() {
@@ -190,6 +201,7 @@ export type Game = {
 export type HealthReport = {
 	counts: { day: string; reason: string; n: number; sample: string | null }[];
 	sdks: { sdk: string; n: number; last_day: string }[];
+	sdks_more: number;
 	last_event: Record<string, number>;
 	latest_ts_sdk: string;
 	events: {

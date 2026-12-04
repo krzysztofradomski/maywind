@@ -7,10 +7,12 @@ import {
 	type Fields,
 	isPlatform,
 	isRuntime,
+	MAX_AGE_MS,
 	MAX_BODY_BYTES,
 	MAX_EVENTS,
 	MAX_EXPERIMENTS,
 	MAX_FIELD_TEXT,
+	MAX_SKEW_MS,
 	NAME,
 	NAMED,
 	problem,
@@ -21,10 +23,10 @@ import type { EventRow } from "./db.ts";
 
 export { MAX_BODY_BYTES, MAX_EVENTS };
 
-const MAX_AGE_MS = 30 * 24 * 3600 * 1000; // offline queues can hold events this long
-const MAX_SKEW_MS = 3600 * 1000;
-
 export const ID = /^[A-Za-z0-9_-]{8,64}$/;
+// An SDK's own version, as semver: a batch from a build with anything else is not counted under its id, so the health
+// page's list of SDKs can't grow without bound.
+const SDK_VERSION = /^\d+\.\d+\.\d+([-+][0-9A-Za-z.]+)?$/;
 export const VERSION = /^[A-Za-z0-9._+-]{1,32}$/;
 
 type Row = Omit<EventRow, "country" | "fp">; // the country comes from the request, not the payload
@@ -128,5 +130,10 @@ export function validate(body: unknown, now = Date.now()): Batch | Refusal {
 			day: new Date(ts).toISOString().slice(0, 10),
 		});
 	}
-	return { key: b.key, sdk: typeof b.sdk === "string" && SDK_ID.test(b.sdk) ? b.sdk : null, rows, ab };
+	return {
+		key: b.key,
+		sdk: typeof b.sdk === "string" && SDK_ID.test(b.sdk) && SDK_VERSION.test(b.sdk.split("/")[1]) ? b.sdk : null,
+		rows,
+		ab,
+	};
 }

@@ -8,8 +8,11 @@ import {
 	MAX_FIELD_TEXT,
 	MAX_FIELDS,
 	MAX_MESSAGE,
+	NAME,
+	NAME_MAX,
 	PLATFORMS,
 	problem,
+	REFUSAL_REASONS,
 	RUNTIMES,
 	SDK_ID,
 	STATUS,
@@ -372,4 +375,42 @@ test("a refusal says which event was refused, and tells an old time from one too
 	assert.ok("error" in header && header.index === null && header.key === "pk_a", "a fault in the batch has no event");
 	const nokey = validate(batch({ key: 5 }));
 	assert.ok("error" in nokey && nokey.key === null, "no key to count it against");
+});
+
+test("every reason a refusal with a known key is counted under is in REFUSAL_REASONS, and the list has no key reason", () => {
+	const bodies = [
+		batch({ install: "x" }),
+		batch({ session: "x" }),
+		batch({ platform: "xbox" }),
+		batch({ runtime: "native" }),
+		batch({ version: "" }),
+		batch({ events: [] }),
+		batch({ events: Array(MAX_EVENTS + 1).fill(batch().events[0]) }),
+		batch({ ab: 5 }),
+		batch({ ab: Object.fromEntries(Array.from({ length: MAX_EXPERIMENTS + 1 }, (_, i) => [`e${i}`, "a"])) }),
+		batch({ events: [5] }),
+		batch({}, { ts: "yesterday" }),
+		batch({}, { ts: now - 31 * 86400000 }),
+		batch({}, { ts: now + 2 * 3600000 }),
+		batch({}, { type: "purchase" }),
+		batch({}, { name: "has spaces" }),
+		batch({}, { item: "no spaces" }),
+		batch({}, { fields: { "bad key": 1 } }),
+	];
+	const seen = new Set<string>();
+	for (const b of bodies) {
+		const r = validate(b, now);
+		if (!("error" in r)) assert.fail(`accepted: ${JSON.stringify(b)}`);
+		assert.ok(REFUSAL_REASONS.includes(r.reason), `"${r.reason}" is not in REFUSAL_REASONS`);
+		seen.add(r.reason);
+	}
+	assert.ok(seen.has("bad ts") && seen.has("old timestamp") && seen.has("too far in the future"));
+	assert.ok(seen.has(`events must be 1-${MAX_EVENTS} items`) && seen.has(`ab: at most ${MAX_EXPERIMENTS} experiments`));
+	assert.ok(!REFUSAL_REASONS.includes("bad key"), "a refusal with no known key is counted for nobody");
+	assert.equal(new Set(REFUSAL_REASONS).size, REFUSAL_REASONS.length);
+});
+
+test("NAME_MAX is the length NAME allows", () => {
+	assert.ok(NAME.test("a".repeat(NAME_MAX)));
+	assert.ok(!NAME.test("a".repeat(NAME_MAX + 1)));
 });

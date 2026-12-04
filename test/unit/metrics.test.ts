@@ -5,8 +5,16 @@ import { test } from "node:test";
 import type { HealthReport as AdminHealth, Game } from "../../admin/src/lib.ts";
 import { METRICS } from "../../src/catalogue.ts";
 import { DEMO_PARTS } from "../../src/demo.ts";
-import type { HealthReport, Insight, live, SeriesResult, Summary, TableResult } from "../../src/metrics.ts";
-import { api, batch, type Created, now, post, send, useWorker } from "../worker.ts";
+import {
+	type HealthReport,
+	type Insight,
+	LAST_EVENT_SQL,
+	type live,
+	type SeriesResult,
+	type Summary,
+	type TableResult,
+} from "../../src/metrics.ts";
+import { api, batch, type Created, env, now, post, send, useWorker } from "../worker.ts";
 
 type Live = Awaited<ReturnType<typeof live>>;
 
@@ -316,4 +324,44 @@ test("health is one game's only, and needs read access", async () => {
 	assert.deepEqual(b.sdks, []);
 	assert.equal((await api("/games/nope/health")).status, 404);
 	assert.equal((await api("/games/A/health", { token: null })).status, 401);
+});
+
+test("health lists the 20 busiest SDK ids and counts the rest", async () => {
+	const day = new Date().toISOString().slice(0, 10);
+	await env.DB.prepare("DELETE FROM ingest_health WHERE project_id = 'A'").run();
+	for (let i = 0; i < 25; i++)
+		await env.DB.prepare("INSERT INTO ingest_health (project_id, day, reason, n) VALUES ('A', ?, ?, ?)")
+			.bind(day, `sdk:ts/1.0.${i}`, i + 1)
+			.run();
+	const { body } = await api<HealthReport>("/games/A/health");
+	assert.equal(body.sdks.length, 20);
+	assert.equal(body.sdks_more, 5);
+	assert.deepEqual(
+		body.sdks.slice(0, 2).map((s) => [s.sdk, s.n]),
+		[
+			["ts/1.0.24", 25],
+			["ts/1.0.23", 24],
+		],
+		"busiest first",
+	);
+	assert.ok(!body.sdks.some((s) => s.n <= 5), "the five quietest are only counted");
+	await env.DB.prepare("DELETE FROM ingest_health WHERE project_id = 'A'").run();
+	assert.equal((await api<HealthReport>("/games/A/health")).body.sdks_more, 0);
+});
+
+test("the last event of each type is found by index seeks, not by reading all of a game's events", async () => {
+	const plan = await env.DB.prepare(
+		`EXPLAIN QUERY PLAN WITH ev AS (SELECT * FROM events WHERE project_id = ?1) ${LAST_EVENT_SQL}`,
+	)
+		.bind("A")
+		.all<{ detail: string }>();
+	const lines = plan.results.map((r) => r.detail);
+	assert.ok(
+		lines.some((l) => /USING (COVERING )?INDEX events_by_type_ts/.test(l)),
+		lines.join("\n"),
+	);
+	assert.ok(
+		!lines.some((l) => /^SCAN (events|ev)\b(?!.*USING)/.test(l)),
+		`no full scan of events:\n${lines.join("\n")}`,
+	);
 });
