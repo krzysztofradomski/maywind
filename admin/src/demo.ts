@@ -35,14 +35,15 @@ export type DemoIndex = {
 };
 
 // Which file holds a request's answer, and under which key. null when the demo has no answer for it, such as a
-// filter by country, a hand-picked date range, or a saved segment together with a platform.
+// filter by country, a hand-picked date range, an hourly chart or a saved segment together with a platform.
 export function demoKey(path: string, today: string): { file: string; key: string } | null {
 	const url = new URL(path, "http://demo");
 	const p = url.searchParams;
 	const from = p.get("from");
 	const to = p.get("to");
 	const segment = p.get("segment");
-	if (!from || !to || p.get("runtime") || p.get("version") || p.get("country") || p.get("seg")) return null;
+	if (!from || !to || p.get("runtime") || p.get("version") || p.get("country") || p.get("seg") || p.get("grain"))
+		return null;
 	// A segment's answers are a file of their own, for all platforms; its id names the file, so it must be a plain one.
 	if (segment && (p.get("platform") || !/^[a-z0-9_]{1,40}$/.test(segment))) return null;
 	const span = Math.round((Date.parse(to) - Date.parse(from)) / DAY) + 1;

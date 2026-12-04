@@ -740,3 +740,32 @@ test("retention from an event takes start= and back= as JSON matchers, and refus
 	assert.match(bad.body.error, /A widget's back: event type must be one of/);
 	await api("/games/A/dashboards/rt", { method: "DELETE" });
 });
+
+// --- hourly grain
+
+test("grain=hour answers hourly buckets, and is refused with the reason when it can't be", async () => {
+	const day = new Date().toISOString().slice(0, 10);
+	const week = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
+	const hourly = await api<{ grain: string; days: string[] }>(
+		`/games/A/metrics/sessions?from=${week}&to=${day}&grain=hour`,
+	);
+	assert.equal(hourly.status, 200);
+	assert.equal(hourly.body.grain, "hour");
+	assert.equal(hourly.body.days.length, 7 * 24);
+	assert.equal(
+		(await api<{ grain: string }>(`/games/A/metrics/sessions?from=${week}&to=${day}&grain=day`)).body.grain,
+		"day",
+	);
+	assert.equal((await api<{ grain: string }>(`/games/A/metrics/sessions?from=${week}&to=${day}`)).body.grain, "day");
+
+	const long = new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10);
+	const tooLong = await api<Refusal>(`/games/A/metrics/sessions?from=${long}&to=${day}&grain=hour`);
+	assert.equal(tooLong.status, 400);
+	assert.match(tooLong.body.error, /at most 14 days/);
+	const retention = await api<Refusal>(`/games/A/metrics/d1?from=${week}&to=${day}&grain=hour`);
+	assert.equal(retention.status, 400);
+	assert.match(retention.body.error, /can't be charted by the hour/);
+	const other = await api<Refusal>(`/games/A/metrics/sessions?from=${week}&to=${day}&grain=week`);
+	assert.equal(other.status, 400);
+	assert.match(other.body.error, /grain must be day or hour/);
+});

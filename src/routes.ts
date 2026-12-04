@@ -354,6 +354,8 @@ export const ROUTES: Route[] = [
 		path: "/games/:game/metrics/:metric",
 		query: {
 			...metricQuery,
+			grain:
+				"day (the default) or hour: buckets of one UTC hour, for ranges of at most 14 days and the metrics the catalogue marks hourly (retention is not). Anything else answers 400 with the reason.",
 			funnel: "For custom_funnel, which needs one: a saved funnel's id. An id this game has no funnel for answers 404.",
 			start:
 				'For event_retention, which needs it with back: the event installs are counted from, as JSON of at most 1 KB, like {"type":"design","name":"tutorial_done"}. Types: session_start, progress, design, business, resource, ad, error; name is exact or a prefix ending in *.',

@@ -795,6 +795,29 @@ test("filters refetch for the chosen period and platform, and comparing adds the
 	);
 });
 
+test("the Hour switch draws hourly charts for ranges of 14 days or less, and only for metrics that can", async () => {
+	await open("#/g/demo/overview");
+	await loaded("Daily active installs");
+	assert.equal(control("Hour"), undefined, "not offered over 30 days");
+	await click("7 days");
+	await click("Hour");
+	assert.equal(control("Hour")?.getAttribute("aria-pressed"), "true");
+	await until(() => lastRequest("/metrics/dau?")?.includes("grain=hour"), "an hourly request");
+	assert.ok(!lastRequest("/metrics/d1?")?.includes("grain"), "a metric that is only daily stays by day");
+	const w = await loaded("Daily active installs");
+	await click("Show as a table", w);
+	await until(() => $$("th", w).map(text)[0] === "Hour (UTC)", "hourly rows");
+	assert.equal($$("tbody tr", w).length, 7 * 24);
+	await click("30 days");
+	assert.equal(control("Hour"), undefined, "gone again over 14 days");
+	await until(() => !lastRequest("/metrics/dau?")?.includes("grain"), "a daily request");
+	// Leave nothing in flight when the test ends.
+	await until(
+		() => $$(".cell").length > 3 && $$(".cell").every((w) => !$(".empty:empty", w) && $("svg, table, .empty", w)),
+		"every chart drawn",
+	);
+});
+
 // --- widgets
 
 test("a widget explains itself, turns into a table, and downloads as CSV", async (t) => {

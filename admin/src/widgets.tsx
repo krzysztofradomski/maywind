@@ -11,6 +11,7 @@ import {
 	csv,
 	entityColor,
 	fmt,
+	hourlyGrain,
 	MAX_COMPARED,
 	query,
 	range,
@@ -103,6 +104,7 @@ type SeriesData = {
 	kind: "series";
 	unit: Unit;
 	days: string[];
+	grain?: "day" | "hour";
 	series: { key: string; values: (number | null)[] }[];
 	total: number | null;
 	totalLabel: string;
@@ -203,11 +205,18 @@ function asTable(d: SeriesData | CurveData, label: (key: string) => string): Tab
 	return {
 		kind: "table",
 		columns: [
-			{ key: "x", title: d.kind === "series" ? "Day" : "Days since first day", unit: "text" },
+			{
+				key: "x",
+				title: d.kind === "series" ? (d.grain === "hour" ? "Hour (UTC)" : "Day") : "Days since first day",
+				unit: "text",
+			},
 			...d.series.map((s) => ({ key: s.key, title: label(s.key), unit: d.unit })),
 		],
 		rows: x
-			.map((v, i) => ({ x: String(v), ...Object.fromEntries(d.series.map((s) => [s.key, s.values[i]])) }))
+			.map((v, i) => ({
+				x: d.kind === "series" && d.grain === "hour" ? String(v).replace("T", " ") + ":00" : String(v),
+				...Object.fromEntries(d.series.map((s) => [s.key, s.values[i]])),
+			}))
 			.reverse(),
 	};
 }
@@ -235,7 +244,13 @@ export function Widget({
 	// A widget's own segment wins over the filter bar's. One that was deleted leaves the widget showing all installs.
 	const own = spec.segment ? { segment: spec.segment_deleted ? "" : spec.segment } : {};
 	const events = spec.start && spec.back ? { start: JSON.stringify(spec.start), back: JSON.stringify(spec.back) } : {};
-	const extra = { dim: spec.dim ?? undefined, event: spec.event ?? undefined, ...events, ...own };
+	const extra = {
+		dim: spec.dim ?? undefined,
+		event: spec.event ?? undefined,
+		grain: def ? hourlyGrain(filters, def) : undefined,
+		...events,
+		...own,
+	};
 	// Comparing segments draws a one-line chart (a series or a curve, with no breakdown) once per segment, one line
 	// each. A chart with a breakdown already has a line per group, so it keeps the filter bar's segment instead.
 	const oneLine = !spec.dim && (def?.kind === "curve" || def?.kind === "series");

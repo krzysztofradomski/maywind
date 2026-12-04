@@ -13,6 +13,7 @@ import {
 	type Ctx,
 	experimentResults,
 	type Filters,
+	type Grain,
 	health,
 	insights,
 	live,
@@ -419,10 +420,23 @@ export async function readGame(c: RouteCtx): Promise<Response> {
 	return json({ ...c.game, ingest_url: c.env.INGEST_URL || c.url.origin, meta: await meta(c.env.DB, c.params.game) });
 }
 
+// grain=hour asks for hourly buckets. Whether the metric and the range allow it is runMetric's to say (and it says why).
+function requestGrain(c: RouteCtx): Grain {
+	const grain = c.url.searchParams.get("grain") || "day";
+	if (grain !== "day" && grain !== "hour") throw new HttpError(400, "grain must be day or hour.");
+	return grain;
+}
+
 export async function metric(c: RouteCtx): Promise<Response> {
+	const ctx = await metricCtx(c);
 	return json(
 		await runMetric(
-			{ ...(await metricCtx(c)), funnel: await requestFunnel(c), retention: requestRetention(c) },
+			{
+				...ctx,
+				f: { ...ctx.f, grain: requestGrain(c) },
+				funnel: await requestFunnel(c),
+				retention: requestRetention(c),
+			},
 			c.params.metric,
 		),
 	);

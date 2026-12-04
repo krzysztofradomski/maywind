@@ -1,7 +1,7 @@
 // Runs the metrics in catalogue.ts. Every read goes through projectQuery, so it is scoped to one project.
 
 import { EVENT_TYPES, TS_SDK_VERSION } from "../sdk/wire.ts";
-import { DIM_LABEL, type Dim, METRIC, SEGMENTS, type Unit } from "./catalogue.ts";
+import { DIM_LABEL, type Dim, MAX_HOURLY_DAYS, METRIC, SEGMENTS, type Unit } from "./catalogue.ts";
 import { projectQuery, today } from "./db.ts";
 import {
 	compileSegment,
@@ -19,7 +19,10 @@ export type Filters = {
 	runtime?: string | null;
 	version?: string | null;
 	country?: string | null;
+	/** "hour" buckets a series by the UTC hour (only metrics flagged hourly, and ranges of at most MAX_HOURLY_DAYS). */
+	grain?: Grain;
 };
+export type Grain = "day" | "hour";
 // memo: set it to share identical queries between metrics run for the same request (the Overview runs a dozen).
 export type Ctx = {
 	db: D1Database;
@@ -39,10 +42,12 @@ export type Ctx = {
 export type SeriesResult = {
 	kind: "series";
 	unit: Unit;
+	/** The buckets: "2026-12-03" days, or "2026-12-03T05" UTC hours with grain "hour". */
 	days: string[];
+	grain: Grain;
 	series: { key: string; values: (number | null)[] }[];
 	total: number | null;
-	totalLabel: "total" | "avg per day" | "overall";
+	totalLabel: "total" | "avg per day" | "avg per hour" | "overall";
 	note?: string;
 };
 type CurveResult = {
@@ -77,6 +82,15 @@ const dayList = (from: string, to: string) => {
 	for (let t = Date.parse(from); t <= Date.parse(to); t += DAY) out.push(iso(t));
 	return out;
 };
+// Every bucket of the range, empty ones included, so a chart has no gaps: days, or 24 UTC hours a day.
+const buckets = (f: Filters) =>
+	f.grain === "hour"
+		? dayList(f.from, f.to).flatMap((d) => Array.from({ length: 24 }, (_, h) => `${d}T${String(h).padStart(2, "0")}`))
+		: dayList(f.from, f.to);
+// SQL for the bucket an event falls in. Always select it as `day` and GROUP BY its position: ev has a column called
+// day, which a GROUP BY day would mean instead of the hour.
+const bucket = (c: Ctx, ts = "ts") =>
+	c.f.grain === "hour" ? `strftime('%Y-%m-%dT%H', ${ts} / 1000, 'unixepoch')` : "day";
 
 // f = the project's events narrowed by the filters; fi = its installs narrowed the same way (version = first version).
 // With a segment, both keep only the installs in seg, so every metric respects it without a change of its own.
@@ -147,7 +161,7 @@ async function evDaily(c: Ctx, agg: string, where: string, byName = false): Prom
 	return grid(
 		await q<Row3>(
 			c,
-			`SELECT day, ${dimSql(c)} AS k, ${agg} AS v FROM f WHERE day BETWEEN :from AND :to AND (${where})${nf.sql} GROUP BY day, k`,
+			`SELECT ${bucket(c)} AS day, ${dimSql(c)} AS k, ${agg} AS v FROM f WHERE day BETWEEN :from AND :to AND (${where})${nf.sql} GROUP BY 1, 2`,
 			nf.values,
 		),
 	);
@@ -157,7 +171,7 @@ async function sessionDaily(c: Ctx): Promise<{ n: Grid; len: Grid; bad: Grid }> 
 	const dim = isSegment(c.dim) ? `MIN(${DIM_SQL[c.dim]})` : `'${ALL}'`;
 	const rows = await q<{ day: string; k: string; n: number; len: number; bad: number }>(
 		c,
-		`, s AS (SELECT MIN(day) AS day, ${dim} AS k, MAX(ts) - MIN(ts) AS len,
+		`, s AS (SELECT ${bucket(c, "MIN(ts)")} AS day, ${dim} AS k, MAX(ts) - MIN(ts) AS len,
                MAX(type = 'error' AND status IN ('error', 'critical')) AS bad
              FROM f WHERE day BETWEEN :from AND :to GROUP BY session_id)
      SELECT day, k, COUNT(*) AS n, SUM(len) / 1000.0 AS len, SUM(bad) AS bad FROM s GROUP BY day, k`,
@@ -170,11 +184,26 @@ async function sessionDaily(c: Ctx): Promise<{ n: Grid; len: Grid; bad: Grid }> 
 }
 
 async function installDaily(c: Ctx): Promise<Grid> {
+	if (c.f.grain === "hour") return installHourly(c);
 	const dim = isSegment(c.dim) ? DIM_SQL[c.dim] : `'${ALL}'`;
 	return grid(
 		await q<Row3>(
 			c,
 			`SELECT first_day AS day, ${dim} AS k, COUNT(*) AS v FROM fi WHERE first_day BETWEEN :from AND :to GROUP BY day, k`,
+		),
+	);
+}
+
+// An install's hour is the hour of its first event on its first day. ponytail: an install with no event left in f on that
+// day (a filter by version can do that) is not counted, where the daily count (read from inst) would be.
+async function installHourly(c: Ctx): Promise<Grid> {
+	const dim = c.dim === "country" ? "COALESCE(i.country, 'unknown')" : isSegment(c.dim) ? `i.${c.dim}` : `'${ALL}'`;
+	return grid(
+		await q<Row3>(
+			c,
+			`, first AS (SELECT MIN(e.ts) AS t, ${dim} AS k FROM fi i JOIN f e ON e.install_id = i.install_id AND e.day = i.first_day
+         WHERE i.first_day BETWEEN :from AND :to GROUP BY i.install_id)
+     SELECT ${bucket(c, "t")} AS day, k, COUNT(*) AS v FROM first GROUP BY 1, 2`,
 		),
 	);
 }
@@ -294,7 +323,8 @@ function toSeries(
 	g: Grid,
 	opts: { total: SeriesResult["totalLabel"]; additive?: boolean; overall?: number | null },
 ): SeriesResult {
-	const days = dayList(c.f.from, c.f.to);
+	const days = buckets(c.f);
+	const grain = c.f.grain ?? "day";
 	let series = [...g.entries()].map(([key, m]) => ({
 		key,
 		values: days.map((d) => (m.has(d) ? round(m.get(d)!, unit) : opts.total === "overall" ? null : 0)) as (
@@ -327,7 +357,8 @@ function toSeries(
 					? Math.round((sum(series[0]) / Math.max(1, days.length)) * (unit === "count" ? 10 : 100)) /
 						(unit === "count" ? 10 : 100)
 					: null;
-	return { kind: "series", unit, days, series, total, totalLabel: opts.total, note };
+	const totalLabel = opts.total === "avg per day" && grain === "hour" ? "avg per hour" : opts.total;
+	return { kind: "series", unit, days, grain, series, total, totalLabel, note };
 }
 
 // numerator / denominator per key and day; the overall figure is sum(num) / sum(den), not an average of ratios.
@@ -389,7 +420,7 @@ const revenue = async (c: Ctx) => {
 	return grid(
 		await q<Row3>(
 			c,
-			`SELECT day, ${dimSql(c)} AS k, SUM(value) AS v FROM f WHERE day BETWEEN :from AND :to AND type = 'business' AND currency = :cur GROUP BY day, k`,
+			`SELECT ${bucket(c)} AS day, ${dimSql(c)} AS k, SUM(value) AS v FROM f WHERE day BETWEEN :from AND :to AND type = 'business' AND currency = :cur GROUP BY 1, 2`,
 			{ cur },
 		),
 	);
@@ -924,6 +955,16 @@ export async function runMetric(c: Ctx, metric: string): Promise<Result> {
 	const def = METRIC[metric];
 	if (!def) throw new MetricError(`Unknown metric "${metric}".`);
 	if (c.dim && !def.dims?.includes(c.dim)) throw new MetricError(`${def.title} can't be broken down by ${c.dim}.`);
+	if (c.f.grain === "hour") {
+		if (!def.hourly)
+			throw new MetricError(
+				`${def.title} can't be charted by the hour: it is worked out per day. Send grain=day, or leave grain out.`,
+			);
+		if (dayList(c.f.from, c.f.to).length > MAX_HOURLY_DAYS)
+			throw new MetricError(
+				`Hourly charts cover at most ${MAX_HOURLY_DAYS} days. Narrow from and to, or send grain=day.`,
+			);
+	}
 	if (def.needs === "funnel" && !c.funnel)
 		throw new MetricError(
 			`${def.title} needs a funnel: send funnel=<a saved funnel's id>. GET /api/games/${c.id}/funnels lists them.`,
@@ -944,7 +985,7 @@ export async function runMetric(c: Ctx, metric: string): Promise<Result> {
 export async function summary(c0: Ctx) {
 	const cur = await mainCurrency(c0);
 	// event: cur pins both periods to one currency, so revenue is compared like with like.
-	const c: Ctx = { ...c0, dim: null, event: cur, memo: c0.memo ?? new Map() };
+	const c: Ctx = { ...c0, f: { ...c0.f, grain: "day" }, dim: null, event: cur, memo: c0.memo ?? new Map() };
 	const one = async (f: Filters) => {
 		const cc = { ...c, f };
 		const total = async (metric: string) => ((await RUN[metric](cc)) as SeriesResult).total;

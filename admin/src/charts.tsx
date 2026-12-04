@@ -1,7 +1,7 @@
 // Hand-drawn SVG charts. Thin marks, hairline grid, a tooltip that lists every series, keyboard access.
 import { useMemo, useState } from "preact/hooks";
 import type { Unit } from "../../src/catalogue.ts";
-import { dayLabel, fmt, SERIES, useSize } from "./lib.ts";
+import { bucketLabel, bucketTitle, dayLabel, fmt, SERIES, useSize } from "./lib.ts";
 
 /** key identifies a line (unique in its chart); label is what the legend and tooltip show, the key when absent. */
 export type Line = { key: string; label?: string; values: (number | null)[]; color?: string; quiet?: boolean };
@@ -42,7 +42,8 @@ export function TimeChart({
 	kind = "line",
 	flags = [],
 	height = 220,
-	xLabel = dayLabel,
+	xLabel = bucketLabel,
+	xTitle = xLabel === bucketLabel ? bucketTitle : xLabel,
 	label,
 }: {
 	x: (string | number)[];
@@ -53,6 +54,8 @@ export function TimeChart({
 	flags?: Flag[];
 	height?: number;
 	xLabel?: (v: never) => string;
+	/** The tooltip's heading for a point; the axis label when absent (hourly charts name the day here too). */
+	xTitle?: (v: never) => string;
 	label: string;
 }) {
 	const [ref, w] = useSize<HTMLDivElement>();
@@ -77,6 +80,7 @@ export function TimeChart({
 	const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => t * top);
 	const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(iw / 78))));
 	const labelFn = xLabel as (v: string | number) => string;
+	const titleFn = xTitle as (v: string | number) => string;
 
 	const path = (values: (number | null)[]) => {
 		let d = "",
@@ -224,7 +228,7 @@ export function TimeChart({
 							: { left: `${xs(hover) + 12}px`, top: "8px" }
 					}
 				>
-					<h4>{labelFn(x[hover])}</h4>
+					<h4>{titleFn(x[hover])}</h4>
 					{lines.map((s) => (
 						<div key={s.key}>
 							<i class="key" style={{ background: s.color }} />

@@ -137,6 +137,7 @@ test("a request the demo has no answer for is recognised as such", () => {
 		["from=2026-11-04&to=2026-12-03&segment=payers&platform=ios", "a segment with a platform"],
 		["from=2026-11-04&to=2026-12-03&segment=../index", "a segment id that is not a plain file name"],
 		["from=2026-11-04&to=2026-12-03&seg=%7B%7D", "a segment sent as rules"],
+		["from=2026-11-27&to=2026-12-03&grain=hour", "an hourly chart"],
 	])
 		assert.equal(at(qs), null, why);
 	assert.deepEqual(at("from=2026-11-04&to=2026-12-03&segment=payers&dim=version"), {

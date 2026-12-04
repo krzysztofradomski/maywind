@@ -8,6 +8,7 @@ import {
 	type Dashboard,
 	fmt,
 	focusNow,
+	hourlyGrain,
 	MAX_COMPARED,
 	platformColor,
 	query,
@@ -61,6 +62,22 @@ export function FilterBar({ compare = true }: { compare?: boolean }) {
 					</button>
 				))}
 			</div>
+			{/* By the hour (UTC) for short ranges. The demo has no hourly answers, so it doesn't offer the switch. */}
+			{!viewer && hourlyGrain({ ...filters, grain: "hour" }, { hourly: true }) && (
+				// biome-ignore lint/a11y/useSemanticElements: a fieldset brings a border and legend this one-line control does not want
+				<div class="seg" role="group" aria-label="Chart grain">
+					{(["day", "hour"] as const).map((g) => (
+						<button
+							type="button"
+							key={g}
+							aria-pressed={(filters.grain ?? "day") === g}
+							onClick={() => setFilters({ grain: g })}
+						>
+							{g === "day" ? "Day" : "Hour"}
+						</button>
+					))}
+				</div>
+			)}
 			{/* The demo has answers for whole periods and for platforms; other filters are for real data. */}
 			{!viewer && (
 				<>

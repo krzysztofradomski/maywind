@@ -775,3 +775,133 @@ test("retention with the largest segment and the largest matchers stays within D
 	assert.ok(bound.length > 0);
 	assert.ok(Math.max(...bound) <= 100, `at most ${Math.max(...bound)} values bound`);
 });
+
+// --- hourly charts
+
+const at = (day: string, hour: number, minute = 0) => Date.parse(`${day}T00:00:00Z`) + hour * HOUR + minute * 60000;
+const hourly = (id: string, metric: string, f: Filters, more: { dim?: Dim | null; segment?: SegmentDef } = {}) =>
+	runMetric({ db: env.DB, id, f: { ...f, grain: "hour" }, dim: null, ...more }, metric) as Promise<SeriesResult>;
+const nonZero = (r: SeriesResult) => r.series[0].values.flatMap((v, i) => (v ? [[i, v]] : []));
+
+test("hourly sessions across midnight: 48 buckets for 2 days, no gaps", async () => {
+	const { id, key } = await newGame("Hourly sessions");
+	const d1 = addDays(today, -4);
+	const d2 = addDays(today, -3);
+	// Two events of one session in the same day but different hours: a GROUP BY day would merge them into one row.
+	await play(key, "install-h1", [
+		{ type: "session_start", ts: at(d1, 23, 30) },
+		{ type: "design", name: "tap", ts: at(d1, 23, 40), n: 7 },
+	]);
+	await play(key, "install-h2", [{ type: "session_start", ts: at(d2, 0, 15) }]);
+	await play(key, "install-h3", [{ type: "session_start", ts: at(d2, 0, 45) }]);
+	const r = await hourly(id, "sessions", { from: d1, to: d2 });
+	assert.equal(r.grain, "hour");
+	assert.equal(r.days.length, 48);
+	assert.deepEqual([r.days[0], r.days[23], r.days[24], r.days[47]], [`${d1}T00`, `${d1}T23`, `${d2}T00`, `${d2}T23`]);
+	assert.equal(r.series[0].values.length, 48);
+	assert.deepEqual(nonZero(r), [
+		[23, 1],
+		[24, 2],
+	]);
+	assert.equal(r.series[0].values.filter((x) => x === 0).length, 46, "every other hour is a zero, not a gap");
+	assert.equal(r.total, 3);
+	// The same range by day is unchanged.
+	const daily = (await runMetric({ db: env.DB, id, f: { from: d1, to: d2 }, dim: null }, "sessions")) as SeriesResult;
+	assert.equal(daily.grain, "day");
+	assert.deepEqual(daily.series[0].values, [1, 2]);
+});
+
+test("a 14-day hourly chart has 336 buckets, in UTC", async () => {
+	const { id, key } = await newGame("Hourly 14 days");
+	const to = addDays(today, -1);
+	const from = addDays(to, -13);
+	await play(key, "install-h14", [{ type: "session_start", ts: at(from, 0, 5) }]);
+	const r = await hourly(id, "sessions", { from, to });
+	assert.equal(r.days.length, 336);
+	assert.equal(new Set(r.days).size, 336);
+	assert.equal(r.series[0].values[0], 1);
+	assert.equal(r.days.at(-1), `${to}T23`);
+});
+
+test("a 15-day hourly request is refused with the reason", async () => {
+	const { id } = await newGame("Too long for hours");
+	await assert.rejects(hourly(id, "sessions", { from: addDays(today, -14), to: today }), /at most 14 days/);
+	await hourly(id, "sessions", { from: addDays(today, -13), to: today });
+});
+
+test("retention refuses hourly, and so does every metric not flagged hourly", async () => {
+	const { id } = await newGame("Retention by hour");
+	for (const m of METRICS.filter((m) => !m.hourly))
+		await assert.rejects(hourly(id, m.id, month), /can't be charted by the hour/, m.id);
+	assert.deepEqual(
+		METRICS.filter((m) => m.hourly).map((m) => m.id),
+		[
+			"dau",
+			"new_installs",
+			"sessions",
+			"revenue",
+			"transactions",
+			"ad_impressions",
+			"resource_earned",
+			"resource_spent",
+			"event_count",
+			"errors",
+		],
+	);
+});
+
+test("hourly dau counts distinct installs per hour; new installs fall in the hour of their first event", async () => {
+	const { id, key } = await newGame("Hourly installs");
+	const day = addDays(today, -2);
+	await play(key, "install-a", [
+		{ type: "session_start", ts: at(day, 9, 10) },
+		{ type: "design", name: "tap", ts: at(day, 9, 50) },
+		{ type: "design", name: "tap", ts: at(day, 11, 5) },
+	]);
+	await play(key, "install-b", [{ type: "session_start", ts: at(day, 11, 30) }], "ios");
+	const f = { from: day, to: day };
+	const dau = await hourly(id, "dau", f);
+	assert.deepEqual(nonZero(dau), [
+		[9, 1],
+		[11, 2],
+	]);
+	assert.equal(dau.totalLabel, "avg per hour");
+	assert.deepEqual(nonZero(await hourly(id, "new_installs", f)), [
+		[9, 1],
+		[11, 1],
+	]);
+	// A breakdown and a segment work as they do by day.
+	const byPlatform = await hourly(id, "new_installs", f, { dim: "platform" });
+	assert.deepEqual(byPlatform.series.map((s) => s.key).sort(), ["ios", "windows"]);
+	const ios = await hourly(id, "dau", f, {
+		segment: { match: "all", rules: [{ kind: "attr", attr: "platform", op: "is", values: ["ios"] }] },
+	});
+	assert.deepEqual(nonZero(ios), [[11, 1]]);
+});
+
+test("every hourly metric runs by the hour with every breakdown", async () => {
+	const { id, key } = await newGame("Hourly everything");
+	const day = addDays(today, -1);
+	await play(key, "install-all", [
+		{ type: "session_start", ts: at(day, 3) },
+		{ type: "business", name: "gems", value: 2.5, currency: "USD", ts: at(day, 3, 20) },
+		{ type: "design", name: "tap", ts: at(day, 4) },
+		{ type: "resource", name: "gold", status: "source", value: 5, ts: at(day, 5) },
+		{ type: "resource", name: "gold", status: "sink", value: 2, ts: at(day, 5, 1) },
+		{ type: "ad", name: "banner", status: "show", ts: at(day, 6) },
+		{ type: "error", name: "boom", status: "error", ts: at(day, 7) },
+	]);
+	for (const m of METRICS.filter((m) => m.hourly)) {
+		for (const dim of [null, ...(m.dims ?? [])]) {
+			const r = await hourly(id, m.id, { from: day, to: day }, { dim });
+			assert.equal(r.days.length, 24, `${m.id} by ${dim}`);
+			assert.ok(
+				r.series.every((s) => s.values.length === 24),
+				`${m.id} by ${dim}`,
+			);
+		}
+	}
+	const revenue = await hourly(id, "revenue", { from: day, to: day });
+	assert.equal(revenue.series[0].values[3], 2.5);
+	assert.equal(revenue.total, 2.5);
+});

@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addDays, dayLabel, fmt, query, range } from "../../admin/src/lib.ts";
+import { addDays, bucketLabel, bucketTitle, dayLabel, fmt, hourlyGrain, query, range } from "../../admin/src/lib.ts";
 import { OVERVIEW, PRESETS } from "../../admin/src/presets.ts";
 import { METRIC } from "../../src/catalogue.ts";
 
@@ -89,4 +89,39 @@ test("every built-in dashboard widget names a real metric, a breakdown it suppor
 			if (w.w !== undefined) assert.ok(Number.isInteger(w.w) && w.w >= 3 && w.w <= 12, `${id}: width ${w.w}`);
 		}
 	}
+});
+
+test("hourly buckets are labelled in UTC, with the day at midnight", () => {
+	assert.equal(bucketLabel("2026-12-03"), "Dec 3", "a day keeps its label");
+	assert.equal(bucketLabel("2026-12-03T00"), "Dec 3", "midnight names the day");
+	assert.equal(bucketLabel("2026-12-03T05"), "05:00");
+	assert.equal(bucketLabel("2026-12-03T23"), "23:00");
+	assert.equal(bucketTitle("2026-12-03T05"), "Dec 3, 05:00 UTC");
+	assert.equal(bucketTitle("2026-12-03"), "Dec 3");
+});
+
+test("the hour switch applies only to ranges of 14 days or less and to metrics flagged hourly", () => {
+	const f = {
+		days: 7,
+		grain: "hour" as const,
+		platform: "",
+		runtime: "",
+		version: "",
+		country: "",
+		compare: false,
+		segment: "",
+		segments: null,
+	};
+	assert.equal(hourlyGrain(f, METRIC.dau), "hour");
+	assert.equal(hourlyGrain({ ...f, days: 14 }, METRIC.sessions), "hour");
+	assert.equal(hourlyGrain({ ...f, days: 30 }, METRIC.dau), undefined, "over 14 days");
+	assert.equal(
+		hourlyGrain({ ...f, from: "2026-01-01", to: "2026-01-15" }, METRIC.dau),
+		undefined,
+		"15 days picked by hand",
+	);
+	assert.equal(hourlyGrain({ ...f, from: "2026-01-01", to: "2026-01-14" }, METRIC.dau), "hour");
+	assert.equal(hourlyGrain(f, METRIC.d1), undefined, "retention is per day");
+	assert.equal(hourlyGrain({ ...f, grain: "day" }, METRIC.dau), undefined);
+	assert.equal(hourlyGrain({ ...f, grain: undefined }, METRIC.dau), undefined);
 });

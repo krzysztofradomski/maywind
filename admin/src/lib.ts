@@ -1,7 +1,7 @@
 // API client, formatting and the small shared state of the admin app.
 import { createContext } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
-import type { Dim, Unit } from "../../src/catalogue.ts";
+import { type Dim, MAX_HOURLY_DAYS, type Unit } from "../../src/catalogue.ts";
 import { can, canAddGames, type Principal } from "../../src/roles.ts";
 import type { FunnelDef, Matcher, SegmentDef } from "../../src/segments.ts";
 
@@ -164,6 +164,10 @@ export function fmt(
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export const dayLabel = (d: string) => `${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}`;
+/** A chart's bucket on its axis: a day ("Dec 3"), or a UTC hour ("05:00", with the day at midnight). */
+export const bucketLabel = (b: string) => (b.length > 10 && b.slice(11) !== "00" ? `${b.slice(11)}:00` : dayLabel(b));
+/** The same bucket in a tooltip or table, where the day must be named too. */
+export const bucketTitle = (b: string) => (b.length > 10 ? `${dayLabel(b)}, ${b.slice(11)}:00 UTC` : dayLabel(b));
 const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 export const addDays = (day: string, n: number) => iso(Date.parse(day) + n * 86400000);
 export const ago = (ms: number) => {
@@ -259,6 +263,8 @@ export type Filters = {
 	version: string;
 	country: string;
 	compare: boolean;
+	/** "hour" draws hourly charts where it can (see hourlyGrain); absent means by day. */
+	grain?: "day" | "hour";
 	/** A saved segment's id: every chart and headline shows only its installs. "" for all installs. */
 	segment: string;
 	/** The saved segments compared side by side, up to four; null when not comparing. */
@@ -322,6 +328,13 @@ export function range(f: Filters): { from: string; to: string } {
 	if (f.from && f.to) return { from: f.from, to: f.to };
 	const to = iso(Date.now());
 	return { from: addDays(to, -(f.days - 1)), to };
+}
+
+/** "hour" when this chart is to be drawn by the hour: the switch is on, the range is short enough and the metric allows it. */
+export function hourlyGrain(f: Filters, def: { hourly?: true }): "hour" | undefined {
+	const r = range(f);
+	const span = Math.round((Date.parse(r.to) - Date.parse(r.from)) / 86400000) + 1;
+	return f.grain === "hour" && def.hourly && span <= MAX_HOURLY_DAYS ? "hour" : undefined;
 }
 
 export function query(f: Filters, extra: Record<string, string | null | undefined> = {}): string {

@@ -29,16 +29,22 @@ export type MetricDef = {
 	// runs only with a saved funnel (funnel=<id>), or with a start and a return event (start=<matcher>&back=<matcher>):
 	// it has no meaning without them
 	needs?: "funnel" | "retention";
+	// can be charted by the hour (UTC) for ranges of up to 14 days: grain=hour
+	hourly?: true;
 };
 
 /** The dimensions every event and install has, which every metric can be split and filtered by. */
 export const SEGMENTS = ["platform", "runtime", "version", "country"] as const;
 const SEG: Dim[] = [...SEGMENTS];
 
+/** The longest range an hourly chart covers: 14 days is 336 buckets. */
+export const MAX_HOURLY_DAYS = 14;
+
 export const METRICS: MetricDef[] = [
 	// --- Engagement
 	{
 		id: "dau",
+		hourly: true,
 		title: "Daily active installs",
 		group: "Engagement",
 		unit: "count",
@@ -46,10 +52,11 @@ export const METRICS: MetricDef[] = [
 		dims: SEG,
 		good: "up",
 		about:
-			"Installs that sent at least one event that day (UTC). An install is one copy of the game on one device, identified by a random id.",
+			"Installs that sent at least one event that day (UTC). An install is one copy of the game on one device, identified by a random id. By the hour (UTC) it is the different installs that sent an event in each hour, so the hours don't add up to the day.",
 	},
 	{
 		id: "new_installs",
+		hourly: true,
 		title: "New installs",
 		group: "Engagement",
 		unit: "count",
@@ -57,7 +64,7 @@ export const METRICS: MetricDef[] = [
 		dims: SEG,
 		good: "up",
 		additive: true,
-		about: "Installs seen for the first time that day.",
+		about: "Installs seen for the first time that day. By the hour (UTC) it is the hour of the install's first event.",
 	},
 	{
 		id: "returning_installs",
@@ -99,6 +106,7 @@ export const METRICS: MetricDef[] = [
 	},
 	{
 		id: "sessions",
+		hourly: true,
 		title: "Sessions",
 		group: "Engagement",
 		unit: "count",
@@ -295,6 +303,7 @@ export const METRICS: MetricDef[] = [
 	// --- Monetization
 	{
 		id: "revenue",
+		hourly: true,
 		title: "Revenue",
 		group: "Monetization",
 		unit: "money",
@@ -307,6 +316,7 @@ export const METRICS: MetricDef[] = [
 	},
 	{
 		id: "transactions",
+		hourly: true,
 		title: "Purchases",
 		group: "Monetization",
 		unit: "count",
@@ -377,6 +387,7 @@ export const METRICS: MetricDef[] = [
 	},
 	{
 		id: "ad_impressions",
+		hourly: true,
 		title: "Ads shown",
 		group: "Monetization",
 		unit: "count",
@@ -400,6 +411,7 @@ export const METRICS: MetricDef[] = [
 	// --- Economy
 	{
 		id: "resource_earned",
+		hourly: true,
 		title: "Currency earned",
 		group: "Economy",
 		unit: "number",
@@ -412,6 +424,7 @@ export const METRICS: MetricDef[] = [
 	},
 	{
 		id: "resource_spent",
+		hourly: true,
 		title: "Currency spent",
 		group: "Economy",
 		unit: "number",
@@ -434,6 +447,7 @@ export const METRICS: MetricDef[] = [
 	// --- Custom events
 	{
 		id: "event_count",
+		hourly: true,
 		title: "Event count",
 		group: "Custom events",
 		unit: "count",
@@ -496,6 +510,7 @@ export const METRICS: MetricDef[] = [
 	},
 	{
 		id: "errors",
+		hourly: true,
 		title: "Errors",
 		group: "Quality",
 		unit: "count",
