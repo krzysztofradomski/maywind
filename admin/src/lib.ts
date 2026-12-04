@@ -225,6 +225,8 @@ export type Game = {
 		stages: string[];
 		currencies: string[];
 		money: string[];
+		/** The field keys events of each name carried in the last 30 days. */
+		fields: Record<string, string[]>;
 		versions: { version: string; first_day: string; installs: number }[];
 		first_day: string | null;
 		installs: number;
@@ -280,6 +282,8 @@ export type WidgetSpec = {
 	w?: number;
 	dim?: Dim | null;
 	event?: string | null;
+	/** With dim "field": the event field the chart is split by. */
+	field?: string | null;
 	title?: string;
 	/** For a retention-from-an-event chart: the event installs are counted from, and the one that counts as a return. */
 	start?: Matcher;

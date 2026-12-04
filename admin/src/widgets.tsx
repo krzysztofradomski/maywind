@@ -146,7 +146,7 @@ export const widgetTitle = (spec: WidgetSpec, def: MetricDef) =>
 	spec.title ??
 	`${def.title}${spec.event ? `: ${spec.event}` : ""}${
 		spec.start && spec.back ? `: ${eventName(spec.start)} to ${eventName(spec.back)}` : ""
-	}${spec.dim ? ` by ${DIM_LABEL[spec.dim].toLowerCase()}` : ""}`;
+	}${spec.dim ? ` by ${spec.dim === "field" && spec.field ? `field ${spec.field}` : DIM_LABEL[spec.dim].toLowerCase()}` : ""}`;
 
 export const defaultViz = (def: MetricDef, spec: WidgetSpec) =>
 	def.kind === "series"
@@ -273,6 +273,7 @@ export function Widget({
 	const extra = {
 		dim: spec.dim ?? undefined,
 		event: spec.event ?? undefined,
+		field: spec.dim === "field" ? (spec.field ?? undefined) : undefined,
 		grain: def ? hourlyGrain(filters, def) : undefined,
 		...events,
 		...own,

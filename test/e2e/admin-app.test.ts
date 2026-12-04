@@ -2099,6 +2099,7 @@ test("a widget for an unknown metric, a failed request and an empty period each 
 			ingest_url: "",
 			meta: {
 				platforms: [],
+				fields: {},
 				runtimes: [],
 				countries: [],
 				events: [],

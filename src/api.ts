@@ -72,6 +72,9 @@ function checkLayout(layout: unknown): string {
 		const segment = (w as { segment?: unknown }).segment;
 		if (segment !== undefined && (typeof segment !== "string" || !NAME.test(segment)))
 			throw new HttpError(400, "A widget's segment must be a saved segment's id.");
+		const field = (w as { field?: unknown }).field;
+		if (field !== undefined && field !== null && (typeof field !== "string" || !NAME.test(field)))
+			throw new HttpError(400, "A widget's field must be a field name: up to 64 letters, digits or . _ : / -.");
 		// A retention chart's events are checked as a request's start and back are, so a saved one always runs.
 		for (const k of ["start", "back"] as const) {
 			const m = (w as Record<string, unknown>)[k];
@@ -133,8 +136,8 @@ async function requestFunnel(c: RouteCtx): Promise<FunnelDef | null> {
 	return saved.def;
 }
 
-// The numeric event field field_value_dist reads, named by field=: checked here (and again by runMetric) because it ends
-// up in a json path.
+// The event field field_value_dist reads, or dim=field splits by, named by field=: checked here (and again by runMetric)
+// because it ends up in a json path. Without either, it is ignored.
 function requestField(c: RouteCtx): string | null {
 	const field = c.url.searchParams.get("field") || null;
 	if (field && !NAME.test(field))

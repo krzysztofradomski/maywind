@@ -769,3 +769,14 @@ test("grain=hour answers hourly buckets, and is refused with the reason when it 
 	assert.equal(other.status, 400);
 	assert.match(other.body.error, /grain must be day or hour/);
 });
+
+test("a dashboard widget split by a field saves the field's name, and only a plain name", async () => {
+	const put = (field: unknown) =>
+		api<Refusal>("/games/A/dashboards/by-field", {
+			method: "PUT",
+			body: { name: "By field", layout: [{ metric: "event_count", dim: "field", field }] },
+		});
+	assert.equal((await put("hero")).status, 200);
+	for (const bad of ['a"b', "a b", 7, "x".repeat(65)]) assert.equal((await put(bad)).status, 400, JSON.stringify(bad));
+	await api("/games/A/dashboards/by-field", { method: "DELETE" });
+});

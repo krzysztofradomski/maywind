@@ -36,7 +36,7 @@ export type Ctx = {
 	funnel?: FunnelDef | null;
 	/** The events retention counts from and back to (checked matchers: see checkMatcher). Only event_retention reads it. */
 	retention?: { start: Matcher; back: Matcher } | null;
-	/** The name of a numeric event field (checked against NAME by runMetric). Only field_value_dist reads it. */
+	/** The name of an event field (checked against NAME by runMetric). field_value_dist reads it, and so does dim "field". */
 	field?: string | null;
 	memo?: Map<string, Promise<unknown[]>>;
 };
@@ -130,7 +130,12 @@ const SCOPE = scope();
 function q<T = Record<string, number | string | null>>(c: Ctx, sql: string, more: Record<string, unknown> = {}) {
 	const { platform = null, runtime = null, version = null, country = null, from, to } = c.f;
 	const seg = c.segment ? compileSegment(c.segment) : null;
-	const values = withSegmentValues({ platform, runtime, version, country, from, to, ...more }, seg?.values ?? {});
+	// A key quoted into a json path, so a dotted name is one key; runMetric has checked it against NAME (no quote in it).
+	const path = c.dim === "field" ? { dim_path: `$."${c.field}"` } : {};
+	const values = withSegmentValues(
+		{ platform, runtime, version, country, from, to, ...path, ...more },
+		seg?.values ?? {},
+	);
 	const full = `${seg ? scope(seg.sql) : SCOPE} ${sql}`;
 	// The whole SQL is in the key: two segments can share values (platform is "x", runtime is "x") and differ in SQL.
 	const key = `${c.id}\n${full}\n${JSON.stringify(values)}`;
@@ -148,6 +153,8 @@ const DIM_SQL: Record<Dim, string> = {
 	name: "COALESCE(name, 'none')",
 	status: "COALESCE(status, 'none')",
 	item: "COALESCE(item, 'none')",
+	// The key is a bound value (:dim_path, see q), never part of the SQL text. Numbers and text both become groups, as text.
+	field: "COALESCE(CAST(json_extract(fields, :dim_path) AS TEXT), 'none')",
 };
 const ALL = "all";
 const isSegment = (d: Dim | null | undefined): d is (typeof SEGMENTS)[number] =>
@@ -1176,6 +1183,10 @@ export async function runMetric(c: Ctx, metric: string): Promise<Result> {
 		throw new MetricError(
 			`${def.title} needs the name of a numeric event field: send field=<a field name>, up to 64 letters, digits or . _ : / -.`,
 		);
+	if (c.dim === "field" && !(c.field && NAME.test(c.field)))
+		throw new MetricError(
+			`Splitting ${def.title} by field needs the name of the field: send field=<a field name>, up to 64 letters, digits or . _ : / -.`,
+		);
 	if (def.event === "custom" && def.kind === "series" && !c.event && c.dim !== "name")
 		c = { ...c, dim: c.dim ?? "name" };
 	return RUN[metric](c);
@@ -1348,6 +1359,28 @@ export async function insights(c: Ctx, s: Summary): Promise<Insight[]> {
 
 // --- what exists in this game: filter options, event names, release days
 
+// The field keys events of each name carried in the last 30 days, the most used first, at most 50 pairs of name and key
+// in all. A key the games sent that NAME refuses can't be asked for, so it is left out (after the cap: ponytail).
+const FIELD_KEYS_DAYS = 30;
+const FIELD_KEYS_MAX = 50;
+async function fieldKeys(db: D1Database, id: string): Promise<Record<string, string[]>> {
+	const rows = await projectQuery<{ name: string; key: string }>(
+		db,
+		id,
+		`SELECT name, j.key AS key FROM ev, json_each(ev.fields) AS j
+     WHERE day >= :since AND fields IS NOT NULL AND name IS NOT NULL
+     GROUP BY name, j.key ORDER BY COUNT(*) DESC, name, j.key LIMIT ${FIELD_KEYS_MAX}`,
+		{ since: addDays(today(), -FIELD_KEYS_DAYS) },
+	);
+	const out: Record<string, string[]> = {};
+	for (const r of rows) {
+		if (!NAME.test(r.key)) continue;
+		out[r.name] = [...(out[r.name] ?? []), r.key];
+	}
+	for (const keys of Object.values(out)) keys.sort();
+	return out;
+}
+
 export async function meta(db: D1Database, id: string) {
 	const since = addDays(today(), -120);
 	// D1 limits how many SELECTs one UNION can hold, so these run side by side instead.
@@ -1381,6 +1414,7 @@ export async function meta(db: D1Database, id: string) {
 		"SELECT MIN(first_day) AS d, COUNT(*) AS n FROM inst",
 	);
 	return {
+		fields: await fieldKeys(db, id),
 		platforms: pick("platform"),
 		runtimes: pick("runtime"),
 		countries: pick("country"),

@@ -83,7 +83,7 @@ test("the demo game seeds and every metric runs with every breakdown", async () 
 				...(dim ? { dim } : {}),
 				...(m.event === "custom" ? { event: "shop:*" } : {}),
 				...(m.needs === "funnel" ? { funnel: "loop" } : {}),
-				...(m.needs === "field" ? { field: "score" } : {}),
+				field: "score", // read by field_value_dist and by dim=field, ignored by the rest
 				...(m.needs === "retention" ? { start: JSON.stringify(TUTORIAL), back: JSON.stringify(LAUNCH) } : {}),
 			});
 			const res = await api<SeriesResult>(`/games/demo/metrics/${m.id}?${qs}`);
@@ -111,7 +111,7 @@ test("the demo game seeds and every metric runs with every breakdown", async () 
 					dim: dim ?? null,
 					event: m.event === "custom" ? "shop:*" : null,
 					funnel: m.needs === "funnel" ? loop : null,
-					field: m.needs === "field" ? "score" : null,
+					field: "score",
 					retention: m.needs === "retention" ? { start: TUTORIAL, back: LAUNCH } : null,
 					segment,
 				},
@@ -788,7 +788,10 @@ test("retention with the largest segment and the largest matchers stays within D
 
 const at = (day: string, hour: number, minute = 0) => Date.parse(`${day}T00:00:00Z`) + hour * HOUR + minute * 60000;
 const hourly = (id: string, metric: string, f: Filters, more: { dim?: Dim | null; segment?: SegmentDef } = {}) =>
-	runMetric({ db: env.DB, id, f: { ...f, grain: "hour" }, dim: null, ...more }, metric) as Promise<SeriesResult>;
+	runMetric(
+		{ db: env.DB, id, f: { ...f, grain: "hour" }, dim: null, field: "score", ...more },
+		metric,
+	) as Promise<SeriesResult>;
 const nonZero = (r: SeriesResult) => r.series[0].values.flatMap((v, i) => (v ? [[i, v]] : []));
 
 test("hourly sessions across midnight: 48 buckets for 2 days, no gaps", async () => {
@@ -1225,4 +1228,126 @@ test("the feature matrix keeps the most reached events and says there were more"
 	);
 	assert.match(r.note ?? "", /2 most reached/);
 	assert.equal((await featureMatrix(c, 3)).note, undefined);
+});
+
+test("custom event count by field hero", async () => {
+	const g = await newGame("By field");
+	const t = now - HOUR;
+	const pick = (hero: unknown) => ({ type: "design", name: "round:end", ts: t, fields: { hero } });
+	await play(g.key, "install-1", [pick("ada"), pick("ada"), pick("bo"), pick(7), pick(7.5)]);
+	await play(g.key, "install-2", [{ type: "design", name: "round:end", ts: t, fields: { other: 1 } }, pick("ada")]);
+	await play(g.key, "install-3", [
+		{ type: "design", name: "round:end", ts: t },
+		{ type: "design", name: "other", ts: t },
+	]);
+	const by = async (metric: string, more: Record<string, unknown> = {}) =>
+		Object.fromEntries(
+			(
+				(await runMetric(
+					{ db: env.DB, id: g.id, f: month, dim: "field", field: "hero", event: "round:end", ...more },
+					metric,
+				)) as SeriesResult
+			).series.map((s) => [s.key, s.values.reduce<number>((n, v) => n + (v ?? 0), 0)]),
+		);
+	assert.deepEqual(await by("event_count"), { ada: 3, bo: 1, "7": 1, "7.5": 1, none: 2 });
+	assert.deepEqual(await by("event_installs"), { ada: 2, bo: 1, "7": 1, "7.5": 1, none: 2 });
+	// A segment still narrows: install-3 is the only install that did "other".
+	const other = checkSegment({ match: "all", rules: [{ kind: "did", event: { type: "design", name: "other" } }] });
+	assert.deepEqual(await by("event_count", { segment: other }), { none: 1 });
+	// So do the filters.
+	assert.deepEqual(await by("event_count", { f: { ...month, platform: "mac" } }), { all: 0 });
+	// A dotted key is one key.
+	await play(g.key, "install-4", [{ type: "design", name: "round:end", ts: t, fields: { "a.b": "x" } }]);
+	assert.deepEqual(await by("event_count", { field: "a.b" }), { x: 1, none: 8 });
+	// Every metric the catalogue lets a field split runs.
+	const split = METRICS.filter((m) => m.dims?.includes("field"));
+	assert.ok(split.length >= 12);
+	for (const m of split)
+		await runMetric(
+			{ db: env.DB, id: g.id, f: month, dim: "field", field: "hero", event: m.event === "custom" ? "round:end" : null },
+			m.id,
+		);
+});
+
+test("a field breakdown shows at most the usual number of groups, and needs a field name", async () => {
+	const g = await newGame("Many heroes");
+	const t = now - HOUR;
+	await play(
+		g.key,
+		"install-1",
+		Array.from({ length: 12 }, (_, i) => ({ type: "design", name: "pick", ts: t, fields: { hero: `h${i}` } })),
+	);
+	const r = (await runMetric(
+		{ db: env.DB, id: g.id, f: month, dim: "field", field: "hero", event: "pick" },
+		"event_count",
+	)) as SeriesResult;
+	assert.equal(r.series.length, 8, "seven groups and Other");
+	for (const bad of [null, "", "a b", 'x"] OR 1=1 --', 'a"b', "a\\b", "$.x", "$", "x'y", "x".repeat(65)])
+		await assert.rejects(
+			runMetric({ db: env.DB, id: g.id, f: month, dim: "field", field: bad, event: "pick" }, "event_count"),
+			/field name/,
+			`field ${JSON.stringify(bad)}`,
+		);
+	assert.equal((await api(`/games/${g.id}/metrics/event_count?dim=field&event=pick`)).status, 400);
+	assert.equal((await api(`/games/${g.id}/metrics/event_count?dim=field&field=a%22b&event=pick`)).status, 400);
+	assert.equal((await api(`/games/${g.id}/metrics/event_count?dim=field&field=hero&event=pick`)).status, 200);
+	// Without dim=field, field= is ignored.
+	assert.equal((await api(`/games/${g.id}/metrics/event_count?field=hero&event=pick`)).status, 200);
+	assert.equal(
+		(await api(`/games/${g.id}/metrics/dau?dim=field&field=hero`)).status,
+		400,
+		"dau has no field breakdown",
+	);
+});
+
+test("a field key with a quote is refused before SQL", async () => {
+	const g = await newGame("Quoted key");
+	const seen: string[] = [];
+	// A D1 that records the SQL it is asked to prepare.
+	const db = {
+		prepare: (sql: string) => {
+			seen.push(sql);
+			return env.DB.prepare(sql);
+		},
+	} as unknown as D1Database;
+	for (const field of ['a"b', "a'b", "a\\b", '$."x"', "a b"])
+		await assert.rejects(runMetric({ db, id: g.id, f: month, dim: "field", field }, "event_count"), /field name/);
+	assert.equal(seen.length, 0, "no statement was prepared");
+	await runMetric({ db, id: g.id, f: month, dim: "field", field: "hero" }, "event_count");
+	assert.ok(seen.length > 0 && seen.every((s) => !s.includes("hero")), "the key is bound, never in the SQL text");
+});
+
+test("meta lists the field keys seen per event name in the last 30 days, at most 50", async () => {
+	const g = await newGame("Field keys");
+	const t = now - HOUR;
+	await play(g.key, "install-1", [
+		{ type: "design", name: "round:end", ts: t, fields: { hero: "ada", score: 3 } },
+		{ type: "design", name: "round:end", ts: t, fields: { hero: "bo" } },
+		{ type: "design", name: "shop:buy", ts: t, fields: { sku: "x" } },
+	]);
+	// Ingest refuses events older than 30 days, so a stale row is put in directly.
+	await env.DB.prepare(
+		`INSERT INTO events (project_id, install_id, session_id, platform, runtime, version, type, name, fields, n, ts, day)
+     VALUES (?, 'i', 's', 'windows', 'app', '1', 'design', 'old', '{"stale":1}', 0, ?, ?)`,
+	)
+		.bind(g.id, now - 40 * 24 * HOUR, addDays(today, -40))
+		.run();
+	const fields = (await api<Game>(`/games/${g.id}`)).body.meta.fields;
+	assert.deepEqual(fields["round:end"], ["hero", "score"]);
+	assert.deepEqual(fields["shop:buy"], ["sku"]);
+	assert.ok((await api<Game>(`/games/${g.id}`)).body.meta.events.includes("old"), "the old event was stored");
+	assert.equal(fields.old, undefined, "older than 30 days");
+	for (let b = 0; b < 4; b++)
+		await play(
+			g.key,
+			`install-wide${b}`,
+			Array.from({ length: 15 }, (_, i) => ({
+				type: "design",
+				name: "wide",
+				ts: t,
+				fields: { [`k${b * 15 + i}`]: 1 },
+			})),
+		);
+	const after = (await api<Game>(`/games/${g.id}`)).body.meta.fields;
+	assert.equal(Object.values(after).flat().length, 50);
 });

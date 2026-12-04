@@ -281,6 +281,11 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 	const [search, setSearch] = useState("");
 	const [spec, setSpec] = useState<WidgetSpec | null>(null);
 	const def = spec ? METRIC[spec.metric] : null;
+	// The keys the chosen event carried lately (any event's, until one is named, or for a prefix).
+	const known = game?.meta.fields ?? {};
+	const fieldKeys = [
+		...new Set(spec?.event && spec.event in known ? known[spec.event] : Object.values(known).flat()),
+	].sort();
 	// A metric that needs a saved definition (the custom funnel) lives on its own page: a widget can't hold one yet.
 	// Retention from an event needs two events, which a widget does hold (start and back). A field's name it doesn't yet.
 	const found = METRICS.filter(
@@ -415,12 +420,31 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 								onChange={(e) => setSpec({ ...spec, dim: (e.currentTarget.value || null) as Dim | null })}
 							>
 								<option value="">Don’t split</option>
-								{def.dims.map((d) => (
-									<option key={d} value={d}>
-										{DIM_LABEL[d]}
-									</option>
-								))}
+								{def.dims
+									.filter((d) => d !== "field" || spec.dim === "field" || fieldKeys.length > 0)
+									.map((d) => (
+										<option key={d} value={d}>
+											{d === "field" ? "Field…" : DIM_LABEL[d]}
+										</option>
+									))}
 							</select>
+						</label>
+					)}
+					{spec.dim === "field" && (
+						<label class="field">
+							<span>Field to split by</span>
+							<input
+								class="input"
+								list="mw-fields"
+								value={spec.field ?? ""}
+								onInput={(e) => setSpec({ ...spec, field: e.currentTarget.value || null })}
+								placeholder={fieldKeys[0] ?? "hero"}
+							/>
+							<datalist id="mw-fields">
+								{fieldKeys.map((k) => (
+									<option key={k} value={k} />
+								))}
+							</datalist>
 						</label>
 					)}
 					{segments.length > 0 && (
@@ -641,7 +665,7 @@ export function DashboardPage({ id }: { id: string }) {
 				<div class={`sheet${draft ? " editing" : ""}`}>
 					{cur.layout.map((spec, i) => (
 						<Widget
-							key={`${i}-${spec.metric}-${spec.dim ?? ""}-${spec.viz ?? ""}-${spec.event ?? ""}-${spec.segment ?? ""}`}
+							key={`${i}-${spec.metric}-${spec.dim ?? ""}-${spec.field ?? ""}-${spec.viz ?? ""}-${spec.event ?? ""}-${spec.segment ?? ""}`}
 							spec={spec}
 							index={i}
 							edit={edit(i)}

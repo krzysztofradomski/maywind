@@ -50,7 +50,7 @@ export function demoKey(path: string, today: string): { file: string; key: strin
 	const back = Math.round((Date.parse(today) - Date.parse(to)) / DAY);
 	// Either the period ending today, or the one just before it (what "compare" asks for).
 	if (!DEMO_PERIODS.includes(span) || (back !== 0 && back !== span)) return null;
-	const rest = ["dim", "event", "funnel", "start", "back"]
+	const rest = ["dim", "field", "event", "funnel", "start", "back"]
 		.flatMap((k) => (p.get(k) ? [`${k}=${p.get(k)}`] : []))
 		.join("&");
 	return {

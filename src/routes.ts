@@ -43,7 +43,7 @@ const metricQuery = {
 	runtime: "Filter by runtime: browser or app.",
 	version: "Filter by game version.",
 	country: "Filter by two-letter country code.",
-	dim: "Breakdown: platform, runtime, version, country, name, status or item, where the metric supports it.",
+	dim: "Breakdown: platform, runtime, version, country, name, status, item or field, where the metric supports it. field splits by the values of one event field and needs field=; the largest groups are shown, and events without the field are grouped as none.",
 	event: "Event name, exact or a prefix ending in *; up to 200 characters.",
 	...segmentQuery,
 };
@@ -361,7 +361,7 @@ export const ROUTES: Route[] = [
 				'For event_retention, which needs it with back: the event installs are counted from, as JSON of at most 1 KB, like {"type":"design","name":"tutorial_done"}. Types: session_start, progress, design, business, resource, ad, error; name is exact or a prefix ending in *.',
 			back: 'For event_retention, which needs it with start: the event that counts as a return, in the same form, like {"type":"session_start"}. Day N means it happened exactly N days after the install\'s first start event in the period.',
 			field:
-				"For field_value_dist, which needs it: the name of a numeric field sent with events, like score (up to 64 letters, digits or . _ : / -). Events where the field is text or missing are left out. Name the events with event.",
+				"The name of an event field, like score (up to 64 letters, digits or . _ : / -). field_value_dist needs it: events where the field is text or missing are left out. dim=field needs it too, and splits by the field's values (numbers and text alike). Ignored otherwise. Name the events with event.",
 		},
 		need: "read",
 		summary: "Read a metric.",
