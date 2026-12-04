@@ -305,23 +305,47 @@ static func _error_pattern(pattern: String) -> RegEx:
 
 
 static func _redact_error_text(text: String) -> String:
-	var cleaned := _error_pattern(r"(?i)([a-z][a-z0-9+.-]{0,31}://[^\s)?#]*)[?#][^\s)]*").sub(text, "$1", true)
+	# Match the whole URL first, then cut it at its first ? or # in code: one pass, no backtracking.
+	var cleaned := ""
+	var last := 0
+	for m in _error_pattern(r"(?i)[a-z][a-z0-9+.-]{0,31}://[^\s)]*").search_all(text):
+		var url := m.get_string()
+		var cut := url.length()
+		for mark in ["?", "#"]:
+			var at := url.find(mark)
+			if at >= 0:
+				cut = mini(cut, at)
+		cleaned += text.substr(last, m.get_start() - last) + url.substr(0, cut)
+		last = m.get_end()
+	cleaned += text.substr(last)
 	cleaned = _error_pattern(r"(?i)file:///[a-z]:[\\/]Users[\\/][^\\/\s]+[\\/]").sub(cleaned, "file://~/", true)
 	cleaned = _error_pattern(r"(?i)[a-z]:[\\/]Users[\\/][^\\/\s]+[\\/]").sub(cleaned, "~\\", true)
 	return _error_pattern(r"/(?:Users|home)/[^/\s]+/").sub(cleaned, "~/", true)
 
 
+## Cut to twice the limit; when that cut a longer text, drop the trailing partial token before it can dodge redaction.
+static func _bound_error_text(text: String, limit: int) -> String:
+	var cut := text.substr(0, 2 * limit)
+	if text.length() <= 2 * limit:
+		return cut
+	var space := _error_pattern(r"[\s]")
+	var end := cut.length()
+	while end > 0 and space.search(cut.substr(end - 1, 1)) == null:
+		end -= 1
+	return cut.substr(0, end)
+
+
 ## Bound work before cleaning controls, then redact and trim with the reference SDK's whitespace.
 static func clean_message(text: String) -> String:
 	var cleaned := RegEx.create_from_string(r"[\x00-\x1f\x7f-\x9f\x{2028}\x{2029}]+").sub(
-		text.substr(0, 2 * MAX_MESSAGE), " ", true
+		_bound_error_text(text, MAX_MESSAGE), " ", true
 	)
 	return _error_pattern(r"^[\s]+|[\s]+$").sub(_redact_error_text(cleaned), "", true).substr(0, MAX_MESSAGE)
 
 
 ## Keep stack lines and tabs; Godot strings are indexed by Unicode scalar.
 static func clean_detail(text: String) -> String:
-	var normalized := text.substr(0, 2 * MAX_DETAIL).replace("\r\n", "\n").replace("\r", "\n")
+	var normalized := _bound_error_text(text, MAX_DETAIL).replace("\r\n", "\n").replace("\r", "\n")
 	var cleaned := ""
 	for i in normalized.length():
 		var c := normalized.unicode_at(i)

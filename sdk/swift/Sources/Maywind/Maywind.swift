@@ -368,9 +368,42 @@ func isControl(_ c: Unicode.Scalar) -> Bool {
 	c.value <= 0x1F || (0x7F...0x9F).contains(c.value) || c.value == 0x2028 || c.value == 0x2029
 }
 
+/// Cut a URL at its first `?` or `#`. The match is linear: no greedy class followed by a delimiter to backtrack to.
+private func redactURLs(_ text: String) -> String {
+	let re = try! NSRegularExpression(pattern: #"[a-z][a-z0-9+.-]{0,31}://[^\s\uFEFF)]*"#, options: .caseInsensitive)
+	let ns = text as NSString
+	var out = ""
+	var last = 0
+	for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+		let url = ns.substring(with: m.range)
+		let cut = url.firstIndex { $0 == "?" || $0 == "#" } ?? url.endIndex
+		out += ns.substring(with: NSRange(location: last, length: m.range.location - last)) + url[..<cut]
+		last = m.range.location + m.range.length
+	}
+	return out + ns.substring(from: last)
+}
+
+/// Cut to twice the limit in scalars; when that cut a longer text, drop the trailing partial token (it may be a private
+/// path without its closing separator). Whitespace is JavaScript's `\s`, as in sdk/wire.ts.
+func boundErrorText(_ text: String, _ limit: Int) -> String {
+	var scalars = Array(text.unicodeScalars.prefix(2 * limit + 1))
+	if scalars.count > 2 * limit {
+		scalars.removeLast()
+		while let c = scalars.last, !isJSSpace(c) { scalars.removeLast() }
+	}
+	return String(String.UnicodeScalarView(scalars))
+}
+
+private func isJSSpace(_ c: Unicode.Scalar) -> Bool {
+	switch c.value {
+	case 0x9...0xD, 0x20, 0xA0, 0x1680, 0x2000...0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF: return true
+	default: return false
+	}
+}
+
 /// Match the reference SDK's privacy rules before truncating either messages or stacks.
 func redactErrorText(_ text: String) -> String {
-	text.replacingOccurrences(of: #"(?i)([a-z][a-z0-9+.-]{0,31}://[^\s\uFEFF)?#]*)[?#][^\s\uFEFF)]*"#, with: "$1", options: .regularExpression)
+	redactURLs(text)
 		.replacingOccurrences(of: #"(?i)file:///[a-z]:[\\/]Users[\\/][^\\/\s\uFEFF]+[\\/]"#, with: "file://~/", options: .regularExpression)
 		.replacingOccurrences(of: #"(?i)[a-z]:[\\/]Users[\\/][^\\/\s\uFEFF]+[\\/]"#, with: #"~\\"#, options: .regularExpression)
 		.replacingOccurrences(of: #"/(?:Users|home)/[^/\s\uFEFF]+/"#, with: "~/", options: .regularExpression)
@@ -378,7 +411,7 @@ func redactErrorText(_ text: String) -> String {
 
 /// Keep stack lines and tabs, normalize line endings, then bound Unicode scalars.
 func cleanDetail(_ text: String) -> String {
-	let bounded = String(String.UnicodeScalarView(text.unicodeScalars.prefix(2 * Contract.maxDetail)))
+	let bounded = boundErrorText(text, Contract.maxDetail)
 	let normalized = bounded.replacingOccurrences(of: "\r\n", with: "\n")
 		.replacingOccurrences(of: "\r", with: "\n")
 	let scalars = normalized.unicodeScalars.map { c -> Unicode.Scalar in
@@ -390,7 +423,7 @@ func cleanDetail(_ text: String) -> String {
 
 /// Bound the work before cleaning controls and redacting private text, as the wire contract does.
 func cleanMessage(_ text: String) -> String {
-	let bounded = String(String.UnicodeScalarView(text.unicodeScalars.prefix(2 * Contract.maxMessage)))
+	let bounded = boundErrorText(text, Contract.maxMessage)
 	let cleaned = bounded.replacingOccurrences(of: #"[\u0000-\u001f\u007f-\u009f\u2028\u2029]+"#, with: " ", options: .regularExpression)
 	let redacted = redactErrorText(cleaned).trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
 	return String(String.UnicodeScalarView(redacted.unicodeScalars.prefix(Contract.maxMessage)))

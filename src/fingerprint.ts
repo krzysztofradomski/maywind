@@ -1,15 +1,21 @@
-// Rust's qualified symbols use the trait path for runtime detection.
-function rustIdentity(symbol: string): string {
+// Qualified symbols use the type for identity and the trait only for runtime detection.
+function rustIdentity(symbol: string, runtime = false): string {
+	if (symbol === "<unknown>" || symbol === "unknown") return "";
 	if (symbol.startsWith("<")) {
 		let depth = 1;
 		let end = 1;
 		let trait = -1;
+		let typeEnd = -1;
 		for (; end < symbol.length; end++) {
-			if (depth === 1 && symbol.startsWith(" as ", end)) trait = end + 4;
+			if (depth === 1 && symbol.startsWith(" as ", end)) {
+				trait = end + 4;
+				typeEnd = end;
+			}
 			if (symbol[end] === "<") depth++;
 			if (symbol[end] === ">" && --depth === 0) break;
 		}
-		symbol = symbol.slice(trait < 0 ? 1 : trait, end) + symbol.slice(end + 1);
+		symbol =
+			symbol.slice(runtime && trait >= 0 ? trait : 1, !runtime && typeEnd >= 0 ? typeEnd : end) + symbol.slice(end + 1);
 	}
 	let depth = 0;
 	let plain = "";
@@ -19,10 +25,10 @@ function rustIdentity(symbol: string): string {
 		else if (!depth) plain += c;
 	}
 	return plain
-		.replace(/::h[0-9a-f]+$/, "")
+		.replace(/::h[0-9a-f]{16}$/, "")
 		.replace(/:{3,}/g, "::")
 		.replace(/::$/, "")
-		.replace(/[a-f0-9]{6,}|\d+/gi, "#");
+		.replace(/\{closure#\d+\}/g, "{closure}");
 }
 
 // JS and Apple frames retain their symbol and file base name. Rust uses only the symbol,
@@ -35,6 +41,7 @@ function identity(symbol: string, location: string): string {
 			.split(/[\\/]/)
 			.at(-1) ?? "";
 	if (
+		/^(?:<unknown>|unknown)$/.test(symbol) ||
 		/^maywind\.(?:js|ts)$/i.test(file) ||
 		/^(?:Maywind(?:$|[.:])|maywind::)/.test(symbol) ||
 		/^(?:std::|core::|alloc::|rust_begin_unwind|__rust)/.test(symbol) ||
@@ -55,7 +62,7 @@ function firstFrame(detail: string | null): string {
 		if (rust) {
 			rustLocation = true;
 			const symbol = rustIdentity(rust[1]);
-			if (identity(symbol, "")) return symbol;
+			if (symbol && identity(rustIdentity(rust[1], true), "")) return symbol;
 			continue;
 		}
 		if (rustLocation && line.startsWith("at ")) {

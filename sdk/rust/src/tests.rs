@@ -605,7 +605,14 @@ fn panic_reporting_skips_a_held_lock_and_failed_storage_without_panicking() {
 
 #[test]
 fn error_messages_share_details_privacy_rules() {
+	for case in contract()["cleanMessage"].as_array().expect("message cleaning cases") {
+		assert_eq!(clean_message(case["input"].as_str().unwrap()), case["expect"]);
+	}
 	for case in contract()["cleanDetail"].as_array().unwrap().iter().skip(3) {
+		// Long detail cases have a different bound; message-bound privacy is tested separately.
+		if case["input"].as_str().unwrap().chars().count() > 2 * MAX_MESSAGE {
+			continue;
+		}
 		let expected = case["expect"].as_str().unwrap().replace('\n', " ");
 		assert_eq!(clean_message(case["input"].as_str().unwrap()), expected);
 	}
@@ -642,5 +649,33 @@ fn redaction_is_bounded_and_sequential() {
 	] {
 		assert_eq!(clean_detail(input), expected);
 		assert_eq!(clean_message(input), expected);
+	}
+}
+
+#[test]
+fn unknown_panic_frames_do_not_stop_trimming() {
+	let game = "3: game::boss\n at game.rs:1:2\n";
+	assert_eq!(
+		panic_detail(&("0: maywind::Core::report_panic\n1: <unknown>\n2: unknown\n".to_owned() + game)),
+		game
+	);
+	assert_eq!(panic_detail("0: <unknown>\n1: unknown\n"), "");
+}
+
+#[test]
+fn bounded_error_text_drops_partial_private_tokens() {
+	for limit in [MAX_MESSAGE, MAX_DETAIL] {
+		let mut prefix = "/Users/bob/ ".repeat((2 * limit - 12) / 12);
+		prefix.push_str(&" ".repeat(2 * limit - 12 - prefix.len()));
+		let input = prefix.clone() + "/Users/alice/game.ts more";
+		let clean = if limit == MAX_MESSAGE {
+			clean_message
+		} else {
+			clean_detail
+		};
+		assert_eq!(clean(&input), clean(&prefix));
+		assert!(!clean(&input).contains("alice"));
+		assert_eq!(clean(&"x".repeat(2 * limit + 1)), "");
+		assert_eq!(clean(&"x".repeat(2 * limit)), "x".repeat(limit));
 	}
 }

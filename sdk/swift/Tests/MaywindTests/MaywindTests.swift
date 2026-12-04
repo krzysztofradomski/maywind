@@ -468,6 +468,9 @@ func kinds(_ core: Core) -> [String] { core.locked { $0.queue.map(\.e.type) } }
 }
 
 @Test func errorMessagesShareDetailPrivacyRules() throws {
+	for c in contract["cleanMessage"] as! [[String: String]] {
+		#expect(cleanMessage(c["input"]!) == c["expect"]!)
+	}
 	let core = try open(Fake(), tempDir())
 	for c in contract["cleanDetail"] as! [[String: String]] where !c["input"]!.contains("\n") && c["input"]!.count < 300 {
 		core.push(Event("error", name: c["input"]!))
@@ -490,14 +493,22 @@ func kinds(_ core: Core) -> [String] { core.locked { $0.queue.map(\.e.type) } }
 }
 
 @Test func errorRedactionCutsInputBeforeScanning() throws {
-	let core = try open(Fake(), tempDir())
-	core.push(Event("error", name: "https://game.test/?" + String(repeating: "a", count: 600) + " tail"))
-	#expect(core.locked { $0.queue.last?.e.name } == "https://game.test/")
-	#expect(cleanDetail("https://game.test/?" + String(repeating: "a", count: 8000) + " tail") == "https://game.test/")
+	#expect(cleanMessage("https://game.test/?" + String(repeating: "a", count: 600) + " tail") == "")
+	#expect(cleanDetail("https://game.test/?" + String(repeating: "a", count: 8000) + " tail") == "")
 	let letters = String(repeating: "a", count: 4_000_000)
 	let start = ContinuousClock.now
-	#expect(cleanDetail(letters) == String(repeating: "a", count: Contract.maxDetail))
-	core.push(Event("error", name: letters))
-	#expect(core.locked { $0.queue.last?.e.name } == String(repeating: "a", count: Contract.maxMessage))
+	#expect(cleanDetail(letters) == "")
+	#expect(cleanMessage(letters) == "")
 	#expect(ContinuousClock.now - start < .milliseconds(50))
 }
+
+@Test func urlRedactionScansLongUrlsWithoutQueryOrFragmentLinearly() {
+	let url = "https://game.test/" + String(repeating: "a", count: 7900)
+	// Stay below the input bound so dropping a partial token cannot mask URL scanning cost.
+	let start = ContinuousClock.now
+	#expect(cleanDetail(url) == String(url.prefix(Contract.maxDetail)))
+	let elapsed = ContinuousClock.now - start
+	print("URL redaction elapsed: \(elapsed)")
+	#expect(elapsed < .milliseconds(50))
+}
+

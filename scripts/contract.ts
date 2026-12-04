@@ -7,6 +7,7 @@
 import { writeFileSync } from "node:fs";
 import {
 	cleanDetail,
+	cleanMessage,
 	DEFAULT_ENDPOINT,
 	EVENT_TYPES,
 	type Experiment,
@@ -323,6 +324,10 @@ export function contract() {
 		maxQueue: MAX_QUEUE,
 		maxMessage: MAX_MESSAGE,
 		maxDetail: MAX_DETAIL,
+		cleanMessage: [
+			"/Users/bob/ ".repeat(Math.floor((2 * MAX_MESSAGE - 12) / 12)).padEnd(2 * MAX_MESSAGE - 12, " ") +
+				"/Users/alice/game.ts more",
+		].map((input) => ({ input, expect: cleanMessage(input) })),
 		cleanDetail: [
 			"Error\r\n\tat spawn (game.js:1:2)\u0000\rnext\u2028last\u2029end",
 			"\t\n\u0001\u007f\u0085",
@@ -339,6 +344,8 @@ export function contract() {
 			"file:///C:/Users/alice/game.ts?key=secret#frag",
 			"file:///Users/bob/game.ts#frag",
 			"at spawn (https://game.test/index.js?key=private#frag)\n/home/alice/game.ts",
+			"/Users/bob/ ".repeat(Math.floor((2 * MAX_DETAIL - 12) / 12)).padEnd(2 * MAX_DETAIL - 12, " ") +
+				"/Users/alice/game.ts more",
 		].map((input) => ({ input, expect: cleanDetail(input) })),
 		flushIntervalMs: FLUSH_INTERVAL_MS,
 		newSessionAfterMs: NEW_SESSION_AFTER_MS,

@@ -600,11 +600,25 @@ fn redact_error_text(s: &str) -> String {
 	urls
 }
 
+/// Bound work and discard a truncated token before it can bypass path redaction.
+fn bound_error_text(s: &str, limit: usize) -> String {
+	let mut chars = s.chars();
+	let mut bounded: String = chars.by_ref().take(2 * limit).collect();
+	if chars.next().is_some() {
+		let end = bounded
+			.char_indices()
+			.rev()
+			.find(|(_, c)| js_space(*c))
+			.map_or(0, |(i, c)| i + c.len_utf8());
+		bounded.truncate(end);
+	}
+	bounded
+}
+
 fn clean_message(s: &str) -> String {
 	let mut control_run = false;
-	let text: String = s
+	let text: String = bound_error_text(s, MAX_MESSAGE)
 		.chars()
-		.take(2 * MAX_MESSAGE)
 		.filter_map(|c| {
 			let control = is_control(c);
 			let keep = !control || !control_run;
@@ -657,7 +671,7 @@ fn panic_detail(stack: &str) -> &str {
 			let machinery = ["core::", "std::", "alloc::", "rust_begin_unwind", "__rust", "maywind::"]
 				.iter()
 				.any(|name| symbol.starts_with(name));
-			if machinery {
+			if machinery || matches!(symbol.trim(), "<unknown>" | "unknown") {
 				dropping = true;
 			} else {
 				return &stack[offset..];
@@ -670,7 +684,7 @@ fn panic_detail(stack: &str) -> &str {
 
 /// Preserve stack lines and tabs, normalize line endings, then cut by Unicode scalars.
 fn clean_detail(s: &str) -> String {
-	let bounded: String = s.chars().take(2 * MAX_DETAIL).collect();
+	let bounded = bound_error_text(s, MAX_DETAIL);
 	let mut chars = bounded.chars().peekable();
 	let cleaned: String = std::iter::from_fn(|| {
 		chars.next().map(|c| match c {

@@ -59,6 +59,14 @@ export type Severity = (typeof STATUS.error)[number];
 // Characters that never belong in an error message: control characters and line separators.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what this finds
 export const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
+// A truncated token may be a private path without its closing separator. Drop it before redaction.
+const boundErrorText = (s: string, limit: number): string => {
+	const cut = s.slice(0, 2 * limit);
+	let end = cut.length;
+	if (s.length > 2 * limit) while (end > 0 && !/\s/.test(cut[end - 1])) end--;
+	return cut.slice(0, end);
+};
+
 // Bound work before cleaning and redaction, then cut to the wire limit.
 const redactErrorText = (s: string): string =>
 	s
@@ -69,15 +77,12 @@ const redactErrorText = (s: string): string =>
 
 /** Error messages share detail's privacy rules but keep only one printable, short line. */
 export const cleanMessage = (s: string): string =>
-	redactErrorText(s.slice(0, 2 * MAX_MESSAGE).replace(CONTROL, " "))
-		.trim()
-		.slice(0, MAX_MESSAGE);
+	redactErrorText(boundErrorText(s, MAX_MESSAGE).replace(CONTROL, " ")).trim().slice(0, MAX_MESSAGE);
 
 /** Preserve stack lines and tabs, normalize line endings, and remove other controls before cutting. */
 export const cleanDetail = (s: string): string =>
 	redactErrorText(
-		s
-			.slice(0, 2 * MAX_DETAIL)
+		boundErrorText(s, MAX_DETAIL)
 			.replace(/\r\n?|[\u2028\u2029]/g, "\n")
 			// biome-ignore lint/suspicious/noControlCharactersInRegex: strip controls while preserving stack lines and tabs
 			.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, " "),

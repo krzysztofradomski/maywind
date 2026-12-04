@@ -131,3 +131,19 @@ test("URLs end at JS whitespace after controls are cleaned", () => {
 		assert.equal(clean("https://x/a?q=secret\ufeffafter"), "https://x/a\ufeffafter");
 	}
 });
+
+test("a bounded error text drops its trailing partial private token", () => {
+	for (const [clean, limit] of [
+		[cleanMessage, MAX_MESSAGE],
+		[cleanDetail, MAX_DETAIL],
+	] as const) {
+		const prefix = "/Users/bob/ ".repeat(Math.floor((2 * limit - 12) / 12)).padEnd(2 * limit - 12, " ");
+		const input = prefix + "/Users/alice/game.ts more";
+		assert.equal(clean(input), clean(prefix));
+		assert.ok(!clean(input).includes("alice"));
+		assert.equal(clean("x".repeat(2 * limit + 1)), "");
+		assert.equal(clean("x".repeat(2 * limit)), "x".repeat(limit));
+		const cases = contract()[limit === MAX_DETAIL ? "cleanDetail" : "cleanMessage"];
+		assert.ok(cases.some((c) => c.input === input && c.expect === clean(prefix)));
+	}
+});

@@ -115,3 +115,29 @@ test("Rust qualified symbols skip SDK and runtime and erase generics and hashes"
 	);
 	assert.notEqual(await fingerprint("panic", prefix + "4: " + game), await fingerprint("panic", null));
 });
+
+test("Rust trait implementations keep the type as their identity", async () => {
+	const orc = await fingerprint("panic", "0: <game::Orc as game::Ai>::think");
+	assert.equal(orc, await fingerprint("panic", "0: game::Orc::think"));
+	assert.notEqual(orc, await fingerprint("panic", "0: <game::Elf as game::Ai>::think"));
+});
+
+test("Rust identifiers keep meaningful hex letters and numbers", async () => {
+	for (const [a, b] of [
+		["game::facade", "game::deface"],
+		["level1::boss", "level2::boss"],
+	])
+		assert.notEqual(await fingerprint("panic", `0: ${a}`), await fingerprint("panic", `0: ${b}`));
+	assert.equal(
+		await fingerprint("panic", "0: game::run::{closure#1}"),
+		await fingerprint("panic", "0: game::run::{closure#2}"),
+	);
+});
+
+test("unknown symbols have no frame identity", async () => {
+	for (const symbol of ["<unknown>", "unknown"]) {
+		for (const prefix of [`0: ${symbol}\n`, `at ${symbol} (other.js:1:2)\n`, `0 other 0x1234 ${symbol} + 1\n`])
+			assert.equal(await fingerprint("panic", prefix + "1: game::boss"), await fingerprint("panic", "0: game::boss"));
+		assert.equal(await fingerprint("panic", `0: ${symbol}`), await fingerprint("panic", null));
+	}
+});
