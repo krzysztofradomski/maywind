@@ -309,7 +309,17 @@ func _fields() -> void:
 	sdk._started = true
 	sdk._dir = ProjectSettings.globalize_path("res://.godot/fields-%d" % Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(sdk._dir)
-	var fields := {hero = "ma\u0001ge" + "x".repeat(200), lvl = 3, boss = true, flag = false, ratio = 1.5, named = StringName("mage"), long_named = StringName("y".repeat(200))}
+	var fields := {
+		hero = "ma\u0001ge" + "x".repeat(200),
+		controls = "\u0001".repeat(150) + "abc",
+		ranges = "\u0002\u001f\u007f\u009f\u2028\u2029abc",
+		lvl = 3,
+		boss = true,
+		flag = false,
+		ratio = 1.5,
+		named = StringName("mage"),
+		long_named = StringName("y".repeat(200))
+	}
 	sdk.design("pick", null, fields)
 	fields.hero = "changed"
 	sdk.design("legacy")
@@ -328,9 +338,17 @@ func _fields() -> void:
 	check(sdk._queue.size() == 4, "invalid fields drop the whole event")
 	sdk._save()
 	var saved: Array = JSON.parse_string(FileAccess.get_file_as_string(sdk._dir.path_join("mw_q")))
-	check(saved[0].fields.hero == ("ma\u0001ge" + "x".repeat(200)).substr(0, int(_contract.maxFieldText)), "copied and truncated before saving")
+	check(
+		saved[0].fields.hero == ("ma ge" + "x".repeat(200)).substr(0, int(_contract.maxFieldText)),
+		"copied and truncated before saving"
+	)
+	check(saved[0].fields.controls == " abc", "control runs cleaned before cutting: " + str(saved[0].fields.controls))
+	check(saved[0].fields.ranges == " abc", "all control ranges cleaned: " + str(saved[0].fields.ranges))
 	check(sdk._queue[0].fields.hero == saved[0].fields.hero, "truncated before queueing")
-	check(saved[0].fields.named == "mage" and saved[0].fields.long_named == "y".repeat(int(_contract.maxFieldText)), "StringName values sent as bounded strings")
+	check(
+		saved[0].fields.named == "mage" and saved[0].fields.long_named == "y".repeat(int(_contract.maxFieldText)),
+		"StringName values sent as bounded strings"
+	)
 	check(typeof(sdk._queue[0].fields.named) == TYPE_STRING, "StringName queued as a string")
 	var batch: Dictionary = JSON.parse_string(sdk._next_batch().body)
 	check(batch.events[0].fields == saved[0].fields, "fields serialize as a JSON object")

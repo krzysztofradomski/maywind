@@ -158,7 +158,7 @@ function push(e: Omit<Event, "ts" | "s" | "v">) {
 	// The server refuses a whole batch for one bad event, so an event it would refuse is dropped here, by the same rule.
 	const why = problem(e);
 	if (why) return console.warn(`maywind: dropped a ${e.type} event: ${why}`, e);
-	const fields = e.fields && { ...e.fields };
+	const fields = e.fields && Object.keys(e.fields).length ? { ...e.fields } : undefined;
 	if (fields) {
 		for (const key of Object.keys(fields)) {
 			const value = fields[key];

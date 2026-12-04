@@ -387,7 +387,7 @@ pub fn shutdown() {
 	with(|c| c.shutdown());
 }
 
-/// Named values attached to an event. Strings are cleaned by the Worker.
+/// Named values attached to an event. String control runs are replaced with spaces before cutting.
 pub type Fields = BTreeMap<String, FieldValue>;
 
 /// One event field: text, a finite number, or a boolean.
@@ -433,7 +433,17 @@ impl Event {
 				.iter()
 				.map(|(name, value)| {
 					let value = match value {
-						FieldValue::Str(text) => FieldValue::Str(text.chars().take(MAX_FIELD_TEXT).collect()),
+						FieldValue::Str(text) => {
+							let mut control_run = false;
+							let cleaned = text.chars().filter_map(|c| {
+								let control =
+									matches!(c, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{2028}' | '\u{2029}');
+								let keep = !control || !control_run;
+								control_run = control;
+								keep.then_some(if control { ' ' } else { c })
+							});
+							FieldValue::Str(cleaned.take(MAX_FIELD_TEXT).collect())
+						}
 						value => value.clone(),
 					};
 					(name.clone(), value)

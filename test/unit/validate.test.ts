@@ -271,13 +271,13 @@ test("fields are accepted on every named event type and error", () => {
 	}
 });
 
-test("the body cap fits 100 full-field events with four-byte UTF-8 text with room for Task 2 error detail", () => {
+test("the body cap fits 100 full-field events with six-byte JSON-escaped text with room for Task 2 error detail", () => {
 	const fields = Object.fromEntries(
-		Array.from({ length: MAX_FIELDS }, (_, i) => [String(i).padStart(64, "k"), "😀".repeat(MAX_FIELD_TEXT)]),
+		Array.from({ length: MAX_FIELDS }, (_, i) => [String(i).padStart(64, "k"), "\ud800".repeat(MAX_FIELD_TEXT)]),
 	);
 	const event = {
 		type: "error",
-		name: "😀".repeat(MAX_MESSAGE),
+		name: "\ud800".repeat(MAX_MESSAGE),
 		status: "critical",
 		value: -Number.MAX_VALUE,
 		item: "i".repeat(64),
@@ -297,9 +297,9 @@ test("the body cap fits 100 full-field events with four-byte UTF-8 text with roo
 	});
 	accepted(body);
 	const bytes = Buffer.byteLength(
-		JSON.stringify({ ...body, events: body.events.map((e) => ({ ...e, detail: "😀".repeat(4000) })) }),
+		JSON.stringify({ ...body, events: body.events.map((e) => ({ ...e, detail: "\ud800".repeat(4000) })) }),
 	);
-	// Field values, the error message and future detail each reserve four bytes per character.
-	assert.equal(Buffer.byteLength("😀"), 4);
+	// Lone surrogates reserve the maximum six-byte JSON escape per character in fields, message and future detail.
+	assert.equal(Buffer.byteLength(JSON.stringify("\ud800")) - 2, 6);
 	assert.ok(bytes <= MAX_BODY_BYTES, `${bytes} bytes must fit within ${MAX_BODY_BYTES}`);
 });

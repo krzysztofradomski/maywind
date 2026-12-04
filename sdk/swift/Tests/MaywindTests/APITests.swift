@@ -40,6 +40,12 @@ import Testing
 		#expect(sent["hero"] as? String == "mage")
 		#expect(sent["lvl"] as? Double == 3 && sent["boss"] as? Bool == true)
 	}
+	let combining = "a" + String(repeating: "\u{301}", count: 1000)
+	Maywind.error(combining)
+	let bounded = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("mw_q"))) as! [[String: Any]]
+	let message = bounded.last!["name"] as! String
+	#expect(message.unicodeScalars.count == 300)
+	#expect(message == String(String.UnicodeScalarView(combining.unicodeScalars.prefix(300))))
 	#expect(!Maywind.isOptedOut())
 	Maywind.optOut(true)
 	#expect(Maywind.isOptedOut())

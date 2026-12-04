@@ -510,7 +510,7 @@ fn fields_preserve_types_and_text_and_refuse_non_finite_numbers() {
 	let json = serde_json::to_value(&e).unwrap();
 	assert_eq!(
 		json["fields"]["hero"],
-		"ma\0ge"
+		"ma ge"
 			.repeat(100)
 			.chars()
 			.take(contract()["maxFieldText"].as_u64().unwrap() as usize)
@@ -530,5 +530,17 @@ fn fields_preserve_types_and_text_and_refuse_non_finite_numbers() {
 			problem(&Event::new("design").name("x").fields(Some(&fields))),
 			Some("bad field value")
 		);
+	}
+}
+
+#[test]
+fn field_controls_are_collapsed_before_cutting() {
+	for text in [
+		"\u{1}".repeat(150) + "abc",
+		"\0\u{1f}\u{7f}\u{9f}\u{2028}\u{2029}abc".into(),
+	] {
+		let fields = Fields::from([("text".into(), FieldValue::Str(text))]);
+		let e = Event::new("design").name("pick").fields(Some(&fields));
+		assert_eq!(serde_json::to_value(e).unwrap()["fields"]["text"], " abc");
 	}
 }

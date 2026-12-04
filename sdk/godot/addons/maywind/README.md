@@ -64,9 +64,10 @@ Maywind.error("Boss fight crashed", "critical", {hero = "mage"})
 Attach up to 16 named values. Keys are Strings following the event-name rule above (1–64 characters). Values must
 be a String, int, finite float or bool; null, arrays, dictionaries and other types are refused. Too many fields, an
 invalid key or an invalid value drops the whole event with the usual warning. The SDK copies the dictionary when
-queueing and saves it offline as a JSON object. Empty fields are omitted. The server replaces control characters
-in string values with spaces and cuts them to 100 characters; the SDK cuts them to 100 characters before queueing. Existing calls can
-omit the argument; use `null` for preceding optional arguments when needed.
+queueing and saves it offline as a JSON object. Empty fields are omitted. The SDK replaces each run of control
+characters in string values with one space, then cuts to 100 characters before queueing. The server also cleans
+and cuts string values. Existing calls can omit the argument; use `null` for preceding optional arguments when
+needed.
 
 ## Remote config and A/B tests
 

@@ -77,6 +77,7 @@ var _http: HTTPRequest
 var _config_http: HTTPRequest
 var _timer: Timer
 var _name_rule := RegEx.create_from_string("^[A-Za-z0-9_.:/-]{1,64}$")
+var _control_rule := RegEx.create_from_string("[\\x{0000}-\\x{001f}\\x{007f}-\\x{009f}\\x{2028}\\x{2029}]+")
 var _currency_rule := RegEx.create_from_string("^[A-Z]{3}$")
 
 
@@ -414,7 +415,7 @@ func _push(e: Dictionary) -> void:
 			e.fields = e.fields.duplicate()
 			for key in e.fields:
 				if typeof(e.fields[key]) in [TYPE_STRING, TYPE_STRING_NAME]:
-					e.fields[key] = String(e.fields[key]).substr(0, MAX_FIELD_TEXT)
+					e.fields[key] = _control_rule.sub(String(e.fields[key]), " ", true).substr(0, MAX_FIELD_TEXT)
 	e.ts = _now()
 	e.s = _session
 	e.v = _version

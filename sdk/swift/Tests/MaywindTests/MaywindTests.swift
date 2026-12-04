@@ -384,17 +384,36 @@ func kinds(_ core: Core) -> [String] { core.locked { $0.queue.map(\.e.type) } }
 	let again = try open(fake, dir)
 	let textLimit = contract["maxFieldText"] as! Int
 	var expected = fields
-	expected["hero"] = .string(String(("ma\u{0}ge" + String(repeating: "x", count: 200)).prefix(textLimit)))
+	expected["hero"] = .string(String(("ma ge" + String(repeating: "x", count: 200)).prefix(textLimit)))
 	#expect(core.locked { $0.queue[1].e.fields } == expected)
 	#expect(again.locked { $0.queue[1].e.fields } == expected)
 	#expect(core.locked { $0.queue[2].e.fields } == nil)
 	again.send(wait: 5)
 	let events = fake.posts[0]["events"] as! [[String: Any]]
 	let sent = events[1]["fields"] as! [String: Any]
-	#expect(sent["hero"] as? String == String(("ma\u{0}ge" + String(repeating: "x", count: 200)).prefix(textLimit)))
+	#expect(sent["hero"] as? String == String(("ma ge" + String(repeating: "x", count: 200)).prefix(textLimit)))
 	#expect(sent["lvl"] as? Double == 3)
 	#expect(sent["boss"] as? Bool == true && sent["flag"] as? Bool == false)
 	#expect(events[2]["fields"] == nil)
 	#expect(events[3]["fields"] == nil)
 	#expect((events[4]["fields"] as? [String: Any])?.count == limit)
+}
+
+@Test func fieldTextIsCleanedBeforeCuttingAndBoundedByScalars() throws {
+	let core = try open(Fake(), tempDir())
+	let text = "a" + String(repeating: "\u{301}", count: 1000)
+	core.push(Event("design", name: "pick", fields: [
+		"text": .string(text),
+		"controls": .string(String(repeating: "\u{1}", count: 150) + "abc"),
+		"ranges": .string("\u{0}\u{1f}\u{7f}\u{9f}\u{2028}\u{2029}abc"),
+	]))
+	let fields = core.locked { $0.queue[1].e.fields! }
+	#expect(fields["controls"] == .string(" abc"))
+	#expect(fields["ranges"] == .string(" abc"))
+	if case .string(let value) = fields["text"] {
+		#expect(value.unicodeScalars.count == Contract.maxFieldText)
+		#expect(value == String(String.UnicodeScalarView(text.unicodeScalars.prefix(Contract.maxFieldText))))
+	} else {
+		Issue.record("missing field text")
+	}
 }

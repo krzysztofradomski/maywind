@@ -192,7 +192,7 @@ public enum Maywind {
 		guard let core = shared.value else { return }
 		core.push(
 			Event(
-				"error", name: String(message.prefix(Contract.maxMessage)), status: severity.rawValue,
+				"error", name: String(String.UnicodeScalarView(message.unicodeScalars.prefix(Contract.maxMessage))), status: severity.rawValue,
 				fields: fields))
 		core.save()
 	}
@@ -594,7 +594,9 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 		if let fields = e.fields {
 			e.fields = fields.isEmpty ? nil : fields.mapValues { value in
 				if case .string(let text) = value {
-					return .string(String(text.prefix(Contract.maxFieldText)))
+					let cleaned = text.replacingOccurrences(
+						of: #"[\u0000-\u001f\u007f-\u009f\u2028\u2029]+"#, with: " ", options: .regularExpression)
+					return .string(String(String.UnicodeScalarView(cleaned.unicodeScalars.prefix(Contract.maxFieldText))))
 				}
 				return value
 			}

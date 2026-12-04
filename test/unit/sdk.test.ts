@@ -822,3 +822,13 @@ test("field strings are cleaned and capped before queueing, without retaining ca
 	});
 	assert.equal(fields.text.length, 155, "the caller's string is untouched");
 });
+
+test("absent and empty event fields are omitted from the saved queue", async () => {
+	const sdk = await start(await newGame());
+	net.mode = "offline";
+	sdk.design("absent");
+	sdk.design("empty", undefined, {});
+	const queued = JSON.parse(page.storage.get("mw_q") ?? "[]") as { fields?: Record<string, unknown> }[];
+	assert.equal(queued.length, 2);
+	for (const event of queued) assert.equal(Object.hasOwn(event, "fields"), false);
+});
