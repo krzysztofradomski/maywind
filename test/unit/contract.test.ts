@@ -52,6 +52,8 @@ test("each port's API test calls every function the table gives that port", () =
 test("the contract records the field limit, validation cases and optional fields on every event call", () => {
 	const c = contract();
 	assert.equal(c.maxFields, 16);
+	assert.equal(c.maxFieldText, 100);
+	assert.equal(c.maxBodyBytes, 4_194_304);
 	for (const why of ["too many fields", "bad field name", "bad field value"])
 		assert.ok(
 			c.problem.some((x) => x.expect === why),

@@ -5,8 +5,10 @@ import {
 	type Fields,
 	isPlatform,
 	isRuntime,
+	MAX_BODY_BYTES,
 	MAX_EVENTS,
 	MAX_EXPERIMENTS,
+	MAX_FIELD_TEXT,
 	MAX_MESSAGE,
 	NAME,
 	NAMED,
@@ -15,9 +17,8 @@ import {
 } from "../sdk/wire.ts";
 import type { EventRow } from "./db.ts";
 
-export { MAX_EVENTS };
+export { MAX_BODY_BYTES, MAX_EVENTS };
 
-export const MAX_BODY_BYTES = 64 * 1024;
 const MAX_AGE_MS = 30 * 24 * 3600 * 1000; // offline queues can hold events this long
 const MAX_SKEW_MS = 3600 * 1000;
 
@@ -93,7 +94,7 @@ export function validate(body: unknown, now = Date.now()): Batch | string {
 							Object.fromEntries(
 								Object.entries(fields as Fields).map(([key, value]) => [
 									key,
-									typeof value === "string" ? value.replace(CONTROL, " ").slice(0, 100) : value,
+									typeof value === "string" ? value.replace(CONTROL, " ").slice(0, MAX_FIELD_TEXT) : value,
 								]),
 							),
 						)

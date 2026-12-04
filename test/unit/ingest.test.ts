@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MAX_BODY_BYTES } from "../../src/validate.ts";
+import { MAX_BODY_BYTES, MAX_EVENTS, MAX_FIELD_TEXT, MAX_FIELDS, MAX_MESSAGE } from "../../sdk/wire.ts";
 import { api, batch, type Created, count, env, handle, now, oneRow, post, send, today, useWorker } from "../worker.ts";
 
 useWorker({ seed: false });
@@ -229,4 +229,20 @@ test("invalid event fields reject the batch without writing", async () => {
 		assert.deepEqual(await reply.json(), { error });
 	}
 	assert.equal(await count("A"), before);
+});
+
+test("a 100-event batch with 16 full fields per event is accepted", async () => {
+	const fields = Object.fromEntries(
+		Array.from({ length: MAX_FIELDS }, (_, i) => [String(i).padStart(64, "k"), "界".repeat(MAX_FIELD_TEXT)]),
+	);
+	const before = await count("A");
+	const events = Array.from({ length: MAX_EVENTS }, () => ({
+		type: "error",
+		name: "界".repeat(MAX_MESSAGE),
+		status: "critical",
+		fields,
+		ts: now,
+	}));
+	assert.equal((await post(batch({ events }))).status, 204);
+	assert.equal(await count("A"), before + 100);
 });

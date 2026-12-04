@@ -84,6 +84,20 @@ maywind.error("Boss fight crashed", "critical"); // "info" | "warning" | "error"
 Names (events, stages, items, currencies, placements) are letters, digits and `_ . : / -`, up to 64 characters.
 Error messages are free text, cut to 300 characters.
 
+### Event fields
+
+`progress`, `design`, `purchase`, `earn`, `spend`, `ad` and `error` take an optional final `fields` argument:
+
+```ts
+maywind.design("shop:open", undefined, { hero: "mage", stage: 3, boss: false });
+maywind.progress("stage-3", "complete", 980, { difficulty: "hard" });
+```
+
+An event can carry up to 16 fields. Keys use the same name rules as events (up to 64 characters, including dots).
+Values are strings, finite numbers or booleans. The TypeScript SDK copies fields before queueing, replaces control
+characters in strings with spaces, then cuts strings to 100 characters without trimming. Invalid fields drop the
+event. Avoid personal or device information in field names and values.
+
 ### Remote config and A/B tests
 
 ```ts

@@ -225,7 +225,7 @@ test("setUpGame checks permission before creating, but still resolves an existin
 test("append stores JSON fields for bound and generated rows, readable only in the game's view", async () => {
 	for (const generated of [false, true]) {
 		const name = generated ? "generated-fields" : "bound-fields";
-		const fields = JSON.stringify({ hero: "mage's", lvl: 3, boss: true });
+		const fields = JSON.stringify({ hero: "mage's", "a.b": "dotted", lvl: 3, boss: true });
 		await append(
 			env.DB,
 			"A",
@@ -255,10 +255,10 @@ test("append stores JSON fields for bound and generated rows, readable only in t
 			await projectQuery(
 				env.DB,
 				"A",
-				"SELECT fields, json_extract(fields, '$.' || :field) AS hero FROM ev WHERE name = :name",
-				{ field: "hero", name },
+				`SELECT fields, json_extract(fields, '$."' || :field || '"') AS hero, json_extract(fields, '$."' || :dotted || '"') AS dotted FROM ev WHERE name = :name`,
+				{ field: "hero", dotted: "a.b", name },
 			),
-			[{ fields, hero: "mage's" }],
+			[{ fields, hero: "mage's", dotted: "dotted" }],
 		);
 		assert.deepEqual(await projectQuery(env.DB, "B", "SELECT fields FROM ev WHERE name = :name", { name }), []);
 	}

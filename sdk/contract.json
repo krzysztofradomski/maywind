@@ -19,6 +19,8 @@
 	"maxEvents": 100,
 	"maxExperiments": 10,
 	"maxFields": 16,
+	"maxFieldText": 100,
+	"maxBodyBytes": 4194304,
 	"maxQueue": 500,
 	"maxMessage": 300,
 	"flushIntervalMs": 10000,

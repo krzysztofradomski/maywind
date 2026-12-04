@@ -35,6 +35,7 @@ const MAX_EVENTS := 100
 const MAX_QUEUE := 500
 const MAX_MESSAGE := 300
 const MAX_FIELDS := 16
+const MAX_FIELD_TEXT := 100
 const FLUSH_INTERVAL_MS := 10000
 const NEW_SESSION_AFTER_MS := 5 * 60 * 1000
 const EVENT_TYPES := [
@@ -298,7 +299,7 @@ func _fields_problem(fields: Variant) -> String:
 		if typeof(v) in [TYPE_INT, TYPE_FLOAT]:
 			if not is_finite(v):
 				return "bad field value"
-		elif typeof(v) not in [TYPE_STRING, TYPE_BOOL]:
+		elif typeof(v) not in [TYPE_STRING, TYPE_STRING_NAME, TYPE_BOOL]:
 			return "bad field value"
 	return ""
 
@@ -411,6 +412,9 @@ func _push(e: Dictionary) -> void:
 		else:
 			# Callers may reuse their dictionary; queued values describe the time of the event.
 			e.fields = e.fields.duplicate()
+			for key in e.fields:
+				if typeof(e.fields[key]) in [TYPE_STRING, TYPE_STRING_NAME]:
+					e.fields[key] = String(e.fields[key]).substr(0, MAX_FIELD_TEXT)
 	e.ts = _now()
 	e.s = _session
 	e.v = _version

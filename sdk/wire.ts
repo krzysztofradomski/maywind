@@ -37,6 +37,10 @@ export const MAX_EVENTS = 100;
 
 /** The most named values an event may carry. */
 export const MAX_FIELDS = 16;
+/** Field strings are cut to this many characters before queueing and storage. */
+export const MAX_FIELD_TEXT = 100;
+/** The most bytes the event endpoint reads from one request. */
+export const MAX_BODY_BYTES = 4_194_304;
 export type Fields = Record<string, string | number | boolean>;
 
 /** The statuses each event type takes. Types not listed here take none. */

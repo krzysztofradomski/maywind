@@ -23,10 +23,12 @@
 
 import {
 	type AdAction,
+	CONTROL,
 	DEFAULT_ENDPOINT,
 	type Fields,
 	FLUSH_INTERVAL_MS,
 	leadingRun,
+	MAX_FIELD_TEXT,
 	MAX_MESSAGE,
 	MAX_QUEUE,
 	NEW_SESSION_AFTER_MS,
@@ -156,7 +158,14 @@ function push(e: Omit<Event, "ts" | "s" | "v">) {
 	// The server refuses a whole batch for one bad event, so an event it would refuse is dropped here, by the same rule.
 	const why = problem(e);
 	if (why) return console.warn(`maywind: dropped a ${e.type} event: ${why}`, e);
-	queue.push({ ...e, ts: Date.now(), s: session, v: opts.version });
+	const fields = e.fields && { ...e.fields };
+	if (fields) {
+		for (const key of Object.keys(fields)) {
+			const value = fields[key];
+			if (typeof value === "string") fields[key] = value.replace(CONTROL, " ").slice(0, MAX_FIELD_TEXT);
+		}
+	}
+	queue.push({ ...e, fields, ts: Date.now(), s: session, v: opts.version });
 	if (queue.length > MAX_QUEUE) queue = queue.slice(-MAX_QUEUE);
 	save();
 }

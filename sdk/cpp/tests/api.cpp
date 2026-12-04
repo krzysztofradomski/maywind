@@ -4,7 +4,6 @@
 #undef NDEBUG
 #include <cassert>
 #include <chrono>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -19,11 +18,24 @@ int main() {
 	assert(maywind::config("speed", 1.5) == 1.5);
 
 	assert(!maywind::init("", "1.0.0"));
-	auto dir = std::filesystem::temp_directory_path() / ("maywind-cpp-api-" + std::to_string(std::rand()));
+	// A failed assertion leaves the queue behind; each run needs a fresh directory.
+	auto dir = std::filesystem::temp_directory_path() /
+		("maywind-cpp-api-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
 	// Nothing listens there: everything stays queued.
 	assert(maywind::init("pk_api", "1.0.0", "http://127.0.0.1:9", dir.string()));
 	assert(maywind::init("pk_other", "9.9.9"));  // ignored
 	assert(maywind::wait_ready(std::chrono::seconds(10)));  // a failed download counts as done
+
+	std::ifstream contract(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "contract.json");
+	std::string contract_json((std::istreambuf_iterator<char>(contract)), std::istreambuf_iterator<char>());
+	auto limit_key = contract_json.find("\"maxFieldText\"");
+	assert(limit_key != std::string::npos);
+	auto limit = std::stoul(contract_json.substr(contract_json.find(':', limit_key) + 1));
+	maywind::Fields long_fields;
+	long_fields.str("text", std::string(limit + 1, 'x'));
+	maywind::design("long_text", std::nullopt, &long_fields);
+	maywind::Fields empty;
+	maywind::design("empty_fields", std::nullopt, &empty);
 
 	maywind::Fields fields;
 	fields.str("hero", "mage").num("lvl", 3).boolean("boss", true);
@@ -48,6 +60,11 @@ int main() {
 	size_t count = 0, pos = 0;
 	while ((pos = queue.find("\"fields\":{\"boss\":true,\"hero\":\"mage\",\"lvl\":3.0}", pos)) != std::string::npos) { ++count; ++pos; }
 	assert(count == 9);
+	assert(queue.find("\"fields\":{\"text\":\"" + std::string(limit, 'x') + "\"}") != std::string::npos);
+	assert(queue.find(std::string(limit + 1, 'x')) == std::string::npos);
+	assert(queue.find("empty_fields") != std::string::npos);
+	assert(queue.find("\"fields\":{}") == std::string::npos);
+	assert(queue.find("\"fields\":null") == std::string::npos);
 	assert(queue.find("refused") == std::string::npos);
 
 	// Typed config: nothing has arrived, so every fallback comes back as it went in.

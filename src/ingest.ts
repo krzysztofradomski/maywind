@@ -3,12 +3,12 @@
 //   GET  /v1/c?k=<key>  the game's remote config and running experiments
 // IP addresses and user agents are never read. Country is Cloudflare's two-letter edge lookup or, off Cloudflare
 // (celld), the x-client-country header your TLS proxy sets from its own GeoIP lookup.
-import { PATHS } from "../sdk/wire.ts";
+import { MAX_BODY_BYTES, PATHS } from "../sdk/wire.ts";
 import { liveConfig } from "./config.ts";
 import { append } from "./db.ts";
 import { DEMO_ID } from "./demo.ts";
 import { allowed, EVENTS } from "./limit.ts";
-import { MAX_BODY_BYTES, validate } from "./validate.ts";
+import { validate } from "./validate.ts";
 
 // Reads at most `limit` bytes so an oversized or endless body can't exhaust memory.
 async function readCapped(req: Request, limit: number): Promise<string | null> {

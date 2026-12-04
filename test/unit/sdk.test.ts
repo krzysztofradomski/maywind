@@ -805,3 +805,20 @@ test("every SDK event call queues optional fields and drops invalid fields", asy
 	assert.equal((JSON.parse(page.storage.get("mw_q") ?? "[]") as unknown[]).length, 7);
 	assert.equal(warnings.length, 3);
 });
+
+test("field strings are cleaned and capped before queueing, without retaining caller objects", async () => {
+	const sdk = await start(await newGame());
+	net.mode = "offline";
+	const fields = { hero: "mage", text: "  a\n\t" + "x".repeat(150), level: 3, boss: true };
+	sdk.design("pick", undefined, fields);
+	fields.hero = "knight";
+	sdk.design("later"); // saves the in-memory queue again after the mutation
+	const queued = JSON.parse(page.storage.get("mw_q") ?? "[]") as { fields?: Record<string, unknown> }[];
+	assert.deepEqual(queued[0].fields, {
+		hero: "mage",
+		text: ("  a " + "x".repeat(150)).slice(0, 100),
+		level: 3,
+		boss: true,
+	});
+	assert.equal(fields.text.length, 155, "the caller's string is untouched");
+});

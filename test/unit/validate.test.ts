@@ -3,8 +3,17 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { PLATFORMS, problem, RUNTIMES, STATUS } from "../../sdk/wire.ts";
-import { MAX_EVENTS, validate } from "../../src/validate.ts";
+import {
+	MAX_EXPERIMENTS,
+	MAX_FIELD_TEXT,
+	MAX_FIELDS,
+	MAX_MESSAGE,
+	PLATFORMS,
+	problem,
+	RUNTIMES,
+	STATUS,
+} from "../../sdk/wire.ts";
+import { MAX_BODY_BYTES, MAX_EVENTS, validate } from "../../src/validate.ts";
 import { batch, now } from "../worker.ts";
 
 // The stored form of a batch the Worker accepts; the test fails with the reason if it is refused.
@@ -260,4 +269,37 @@ test("fields are accepted on every named event type and error", () => {
 		const b = accepted(batch({ events: [{ name: "x", ts: now, ...event, fields: { hero: "mage" } }] }));
 		assert.equal(b.rows[0].fields, '{"hero":"mage"}', event.type);
 	}
+});
+
+test("the body cap fits 100 full-field events with four-byte UTF-8 text with room for Task 2 error detail", () => {
+	const fields = Object.fromEntries(
+		Array.from({ length: MAX_FIELDS }, (_, i) => [String(i).padStart(64, "k"), "😀".repeat(MAX_FIELD_TEXT)]),
+	);
+	const event = {
+		type: "error",
+		name: "😀".repeat(MAX_MESSAGE),
+		status: "critical",
+		value: -Number.MAX_VALUE,
+		item: "i".repeat(64),
+		currency: "USD",
+		fields,
+		ts: now,
+	};
+	const body = batch({
+		key: "k".repeat(64),
+		install: "i".repeat(64),
+		session: "s".repeat(64),
+		version: "v".repeat(32),
+		ab: Object.fromEntries(
+			Array.from({ length: MAX_EXPERIMENTS }, (_, i) => [String(i).padStart(64, "e"), "v".repeat(64)]),
+		),
+		events: Array.from({ length: MAX_EVENTS }, () => event),
+	});
+	accepted(body);
+	const bytes = Buffer.byteLength(
+		JSON.stringify({ ...body, events: body.events.map((e) => ({ ...e, detail: "😀".repeat(4000) })) }),
+	);
+	// Field values, the error message and future detail each reserve four bytes per character.
+	assert.equal(Buffer.byteLength("😀"), 4);
+	assert.ok(bytes <= MAX_BODY_BYTES, `${bytes} bytes must fit within ${MAX_BODY_BYTES}`);
 });

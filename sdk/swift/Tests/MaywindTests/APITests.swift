@@ -10,13 +10,11 @@ import Testing
 	Maywind.design("too_early")
 	#expect(Maywind.config("speed", default: Double(1)) == 1)
 
-	let dir = FileManager.default.temporaryDirectory.appendingPathComponent(
-		"maywind-swift-api-\(UUID().uuidString)")
+	let dir = FileManager.default.temporaryDirectory.appendingPathComponent("maywind-swift-api-\(UUID().uuidString)")
 	#expect(throws: Maywind.StartError.self) { try Maywind.start(key: "", version: "1") }
 	// Nothing listens there: everything stays queued.
 	let nowhere = URL(string: "http://127.0.0.1:9")!
-	try Maywind.start(
-		key: "pk_api", version: "1.0.0", endpoint: nowhere, performance: false, dataDirectory: dir)
+	try Maywind.start(key: "pk_api", version: "1.0.0", endpoint: nowhere, performance: false, dataDirectory: dir)
 	try Maywind.start(key: "pk_other", version: "9.9.9", endpoint: nowhere)  // ignored
 	await Maywind.ready()  // a failed download counts as done
 

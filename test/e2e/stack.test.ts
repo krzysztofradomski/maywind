@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Game } from "../../admin/src/lib.ts";
+import { MAX_BODY_BYTES } from "../../sdk/wire.ts";
 import type { Summary, TableResult } from "../../src/metrics.ts";
 import type { Created, Rpc, ToolResult } from "../worker.ts";
 
@@ -200,7 +201,7 @@ test("a game's events travel from the public endpoint into its numbers, and its 
 		).status,
 		403,
 	);
-	assert.equal((await get("/v1/e", { method: "POST", body: "x".repeat(70000) })).status, 413);
+	assert.equal((await get("/v1/e", { method: "POST", body: "x".repeat(MAX_BODY_BYTES + 1) })).status, 413);
 	assert.equal((await get("/v1/e")).status, 405);
 
 	const { body: summary } = await admin<Summary>(`/games/${game.id}/summary`);

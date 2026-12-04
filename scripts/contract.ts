@@ -11,8 +11,10 @@ import {
 	type Experiment,
 	FLUSH_INTERVAL_MS,
 	leadingRun,
+	MAX_BODY_BYTES,
 	MAX_EVENTS,
 	MAX_EXPERIMENTS,
+	MAX_FIELD_TEXT,
 	MAX_FIELDS,
 	MAX_MESSAGE,
 	MAX_QUEUE,
@@ -173,6 +175,9 @@ const batchSizes = (runs: [string, string, number][]) => {
 	return sizes;
 };
 
+const FIELDS_NOTE =
+	"takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr";
+
 /** The calls each SDK has, by its own name. `-` where an SDK has none; a call the TS SDK lacks says why. */
 export const API: {
 	ts: string;
@@ -195,7 +200,7 @@ export const API: {
 		swift: "progress",
 		godot: "progress",
 		cpp: "progress",
-		note: "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr; build with maywind_fields_new, maywind_fields_str, maywind_fields_num, maywind_fields_bool, maywind_fields_free or maywind::Fields",
+		note: `${FIELDS_NOTE}; build with maywind_fields_new, maywind_fields_str, maywind_fields_num, maywind_fields_bool, maywind_fields_free or maywind::Fields`,
 	},
 	{
 		ts: "design",
@@ -203,7 +208,7 @@ export const API: {
 		swift: "design",
 		godot: "design",
 		cpp: "design",
-		note: "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr",
+		note: FIELDS_NOTE,
 	},
 	{
 		ts: "purchase",
@@ -211,7 +216,7 @@ export const API: {
 		swift: "purchase",
 		godot: "purchase",
 		cpp: "purchase",
-		note: "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr",
+		note: FIELDS_NOTE,
 	},
 	{
 		ts: "earn",
@@ -219,7 +224,7 @@ export const API: {
 		swift: "earn",
 		godot: "earn",
 		cpp: "earn",
-		note: "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr",
+		note: FIELDS_NOTE,
 	},
 	{
 		ts: "spend",
@@ -227,7 +232,7 @@ export const API: {
 		swift: "spend",
 		godot: "spend",
 		cpp: "spend",
-		note: "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr",
+		note: FIELDS_NOTE,
 	},
 	{
 		ts: "ad",
@@ -235,7 +240,7 @@ export const API: {
 		swift: "ad",
 		godot: "ad",
 		cpp: "ad",
-		note: "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr",
+		note: FIELDS_NOTE,
 	},
 	{
 		ts: "error",
@@ -243,7 +248,7 @@ export const API: {
 		swift: "error",
 		godot: "error",
 		cpp: "error",
-		note: "takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr",
+		note: FIELDS_NOTE,
 	},
 	{ ts: "optOut", rust: "opt_out", swift: "optOut", godot: "opt_out", cpp: "opt_out" },
 	{ ts: "isOptedOut", rust: "is_opted_out", swift: "isOptedOut", godot: "is_opted_out", cpp: "is_opted_out" },
@@ -296,6 +301,8 @@ export function contract() {
 		maxEvents: MAX_EVENTS,
 		maxExperiments: MAX_EXPERIMENTS,
 		maxFields: MAX_FIELDS,
+		maxFieldText: MAX_FIELD_TEXT,
+		maxBodyBytes: MAX_BODY_BYTES,
 		maxQueue: MAX_QUEUE,
 		maxMessage: MAX_MESSAGE,
 		flushIntervalMs: FLUSH_INTERVAL_MS,

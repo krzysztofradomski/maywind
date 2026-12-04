@@ -55,6 +55,7 @@ const MAX_EVENTS: usize = 100;
 const MAX_QUEUE: usize = 500;
 const MAX_MESSAGE: usize = 300;
 const MAX_FIELDS: usize = 16;
+const MAX_FIELD_TEXT: usize = 100;
 const FLUSH_INTERVAL: Duration = Duration::from_millis(10_000);
 const NEW_SESSION_AFTER_MS: u64 = 5 * 60 * 1000;
 const EVENT_TYPES: [&str; 9] = [
@@ -427,7 +428,18 @@ struct Event {
 
 impl Event {
 	fn fields(mut self, fields: Option<&Fields>) -> Self {
-		self.fields = fields.cloned();
+		self.fields = fields.filter(|f| !f.is_empty()).map(|fields| {
+			fields
+				.iter()
+				.map(|(name, value)| {
+					let value = match value {
+						FieldValue::Str(text) => FieldValue::Str(text.chars().take(MAX_FIELD_TEXT).collect()),
+						value => value.clone(),
+					};
+					(name.clone(), value)
+				})
+				.collect()
+		});
 		self
 	}
 	fn new(kind: &str) -> Self {

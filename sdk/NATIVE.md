@@ -148,13 +148,13 @@ maywind::init(maywind::Options {
 	..Default::default() // flush_interval 10 s, data_dir: the OS app-data folder; platform is the OS, detected
 })?; // Err only for an empty key or version, a data_dir it can't create, or none given on Android
 
-maywind::progress("level-3", Progress::Complete, Some(score));
-maywind::design("shop:open", None);
-maywind::purchase("coin_pack", 1.99, "USD", None);
-maywind::earn("coins", 50.0, Some("level_reward"));
-maywind::spend("coins", 200.0, Some("powerup"));
-maywind::ad("level_end", AdAction::Show, Some("admob"), Some(0.01));
-maywind::error("Boss fight crashed", Severity::Error);
+maywind::progress("level-3", Progress::Complete, Some(score), None);
+maywind::design("shop:open", None, None);
+maywind::purchase("coin_pack", 1.99, "USD", None, None);
+maywind::earn("coins", 50.0, Some("level_reward"), None);
+maywind::spend("coins", 200.0, Some("powerup"), None);
+maywind::ad("level_end", AdAction::Show, Some("admob"), Some(0.01), None);
+maywind::error("Boss fight crashed", Severity::Error, None);
 
 maywind::wait_ready(Duration::from_secs(2));            // first config download done or failed; false on timeout
 let speed: f64 = maywind::config("level6_wind_speed", 1.0); // any serde type; the fallback if missing or the wrong type

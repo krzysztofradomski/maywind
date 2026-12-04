@@ -101,6 +101,7 @@ func _constants() -> void:
 	check(c.maxEvents == SDK.MAX_EVENTS and c.maxQueue == SDK.MAX_QUEUE, "limits")
 	check(c.maxMessage == SDK.MAX_MESSAGE, "message length")
 	check(c.maxFields == SDK.MAX_FIELDS, "field limit")
+	check(c.maxFieldText == SDK.MAX_FIELD_TEXT, "field text limit")
 	check(c.flushIntervalMs == SDK.FLUSH_INTERVAL_MS, "flush interval")
 	check(c.newSessionAfterMs == SDK.NEW_SESSION_AFTER_MS, "session timeout")
 	check(c.eventTypes == SDK.EVENT_TYPES and c.named == SDK.NAMED, "event types")
@@ -308,7 +309,7 @@ func _fields() -> void:
 	sdk._started = true
 	sdk._dir = ProjectSettings.globalize_path("res://.godot/fields-%d" % Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(sdk._dir)
-	var fields := {hero = "ma\u0001ge" + "x".repeat(200), lvl = 3, boss = true, flag = false, ratio = 1.5}
+	var fields := {hero = "ma\u0001ge" + "x".repeat(200), lvl = 3, boss = true, flag = false, ratio = 1.5, named = StringName("mage"), long_named = StringName("y".repeat(200))}
 	sdk.design("pick", null, fields)
 	fields.hero = "changed"
 	sdk.design("legacy")
@@ -320,17 +321,22 @@ func _fields() -> void:
 	sdk.design("refused", null, boundary)
 	for key in ["", "bad key", "x".repeat(65), "é", 42]:
 		sdk.design("refused", null, {key: 1})
-	for value in [NAN, INF, -INF, null, [], {}, Vector2.ZERO, StringName("mage")]:
+	for value in [NAN, INF, -INF, null, [], {}, Vector2.ZERO]:
 		check(sdk.problem({type = "design", name = "x", fields = {k = value}}) == "bad field value", str(value))
 		sdk.design("refused", null, {k = value})
-	check(sdk._queue.size() == 3, "invalid fields drop the whole event")
+	sdk.design("empty", null, {})
+	check(sdk._queue.size() == 4, "invalid fields drop the whole event")
 	sdk._save()
 	var saved: Array = JSON.parse_string(FileAccess.get_file_as_string(sdk._dir.path_join("mw_q")))
-	check(saved[0].fields.hero == "ma\u0001ge" + "x".repeat(200), "copied without cleaning or truncating")
+	check(saved[0].fields.hero == ("ma\u0001ge" + "x".repeat(200)).substr(0, int(_contract.maxFieldText)), "copied and truncated before saving")
+	check(sdk._queue[0].fields.hero == saved[0].fields.hero, "truncated before queueing")
+	check(saved[0].fields.named == "mage" and saved[0].fields.long_named == "y".repeat(int(_contract.maxFieldText)), "StringName values sent as bounded strings")
+	check(typeof(sdk._queue[0].fields.named) == TYPE_STRING, "StringName queued as a string")
 	var batch: Dictionary = JSON.parse_string(sdk._next_batch().body)
 	check(batch.events[0].fields == saved[0].fields, "fields serialize as a JSON object")
 	check(batch.events[0].fields.lvl == 3 and batch.events[0].fields.boss == true, "primitive values")
 	check(batch.events[0].fields.flag == false and batch.events[0].fields.ratio == 1.5, "false and floats")
-	check(not batch.events[1].has("fields") or batch.events[1].fields == {}, "legacy call still works")
+	check(not batch.events[1].has("fields"), "legacy call still works")
+	check(not batch.events[3].has("fields"), "empty fields are omitted")
 	check(batch.events[2].fields.size() == int(_contract.maxFields), "boundary accepted and copied")
 	sdk.free()

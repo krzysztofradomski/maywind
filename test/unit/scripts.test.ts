@@ -6,6 +6,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { gzipSync } from "node:zlib";
 
 test("the build writes everything the Worker serves", () => {
 	// `pnpm test` runs the build first; these are its outputs.
@@ -58,8 +59,8 @@ test("the build writes everything the Worker serves", () => {
 	]) {
 		assert.match(types, new RegExp(`export (declare )?(function|const) ${name}\\b`), `the SDK's types declare ${name}`);
 	}
-	// About 4.6 KB gzipped, with OS detection.
-	assert.ok(statSync("public/sdk/maywind.js").size < 15000, "the SDK stays small");
+	// About 5 KB compressed, including event fields and OS detection.
+	assert.ok(gzipSync(readFileSync("public/sdk/maywind.js")).byteLength < 6000, "the SDK stays small");
 });
 
 test("the project's own code is TypeScript: no JavaScript files, no scripts written inside pages", () => {

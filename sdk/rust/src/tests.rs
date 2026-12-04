@@ -31,6 +31,7 @@ fn the_constants_are_the_contracts() {
 	assert_eq!(c["maxQueue"], MAX_QUEUE);
 	assert_eq!(c["maxMessage"], MAX_MESSAGE);
 	assert_eq!(c["maxFields"], MAX_FIELDS);
+	assert_eq!(c["maxFieldText"], MAX_FIELD_TEXT);
 	assert_eq!(c["flushIntervalMs"], FLUSH_INTERVAL.as_millis() as u64);
 	assert_eq!(c["newSessionAfterMs"], NEW_SESSION_AFTER_MS);
 	assert_eq!(strings(&c["eventTypes"]), EVENT_TYPES);
@@ -53,6 +54,26 @@ fn the_constants_are_the_contracts() {
 	);
 	assert!(strings(&c["platforms"]).contains(&PLATFORM), "{PLATFORM} is a platform");
 	assert!(strings(&c["runtimes"]).contains(&RUNTIME));
+}
+
+#[test]
+fn field_text_is_cut_to_the_contract_limit_without_changing_the_caller() {
+	let limit = contract()["maxFieldText"].as_u64().unwrap() as usize;
+	for text in ["x".repeat(limit + 1), "😀".repeat(limit + 1)] {
+		let fields = Fields::from([("text".into(), FieldValue::Str(text.clone()))]);
+		let e = Event::new("design").name("pick").fields(Some(&fields));
+		let json = serde_json::to_value(e).unwrap();
+		assert_eq!(json["fields"]["text"], text.chars().take(limit).collect::<String>());
+		assert_eq!(fields["text"], FieldValue::Str(text));
+	}
+}
+
+#[test]
+fn absent_and_empty_fields_are_omitted() {
+	for fields in [None, Some(Fields::new())] {
+		let e = Event::new("design").name("pick").fields(fields.as_ref());
+		assert!(serde_json::to_value(e).unwrap().get("fields").is_none());
+	}
 }
 
 #[test]
@@ -487,7 +508,14 @@ fn fields_preserve_types_and_text_and_refuse_non_finite_numbers() {
 	let e = Event::new("design").name("pick").fields(Some(&fields));
 	assert_eq!(problem(&e), None);
 	let json = serde_json::to_value(&e).unwrap();
-	assert_eq!(json["fields"]["hero"], "ma\0ge".repeat(100));
+	assert_eq!(
+		json["fields"]["hero"],
+		"ma\0ge"
+			.repeat(100)
+			.chars()
+			.take(contract()["maxFieldText"].as_u64().unwrap() as usize)
+			.collect::<String>()
+	);
 	assert_eq!(json["fields"]["lvl"], 3.0);
 	assert_eq!(json["fields"]["boss"], false);
 	assert!(
