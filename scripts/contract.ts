@@ -8,10 +8,13 @@ import { writeFileSync } from "node:fs";
 import {
 	cleanDetail,
 	cleanMessage,
+	configQuery,
 	DEFAULT_ENDPOINT,
 	EVENT_TYPES,
 	type Experiment,
+	eventQuery,
 	FLUSH_INTERVAL_MS,
+	LEGACY_BODY_BYTES,
 	leadingRun,
 	MAX_BODY_BYTES,
 	MAX_DETAIL,
@@ -331,6 +334,21 @@ export const API: {
 	},
 ];
 
+// Who is asking for config: inputs with characters that need encoding, and plain ones.
+const CONFIG_ASKS: Parameters<typeof configQuery>[0][] = [
+	{ key: "pk_abc123", install: "install-abc1", platform: "ios", runtime: "app", version: "1.2.3" },
+	{
+		key: "pk a&b=c",
+		install: "0123456789abcdef",
+		platform: "other",
+		runtime: "browser",
+		version: "1.0.0+build.5-rc_1",
+	},
+	{ key: "pk_é/?#", install: "a-b_c-d_e1", platform: "visionos", runtime: "app", version: "2.0" },
+	{ key: "pk_!'()*~", install: "install-abc1", platform: "linux", runtime: "app", version: "1.0.0" },
+];
+const EVENT_KEYS = ["pk_abc123", "pk a&b=c", "pk_é/?#", "pk_!'()*~"];
+
 /** Each port's test that calls every function the API table gives it. A port joins this list when it lands. */
 export const PORT_API_TESTS: Partial<Record<"rust" | "swift" | "godot" | "cpp", string>> = {
 	rust: "sdk/rust/tests/api.rs",
@@ -355,6 +373,9 @@ export function contract() {
 		maxFields: MAX_FIELDS,
 		maxFieldText: MAX_FIELD_TEXT,
 		maxBodyBytes: MAX_BODY_BYTES,
+		legacyBodyBytes: LEGACY_BODY_BYTES,
+		configQuery: CONFIG_ASKS.map((ask) => ({ ...ask, expect: configQuery(ask) })),
+		eventQuery: EVENT_KEYS.map((key) => ({ key, expect: eventQuery(key) })),
 		maxQueue: MAX_QUEUE,
 		maxMessage: MAX_MESSAGE,
 		maxDetail: MAX_DETAIL,

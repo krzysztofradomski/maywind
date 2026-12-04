@@ -21,6 +21,59 @@
 	"maxFields": 16,
 	"maxFieldText": 100,
 	"maxBodyBytes": 4194304,
+	"legacyBodyBytes": 1048576,
+	"configQuery": [
+		{
+			"key": "pk_abc123",
+			"install": "install-abc1",
+			"platform": "ios",
+			"runtime": "app",
+			"version": "1.2.3",
+			"expect": "k=pk_abc123&i=install-abc1&p=ios&r=app&v=1.2.3"
+		},
+		{
+			"key": "pk a&b=c",
+			"install": "0123456789abcdef",
+			"platform": "other",
+			"runtime": "browser",
+			"version": "1.0.0+build.5-rc_1",
+			"expect": "k=pk%20a%26b%3Dc&i=0123456789abcdef&p=other&r=browser&v=1.0.0%2Bbuild.5-rc_1"
+		},
+		{
+			"key": "pk_é/?#",
+			"install": "a-b_c-d_e1",
+			"platform": "visionos",
+			"runtime": "app",
+			"version": "2.0",
+			"expect": "k=pk_%C3%A9%2F%3F%23&i=a-b_c-d_e1&p=visionos&r=app&v=2.0"
+		},
+		{
+			"key": "pk_!'()*~",
+			"install": "install-abc1",
+			"platform": "linux",
+			"runtime": "app",
+			"version": "1.0.0",
+			"expect": "k=pk_%21%27%28%29%2A~&i=install-abc1&p=linux&r=app&v=1.0.0"
+		}
+	],
+	"eventQuery": [
+		{
+			"key": "pk_abc123",
+			"expect": "k=pk_abc123"
+		},
+		{
+			"key": "pk a&b=c",
+			"expect": "k=pk%20a%26b%3Dc"
+		},
+		{
+			"key": "pk_é/?#",
+			"expect": "k=pk_%C3%A9%2F%3F%23"
+		},
+		{
+			"key": "pk_!'()*~",
+			"expect": "k=pk_%21%27%28%29%2A~"
+		}
+	],
 	"maxQueue": 500,
 	"maxMessage": 300,
 	"maxDetail": 4000,

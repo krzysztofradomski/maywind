@@ -168,8 +168,13 @@ final class Fake: @unchecked Sendable {  // unchecked: its fields are only touch
 		posts.flatMap { ($0["events"] as! [[String: Any]]).map { "\($0["type"]!):\($0["name"] as? String ?? "")" } }
 	}
 
-	func answer(_ path: String, _ body: Data) -> (Int, Data) {
+	private var _queries: [String: [String]] = [:]
+	/// The percent-encoded query of every request to `path`, in order.
+	func queries(_ path: String) -> [String] { lock.withLock { _queries[path] ?? [] } }
+
+	func answer(_ path: String, _ query: String, _ body: Data) -> (Int, Data) {
 		lock.withLock {
+			_queries[path, default: []].append(query)
 			if path.hasPrefix(Contract.configPath) { return (200, Data(_config.utf8)) }
 			_posts.append(try! JSONSerialization.jsonObject(with: body) as! [String: Any])
 			return (_status, _status == 204 ? Data() : Data(#"{"error":"bad key"}"#.utf8))
@@ -206,7 +211,8 @@ final class FakeProtocol: URLProtocol, @unchecked Sendable {
 			}
 			stream.close()
 		}
-		let (status, data) = fake.answer(url.path, body)
+		let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQuery ?? ""
+		let (status, data) = fake.answer(url.path, query, body)
 		let res = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!
 		client?.urlProtocol(self, didReceive: res, cacheStoragePolicy: .notAllowed)
 		client?.urlProtocol(self, didLoad: data)
@@ -253,6 +259,36 @@ func queuedNs(_ core: Core) -> [Int64] { core.locked { $0.queue.map { $0.e.n! } 
 	#expect((e["ts"] as! NSNumber).int64Value > 1_700_000_000_000)
 	#expect(kinds(core).isEmpty)
 	#expect(Core.read(dir, Contract.queueFile) == "[]")
+}
+
+@Test func queriesAgreeWithTheContract() {
+	#expect(contract["legacyBodyBytes"] as? Int == 1_048_576)
+	let configCases = contract["configQuery"] as! [[String: String]]
+	#expect(!configCases.isEmpty)
+	for c in configCases {
+		#expect(
+			Contract.configQuery(
+				key: c["key"]!, install: c["install"]!, platform: c["platform"]!, runtime: c["runtime"]!,
+				version: c["version"]!) == c["expect"])
+	}
+	let eventCases = contract["eventQuery"] as! [[String: String]]
+	#expect(!eventCases.isEmpty)
+	for c in eventCases { #expect(Contract.eventQuery(key: c["key"]!) == c["expect"]) }
+}
+
+@Test func theConfigRequestSaysWhoIsAskingAndEventsCarryTheKeyInTheUrl() throws {
+	let fake = Fake()
+	let core = try open(fake, tempDir())
+	core.loadConfig()
+	#expect(
+		fake.queries(Contract.configPath) == [
+			Contract.configQuery(
+				key: "pk_test", install: core.install, platform: Contract.platform, runtime: Contract.runtime,
+				version: "1.2.3")
+		])
+	core.push(Event("design", name: "x"))
+	core.send(wait: 5)
+	#expect(fake.queries(Contract.eventsPath) == ["k=pk_test"])
 }
 
 @Test func nStartsAtZeroInASessionGrowsByOneAndQueuedEventsKeepTheirsAcrossARestart() throws {

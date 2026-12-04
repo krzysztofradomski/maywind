@@ -236,6 +236,10 @@ impl Fake {
 				let mut body = vec![0; length];
 				let _ = reader.read_exact(&mut body);
 				let (code, reply) = if path.starts_with(CONFIG_PATH) {
+					lock(&h).push(Hit {
+						path: path.clone(),
+						body: Value::Null,
+					});
 					(200, lock(&c).clone())
 				} else {
 					let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
@@ -272,8 +276,17 @@ impl Fake {
 	fn posts(&self) -> Vec<Value> {
 		lock(&self.hits)
 			.iter()
-			.filter(|h| h.path == EVENTS_PATH)
+			.filter(|h| h.path.split('?').next() == Some(EVENTS_PATH))
 			.map(|h| h.body.clone())
+			.collect()
+	}
+
+	/// The query of every request to `path`, in order.
+	fn queries(&self, path: &str) -> Vec<String> {
+		lock(&self.hits)
+			.iter()
+			.filter(|h| h.path.split('?').next() == Some(path))
+			.map(|h| h.path.split_once('?').map_or(String::new(), |(_, q)| q.to_string()))
 			.collect()
 	}
 
@@ -358,6 +371,39 @@ fn every_kind_of_event_is_sent_in_one_batch_with_where_it_ran() {
 	assert!(e["ts"].as_u64().unwrap() > 1_700_000_000_000);
 	assert!(lock(&core.state).queue.is_empty());
 	assert_eq!(read_file(&dir.join(QUEUE_FILE)).as_deref(), Some("[]"));
+}
+
+#[test]
+fn queries_agree_with_the_contract() {
+	let c = contract();
+	assert_eq!(c["legacyBodyBytes"], 1_048_576);
+	assert!(!c["configQuery"].as_array().unwrap().is_empty());
+	for case in c["configQuery"].as_array().unwrap() {
+		let s = |k: &str| case[k].as_str().unwrap();
+		let got = config_query(s("key"), s("install"), s("platform"), s("runtime"), s("version"));
+		assert_eq!(got, s("expect"));
+	}
+	assert!(!c["eventQuery"].as_array().unwrap().is_empty());
+	for case in c["eventQuery"].as_array().unwrap() {
+		assert_eq!(event_query(case["key"].as_str().unwrap()), case["expect"].as_str().unwrap());
+	}
+}
+
+#[test]
+fn the_config_request_says_who_is_asking_and_events_carry_the_key_in_the_url() {
+	let fake = Fake::new();
+	let dir = temp_dir();
+	let core = open(&fake, &dir);
+	core.load_config();
+	let install = core.install.clone();
+	assert_eq!(
+		fake.queries(CONFIG_PATH),
+		[config_query("pk_test", &install, PLATFORM, RUNTIME, "1.2.3")]
+	);
+	core.push(Event::new("design").name("x"));
+	core.flush(REQUEST_WAIT);
+	assert_eq!(fake.queries(EVENTS_PATH), [event_query("pk_test")]);
+	assert_eq!(event_query("pk_test"), "k=pk_test");
 }
 
 fn queued_ns(core: &Core) -> Vec<u64> {

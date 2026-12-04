@@ -4,7 +4,7 @@ Status: built, December 2026. All of it is in the repository and its tests pass;
 where the build went another way than this design first planned. No game ships an SDK yet, so the wire format was
 still free to change, and this changed it once, before the first game does.
 
-More clients for the same Worker, same endpoints (`POST /v1/e`, `GET /v1/c?k=`):
+More clients for the same Worker, same endpoints (`POST /v1/e?k=`, `GET /v1/c?k=&i=&p=&r=&v=`):
 
 - **Rust**, a crate for Bevy, macroquad, Fyrox and custom engines on Windows, macOS, Linux, iOS and Android.
 - **Swift**, a package for iOS, iPadOS, macOS, tvOS and visionOS games (SpriteKit, SceneKit, RealityKit, Metal).

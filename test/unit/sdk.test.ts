@@ -46,6 +46,7 @@ type Page = {
 // One request the SDK made to /v1/e: how it was sent, what it carried, and what the Worker answered.
 type Post = {
 	path: string;
+	query: string;
 	via: "fetch" | "beacon";
 	body: {
 		events: { type: string; value?: number; n?: number }[];
@@ -59,6 +60,7 @@ type Post = {
 type Net = {
 	mode: "online" | "offline" | "lost" | number; // "lost": the Worker stores the batch, but the reply never arrives
 	posts: Post[];
+	configs: string[]; // the query of each GET /v1/c
 	pending: Set<Promise<unknown>>;
 	hold: Promise<void> | null;
 };
@@ -97,23 +99,25 @@ const show = () => {
 };
 
 beforeEach(() => {
-	net = { mode: "online", posts: [], pending: new Set(), hold: null };
+	net = { mode: "online", posts: [], configs: [], pending: new Set(), hold: null };
 	warnings = [];
 	console.warn = (...a: unknown[]) => warnings.push(a.join(" "));
-	const deliver = async (path: string, init: Outgoing, via: Post["via"]) => {
+	const deliver = async (target: string, init: Outgoing, via: Post["via"]) => {
 		if (net.mode === "offline") throw new TypeError("Failed to fetch");
+		const [path, query = ""] = target.split("?");
 		const body = typeof init.body === "string" ? init.body : await init.body?.text();
-		const post: Post = { path, via, body: body ? JSON.parse(body) : { events: [] }, status: 0 };
+		const post: Post = { path, query, via, body: body ? JSON.parse(body) : { events: [] }, status: 0 };
 		if (path === "/v1/e") net.posts.push(post);
+		if (path === "/v1/c") net.configs.push(query);
 		if (net.hold) await net.hold;
 		if (net.mode === "lost") {
-			await handle(new Request(`http://x${path}`, { method: init.method, body }), env);
+			await handle(new Request(`http://x${target}`, { method: init.method, body }), env);
 			throw new TypeError("Failed to fetch");
 		}
 		const res =
 			typeof net.mode === "number"
 				? new Response(null, { status: net.mode })
-				: await handle(new Request(`http://x${path}`, { method: init.method, body }), env);
+				: await handle(new Request(`http://x${target}`, { method: init.method, body }), env);
 		post.status = res.status;
 		return res;
 	};
@@ -970,4 +974,33 @@ test("manual error detail follows fields and is cleaned before queueing", async 
 	assert.equal(queued[0].detail, "Error\n\tat spawn (game.js:1:2) ");
 	assert.equal(queued[0].status, "critical");
 	assert.deepEqual(queued[0].fields, { stage: 2 });
+});
+
+test("sdk sends i, p, r, v on the config request, and ?k= on every event post", async () => {
+	const { configQuery, eventQuery } = await import("../../sdk/wire.ts");
+	const game = await newGame();
+	browser({ mw_id: "install-abc12345" });
+	const sdk = await load();
+	sdk.init({ key: game.key, version: "2.3.4", endpoint: ENDPOINT });
+	await sdk.ready;
+	assert.equal(net.configs.length, 1);
+	const asked = new URLSearchParams(net.configs[0]);
+	assert.match(net.configs[0], /^k=[^&]+&i=[^&]+&p=[a-z]+&r=browser&v=2\.3\.4$/, "in this order");
+	assert.equal(
+		net.configs[0],
+		configQuery({
+			key: game.key,
+			install: "install-abc12345",
+			platform: asked.get("p") as "other",
+			runtime: "browser",
+			version: "2.3.4",
+		}),
+	);
+
+	sdk.design("x");
+	await sdk.flush();
+	hide();
+	await drain();
+	assert.ok(net.posts.length >= 1);
+	for (const p of net.posts) assert.equal(p.query, eventQuery(game.key), `${p.via} post carries the key`);
 });

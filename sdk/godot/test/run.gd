@@ -55,6 +55,10 @@ func _run() -> void:
 	_assign()
 	_test("it splits a queue into the batches the TS SDK sends")
 	_batches()
+	_test("it builds the config and event queries the TS SDK builds")
+	_queries()
+	_test("the config request says who is asking and events carry the key in the URL")
+	await _query_requests()
 	_test("every kind of event is sent in one batch with where it ran")
 	await _sends()
 	_test("every event carries the install's counter, which continues after a restart")
@@ -180,7 +184,29 @@ func _batches() -> void:
 		check(sizes == c.expect.map(func(x): return int(x)), "%s: %s" % [c.queue, sizes])
 
 
+func _queries() -> void:
+	check(int(_contract.legacyBodyBytes) == 1048576, "legacy body cap")
+	check(not _contract.configQuery.is_empty(), "config query cases")
+	for c in _contract.configQuery:
+		var got := SDK.config_query(c.key, c.install, c.platform, c.runtime, c.version)
+		check(got == c.expect, "%s: %s" % [c.expect, got])
+	check(not _contract.eventQuery.is_empty(), "event query cases")
+	for c in _contract.eventQuery:
+		check(SDK.event_query(c.key) == c.expect, c.expect)
+
+
 # --- behaviour
+
+
+func _query_requests() -> void:
+	var fake := _fake()
+	var sdk := await _open(fake, _dir())
+	await sdk.flush()
+	var want := SDK.config_query("pk_test", sdk._install, SDK.detect_platform(), "app", "1.2.3")
+	check("/v1/c?" + want in fake.targets, "config asks with %s: %s" % [want, fake.targets])
+	check("/v1/e?k=pk_test" in fake.targets, "events carry the key: %s" % [fake.targets])
+	check(fake.targets.all(func(t): return t.begins_with("/v1/c?") or t.begins_with("/v1/e?k=pk_test")), "all of them")
+	sdk.free()
 
 
 func _sends() -> void:

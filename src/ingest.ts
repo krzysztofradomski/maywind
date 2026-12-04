@@ -1,15 +1,24 @@
 // The public endpoints games talk to.
 //   POST /v1/e          batched events, as text/plain JSON (no CORS preflight, works with navigator.sendBeacon)
+//   POST /v1/e?k=<key>  the same, with the key in the URL so it is checked before the body is read
 //   GET  /v1/c?k=<key>  the game's remote config and running experiments
 // IP addresses and user agents are never read. Country is Cloudflare's two-letter edge lookup or, off Cloudflare
 // (celld), the x-client-country header your TLS proxy sets from its own GeoIP lookup.
-import { MAX_BODY_BYTES, PATHS } from "../sdk/wire.ts";
+import {
+	isPlatform,
+	isRuntime,
+	LEGACY_BODY_BYTES,
+	MAX_BODY_BYTES,
+	PATHS,
+	type Platform,
+	type Runtime,
+} from "../sdk/wire.ts";
 import { liveConfig } from "./config.ts";
 import { append } from "./db.ts";
 import { DEMO_ID } from "./demo.ts";
 import { fingerprint } from "./fingerprint.ts";
 import { allowed, EVENTS } from "./limit.ts";
-import { validate } from "./validate.ts";
+import { ID, VERSION, validate } from "./validate.ts";
 
 // Reads at most `limit` bytes so an oversized or endless body can't exhaust memory.
 async function readCapped(req: Request, limit: number): Promise<string | null> {
@@ -58,8 +67,25 @@ async function project(env: Env, key: string): Promise<string | Response> {
 	return projectId;
 }
 
-async function events(req: Request, env: Env): Promise<Response> {
-	const text = await readCapped(req, MAX_BODY_BYTES);
+// Country is Cloudflare's lookup or the proxy's header: a real two-letter code, or null.
+function countryOf(req: Request): string | null {
+	const cc: unknown =
+		(req as Request<unknown, IncomingRequestCfProperties>).cf?.country ?? req.headers.get("x-client-country");
+	return typeof cc === "string" && /^[A-Z]{2}$/.test(cc) && cc !== "XX" && cc !== "T1" ? cc : null;
+}
+
+async function events(req: Request, env: Env, url: URL): Promise<Response> {
+	// With the key in the URL it is looked up and rate-limited before the body is read, so only a known key gets the
+	// big cap. Without it (older builds) the key is in the body, which stays small.
+	const urlKey = url.searchParams.get("k");
+	let known: string | null = null;
+	if (urlKey !== null) {
+		if (!urlKey || urlKey.length > 64) return reply(400, "bad key");
+		const found = await project(env, urlKey);
+		if (found instanceof Response) return found;
+		known = found;
+	}
+	const text = await readCapped(req, urlKey === null ? LEGACY_BODY_BYTES : MAX_BODY_BYTES);
 	if (text === null) return reply(413, "payload too large");
 	let body: unknown;
 	try {
@@ -70,14 +96,13 @@ async function events(req: Request, env: Env): Promise<Response> {
 	const batch = validate(body);
 	if (typeof batch === "string") return reply(400, batch);
 
-	const projectId = await project(env, batch.key);
+	if (urlKey !== null && batch.key !== urlKey) return reply(400, "key mismatch");
+	const projectId = known ?? (await project(env, batch.key));
 	if (projectId instanceof Response) return projectId;
 	// On an instance others can reach, the demo game stays as it was loaded: nobody outside can add to it.
 	if (projectId === DEMO_ID && env.DEMO_READ_ONLY === "true") return reply(403, "the demo game is read only");
 
-	const cc: unknown =
-		(req as Request<unknown, IncomingRequestCfProperties>).cf?.country ?? req.headers.get("x-client-country");
-	const country = typeof cc === "string" && /^[A-Z]{2}$/.test(cc) && cc !== "XX" && cc !== "T1" ? cc : null;
+	const country = countryOf(req);
 	// biome-ignore lint/complexity/useMathMinMax: days are "2026-12-03" strings; Math.min would turn them into NaN
 	const firstDay = batch.rows.reduce((d, r) => (r.day < d ? r.day : d), batch.rows[0].day);
 	await append(
@@ -100,11 +125,36 @@ async function events(req: Request, env: Env): Promise<Response> {
 	return reply(204);
 }
 
-async function config(url: URL, env: Env): Promise<Response> {
+/** Who is asking for config: each part checked with the batch rules, a bad one becomes null and never a refusal. */
+export type ConfigAsk = {
+	install: string | null;
+	platform: Platform | null;
+	runtime: Runtime | null;
+	version: string | null;
+	country: string | null;
+};
+
+export function configAsk(url: URL, req: Request): ConfigAsk {
+	const q = url.searchParams;
+	const i = q.get("i");
+	const p = q.get("p");
+	const r = q.get("r");
+	const v = q.get("v");
+	return {
+		install: i !== null && ID.test(i) ? i : null,
+		platform: isPlatform(p) ? p : null,
+		runtime: isRuntime(r) ? r : null,
+		version: v !== null && VERSION.test(v) ? v : null,
+		country: countryOf(req),
+	};
+}
+
+async function config(req: Request, url: URL, env: Env): Promise<Response> {
 	const key = url.searchParams.get("k") ?? "";
 	if (!key || key.length > 64) return reply(400, "pass your project key as ?k=");
 	const projectId = await project(env, key);
 	if (projectId instanceof Response) return projectId;
+	configAsk(url, req); // phase 4 targets by it; for now every ask gets the same answer
 	const live = (await liveConfig(env.KEYS, projectId)) ?? '{"v":0,"values":{},"experiments":[]}';
 	return new Response(live, {
 		headers: { ...CORS, "content-type": "application/json", "cache-control": "public, max-age=60" },
@@ -113,7 +163,9 @@ async function config(url: URL, env: Env): Promise<Response> {
 
 export async function handleIngest(req: Request, env: Env, url: URL): Promise<Response> {
 	if (req.method === "OPTIONS") return reply(204);
-	if (url.pathname === PATHS.events) return req.method === "POST" ? events(req, env) : reply(405, "method not allowed");
-	if (url.pathname === PATHS.config) return req.method === "GET" ? config(url, env) : reply(405, "method not allowed");
+	if (url.pathname === PATHS.events)
+		return req.method === "POST" ? events(req, env, url) : reply(405, "method not allowed");
+	if (url.pathname === PATHS.config)
+		return req.method === "GET" ? config(req, url, env) : reply(405, "method not allowed");
 	return reply(404, "not found");
 }

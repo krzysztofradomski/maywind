@@ -24,8 +24,8 @@ export { MAX_BODY_BYTES, MAX_EVENTS };
 const MAX_AGE_MS = 30 * 24 * 3600 * 1000; // offline queues can hold events this long
 const MAX_SKEW_MS = 3600 * 1000;
 
-const ID = /^[A-Za-z0-9_-]{8,64}$/;
-const VERSION = /^[A-Za-z0-9._+-]{1,32}$/;
+export const ID = /^[A-Za-z0-9_-]{8,64}$/;
+export const VERSION = /^[A-Za-z0-9._+-]{1,32}$/;
 
 type Row = Omit<EventRow, "country" | "fp">; // the country comes from the request, not the payload
 

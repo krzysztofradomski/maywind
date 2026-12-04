@@ -259,7 +259,10 @@ func flush() -> void:
 	while not _opted_out and not _queue.is_empty():
 		var next := _next_batch()
 		var err := _http.request(
-			_endpoint + EVENTS_PATH, ["content-type: text/plain"], HTTPClient.METHOD_POST, next.body
+			"%s%s?%s" % [_endpoint, EVENTS_PATH, event_query(_key)],
+			["content-type: text/plain"],
+			HTTPClient.METHOD_POST,
+			next.body
 		)
 		if err != OK:
 			break
@@ -472,6 +475,20 @@ static func variant_for(install: String, experiment: Dictionary) -> Variant:
 
 ## The OS: from Godot's own name for it, or on a web export from the browser's. iPadOS Safari says it is a Mac; a Mac
 ## has no touch screen.
+## The query of a config request: the key and who is asking (contract: configQuery). uri_encode leaves only
+## A-Z a-z 0-9 - _ . ~, the bytes the TS SDK's cases give.
+static func config_query(key: String, install: String, platform: String, runtime: String, version: String) -> String:
+	return (
+		"k=%s&i=%s&p=%s&r=%s&v=%s"
+		% [key.uri_encode(), install.uri_encode(), platform.uri_encode(), runtime.uri_encode(), version.uri_encode()]
+	)
+
+
+## The query of an event post: the key, so the server rate-limits before it reads the body (contract: eventQuery).
+static func event_query(key: String) -> String:
+	return "k=%s" % key.uri_encode()
+
+
 static func detect_platform() -> String:
 	if OS.has_feature("web"):
 		if OS.has_feature("web_android"):
@@ -643,7 +660,8 @@ func _load_config_then_flush() -> void:
 
 
 func _load_config() -> void:
-	var url := "%s%s?k=%s" % [_endpoint, CONFIG_PATH, _key.uri_encode()]
+	var query := config_query(_key, _install, _platform, _runtime, _version)
+	var url := "%s%s?%s" % [_endpoint, CONFIG_PATH, query]
 	if _config_http.request(url) == OK:
 		var reply: Array = await _config_http.request_completed
 		if reply[0] == HTTPRequest.RESULT_SUCCESS and reply[1] == 200:
@@ -729,7 +747,7 @@ func _beacon() -> void:
 	while not _queue.is_empty() and not _opted_out:
 		var next := _next_batch()
 		var js := "navigator.sendBeacon(%s, new Blob([%s], {type: 'text/plain'}))"
-		JavaScriptBridge.eval(js % [JSON.stringify(_endpoint + EVENTS_PATH), JSON.stringify(next.body)])
+		JavaScriptBridge.eval(js % [JSON.stringify("%s%s?%s" % [_endpoint, EVENTS_PATH, event_query(_key)]), JSON.stringify(next.body)])
 		_queue = _queue.slice(next.events.size())
 	_dirty = true
 	_save()

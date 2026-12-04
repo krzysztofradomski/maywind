@@ -270,6 +270,16 @@ public enum Contract {
 	static let eventsPath = "/v1/e"
 	static let configPath = "/v1/c"
 	static let runtime = "app"
+	/// A query value: every byte but `A-Z a-z 0-9 - _ . ~` as `%XX`, the same bytes the TS SDK's cases give.
+	static func encode(_ s: String) -> String {
+		s.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~")) ?? ""
+	}
+	/// The query of a config request: the key and who is asking (`configQuery` in the contract).
+	static func configQuery(key: String, install: String, platform: String, runtime: String, version: String) -> String {
+		"k=\(encode(key))&i=\(encode(install))&p=\(encode(platform))&r=\(encode(runtime))&v=\(encode(version))"
+	}
+	/// The query of an event post: the key, so the server rate-limits before it reads the body (`eventQuery`).
+	static func eventQuery(key: String) -> String { "k=\(encode(key))" }
 	/// This package's own version; the README states it, and a test checks the two agree.
 	static let sdkVersion = "1.0.0"
 	/// What each batch's `sdk` says (SDK_ID in sdk/wire.ts).
@@ -904,7 +914,8 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 
 	func loadConfig() {
 		var url = URLComponents(url: endpoint.appendingPathComponent(Contract.configPath), resolvingAgainstBaseURL: false)
-		url?.queryItems = [URLQueryItem(name: "k", value: key)]
+		url?.percentEncodedQuery = Contract.configQuery(
+			key: key, install: install, platform: Contract.platform, runtime: Contract.runtime, version: version)
 		if let u = url?.url, let reply = request(URLRequest(url: u, timeoutInterval: 30)), reply.status == 200,
 			let remote = try? JSONDecoder().decode(Remote.self, from: reply.data)
 		{
@@ -982,7 +993,11 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 				return (st.queue.prefix(n).map(\.id), body, report ? ab : nil)
 			}
 			guard let next else { return }
-			var req = URLRequest(url: endpoint.appendingPathComponent(Contract.eventsPath), timeoutInterval: wait)
+			var eventsUrl = URLComponents(
+				url: endpoint.appendingPathComponent(Contract.eventsPath), resolvingAgainstBaseURL: false)
+			eventsUrl?.percentEncodedQuery = Contract.eventQuery(key: key)
+			guard let eventsUrl = eventsUrl?.url else { return }
+			var req = URLRequest(url: eventsUrl, timeoutInterval: wait)
 			req.httpMethod = "POST"
 			req.setValue("text/plain", forHTTPHeaderField: "content-type")
 			req.httpBody = next.body

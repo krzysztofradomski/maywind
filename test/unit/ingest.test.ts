@@ -2,7 +2,15 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MAX_BODY_BYTES, MAX_EVENTS, MAX_FIELD_TEXT, MAX_FIELDS, MAX_MESSAGE } from "../../sdk/wire.ts";
+import {
+	LEGACY_BODY_BYTES,
+	MAX_BODY_BYTES,
+	MAX_EVENTS,
+	MAX_FIELD_TEXT,
+	MAX_FIELDS,
+	MAX_MESSAGE,
+} from "../../sdk/wire.ts";
+import { configAsk } from "../../src/ingest.ts";
 import { api, batch, type Created, count, env, handle, now, oneRow, post, send, today, useWorker } from "../worker.ts";
 
 useWorker({ seed: false });
@@ -314,4 +322,77 @@ test("n must be a non-negative safe integer", async () => {
 		assert.equal((await post(batch({}, { n }))).status, 400, `n = ${String(n)}`);
 	assert.equal((await post(batch({ install: "install-n-zero" }, { n: 0 }))).status, 204);
 	assert.equal((await post(batch({ install: "install-n-max" }, { n: Number.MAX_SAFE_INTEGER }))).status, 204);
+});
+
+// --- config requests say who is asking
+
+test("configAsk ignores a bad platform", () => {
+	const ask = (q: string) => configAsk(new URL(`http://x/v1/c?${q}`), new Request("http://x/v1/c"));
+	assert.deepEqual(ask("k=pk_a&i=install-abc1&p=ios&r=app&v=1.2.3"), {
+		install: "install-abc1",
+		platform: "ios",
+		runtime: "app",
+		version: "1.2.3",
+		country: null,
+	});
+	assert.deepEqual(ask("k=pk_a&i=x&p=amiga&r=cloud&v=bad%20version"), {
+		install: null,
+		platform: null,
+		runtime: null,
+		version: null,
+		country: null,
+	});
+	assert.deepEqual(ask("k=pk_a"), { install: null, platform: null, runtime: null, version: null, country: null });
+	const withCountry = configAsk(
+		new URL("http://x/v1/c?k=pk_a"),
+		new Request("http://x/v1/c", { headers: { "x-client-country": "PL" } }),
+	);
+	assert.equal(withCountry.country, "PL");
+});
+
+test("old /v1/c?k= requests get the same answer as before", async () => {
+	const old = await send("/v1/c?k=pk_a");
+	const asked = await send("/v1/c?k=pk_a&i=install-abc1&p=amiga&r=app&v=1.0.0");
+	assert.equal(old.status, 200);
+	assert.equal(asked.status, 200);
+	assert.equal(await asked.text(), await old.text());
+	assert.equal((await send("/v1/c")).status, 400);
+	assert.equal((await send("/v1/c?k=pk_nope&p=ios")).status, 403);
+});
+
+// --- the key in the event URL (R2-10)
+
+const padded = (bytes: number) => JSON.stringify(batch({ pad: "x".repeat(bytes) }));
+
+test("with ?k= an unknown key is refused before the body is read, and a limited key too", async () => {
+	const unread = () =>
+		new ReadableStream({
+			pull() {
+				throw new Error("the body was read");
+			},
+		});
+	const req = (k: string) =>
+		new Request(`http://x/v1/e?k=${k}`, { method: "POST", body: unread(), duplex: "half" } as RequestInit);
+	assert.equal((await handle(req("pk_made_up"), env)).status, 403);
+	const limited = { ...env, LIMITER: { limit: async () => ({ success: false }) } };
+	assert.equal((await handle(req("pk_a"), limited)).status, 429);
+});
+
+test("with ?k= the body may be up to 4 MiB; without it the cap is 1 MiB", async () => {
+	const before = await count("A");
+	const big = padded(2 * 1024 * 1024);
+	assert.equal((await send("/v1/e?k=pk_a", { method: "POST", body: big })).status, 204);
+	assert.equal(await count("A"), before + 1);
+	assert.equal((await send("/v1/e", { method: "POST", body: big })).status, 413);
+	const legacy = padded(LEGACY_BODY_BYTES - 1000);
+	assert.equal((await send("/v1/e", { method: "POST", body: legacy })).status, 204);
+	assert.equal((await send("/v1/e?k=pk_a", { method: "POST", body: padded(MAX_BODY_BYTES) })).status, 413);
+});
+
+test("a body whose key differs from ?k= is refused", async () => {
+	const before = await count("A");
+	const res = await send("/v1/e?k=pk_a", { method: "POST", body: JSON.stringify(batch({ key: "pk_other" })) });
+	assert.equal(res.status, 400);
+	assert.deepEqual(await res.json(), { error: "key mismatch" });
+	assert.equal(await count("A"), before);
 });

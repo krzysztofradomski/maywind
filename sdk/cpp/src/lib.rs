@@ -408,7 +408,7 @@ mod tests {
 	}
 
 	// One fake server that keeps the body of the first event batch it gets.
-	fn serve() -> (String, mpsc::Receiver<String>) {
+	fn serve() -> (String, mpsc::Receiver<(String, String)>) {
 		let listener = TcpListener::bind("127.0.0.1:0").unwrap();
 		let endpoint = format!("http://{}", listener.local_addr().unwrap());
 		let (tx, rx) = mpsc::channel();
@@ -432,8 +432,8 @@ mod tests {
 				}
 				let mut body = vec![0; length];
 				let _ = reader.read_exact(&mut body);
-				let (status, payload) = if path == "/v1/e" {
-					let _ = tx.send(String::from_utf8_lossy(&body).into_owned());
+				let (status, payload) = if path.split('?').next() == Some("/v1/e") {
+					let _ = tx.send((path.clone(), String::from_utf8_lossy(&body).into_owned()));
 					("204 No Content", "")
 				} else {
 					("200 OK", r#"{"v":0,"values":{},"experiments":[]}"#)
@@ -460,7 +460,8 @@ mod tests {
 		maywind_playable(); // once per session
 		maywind_memory(12.34);
 		maywind_flush();
-		let body = batches.recv_timeout(Duration::from_secs(10)).expect("a batch");
+		let (url, body) = batches.recv_timeout(Duration::from_secs(10)).expect("a batch");
+		assert_eq!(url, "/v1/e?k=pk_c", "the key rides in the event URL");
 		let sent: serde_json::Value = serde_json::from_str(&body).unwrap();
 		assert_eq!(sent["sdk"], concat!("cpp/", env!("CARGO_PKG_VERSION")));
 		assert!(is_sdk_id(sent["sdk"].as_str().unwrap()));
@@ -474,7 +475,7 @@ mod tests {
 				}
 			}
 			if !perf.iter().any(|(name, _)| name == "memory_mb") {
-				let more = batches.recv_timeout(Duration::from_secs(10)).expect("another batch");
+				let (_, more) = batches.recv_timeout(Duration::from_secs(10)).expect("another batch");
 				next = Some(serde_json::from_str(&more).unwrap());
 			}
 		}

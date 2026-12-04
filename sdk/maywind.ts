@@ -27,7 +27,9 @@ import {
 	CONTROL,
 	cleanDetail,
 	cleanMessage,
+	configQuery,
 	DEFAULT_ENDPOINT,
+	eventQuery,
 	type Fields,
 	FLUSH_INTERVAL_MS,
 	leadingRun,
@@ -211,7 +213,9 @@ function applyRemote(r: Remote) {
 
 async function loadConfig() {
 	try {
-		const res = await fetch(`${opts!.endpoint}${PATHS.config}?k=${encodeURIComponent(opts!.key)}`);
+		const res = await fetch(
+			`${opts!.endpoint}${PATHS.config}?${configQuery({ key: opts!.key, install: installId(), ...where, version: opts!.version })}`,
+		);
 		if (res.ok) {
 			const r = (await res.json()) as Remote;
 			store.set(CFG, JSON.stringify(r));
@@ -361,7 +365,7 @@ export async function flush(): Promise<void> {
 			const { n, body, ab } = nextBatch(queue);
 			const done = queue.slice(0, n);
 			inFlight = done;
-			const res = await fetch(`${opts.endpoint}${PATHS.events}`, {
+			const res = await fetch(`${opts.endpoint}${PATHS.events}?${eventQuery(opts.key)}`, {
 				method: "POST",
 				body,
 				headers: { "content-type": "text/plain" },
@@ -393,7 +397,7 @@ function flushNow() {
 	if (!rest.length) return;
 	while (rest.length) {
 		const { n, body } = nextBatch(rest);
-		const url = `${opts.endpoint}${PATHS.events}`;
+		const url = `${opts.endpoint}${PATHS.events}?${eventQuery(opts.key)}`;
 		const sent = navigator.sendBeacon?.(url, new Blob([body], { type: "text/plain" }));
 		if (!sent) {
 			fetch(url, { method: "POST", body, headers: { "content-type": "text/plain" }, keepalive: true }).catch(() => {});

@@ -61,8 +61,26 @@ export const MAX_EVENTS = 100;
 export const MAX_FIELDS = 16;
 /** Field strings are cut to this many characters before queueing and storage. */
 export const MAX_FIELD_TEXT = 100;
-/** The most bytes the event endpoint reads from one request. */
+/** The most bytes the event endpoint reads from one request whose URL carries the key (`/v1/e?k=<key>`). */
 export const MAX_BODY_BYTES = 4_194_304;
+/** The cap for a request without `?k=` (older builds): the key is only known after the body is read, so it stays small.
+ *  Enough for any valid batch of ASCII text. */
+export const LEGACY_BODY_BYTES = 1_048_576;
+
+// Every byte but A-Z a-z 0-9 - _ . ~ becomes %XX (upper-case hex), so each port's own encoder gives the same bytes.
+const enc = (s: string): string =>
+	encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
+/** The query of a config request, `k=…&i=…&p=…&r=…&v=…`: the key and who is asking, in this order, URL-encoded. */
+export const configQuery = (o: {
+	key: string;
+	install: string;
+	platform: Platform;
+	runtime: Runtime;
+	version: string;
+}): string => `k=${enc(o.key)}&i=${enc(o.install)}&p=${enc(o.platform)}&r=${enc(o.runtime)}&v=${enc(o.version)}`;
+/** The query of an event post: the key, so the Worker can look it up and rate-limit before reading the body. */
+export const eventQuery = (key: string): string => `k=${enc(key)}`;
 export type Fields = Record<string, string | number | boolean>;
 
 /** The statuses each event type takes. Types not listed here take none. */

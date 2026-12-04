@@ -1044,6 +1044,23 @@ fn encode(s: &str) -> String {
 		.collect()
 }
 
+/// The query of a config request: the key and who is asking (contract: `configQuery`).
+fn config_query(key: &str, install: &str, platform: &str, runtime: &str, version: &str) -> String {
+	format!(
+		"k={}&i={}&p={}&r={}&v={}",
+		encode(key),
+		encode(install),
+		encode(platform),
+		encode(runtime),
+		encode(version)
+	)
+}
+
+/// The query of an event post: the key, so the server rate-limits before it reads the body (contract: `eventQuery`).
+fn event_query(key: &str) -> String {
+	format!("k={}", encode(key))
+}
+
 #[derive(Serialize)]
 struct Batch<'a> {
 	key: &'a str,
@@ -1293,7 +1310,8 @@ impl Core {
 	}
 
 	fn load_config(&self) {
-		let url = format!("{}{CONFIG_PATH}?k={}", self.endpoint, encode(&self.key));
+		let query = config_query(&self.key, &self.install, PLATFORM, RUNTIME, &self.version);
+		let url = format!("{}{CONFIG_PATH}?{query}", self.endpoint);
 		let got = self.agent.get(&url).call().ok().filter(|r| r.status() == 200);
 		if let Some(text) = got.and_then(|mut r| r.body_mut().read_to_string().ok()) {
 			if let Ok(remote) = serde_json::from_str::<Remote>(&text) {
@@ -1369,7 +1387,7 @@ impl Core {
 			};
 			let sent = self
 				.agent
-				.post(format!("{}{EVENTS_PATH}", self.endpoint))
+				.post(format!("{}{EVENTS_PATH}?{}", self.endpoint, event_query(&self.key)))
 				.config()
 				.timeout_global(Some(wait))
 				.build()

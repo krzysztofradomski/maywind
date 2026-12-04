@@ -5,6 +5,8 @@ extends Node
 var status := 204
 var config_text := '{"v":0,"values":{},"experiments":[]}'
 var bodies: Array[String] = []
+## The request target of every request, path and query: "/v1/e?k=pk_test".
+var targets: Array[String] = []
 var port := 0
 var endpoint: String:
 	get:
@@ -52,6 +54,7 @@ func _process(_delta: float) -> void:
 		if p.buf.size() < head + 4 + length:
 			continue
 		var path := text.split(" ")[1]
+		targets.append(path)
 		var code := 200
 		var reply := config_text
 		if not path.begins_with("/v1/c"):
