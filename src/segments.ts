@@ -10,7 +10,8 @@ import { NAME, STATUS } from "../sdk/wire.ts";
 const TYPES = ["progress", "design", "business", "resource", "ad", "error"] as const;
 export type Matcher = {
 	type: (typeof TYPES)[number];
-	/** Exact, or a prefix when it ends in "*" ("level-*"). The prefix is compared literally: % and _ are plain characters. */
+	/** Exact, or a prefix when it ends in "*" ("level-*"). The prefix is compared literally: % and _ are plain characters.
+	 *  A name ending in * is always a prefix, so an error message that really ends in * can't be matched exactly. */
 	name?: string;
 	status?: string;
 };
@@ -19,13 +20,20 @@ export type Rule =
 	| { kind: "first_seen"; within_days?: number; from?: string; to?: string }
 	| { kind: "did"; event: Matcher; min?: number; max?: number; within_days?: number }
 	| { kind: "did_not"; event: Matcher; within_days?: number }
+	/** Spent: the sum of an install's purchases. Without a currency the amounts are added up as they are, across
+	 *  currencies (4.99 USD + 500 JPY = 504.99), with no conversion. */
 	| { kind: "spent"; op: ">=" | "<"; amount: number; currency?: string }
+	/** Field: did a matching event whose field compares so. > and < match only fields stored as numbers. = and != are
+	 *  strict about type: the text "50" is not the number 50. */
 	| { kind: "field"; event: Matcher; field: string; op: "=" | "!=" | ">" | "<"; value: string | number };
 export type SegmentDef = { match: "all" | "any"; rules: Rule[] };
 
 export class SegmentError extends Error {}
 
 const MAX_RULES = 10;
+/** The most values one compiled segment may bind. D1 takes at most 100 per statement, and a metric's own query needs
+ *  some of them (its filters, period and names). */
+export const MAX_SEGMENT_VALUES = 40;
 const MAX_VALUES = 20;
 const MAX_WITHIN_DAYS = 365;
 const MAX_TEXT = 500; // error messages are free text; everything else is a NAME
@@ -67,7 +75,7 @@ export function checkSegment(def: unknown): SegmentDef {
 	if (def.rules.length === 0) throw new SegmentError("Add at least one rule.");
 	if (def.rules.length > MAX_RULES)
 		throw new SegmentError(`A segment has at most ${MAX_RULES} rules; drop some or split it in two.`);
-	return {
+	const out: SegmentDef = {
 		match: def.match,
 		rules: def.rules.map((r: unknown, i) => {
 			try {
@@ -77,6 +85,12 @@ export function checkSegment(def: unknown): SegmentDef {
 			}
 		}),
 	};
+	const n = Object.keys(compileSegment(out).values).length;
+	if (n > MAX_SEGMENT_VALUES)
+		throw new SegmentError(
+			`A segment may use at most ${MAX_SEGMENT_VALUES} values and this one uses ${n}: drop a rule, or the name, status, min, max or within_days of a did rule.`,
+		);
+	return out;
 }
 
 const fail = (why: string): never => {
@@ -220,7 +234,8 @@ const within = (values: Record<string, unknown>, col: string, days: number | und
 function ruleSql(r: Rule, v: Record<string, unknown>): string {
 	switch (r.kind) {
 		case "attr":
-			return `${ATTR_SQL[r.attr]} ${ATTR_OP[r.op]} (${r.values.map((x) => slot(v, P, x)).join(", ")})`;
+			// The whole list is one value (JSON), so a long list costs one of D1's 100 bound values, not twenty.
+			return `${ATTR_SQL[r.attr]} ${ATTR_OP[r.op]} (SELECT value FROM json_each(${slot(v, P, JSON.stringify(r.values))}))`;
 		case "first_seen": {
 			const parts = within(v, "first_day", r.within_days);
 			if (r.from !== undefined) parts.push(`first_day >= ${slot(v, P, r.from)}`);
@@ -248,8 +263,10 @@ function ruleSql(r: Rule, v: Record<string, unknown>): string {
 		}
 		case "field": {
 			// The path is a value too: $."key" (quoted, so a dotted key is one key, not a nested one).
+			// > and < compare numbers only: in SQLite any text is greater than any number, so "lots" would be > 10.
 			const path = slot(v, P, `$."${r.field}"`);
-			return `install_id IN (SELECT install_id FROM ev WHERE ${matcherSql(r.event, P, v)} AND json_extract(fields, ${path}) ${FIELD_OP[r.op]} ${slot(v, P, r.value)})`;
+			const numeric = r.op === ">" || r.op === "<" ? ` AND json_type(fields, ${path}) IN ('integer', 'real')` : "";
+			return `install_id IN (SELECT install_id FROM ev WHERE ${matcherSql(r.event, P, v)}${numeric} AND json_extract(fields, ${path}) ${FIELD_OP[r.op]} ${slot(v, P, r.value)})`;
 		}
 	}
 }
@@ -260,4 +277,12 @@ export function compileSegment(def: SegmentDef): { sql: string; values: Record<s
 	const values: Record<string, unknown> = {};
 	const where = def.rules.map((r) => `(${ruleSql(r, values)})`).join(def.match === "any" ? " OR " : " AND ");
 	return { sql: `SELECT install_id FROM inst WHERE ${where}`, values };
+}
+
+/** A query's own values with a segment's added. A name both use is a bug in the caller (two helpers claiming one
+ *  name), so it throws instead of letting one silently replace the other. */
+export function withSegmentValues(own: Record<string, unknown>, segment: Record<string, unknown>) {
+	for (const name of Object.keys(segment))
+		if (Object.hasOwn(own, name)) throw new Error(`segment value :${name} clashes with the query's own :${name}`);
+	return { ...own, ...segment };
 }

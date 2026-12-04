@@ -76,7 +76,8 @@ test("the demo game seeds and every metric runs with every breakdown", async () 
 					m.id,
 				);
 			}
-			// Every metric runs narrowed to a segment too (spent >= 0 is everyone, so the SQL runs on real rows).
+			// Every metric also runs with a segment. This only checks that the segmented SQL runs (spent >= 0 is everyone,
+			// so it runs on real rows); test/unit/segments.test.ts checks what segments do to the numbers.
 			const segment: SegmentDef = { match: "all", rules: [{ kind: "spent", op: ">=", amount: 0 }] };
 			const narrowed = await runMetric(
 				{

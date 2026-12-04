@@ -3,7 +3,7 @@
 import { EVENT_TYPES, TS_SDK_VERSION } from "../sdk/wire.ts";
 import { type Dim, METRIC, SEGMENTS, type Unit } from "./catalogue.ts";
 import { projectQuery, today } from "./db.ts";
-import { compileSegment, type SegmentDef } from "./segments.ts";
+import { compileSegment, type SegmentDef, withSegmentValues } from "./segments.ts";
 
 export type Filters = {
 	from: string;
@@ -72,7 +72,8 @@ const dayList = (from: string, to: string) => {
 const NARROW = SEGMENTS.map((s) => `(:${s} IS NULL OR ${s} = :${s})`).join(" AND ");
 const scope = (seg?: string) => {
 	const only = seg ? " AND install_id IN (SELECT install_id FROM seg)" : "";
-	return `WITH rng AS (SELECT :from AS d0, :to AS d1),${seg ? `\n  seg AS (${seg}),` : ""}
+	// MATERIALIZED: computed once per statement, not again at each place f, fi or the query reads it.
+	return `WITH rng AS (SELECT :from AS d0, :to AS d1),${seg ? `\n  seg AS MATERIALIZED (${seg}),` : ""}
   f AS (SELECT * FROM ev WHERE ${NARROW}${only}),
   fi AS (SELECT * FROM inst WHERE ${NARROW}${only})`;
 };
@@ -81,7 +82,7 @@ const SCOPE = scope();
 function q<T = Record<string, number | string | null>>(c: Ctx, sql: string, more: Record<string, unknown> = {}) {
 	const { platform = null, runtime = null, version = null, country = null, from, to } = c.f;
 	const seg = c.segment ? compileSegment(c.segment) : null;
-	const values = { platform, runtime, version, country, from, to, ...more, ...seg?.values };
+	const values = withSegmentValues({ platform, runtime, version, country, from, to, ...more }, seg?.values ?? {});
 	const full = `${seg ? scope(seg.sql) : SCOPE} ${sql}`;
 	// The whole SQL is in the key: two segments can share values (platform is "x", runtime is "x") and differ in SQL.
 	const key = `${c.id}\n${full}\n${JSON.stringify(values)}`;

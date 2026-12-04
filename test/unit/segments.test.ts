@@ -8,10 +8,12 @@ import { addDays, type Ctx, runMetric, type SeriesResult } from "../../src/metri
 import {
 	checkSegment,
 	compileSegment,
+	MAX_SEGMENT_VALUES,
 	matcherSql,
 	type Rule,
 	type SegmentDef,
 	SegmentError,
+	withSegmentValues,
 } from "../../src/segments.ts";
 import { api, batch, type Created, env, now, post, today, useWorker } from "../worker.ts";
 
@@ -197,6 +199,13 @@ test("did counts events, and names match exactly or by a literal prefix", async 
 	assert.equal(await field("!=", "gems"), 2, "any matching event with another value counts");
 	assert.equal(await field(">", 10, "spend"), 2);
 	assert.equal(await field("<", 10, "spend"), 1);
+	// > and < compare numbers only: a text field is never "more than 10" (in SQLite any text is greater than any number).
+	await send("install-d4", [{ type: "design", name: "shop:open", fields: { spend: "lots", code: 50 } }]);
+	assert.equal(await field(">", 10, "spend"), 2, "text is not a number");
+	assert.equal(await field("<", 1000, "spend"), 2, "text is not a number");
+	// = and != are strict: the text "50" is not the number 50.
+	assert.equal(await field("=", 50, "code"), 1);
+	assert.equal(await field("=", "50", "code"), 0);
 });
 
 test("a segment matching nobody gives zeros with the normal shape", async () => {
@@ -260,4 +269,73 @@ test("SegmentError messages say which rule is wrong and how to fix it", () => {
 		() => checkSegment({ match: "all", rules: [{ kind: "spent", op: ">=", amount: "5" }] }),
 		(e: unknown) => e instanceof SegmentError && e.message.startsWith("Rule 1: amount must be a number"),
 	);
+});
+
+// The most values a segment can bind: 6 did rules with every option (6 values each) and 2 spent rules with a currency.
+const largest = (): SegmentDef => {
+	const rules: Rule[] = [];
+	for (let i = 0; i < 6; i++)
+		rules.push({
+			kind: "did",
+			event: { type: "progress", name: `level-${i}*`, status: "complete" },
+			min: 1,
+			max: 99,
+			within_days: 30,
+		});
+	rules.push(
+		{ kind: "spent", op: ">=", amount: 0, currency: "USD" },
+		{ kind: "spent", op: "<", amount: 1e9, currency: "EUR" },
+	);
+	return { match: "any", rules };
+};
+
+test("each attr rule binds one value, however long its list", () => {
+	const values = Array.from({ length: 20 }, (_, i) => `v${i}`);
+	const def: SegmentDef = {
+		match: "all",
+		rules: Array.from({ length: 10 }, () => ({ kind: "attr", attr: "version", op: "is", values }) as const),
+	};
+	assert.equal(Object.keys(compileSegment(checkSegment(def)).values).length, 10);
+	assert.match(compileSegment(def).sql, /json_each/);
+});
+
+test("the largest segment checkSegment accepts runs on every metric with every breakdown", async () => {
+	const def = checkSegment(largest());
+	assert.equal(Object.keys(compileSegment(def).values).length, MAX_SEGMENT_VALUES);
+	for (const m of METRICS)
+		for (const dim of [null, ...(m.dims ?? [])])
+			await runMetric({ ...ctx("demo", def), dim, event: m.event === "custom" ? "shop:*" : null }, m.id);
+	const over = { ...def, rules: [...def.rules, { kind: "first_seen", from: "2026-01-01" }] };
+	assert.throws(
+		() => checkSegment(over),
+		(e: unknown) => e instanceof SegmentError && /at most 40 values.*drop/.test(e.message),
+	);
+});
+
+test("a segment is computed once per query, however often the query reads it", async () => {
+	const seen: { sql: string; args: unknown[] }[] = [];
+	// Only prepare(...).bind(...).all() is used by projectQuery, so the fake records those and passes them on.
+	const db = {
+		prepare: (sql: string) => ({
+			bind: (...args: unknown[]) => {
+				seen.push({ sql, args });
+				return env.DB.prepare(sql).bind(...args);
+			},
+		}),
+	} as unknown as D1Database;
+	const def: SegmentDef = { match: "all", rules: [{ kind: "spent", op: ">=", amount: 1 }] };
+	await runMetric({ db, id: "demo", f: period, segment: def }, "conversion");
+	assert.ok(seen.length > 0);
+	for (const { sql, args } of seen) {
+		const plan = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+			.bind(...args)
+			.all<{ detail: string }>();
+		const lines = plan.results.map((r) => r.detail);
+		assert.equal(lines.filter((l) => /MATERIALIZE seg\b/.test(l)).length, 1, lines.join("\n"));
+	}
+});
+
+test("segment values never replace a query's own values", () => {
+	assert.deepEqual(withSegmentValues({ from: "a", cur: "USD" }, { sg0: 1 }), { from: "a", cur: "USD", sg0: 1 });
+	assert.throws(() => withSegmentValues({ sg0: "mine" }, { sg0: 1 }), /sg0/);
 });

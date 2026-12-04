@@ -77,6 +77,10 @@ _Avoid_: KPI, stat, measure
 A way to split a metric into groups: by platform, runtime, version, country, name, status or item.
 _Avoid_: dimension, segment, group-by
 
+**Segment**:
+A set of rules that picks installs (payers on Windows, installs that finished the tutorial this week), which narrows every metric to those installs. It filters; it doesn't split. `SEGMENTS` in `src/catalogue.ts` is an older name for the four breakdowns and filters an install starts with (platform, runtime, version, country), not a segment.
+_Avoid_: cohort (that is installs by first day), audience, filter (the platform, runtime, version and country pickers)
+
 **Headline**:
 A metric's single figure for a whole period, shown above its chart and on the Overview.
 _Avoid_: total (only some headlines are sums), summary number
