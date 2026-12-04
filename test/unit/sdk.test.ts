@@ -832,3 +832,17 @@ test("absent and empty event fields are omitted from the saved queue", async () 
 	assert.equal(queued.length, 2);
 	for (const event of queued) assert.equal(Object.hasOwn(event, "fields"), false);
 });
+
+test("manual error detail follows fields and is cleaned before queueing", async () => {
+	const sdk = await start(await newGame());
+	net.mode = "offline";
+	sdk.error("boom", "critical", { stage: 2 }, "Error\r\n\tat spawn (game.js:1:2)\u0000");
+	const queued = JSON.parse(page.storage.get("mw_q") ?? "[]") as {
+		detail: string;
+		fields: { stage: number };
+		status: string;
+	}[];
+	assert.equal(queued[0].detail, "Error\n\tat spawn (game.js:1:2) ");
+	assert.equal(queued[0].status, "critical");
+	assert.deepEqual(queued[0].fields, { stage: 2 });
+});

@@ -20,7 +20,7 @@
 //! maywind::earn("coins", 50.0, Some("level_reward"), None);
 //! maywind::spend("coins", 200.0, Some("powerup"), None);
 //! maywind::ad("level_end", AdAction::Show, Some("admob"), Some(0.01), None);
-//! maywind::error("Boss fight crashed", Severity::Error, None);
+//! maywind::error("Boss fight crashed", Severity::Error, None, None);
 //!
 //! let speed: f64 = maywind::config("level6_wind_speed", 1.0);
 //! maywind::frame(); // once per frame, for frame rate on the Performance dashboard
@@ -38,7 +38,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once, OnceLock, TryLockError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{fmt, fs, io, thread};
 
@@ -54,6 +54,7 @@ const RUNTIME: &str = "app";
 const MAX_EVENTS: usize = 100;
 const MAX_QUEUE: usize = 500;
 const MAX_MESSAGE: usize = 300;
+const MAX_DETAIL: usize = 4000;
 const MAX_FIELDS: usize = 16;
 const MAX_FIELD_TEXT: usize = 100;
 const FLUSH_INTERVAL: Duration = Duration::from_millis(10_000);
@@ -342,16 +343,44 @@ pub fn ad(placement: &str, action: AdAction, network: Option<&str>, revenue: Opt
 }
 
 /// An error, cut to 300 characters. It is written to disk at once, so a crash right after doesn't lose it.
-pub fn error(message: &str, severity: Severity, fields: Option<&Fields>) {
+pub fn error(message: &str, severity: Severity, fields: Option<&Fields>, detail: Option<&str>) {
 	let message: String = message.chars().take(MAX_MESSAGE).collect();
 	with(|c| {
 		c.push(
 			Event::new("error")
 				.name(&message)
 				.status(severity.as_str())
-				.fields(fields),
+				.fields(fields)
+				.detail(detail),
 		);
 		c.save();
+	});
+}
+
+/// Opt in to reporting Rust panics as critical errors with a forced backtrace, then running the previous hook.
+/// Installs once. Reporting is best effort: a busy SDK lock or failed disk write must not obstruct a panic.
+/// The previous hook retains its own behavior. This does not catch native crashes or C++ exceptions.
+pub fn capture_panics() {
+	static INSTALLED: Once = Once::new();
+	// Rust refuses changing hooks from a panicking thread (including from the previous hook).
+	if thread::panicking() {
+		return;
+	}
+	INSTALLED.call_once(|| {
+		let previous = std::panic::take_hook();
+		std::panic::set_hook(Box::new(move |info| {
+			if let Some(core) = SDK.get() {
+				// Never format a custom panic payload: its Display implementation could panic too.
+				let message = info
+					.payload()
+					.downcast_ref::<&str>()
+					.copied()
+					.or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+					.unwrap_or("Rust panic");
+				core.report_panic(message);
+			}
+			previous(info);
+		}));
 	});
 }
 
@@ -417,6 +446,8 @@ struct Event {
 	currency: Option<String>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	fields: Option<Fields>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	detail: Option<String>,
 	#[serde(default)]
 	ts: u64,
 	// The session and version it happened in: kept in the queue, left out of what is sent.
@@ -427,6 +458,10 @@ struct Event {
 }
 
 impl Event {
+	fn detail(mut self, detail: Option<&str>) -> Self {
+		self.detail = detail.map(clean_detail).filter(|s| !s.is_empty());
+		self
+	}
 	fn fields(mut self, fields: Option<&Fields>) -> Self {
 		self.fields = fields.filter(|f| !f.is_empty()).map(|fields| {
 			fields
@@ -486,6 +521,27 @@ fn is_control(c: char) -> bool {
 	matches!(c, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{2028}' | '\u{2029}')
 }
 
+/// Preserve stack lines and tabs, normalize line endings, then cut by Unicode scalars.
+fn clean_detail(s: &str) -> String {
+	let mut chars = s.chars().peekable();
+	std::iter::from_fn(|| {
+		chars.next().map(|c| match c {
+			'\r' => {
+				if chars.peek() == Some(&'\n') {
+					chars.next();
+				}
+				'\n'
+			}
+			'\u{2028}' | '\u{2029}' => '\n',
+			'\n' | '\t' => c,
+			c if is_control(c) => ' ',
+			c => c,
+		})
+	})
+	.take(MAX_DETAIL)
+	.collect()
+}
+
 /// Why the server would refuse this event, or `None` when it is fine: `problem()` in sdk/wire.ts. The server refuses
 /// a whole batch for one bad event, so the SDK drops such an event before queueing it.
 fn problem(e: &Event) -> Option<&'static str> {
@@ -513,6 +569,9 @@ fn problem(e: &Event) -> Option<&'static str> {
 	let blank = |s: &str| s.chars().all(|c| is_control(c) || c.is_whitespace() || c == '\u{feff}');
 	if kind == "error" && e.name.as_deref().is_none_or(blank) {
 		return Some("bad error message");
+	}
+	if e.detail.is_some() && kind != "error" {
+		return Some("detail is only for errors");
 	}
 	if kind == "business" {
 		if e.value.is_none_or(|v| v < 0.0) {
@@ -743,6 +802,42 @@ struct Batch<'a> {
 }
 
 impl Core {
+	/// The normal error/save path can block or call the game's logger. Neither belongs in a panic hook.
+	fn report_panic(&self, message: &str) {
+		let mut st = match self.state.try_lock() {
+			Ok(st) => st,
+			Err(TryLockError::Poisoned(e)) => e.into_inner(),
+			Err(TryLockError::WouldBlock) => return,
+		};
+		if st.opted_out || st.next_id == u64::MAX {
+			return;
+		}
+		let message: String = message.chars().take(MAX_MESSAGE).collect();
+		let message = if message
+			.chars()
+			.all(|c| is_control(c) || c.is_whitespace() || c == '\u{feff}')
+		{
+			"Rust panic"
+		} else {
+			&message
+		};
+		let stack = std::backtrace::Backtrace::force_capture().to_string();
+		let event = Event::new("error")
+			.name(message)
+			.status("critical")
+			.detail(Some(&stack));
+		// This event is valid, so push_locked cannot call the logger. The counter cannot overflow.
+		self.push_locked(&mut st, event);
+		let events: Vec<&Event> = st.queue.iter().map(|q| &q.e).collect();
+		if let Ok(data) = serde_json::to_string(&events) {
+			let path = self.dir.join(QUEUE_FILE);
+			let tmp = path.with_extension("tmp");
+			if fs::write(&tmp, data).and_then(|()| fs::rename(&tmp, &path)).is_ok() {
+				st.dirty = false;
+			}
+		}
+	}
+
 	fn start(o: Options) -> Result<Arc<Self>, InitError> {
 		let core = Arc::new(Self::open(o)?);
 		let worker = Arc::clone(&core);

@@ -53,7 +53,7 @@ included) is dropped with a warning. Error messages are cut to 300 characters an
 
 ## Event fields
 
-Every event function accepts a last optional `fields: Dictionary = {}` argument:
+Every event function accepts optional `fields: Dictionary = {}`; `error` also accepts `detail` after it:
 
 ```gdscript
 Maywind.design("hero:pick", null, {hero = "mage", lvl = 3, boss = true})
@@ -68,6 +68,14 @@ queueing and saves it offline as a JSON object. Empty fields are omitted. The SD
 characters in string values with one space, then cuts to 100 characters before queueing. The server also cleans
 and cuts string values. Existing calls can omit the argument; use `null` for preceding optional arguments when
 needed.
+
+## Errors
+
+`Maywind.error(message, severity = "error", fields = {}, detail = "")` accepts optional stack detail after fields.
+Detail keeps newlines and tabs; CRLF, CR and Unicode line separators become newlines, other control characters
+become individual spaces, and the result is cut to 4000 Unicode scalars. Missing or empty detail is omitted.
+Errors are saved immediately. For example: `Maywind.error("Boss crashed", "critical", {}, stack_text)`.
+GDScript has no hook for script errors, so this port has no automatic error capture.
 
 ## Remote config and A/B tests
 

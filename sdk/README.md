@@ -134,3 +134,14 @@ maywind.isOptedOut();
 Its tests are `test/unit/sdk.test.ts` (the built SDK in a pretend browser, against the real Worker) and
 `test/unit/contract.test.ts`; `pnpm run test:unit` runs them. After changing `wire.ts`, run `pnpm run contract` and
 bring the other SDKs along.
+
+### Error detail and browser capture
+
+`error(message, severity = "error", fields?, detail?)` accepts an optional stack trace as the fourth argument,
+keeping existing fields callers compatible. Detail is limited to 4000 characters; line endings are normalized,
+tabs and newlines are kept, and other control characters become spaces.
+
+In browsers, `init` captures uncaught `error` events and unhandled promise rejections by default, including their
+stack when available. Both share a limit of 10 automatic errors in any minute. Manual `error` calls are not
+limited. Set `init({ ..., errors: false })` to disable automatic capture. Reporting leaves the browser's default
+error handling in place and respects `optOut`.

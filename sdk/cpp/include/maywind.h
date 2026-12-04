@@ -59,8 +59,10 @@ void maywind_earn(const char *currency, double amount, const char *from, const m
 void maywind_spend(const char *currency, double amount, const char *on, const maywind_fields *fields);
 /* An ad event. network or NULL; revenue in your main currency, or NULL. */
 void maywind_ad(const char *placement, int action /* enum maywind_ad_action */, const char *network, const double *revenue, const maywind_fields *fields);
-/* An error, cut to 300 characters, written to disk at once. */
-void maywind_error(const char *message, int severity /* enum maywind_severity */, const maywind_fields *fields);
+/* An error, cut to 300 characters, written to disk at once. Optional stack detail (NULL for none) follows fields. */
+void maywind_error(const char *message, int severity /* enum maywind_severity */, const maywind_fields *fields, const char *detail);
+/* Installs once: reports Rust panics with a backtrace, then calls the previous hook. Not C++ exceptions or native crashes. */
+void maywind_capture_panics(void);
 
 /* A remote config value of one type, into *out. False (and *out untouched) when the key isn't set or is another type. */
 bool maywind_config_double(const char *key, double *out);

@@ -48,7 +48,10 @@ int main() {
 	maywind::earn("coins", 50, "level_reward", &moved);
 	maywind::spend("coins", 20, std::nullopt, &moved);
 	maywind::ad("level_end", maywind::AdAction::Reward, "admob", 0.01, &moved);
-	maywind::error("Boss fight crashed", maywind::Severity::Critical, &moved);
+	maywind::capture_panics();
+	maywind::capture_panics();
+	maywind::error("Boss fight crashed", maywind::Severity::Critical, &moved, "Error\r\n\tat spawn\rnext\x01\x7f");
+	maywind::error("empty detail", maywind::Severity::Error, nullptr, "");
 
 	moved.str("hero", "changed");
 	maywind::Fields bad;
@@ -60,6 +63,9 @@ int main() {
 	size_t count = 0, pos = 0;
 	while ((pos = queue.find("\"fields\":{\"boss\":true,\"hero\":\"mage\",\"lvl\":3.0}", pos)) != std::string::npos) { ++count; ++pos; }
 	assert(count == 9);
+	assert(queue.find("\"detail\":\"Error\\n\\tat spawn\\nnext  \"") != std::string::npos);
+	assert(queue.find("\"detail\":\"\"") == std::string::npos);
+	assert(queue.find("\"detail\":null") == std::string::npos);
 	assert(queue.find("\"fields\":{\"text\":\"" + std::string(limit, 'x') + "\"}") != std::string::npos);
 	assert(queue.find(std::string(limit + 1, 'x')) == std::string::npos);
 	assert(queue.find("empty_fields") != std::string::npos);

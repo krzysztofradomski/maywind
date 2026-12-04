@@ -23,7 +23,7 @@ func event(_ json: [String: Any]) -> Event {
 	Event(
 		json["type"] as! String, name: json["name"] as? String, status: json["status"] as? String,
 		value: (json["value"] as? NSNumber)?.doubleValue, item: json["item"] as? String,
-		currency: json["currency"] as? String)
+		currency: json["currency"] as? String, detail: json["detail"] as? String)
 }
 
 // MARK: - The contract
@@ -36,6 +36,7 @@ func event(_ json: [String: Any]) -> Event {
 	#expect(contract["maxEvents"] as? Int == Contract.maxEvents)
 	#expect(contract["maxQueue"] as? Int == Contract.maxQueue)
 	#expect(contract["maxMessage"] as? Int == Contract.maxMessage)
+	#expect(contract["maxDetail"] as? Int == Contract.maxDetail)
 	#expect(contract["maxFields"] as? Int == Contract.maxFields)
 	#expect(contract["maxFieldText"] as? Int == Contract.maxFieldText)
 	#expect(contract["flushIntervalMs"] as? Double == Contract.flushInterval * 1000)
@@ -58,7 +59,15 @@ func event(_ json: [String: Any]) -> Event {
 		let raw = c["event"] as! [String: Any]
 		var e = event(raw)
 		var got: String?
-		if let fields = raw["fields"] {
+		if let detail = raw["detail"], !(detail is String) {
+			// The typed event decoder must refuse non-string detail.
+			let data = try! JSONSerialization.data(withJSONObject: raw)
+			// Optional decoding treats null as absent; reject explicit null at the raw wire boundary.
+			if !(detail is NSNull) {
+				#expect(throws: (any Error).self) { try JSONDecoder().decode(Event.self, from: data) }
+			}
+			got = raw["type"] as? String == "error" ? "bad detail" : "detail is only for errors"
+		} else if let fields = raw["fields"] {
 			// The typed API cannot construct null, arrays or nested values: its decoder must refuse them.
 			do {
 				let data = try JSONSerialization.data(
@@ -416,4 +425,27 @@ func kinds(_ core: Core) -> [String] { core.locked { $0.queue.map(\.e.type) } }
 	} else {
 		Issue.record("missing field text")
 	}
+}
+
+@Test func detailKeepsStackLinesAndCutsUnicodeScalars() throws {
+	for c in contract["cleanDetail"] as! [[String: String]] {
+		#expect(cleanDetail(c["input"]!) == c["expect"]!)
+	}
+	let text = "😀" + String(repeating: "a\u{301}", count: 3000)
+	#expect(cleanDetail(text).unicodeScalars.count == Contract.maxDetail)
+	let fake = Fake()
+	let core = try open(fake, tempDir())
+	core.push(Event("error", name: "crash", detail: "one\r\n\tstack\u{1}\u{2}"))
+	core.push(Event("error", name: "empty", detail: ""))
+	core.push(Event("error", name: "absent"))
+	core.save()
+	let data = Data(Core.read(core.dir, Contract.queueFile)!.utf8)
+	let saved = try JSONSerialization.jsonObject(with: data) as! [[String: Any]]
+	#expect(saved[1]["detail"] as? String == "one\n\tstack  ")
+	#expect(saved[2]["detail"] == nil && saved[3]["detail"] == nil)
+	let again = try open(fake, core.dir)
+	again.send(wait: 5)
+	let wire = fake.posts[0]["events"] as! [[String: Any]]
+	#expect(wire[1]["detail"] as? String == "one\n\tstack  ", "detail survives restart and sending")
+	#expect(wire[2]["detail"] == nil && wire[3]["detail"] == nil)
 }

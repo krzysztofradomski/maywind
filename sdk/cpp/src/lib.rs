@@ -203,14 +203,30 @@ pub extern "C" fn maywind_ad(
 
 /// `severity`: 0 info, 1 warning, 2 error, 3 critical.
 #[unsafe(no_mangle)]
-pub extern "C" fn maywind_error(message: *const c_char, severity: c_int, fields: *const maywind_fields) {
+pub extern "C" fn maywind_error(
+	message: *const c_char,
+	severity: c_int,
+	fields: *const maywind_fields,
+	detail: *const c_char,
+) {
 	let severity = match severity {
 		0 => Severity::Info,
 		1 => Severity::Warning,
 		2 => Severity::Error,
 		_ => Severity::Critical,
 	};
-	maywind::error(&text(message), severity, opt_fields(fields));
+	maywind::error(
+		&text(message),
+		severity,
+		opt_fields(fields),
+		opt_text(detail).as_deref(),
+	);
+}
+
+/// Opt in to Rust panic reporting; this does not catch C++ exceptions or native crashes.
+#[unsafe(no_mangle)]
+pub extern "C" fn maywind_capture_panics() {
+	maywind::capture_panics();
 }
 
 /// A remote config value of one type, written to `out`. False, and `out` untouched, when the key isn't set or holds

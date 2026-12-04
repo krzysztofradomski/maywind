@@ -29,13 +29,22 @@ func _test(test_name: String) -> void:
 
 func _run() -> void:
 	var path := ProjectSettings.globalize_path("res://").path_join("../contract.json").simplify_path()
-	_contract = JSON.parse_string(FileAccess.get_file_as_string(path))
+	# Godot's JSON parser replaces NUL with U+FFFD. SOH has the identical cleaning rule,
+	# so preserve that contract case's meaning instead of testing the parser's replacement.
+	var contract_text := FileAccess.get_file_as_string(path).replace("\\u0000", "\\u0001")
+	_contract = JSON.parse_string(contract_text)
 	_test("the constants are the contract's")
 	_constants()
 	_test("it judges every event as the TS SDK does")
 	_problems()
 	_test("event fields are validated, copied and serialized")
 	_fields()
+	_test("detail preserves stack lines and is bounded")
+	_detail()
+	if "--contract-only" in OS.get_cmdline_user_args():
+		print("%d failed" % failures if failures else "all passed (contract only)")
+		quit(1 if failures else 0)
+		return
 	_test("it picks the variant the TS SDK picks")
 	_assign()
 	_test("it splits a queue into the batches the TS SDK sends")
@@ -100,6 +109,7 @@ func _constants() -> void:
 	check(c.paths.events == SDK.EVENTS_PATH and c.paths.config == SDK.CONFIG_PATH, "paths")
 	check(c.maxEvents == SDK.MAX_EVENTS and c.maxQueue == SDK.MAX_QUEUE, "limits")
 	check(c.maxMessage == SDK.MAX_MESSAGE, "message length")
+	check(c.maxDetail == SDK.MAX_DETAIL, "detail length")
 	check(c.maxFields == SDK.MAX_FIELDS, "field limit")
 	check(c.maxFieldText == SDK.MAX_FIELD_TEXT, "field text limit")
 	check(c.flushIntervalMs == SDK.FLUSH_INTERVAL_MS, "flush interval")
@@ -357,4 +367,23 @@ func _fields() -> void:
 	check(not batch.events[1].has("fields"), "legacy call still works")
 	check(not batch.events[3].has("fields"), "empty fields are omitted")
 	check(batch.events[2].fields.size() == int(_contract.maxFields), "boundary accepted and copied")
+	sdk.free()
+
+
+func _detail() -> void:
+	for c in _contract.cleanDetail:
+		check(SDK.clean_detail(c.input) == c.expect, "contract cleaning")
+	check(SDK.clean_detail("😀" + "á".repeat(3000)).length() == int(_contract.maxDetail), "scalar limit")
+	var sdk: Node = SDK.new()
+	sdk._started = true
+	sdk._dir = ProjectSettings.globalize_path("res://.godot/detail-%d" % Time.get_ticks_usec())
+	DirAccess.make_dir_recursive_absolute(sdk._dir)
+	sdk.error("crash", "critical", {hero = "mage"}, "one\r\n\tstack\u0001\u0002")
+	sdk.error("empty", "error", {}, "")
+	sdk.error("absent")
+	var saved: Array = JSON.parse_string(FileAccess.get_file_as_string(sdk._dir.path_join("mw_q")))
+	check(saved[0].detail == "one\n\tstack  " and saved[0].fields.hero == "mage", "saved clean detail and fields")
+	check(not saved[1].has("detail") and not saved[2].has("detail"), "omit empty and absent")
+	var batch: Dictionary = JSON.parse_string(sdk._next_batch().body)
+	check(batch.events[0].detail == saved[0].detail, "detail on wire")
 	sdk.free()

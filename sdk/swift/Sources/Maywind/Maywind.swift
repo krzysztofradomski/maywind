@@ -187,15 +187,22 @@ public enum Maywind {
 
 	/// An error, cut to 300 characters. It is written to disk at once, so a crash right after doesn't lose it.
 	public static func error(
-		_ message: String, severity: Severity = .error, fields: [String: MaywindField]? = nil
+		_ message: String, severity: Severity = .error, fields: [String: MaywindField]? = nil, detail: String? = nil
 	) {
 		guard let core = shared.value else { return }
 		core.push(
 			Event(
 				"error", name: String(String.UnicodeScalarView(message.unicodeScalars.prefix(Contract.maxMessage))), status: severity.rawValue,
-				fields: fields))
+				fields: fields, detail: detail))
 		core.save()
 	}
+
+	#if canImport(ObjectiveC)
+		/// Reports uncaught Foundation exceptions. Does not catch Swift errors, traps or signals.
+		public static func captureExceptions() {
+			ExceptionCapture.install()
+		}
+	#endif
 
 	/// `true`: stop sending and drop queued events, remembered across launches. `false`: start again.
 	public static func optOut(_ off: Bool = true) {
@@ -212,6 +219,32 @@ public enum Maywind {
 	}
 }
 
+#if canImport(ObjectiveC)
+	/// The process handler is installed once; keep the handler it replaces.
+	enum ExceptionCapture {
+		static let installed = Locked(false)
+		static let previous = Locked<NSUncaughtExceptionHandler?>(nil)
+
+		static func install() {
+			installed.update { installed in
+				guard !installed else { return }
+				previous.update { $0 = NSGetUncaughtExceptionHandler() }
+				NSSetUncaughtExceptionHandler { exception in
+					ExceptionCapture.report(exception)
+					ExceptionCapture.previous.value?(exception)
+				}
+				installed = true
+			}
+		}
+
+		static func report(_ exception: NSException) {
+			let message = [exception.name.rawValue, exception.reason].compactMap { $0 }.joined(separator: ": ")
+			Maywind.error(message, severity: .critical, detail: exception.callStackSymbols.joined(separator: "\n"))
+			Maywind.shared.value?.sendNow(within: 2)
+		}
+	}
+#endif
+
 // MARK: - The contract (sdk/wire.ts). The tests check every value here against sdk/contract.json.
 
 public enum Contract {
@@ -222,6 +255,7 @@ public enum Contract {
 	static let maxEvents = 100
 	static let maxQueue = 500
 	static let maxMessage = 300
+	static let maxDetail = 4000
 	static let maxFields = 16
 	static let maxFieldText = 100
 	static let flushInterval: TimeInterval = 10
@@ -292,6 +326,7 @@ struct Event: Codable, Equatable, Sendable {
 	var item: String?
 	var currency: String?
 	var fields: [String: MaywindField]?
+	var detail: String?
 	var ts: Int64 = 0
 	// The session and version it happened in: kept in the queue, left out of what is sent.
 	var s: String?
@@ -299,7 +334,7 @@ struct Event: Codable, Equatable, Sendable {
 
 	init(
 		_ type: String, name: String? = nil, status: String? = nil, value: Double? = nil, item: String? = nil,
-		currency: String? = nil, fields: [String: MaywindField]? = nil
+		currency: String? = nil, fields: [String: MaywindField]? = nil, detail: String? = nil
 	) {
 		self.type = type
 		self.name = name
@@ -308,6 +343,7 @@ struct Event: Codable, Equatable, Sendable {
 		self.item = item
 		self.currency = currency
 		self.fields = fields
+		self.detail = detail
 	}
 }
 
@@ -322,6 +358,17 @@ func isName(_ s: String) -> Bool {
 /// Control characters and line separators, which never belong in an error message.
 func isControl(_ c: Unicode.Scalar) -> Bool {
 	c.value <= 0x1F || (0x7F...0x9F).contains(c.value) || c.value == 0x2028 || c.value == 0x2029
+}
+
+/// Keep stack lines and tabs, normalize line endings, then bound Unicode scalars.
+func cleanDetail(_ text: String) -> String {
+	let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+		.replacingOccurrences(of: "\r", with: "\n")
+	let scalars = normalized.unicodeScalars.map { c -> Unicode.Scalar in
+		if c.value == 0x2028 || c.value == 0x2029 { return "\n" }
+		return isControl(c) && c != "\n" && c != "\t" ? " " : c
+	}
+	return String(String.UnicodeScalarView(scalars.prefix(Contract.maxDetail)))
 }
 
 /// Why the server would refuse this event, or nil when it is fine: `problem()` in sdk/wire.ts. The server refuses a
@@ -342,6 +389,7 @@ func problem(_ e: Event) -> String? {
 		s.unicodeScalars.allSatisfy { isControl($0) || $0.properties.isWhitespace || $0.value == 0xFEFF }
 	}
 	if type == "error", e.name.map(blank) ?? true { return "bad error message" }
+	if e.detail != nil && type != "error" { return "detail is only for errors" }
 	if type == "business" {
 		guard let v = e.value, v >= 0 else { return "business needs a value >= 0" }
 		let iso = { (c: String) in c.utf8.count == 3 && c.utf8.allSatisfy { $0 >= 65 && $0 <= 90 } }
@@ -591,6 +639,10 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 			return
 		}
 		var e = event
+		if let detail = e.detail {
+			let cleaned = cleanDetail(detail)
+			e.detail = cleaned.isEmpty ? nil : cleaned
+		}
 		if let fields = e.fields {
 			e.fields = fields.isEmpty ? nil : fields.mapValues { value in
 				if case .string(let text) = value {

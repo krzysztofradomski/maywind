@@ -3,6 +3,7 @@
 		"sdk/wire.ts",
 		"src/validate.ts",
 		"src/ingest.ts",
+		"src/fingerprint.ts",
 		"src/limit.ts",
 		"src/db.ts",
 		"src/index.ts",

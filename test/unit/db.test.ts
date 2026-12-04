@@ -82,6 +82,8 @@ test("append derives each install's first day and starting platform from its ear
 		item: null,
 		currency: null,
 		fields: null,
+		detail: null,
+		fp: null,
 		country: "PL",
 		ts,
 		day: new Date(ts).toISOString().slice(0, 10),
@@ -146,6 +148,8 @@ test("append writes nothing for a game that does not exist, so late events canno
 		item: null,
 		currency: null,
 		fields: null,
+		detail: null,
+		fp: null,
 		country: null,
 		ts: now,
 		day: today,
@@ -244,6 +248,8 @@ test("append stores JSON fields for bound and generated rows, readable only in t
 					currency: null,
 					country: null,
 					fields,
+					detail: null,
+					fp: null,
 					ts: now,
 					day: today,
 				},
@@ -262,4 +268,25 @@ test("append stores JSON fields for bound and generated rows, readable only in t
 		);
 		assert.deepEqual(await projectQuery(env.DB, "B", "SELECT fields FROM ev WHERE name = :name", { name }), []);
 	}
+});
+
+test("append stores error detail and fingerprint within the game", async () => {
+	const { validate } = await import("../../src/validate.ts");
+	const parsed = validate(
+		batch({}, { type: "error", name: "stored-stack", status: undefined, detail: "at spawn (game.js:1:2)" }),
+	);
+	if (typeof parsed === "string") assert.fail(parsed);
+	await append(
+		env.DB,
+		"A",
+		parsed.rows.map((row) => ({ ...row, country: null, fp: "0123456789abcdef" })),
+	);
+	assert.deepEqual(
+		await projectQuery(env.DB, "A", "SELECT detail, fp FROM ev WHERE name = :name", { name: "stored-stack" }),
+		[{ detail: "at spawn (game.js:1:2)", fp: "0123456789abcdef" }],
+	);
+	assert.deepEqual(
+		await projectQuery(env.DB, "B", "SELECT detail, fp FROM ev WHERE name = :name", { name: "stored-stack" }),
+		[],
+	);
 });

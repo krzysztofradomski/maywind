@@ -16,7 +16,10 @@ int main(void) {
 	maywind_earn("coins", 1, NULL, fields);
 	maywind_spend("coins", 1, NULL, fields);
 	maywind_ad("end", MAYWIND_AD_SHOW, NULL, NULL, fields);
-	maywind_error("oops", MAYWIND_ERROR, fields);
+	maywind_capture_panics();
+	maywind_capture_panics();
+	maywind_error("oops", MAYWIND_ERROR, fields, "at spawn\n\tat boss");
+	maywind_error("no detail", MAYWIND_ERROR, NULL, NULL);
 	maywind_fields_free(fields);
 	maywind_fields_free(NULL);
 	printf("%d %zu\n", maywind_init("", "1", NULL, NULL), maywind_variant("x", variant, sizeof variant));

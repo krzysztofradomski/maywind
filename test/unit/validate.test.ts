@@ -86,6 +86,7 @@ test("validate keeps only known fields and strips control characters from error 
 	assert.deepEqual(Object.keys(b.rows[0]).sort(), [
 		"currency",
 		"day",
+		"detail",
 		"fields",
 		"install_id",
 		"item",
@@ -302,4 +303,23 @@ test("the body cap fits 100 full-field events with six-byte JSON-escaped text wi
 	// Lone surrogates reserve the maximum six-byte JSON escape per character in fields, message and future detail.
 	assert.equal(Buffer.byteLength(JSON.stringify("\ud800")) - 2, 6);
 	assert.ok(bytes <= MAX_BODY_BYTES, `${bytes} bytes must fit within ${MAX_BODY_BYTES}`);
+});
+
+test("detail is only accepted as text on errors and cleaned without losing stack lines", () => {
+	assert.equal(problem({ type: "design", name: "x", detail: "stack" }), "detail is only for errors");
+	for (const detail of [null, 1, {}, []])
+		assert.equal(validate(batch({}, { type: "error", name: "x", status: undefined, detail }), now), "bad detail");
+	const row = accepted(
+		batch(
+			{},
+			{
+				type: "error",
+				name: "x",
+				status: undefined,
+				detail: " a\r\nb\rc\u2028d\u2029\t\n\u0000\u0001\u007f\u0085" + "x".repeat(4100),
+			},
+		),
+	).rows[0];
+	assert.equal(Reflect.get(row, "detail"), (" a\nb\nc\nd\n\t\n    " + "x".repeat(4100)).slice(0, 4000));
+	assert.equal(Reflect.get(accepted(batch()).rows[0], "detail"), null);
 });

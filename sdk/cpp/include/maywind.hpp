@@ -101,8 +101,9 @@ inline void ad(const std::string &placement, AdAction action, std::optional<std:
 			   std::optional<double> revenue = std::nullopt, const Fields *fields = nullptr) {
 	maywind_ad(placement.c_str(), static_cast<int>(action), detail::or_null(network), detail::or_null(revenue), fields ? fields->get() : nullptr);
 }
-inline void error(const std::string &message, Severity severity = Severity::Error, const Fields *fields = nullptr) {
-	maywind_error(message.c_str(), static_cast<int>(severity), fields ? fields->get() : nullptr);
+inline void error(const std::string &message, Severity severity = Severity::Error, const Fields *fields = nullptr,
+				  std::optional<std::string> stack = std::nullopt) {
+	maywind_error(message.c_str(), static_cast<int>(severity), fields ? fields->get() : nullptr, detail::or_null(stack));
 }
 
 /// A remote config value, or `fallback` when the key isn't set, nothing has arrived yet, or it is another type.
@@ -151,6 +152,9 @@ inline ConfigListener on_config(std::function<void()> f) {
 inline std::optional<std::string> variant(const std::string &experiment) {
 	return detail::read([&](char *out, size_t cap) { return maywind_variant(experiment.c_str(), out, cap); });
 }
+
+/// Opt in to Rust panic reporting; this does not catch C++ exceptions or native crashes.
+inline void capture_panics() { maywind_capture_panics(); }
 
 inline void flush() { maywind_flush(); }
 inline void opt_out(bool off = true) { maywind_opt_out(off); }

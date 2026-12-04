@@ -7,6 +7,7 @@ import { MAX_BODY_BYTES, PATHS } from "../sdk/wire.ts";
 import { liveConfig } from "./config.ts";
 import { append } from "./db.ts";
 import { DEMO_ID } from "./demo.ts";
+import { fingerprint } from "./fingerprint.ts";
 import { allowed, EVENTS } from "./limit.ts";
 import { validate } from "./validate.ts";
 
@@ -82,7 +83,13 @@ async function events(req: Request, env: Env): Promise<Response> {
 	await append(
 		env.DB,
 		projectId,
-		batch.rows.map((r) => ({ ...r, country })),
+		await Promise.all(
+			batch.rows.map(async (r) => ({
+				...r,
+				country,
+				fp: r.type === "error" ? await fingerprint(r.name!, r.detail) : null,
+			})),
+		),
 		batch.ab.map(([experiment, variant]) => ({
 			experiment,
 			variant,

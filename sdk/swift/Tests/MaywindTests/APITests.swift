@@ -2,8 +2,12 @@
 // test/unit/contract.test.ts checks this file names each of them.
 
 import Foundation
-import Maywind
+@testable import Maywind
 import Testing
+
+#if canImport(ObjectiveC)
+	let chainedExceptions = Locked(0)
+#endif
 
 @Test func everyCallInTheAPITable() async throws {
 	// Calls before start do nothing.
@@ -28,7 +32,8 @@ import Testing
 	Maywind.earn("coins", 50, from: "level_reward", fields: fields)
 	Maywind.spend("coins", 20, fields: fields)
 	Maywind.ad("level_end", .reward, network: "admob", revenue: 0.01, fields: fields)
-	Maywind.error("Boss fight crashed", severity: .critical, fields: fields)
+	Maywind.error("Boss fight crashed", severity: .critical, fields: fields, detail: "at boss()")
+
 	Maywind.onConfig {}.stop()
 	#expect(Maywind.config("missing", default: Int(7)) == 7)
 	#expect(Maywind.variant("nothing_running") == nil)
@@ -46,6 +51,19 @@ import Testing
 	let message = bounded.last!["name"] as! String
 	#expect(message.unicodeScalars.count == 300)
 	#expect(message == String(String.UnicodeScalarView(combining.unicodeScalars.prefix(300))))
+	#if canImport(ObjectiveC)
+		let previous = NSGetUncaughtExceptionHandler()
+		NSSetUncaughtExceptionHandler { _ in chainedExceptions.update { $0 += 1 } }
+		Maywind.captureExceptions()
+		Maywind.captureExceptions()
+		let exception = NSException(name: .init("BossException"), reason: "missing enemy", userInfo: nil)
+		NSGetUncaughtExceptionHandler()?(exception)
+		#expect(chainedExceptions.value == 1, "the previous handler runs once after two installs")
+		let captured = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("mw_q"))) as! [[String: Any]]
+		#expect(captured.last?["name"] as? String == "BossException: missing enemy")
+		#expect(captured.last?["status"] as? String == "critical")
+		NSSetUncaughtExceptionHandler(previous)
+	#endif
 	#expect(!Maywind.isOptedOut())
 	Maywind.optOut(true)
 	#expect(Maywind.isOptedOut())

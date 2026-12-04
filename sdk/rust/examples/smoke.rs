@@ -21,7 +21,7 @@ fn main() {
 	maywind::earn("coins", 50.0, Some("level_reward"), None);
 	maywind::spend("coins", 20.0, Some("powerup"), None);
 	maywind::ad("level_end", AdAction::Show, Some("admob"), Some(0.01), None);
-	maywind::error("Smoke test error", Severity::Warning, None);
+	maywind::error("Smoke test error", Severity::Warning, None, None);
 	println!("variant={}", maywind::variant("smoke_test").unwrap_or_default());
 	println!("speed={}", maywind::config("speed", 0.0));
 	maywind::shutdown();

@@ -56,9 +56,34 @@ maywind::error("Boss fight crashed", maywind::Severity::Critical); // Info | War
 Names are letters, digits and `_ . : / -`, up to 64 characters; an event that breaks a rule is dropped. Error
 messages are cut to 300 characters and written to disk at once.
 
+## Errors
+
+```cpp
+maywind::error("Boss fight crashed", maywind::Severity::Critical, nullptr, "at spawn\n\tat boss");
+maywind::capture_panics(); // opt in once; later calls do nothing
+```
+
+`error(message, severity, fields, detail)` keeps fields third and adds optional detail fourth (default
+`std::nullopt`). Detail keeps newlines and tabs, turns CRLF, CR and Unicode line separators into newlines,
+replaces other control characters with spaces, then cuts to 4000 Unicode scalars. Absent and empty detail are
+omitted. Errors are written to disk at once.
+
+In C, pass a NUL-terminated UTF-8 detail string, or `NULL` as the new fourth argument:
+
+```c
+maywind_error("Boss fight crashed", MAYWIND_CRITICAL, NULL, "at spawn\n\tat boss");
+maywind_capture_panics();
+```
+
+Both capture functions install the Rust SDK's panic hook. It reports Rust panic messages as critical errors with
+a forced backtrace, makes a best-effort disk save for the next launch, then calls the previous hook. It respects
+opt-out, skips busy SDK locks and tolerates failed writes; it does not send synchronously. A panic cannot unwind
+across the C boundary: this covers Rust panics inside the library or Rust code linking it, not C++ exceptions,
+signals or native crashes. The previous hook keeps its own behavior, including terminating the process.
+
 ## Event fields
 
-Each C++ event call takes an optional final `const maywind::Fields*` (defaults to `nullptr`):
+Each C++ event call takes an optional `const maywind::Fields*` (defaults to `nullptr`); `error` takes detail after it:
 
 ```cpp
 maywind::Fields fields;
@@ -72,8 +97,8 @@ booleans. Invalid fields drop the event with a warning. Strings are sent unchang
 limit to 100 characters.
 
 In C, use `maywind_fields_new`, `maywind_fields_str`, `maywind_fields_num`, `maywind_fields_bool` and
-`maywind_fields_free`. Setters copy strings and replace values with the same name. Every C event takes a final
-`const maywind_fields*`; pass `NULL` for none. Do not mutate or free a handle while another thread uses it:
+`maywind_fields_free`. Setters copy strings and replace values with the same name. Every C event takes
+`const maywind_fields*`; pass `NULL` for none. `maywind_error` takes optional detail after fields. Do not mutate or free a handle while another thread uses it:
 
 ```c
 maywind_fields *fields = maywind_fields_new();

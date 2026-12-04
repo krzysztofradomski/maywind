@@ -74,6 +74,17 @@ the whole event with the usual warning. Fields travel as a JSON object and stay 
 SDK replaces each run of control characters in string values with one space, then cuts to 100 Unicode scalars
 before queueing. The server also cleans and cuts string values. Omit `fields` for existing calls.
 
+## Errors
+
+`Maywind.error(message, severity: .error, fields: nil, detail: nil)` accepts optional stack detail after fields.
+Detail keeps newlines and tabs; CRLF, CR and Unicode line separators become newlines, other control characters
+become individual spaces, and the result is cut to 4000 Unicode scalars. Missing or empty detail is omitted.
+
+On Apple platforms, call `Maywind.captureExceptions()` to report uncaught Foundation exceptions as critical errors:
+the name and reason form the message, with `callStackSymbols` as detail. It installs once, saves immediately,
+waits up to two seconds to flush, then calls the previous handler. This covers NSException, not Swift errors,
+`fatalError`, traps or signals. It is unavailable on platforms without NSException.
+
 ## Remote config and A/B tests
 
 ```swift

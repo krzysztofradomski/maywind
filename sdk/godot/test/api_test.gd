@@ -28,7 +28,7 @@ func run(t) -> void:
 	maywind.earn("coins", 50, "level_reward", fields)
 	maywind.spend("coins", 20, null, fields)
 	maywind.ad("level_end", "reward", "admob", 0.01, fields)
-	maywind.error("Boss fight crashed", "critical", fields)
+	maywind.error("Boss fight crashed", "critical", fields, "at boss()")
 	for e in maywind._queue.slice(-7):
 		t.check(e.fields == fields, "each event call forwards fields")
 	t.check(maywind.config("missing", 7) == 7, "a missing key's fallback")

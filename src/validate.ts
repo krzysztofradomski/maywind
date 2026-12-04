@@ -2,6 +2,7 @@
 // The rules the SDK must also follow (names, platforms, statuses, batch size) live in sdk/wire.ts.
 import {
 	CONTROL,
+	cleanDetail,
 	type Fields,
 	isPlatform,
 	isRuntime,
@@ -25,7 +26,7 @@ const MAX_SKEW_MS = 3600 * 1000;
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
 const VERSION = /^[A-Za-z0-9._+-]{1,32}$/;
 
-type Row = Omit<EventRow, "country">; // the country comes from the request, not the payload
+type Row = Omit<EventRow, "country" | "fp">; // the country comes from the request, not the payload
 
 export type Batch = { key: string; rows: Row[]; ab: [experiment: string, variant: string][] };
 
@@ -64,7 +65,7 @@ export function validate(body: unknown, now = Date.now()): Batch | string {
 	const rows: Row[] = [];
 	for (const e of b.events as unknown[]) {
 		if (!e || typeof e !== "object") return "bad event";
-		const { type, name, status, value, item, currency, fields, ts } = e as Record<string, unknown>;
+		const { type, name, status, value, item, currency, fields, detail, ts } = e as Record<string, unknown>;
 		const why = problem(e as Record<string, unknown>);
 		// The order below matches what games have always been told: type, then time, then the rest.
 		if (why === "bad event type") return why;
@@ -88,6 +89,7 @@ export function validate(body: unknown, now = Date.now()): Batch | string {
 			value: typeof value === "number" ? value : null,
 			item: typeof item === "string" ? item : null,
 			currency: c,
+			detail: typeof detail === "string" ? cleanDetail(detail) : null,
 			fields:
 				fields && Object.keys(fields).length
 					? JSON.stringify(

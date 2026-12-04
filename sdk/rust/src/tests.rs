@@ -30,6 +30,7 @@ fn the_constants_are_the_contracts() {
 	assert_eq!(c["maxEvents"], MAX_EVENTS);
 	assert_eq!(c["maxQueue"], MAX_QUEUE);
 	assert_eq!(c["maxMessage"], MAX_MESSAGE);
+	assert_eq!(c["maxDetail"], MAX_DETAIL);
 	assert_eq!(c["maxFields"], MAX_FIELDS);
 	assert_eq!(c["maxFieldText"], MAX_FIELD_TEXT);
 	assert_eq!(c["flushIntervalMs"], FLUSH_INTERVAL.as_millis() as u64);
@@ -86,13 +87,24 @@ fn it_judges_every_event_as_the_ts_sdk_does() {
 		// same field deserializer refuses those contract cases, then judge representable events.
 		let mut raw = case["event"].clone();
 		let fields = raw.as_object_mut().unwrap().remove("fields");
+		let detail = raw.as_object_mut().unwrap().remove("detail");
 		let mut e: Event = serde_json::from_value(raw).expect("an event");
-		let got = match fields.map(serde_json::from_value::<Fields>).transpose() {
-			Ok(fields) => {
-				e.fields = fields;
-				problem(&e)
+		let got = match detail.map(serde_json::from_value::<String>).transpose() {
+			Err(_) => Some(if e.kind == "error" {
+				"bad detail"
+			} else {
+				"detail is only for errors"
+			}),
+			Ok(detail) => {
+				e.detail = detail;
+				match fields.map(serde_json::from_value::<Fields>).transpose() {
+					Ok(fields) => {
+						e.fields = fields;
+						problem(&e)
+					}
+					Err(_) => Some("bad field value"),
+				}
 			}
-			Err(_) => Some("bad field value"),
 		};
 		assert_eq!(got, case["expect"].as_str(), "{}", case["event"]);
 	}
@@ -543,4 +555,50 @@ fn field_controls_are_collapsed_before_cutting() {
 		let e = Event::new("design").name("pick").fields(Some(&fields));
 		assert_eq!(serde_json::to_value(e).unwrap()["fields"]["text"], " abc");
 	}
+}
+
+#[test]
+fn detail_cleaning_matches_the_contract_and_counts_unicode_scalars() {
+	for case in contract()["cleanDetail"].as_array().expect("cleaning cases") {
+		assert_eq!(clean_detail(case["input"].as_str().unwrap()), case["expect"]);
+	}
+	assert_eq!(clean_detail(&"😀".repeat(MAX_DETAIL + 1)), "😀".repeat(MAX_DETAIL));
+	let controls: String = (0..=0x9f)
+		.filter_map(char::from_u32)
+		.filter(|c| is_control(*c))
+		.collect();
+	assert_eq!(clean_detail(&controls), " ".repeat(9) + "\t\n  \n" + &" ".repeat(51));
+	for detail in [None, Some("")] {
+		let e = Event::new("error").name("boom").detail(detail);
+		assert!(serde_json::to_value(e).unwrap().get("detail").is_none());
+	}
+}
+
+#[test]
+fn panic_reporting_skips_a_held_lock_and_failed_storage_without_panicking() {
+	let dir = temp_dir();
+	let core = Core::open(Options {
+		key: "pk_panic".into(),
+		version: "1".into(),
+		data_dir: Some(dir.clone()),
+		..Options::default()
+	})
+	.unwrap();
+	let held = lock(&core.state);
+	core.report_panic("held lock");
+	drop(held);
+	assert_eq!(kinds(&core), ["session_start"]);
+	fs::remove_dir_all(&dir).unwrap();
+	core.report_panic("storage unavailable");
+	assert_eq!(kinds(&core), ["session_start", "error"]);
+	let st = lock(&core.state);
+	assert!(
+		st.queue
+			.last()
+			.unwrap()
+			.e
+			.detail
+			.as_ref()
+			.is_some_and(|s| !s.is_empty())
+	);
 }

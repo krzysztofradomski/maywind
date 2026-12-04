@@ -34,6 +34,7 @@ const CONFIG_PATH := "/v1/c"
 const MAX_EVENTS := 100
 const MAX_QUEUE := 500
 const MAX_MESSAGE := 300
+const MAX_DETAIL := 4000
 const MAX_FIELDS := 16
 const MAX_FIELD_TEXT := 100
 const FLUSH_INTERVAL_MS := 10000
@@ -171,8 +172,11 @@ func ad(
 
 
 ## An error, cut to 300 characters: severity "info", "warning", "error" or "critical". Written to disk at once.
-func error(message: String, severity: String = "error", fields: Dictionary = {}) -> void:
-	_push({type = "error", name = message.substr(0, MAX_MESSAGE), status = severity, fields = fields})
+func error(message: String, severity: String = "error", fields: Dictionary = {}, detail: String = "") -> void:
+	var e := {type = "error", name = message.substr(0, MAX_MESSAGE), status = severity, fields = fields}
+	if not detail.is_empty():
+		e.detail = clean_detail(detail)
+	_push(e)
 	_save()
 
 
@@ -275,6 +279,11 @@ func problem(e: Dictionary) -> String:
 			return "bad status"
 	if type == "error" and (not (event_name is String) or _blank(event_name)):
 		return "bad error message"
+	if e.has("detail"):
+		if type != "error":
+			return "detail is only for errors"
+		if not e.detail is String:
+			return "bad detail"
 	if type == "business":
 		if not number or value < 0:
 			return "business needs a value >= 0"
@@ -285,6 +294,23 @@ func problem(e: Dictionary) -> String:
 	if type == "perf" and (not number or value < 0):
 		return "perf needs a value >= 0"
 	return _fields_problem(e.fields) if e.has("fields") else ""
+
+
+## Keep stack lines and tabs; Godot strings are indexed by Unicode scalar.
+static func clean_detail(text: String) -> String:
+	var normalized := text.replace("\r\n", "\n").replace("\r", "\n")
+	var cleaned := ""
+	for i in normalized.length():
+		if cleaned.length() == MAX_DETAIL:
+			break
+		var c := normalized.unicode_at(i)
+		if c in [0x2028, 0x2029]:
+			cleaned += "\n"
+		elif (c < 0x20 and c not in [9, 10]) or (c >= 0x7F and c <= 0x9F):
+			cleaned += " "
+		else:
+			cleaned += normalized[i]
+	return cleaned
 
 
 func _fields_problem(fields: Variant) -> String:

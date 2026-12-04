@@ -51,16 +51,33 @@ maywind::purchase("coin_pack", 1.99, "USD", Some("shop"), None);    // real mone
 maywind::earn("coins", 50.0, Some("level_reward"), None);           // in-game currency in
 maywind::spend("coins", 200.0, Some("powerup"), None);              // and out
 maywind::ad("level_end", AdAction::Show, Some("admob"), Some(0.01), None); // Show | Click | Reward | Fail
-maywind::error("Boss fight crashed", Severity::Critical, None);     // Info | Warning | Error | Critical
+maywind::error("Boss fight crashed", Severity::Critical, None, None);     // Info | Warning | Error | Critical
 ```
 
 Names are letters, digits and `_ . : / -`, up to 64 characters; an event that breaks a rule is dropped with a
 `log::warn!`. Error messages are cut to 300 characters and written to disk at once, so a crash right after doesn't
 lose them.
 
+## Errors
+
+```rust
+maywind::error("Boss fight crashed", Severity::Critical, None, Some("at spawn\n\tat boss"));
+maywind::capture_panics(); // opt in once; later calls do nothing
+```
+
+`error(message, severity, fields, detail)` writes to disk at once. Detail keeps newlines and tabs, turns CRLF,
+CR and Unicode line separators into newlines, replaces other control characters with spaces, then cuts to
+4000 Unicode scalars. `None` and empty detail are omitted.
+
+The panic hook reports the panic message at severity `Critical` with a forced Rust backtrace, then calls the
+previous hook. It respects opt-out and makes a best-effort disk save for the next launch; a busy SDK lock or
+failed write may prevent saving. It does not send synchronously or catch native crashes. The previous hook
+keeps its own behavior, including terminating the process. Rust callers now pass `None` as the fourth argument
+when they have no detail.
+
 ## Event fields
 
-Each event call takes a final `Option<&Fields>` (`None` for no fields):
+Each event call takes `Option<&Fields>` (`None` for no fields); `error` takes optional detail after it:
 
 ```rust
 let fields = maywind::Fields::from([

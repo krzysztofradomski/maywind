@@ -6,12 +6,14 @@
 
 import { writeFileSync } from "node:fs";
 import {
+	cleanDetail,
 	DEFAULT_ENDPOINT,
 	EVENT_TYPES,
 	type Experiment,
 	FLUSH_INTERVAL_MS,
 	leadingRun,
 	MAX_BODY_BYTES,
+	MAX_DETAIL,
 	MAX_EVENTS,
 	MAX_EXPERIMENTS,
 	MAX_FIELD_TEXT,
@@ -38,11 +40,17 @@ type Event = {
 	item?: string;
 	currency?: string;
 	fields?: unknown;
+	detail?: unknown;
 };
 
 // One event per branch of problem(), and the edges of each rule. (NaN and infinity can't be written in JSON: each
 // SDK tests those in its own unit tests.)
 const EVENTS: Event[] = [
+	{ type: "design", name: "x", detail: "stack" },
+	{ type: "error", name: "boom", detail: 1 },
+	{ type: "error", name: "boom", detail: null },
+	{ type: "error", name: "boom", detail: "" },
+	{ type: "error", name: "boom", detail: "Error\n\tat spawn (game.js:1:2)" },
 	{
 		type: "design",
 		name: "x",
@@ -189,6 +197,15 @@ export const API: {
 	note?: string;
 }[] = [
 	{ ts: "init", rust: "init", swift: "start", godot: "start", cpp: "init" },
+	{
+		ts: "init.errors",
+		rust: "capture_panics",
+		swift: "captureExceptions",
+		godot: "-",
+		cpp: "capture_panics",
+		why: "GDScript has no hook for script errors",
+		note: "TS init({ errors?: boolean }) defaults true in browsers; Rust and C++ capture_panics() and Swift captureExceptions() opt in to native capture",
+	},
 	{ ts: "ready", rust: "wait_ready", swift: "ready", godot: "config_ready", cpp: "wait_ready" },
 	{ ts: "config", rust: "config", swift: "config", godot: "config", cpp: "config" },
 	{ ts: "onConfig", rust: "on_config", swift: "onConfig", godot: "config_changed", cpp: "on_config" },
@@ -248,7 +265,7 @@ export const API: {
 		swift: "error",
 		godot: "error",
 		cpp: "error",
-		note: FIELDS_NOTE,
+		note: `${FIELDS_NOTE}; optional detail; TS error(message, severity = "error", fields?, detail?) keeps existing callers working`,
 	},
 	{ ts: "optOut", rust: "opt_out", swift: "optOut", godot: "opt_out", cpp: "opt_out" },
 	{ ts: "isOptedOut", rust: "is_opted_out", swift: "isOptedOut", godot: "is_opted_out", cpp: "is_opted_out" },
@@ -305,6 +322,12 @@ export function contract() {
 		maxBodyBytes: MAX_BODY_BYTES,
 		maxQueue: MAX_QUEUE,
 		maxMessage: MAX_MESSAGE,
+		maxDetail: MAX_DETAIL,
+		cleanDetail: [
+			"Error\r\n\tat spawn (game.js:1:2)\u0000\rnext\u2028last\u2029end",
+			"\t\n\u0001\u007f\u0085",
+			"x".repeat(MAX_DETAIL + 1),
+		].map((input) => ({ input, expect: cleanDetail(input) })),
 		flushIntervalMs: FLUSH_INTERVAL_MS,
 		newSessionAfterMs: NEW_SESSION_AFTER_MS,
 		storage: STORAGE,

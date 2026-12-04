@@ -246,3 +246,27 @@ test("a 100-event batch with 16 full fields per event is accepted", async () => 
 	assert.equal((await post(batch({ events }))).status, 204);
 	assert.equal(await count("A"), before + 100);
 });
+
+test("errors store cleaned detail and a server fingerprint, other events store neither", async () => {
+	const { fingerprint } = await import("../../src/fingerprint.ts");
+	const detail = "Error: boom\r\nat spawn (game.js:10:3)\u0000";
+	assert.equal(
+		(await post(batch({}, { type: "error", name: "detail-error", status: undefined, detail, fp: "forged" }))).status,
+		204,
+	);
+	const row = await oneRow<{ detail: string; fp: string }>(
+		"SELECT detail, fp FROM events WHERE project_id = 'A' AND name = 'detail-error'",
+	);
+	assert.equal(row.detail, "Error: boom\nat spawn (game.js:10:3) ");
+	assert.equal(row.fp, await fingerprint("detail-error", row.detail));
+	assert.equal((await post(batch({}, { type: "error", name: "no-detail-error", status: undefined }))).status, 204);
+	assert.equal(
+		(await oneRow<{ fp: string }>("SELECT fp FROM events WHERE project_id = 'A' AND name = 'no-detail-error'")).fp,
+		await fingerprint("no-detail-error", null),
+	);
+	assert.equal((await post(batch({}, { type: "design", name: "no-detail-design", fp: "forged" }))).status, 204);
+	assert.deepEqual(await oneRow("SELECT detail, fp FROM events WHERE project_id = 'A' AND name = 'no-detail-design'"), {
+		detail: null,
+		fp: null,
+	});
+});

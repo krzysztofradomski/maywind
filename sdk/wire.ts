@@ -26,6 +26,8 @@ export const FLUSH_INTERVAL_MS = 10_000;
 export const NEW_SESSION_AFTER_MS = 5 * 60 * 1000;
 /** Error messages are cut to this many characters. */
 export const MAX_MESSAGE = 300;
+/** Error detail keeps stack lines and is cut to this many characters. */
+export const MAX_DETAIL = 4000;
 /** What an SDK keeps between launches, under these names: localStorage keys on the web, file names elsewhere. */
 export const STORAGE = { queue: "mw_q", install: "mw_id", optOut: "mw_off", config: "mw_cfg", ab: "mw_ab" } as const;
 
@@ -57,6 +59,14 @@ export type Severity = (typeof STATUS.error)[number];
 // Characters that never belong in an error message: control characters and line separators.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what this finds
 export const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
+/** Preserve stack lines and tabs, normalize line endings, and remove other controls before cutting. */
+export const cleanDetail = (s: string): string =>
+	s
+		.replace(/\r\n?|[\u2028\u2029]/g, "\n")
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: strip controls while preserving stack lines and tabs
+		.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, " ")
+		.slice(0, MAX_DETAIL);
+
 export const EVENT_TYPES = [
 	"session_start",
 	"session_end",
@@ -81,8 +91,9 @@ export const problem = (e: {
 	item?: unknown;
 	currency?: unknown;
 	fields?: unknown;
+	detail?: unknown;
 }): string | null => {
-	const { type, name, status, value, item, currency, fields } = e;
+	const { type, name, status, value, item, currency, fields, detail } = e;
 	if (typeof type !== "string" || !EVENT_TYPES.includes(type)) return "bad event type";
 	if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value))) return "bad value";
 	if (item !== undefined && (typeof item !== "string" || !NAME.test(item))) return "bad item";
@@ -96,6 +107,10 @@ export const problem = (e: {
 	)
 		return "bad status";
 	if (type === "error" && (typeof name !== "string" || !name.replace(CONTROL, " ").trim())) return "bad error message";
+	if (detail !== undefined) {
+		if (type !== "error") return "detail is only for errors";
+		if (typeof detail !== "string") return "bad detail";
+	}
 	if (type === "business") {
 		if (typeof value !== "number" || value < 0) return "business needs a value >= 0";
 		if (typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency)) return "business needs an ISO 4217 currency";
@@ -131,6 +146,7 @@ export type WireEvent = {
 	item?: string;
 	currency?: string;
 	fields?: Fields;
+	detail?: string;
 	ts: number;
 };
 export type WireBatch = {

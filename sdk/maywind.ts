@@ -24,6 +24,7 @@
 import {
 	type AdAction,
 	CONTROL,
+	cleanDetail,
 	DEFAULT_ENDPOINT,
 	type Fields,
 	FLUSH_INTERVAL_MS,
@@ -51,6 +52,7 @@ export type Options = {
 	version: string;
 	endpoint?: string; // your deployment; default https://in.maywind.app
 	flushInterval?: number; // ms, default 10000
+	errors?: boolean; // capture uncaught browser errors and rejections; default true
 	performance?: boolean; // measure web vitals, load time and frame rate; default true
 };
 
@@ -403,7 +405,7 @@ function onVisibility() {
 export function init(o: Options): void {
 	if (opts) return;
 	if (!o.key || !o.version) throw new Error("maywind.init needs key and version");
-	opts = { endpoint: DEFAULT_ENDPOINT, flushInterval: FLUSH_INTERVAL_MS, performance: true, ...o };
+	opts = { endpoint: DEFAULT_ENDPOINT, flushInterval: FLUSH_INTERVAL_MS, performance: true, errors: true, ...o };
 	where = detect();
 	opts.endpoint = opts.endpoint.replace(/\/+$/, "");
 	// ponytail: one saved queue per game, so two open tabs can both send what one of them saved. Key it per tab if that shows up.
@@ -421,10 +423,43 @@ export function init(o: Options): void {
 	}
 	startSession();
 	if (opts.performance) measure();
+	if (opts.errors && typeof window !== "undefined") captureErrors();
 	setInterval(flush, opts.flushInterval);
 	addEventListener("pagehide", flushNow);
 	document.addEventListener("visibilitychange", onVisibility);
 	void loadConfig().then(flush);
+}
+
+// A rolling minute shared by both listeners. Catch reporting failures, including getters on rejection reasons,
+// so they cannot escape into the browser's error handlers and report themselves again.
+function captureErrors() {
+	let reporting = false;
+	let times: number[] = [];
+	const capture = (read: () => { message: string; stack?: unknown }) => {
+		if (reporting || optedOut()) return;
+		reporting = true;
+		try {
+			const now = Date.now();
+			times = times.filter((time) => now - time < 60_000);
+			if (times.length >= 10) return;
+			times.push(now);
+			const { message, stack } = read();
+			error(message, "error", undefined, typeof stack === "string" ? stack : undefined);
+		} catch {
+			/* reporting must never become another uncaught error */
+		} finally {
+			reporting = false;
+		}
+	};
+	window.addEventListener("error", (event) => capture(() => ({ message: event.message, stack: event.error?.stack })));
+	window.addEventListener("unhandledrejection", (event) =>
+		capture(() => {
+			// Rejection reasons can be any value; only strings from message/stack go on the wire.
+			const reason: unknown = event.reason;
+			const value = reason as { message?: unknown; stack?: unknown } | null | undefined;
+			return { message: typeof value?.message === "string" ? value.message : String(reason), stack: value?.stack };
+		}),
+	);
 }
 
 // --- events
@@ -464,8 +499,15 @@ export function ad(
 	push({ type: "ad", name: placement, status: action, value: o.revenue, item: o.network, fields });
 }
 
-export function error(message: string, severity: Severity = "error", fields?: Fields): void {
-	push({ type: "error", name: String(message).slice(0, MAX_MESSAGE), status: severity, fields });
+/** Report an error; fields keeps its original third position, with optional stack detail fourth. */
+export function error(message: string, severity: Severity = "error", fields?: Fields, detail?: string): void {
+	push({
+		type: "error",
+		name: String(message).slice(0, MAX_MESSAGE),
+		status: severity,
+		fields,
+		detail: detail === undefined ? undefined : cleanDetail(detail),
+	});
 }
 
 /** true: stop sending and drop queued events (remembered). false: resume. */

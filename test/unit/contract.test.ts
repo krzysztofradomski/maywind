@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { API, contract, PORT_API_TESTS } from "../../scripts/contract.ts";
-import { leadingRun, PLATFORMS, problem, RUNTIMES, variantFor } from "../../sdk/wire.ts";
+import { cleanDetail, leadingRun, PLATFORMS, problem, RUNTIMES, variantFor } from "../../sdk/wire.ts";
 
 test("sdk/contract.json is what scripts/contract.ts writes from sdk/wire.ts (run `pnpm run contract`)", () => {
 	assert.deepEqual(JSON.parse(readFileSync("sdk/contract.json", "utf8")), contract());
@@ -31,7 +31,7 @@ test("the contract's cases are the TS SDK's own answers", () => {
 test("every export of the TS SDK has a row in the API table, and every row names one", async () => {
 	const sdk: Record<string, unknown> = await import("../../public/sdk/maywind.js");
 	const exported = Object.keys(sdk).sort();
-	const rows = API.map((r) => r.ts).filter((n) => n !== "-");
+	const rows = API.map((r) => r.ts).filter((n) => n !== "-" && !n.includes("."));
 	assert.deepEqual([...rows].sort(), exported, "rows for exactly the SDK's exports");
 	assert.equal(new Set(rows).size, rows.length, "one row each");
 	for (const r of API.filter((r) => r.ts === "-"))
@@ -61,4 +61,22 @@ test("the contract records the field limit, validation cases and optional fields
 		);
 	for (const call of ["progress", "design", "purchase", "earn", "spend", "ad", "error"])
 		assert.match(c.api.find((row) => row.ts === call)?.note ?? "", /optional fields/);
+});
+
+test("the error contract includes detail cleaning, validation and automatic capture APIs", () => {
+	const c = contract();
+	assert.equal(Reflect.get(c, "maxDetail"), 4000);
+	assert.ok(c.problem.some((x) => x.expect === "detail is only for errors"));
+	assert.ok(c.problem.some((x) => x.expect === "bad detail"));
+	const cases = Reflect.get(c, "cleanDetail") as { input: string; expect: string }[];
+	assert.ok(cases.length > 0);
+	for (const x of cases) assert.equal(cleanDetail(x.input), x.expect);
+	assert.equal(cases[0].expect, "Error\n\tat spawn (game.js:1:2) \nnext\nlast\nend");
+	const row = c.api.find((r) => r.ts === "init.errors");
+	assert.equal(row?.rust, "capture_panics");
+	assert.equal(row?.cpp, "capture_panics");
+	assert.equal(row?.swift, "captureExceptions");
+	assert.equal(row?.godot, "-");
+	assert.match(row?.why ?? "", /GDScript has no hook for script errors/);
+	assert.match(c.api.find((r) => r.ts === "error")?.note ?? "", /detail/);
 });
