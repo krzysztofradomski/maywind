@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { afterEach, test } from "node:test";
 import { DEMO_PERIODS, type DemoIndex, demoApi, demoKey, demoLive } from "../../admin/src/demo.ts";
 import { addDays, type Filters, query } from "../../admin/src/lib.ts";
-import { DEMO_RETENTION, OVERVIEW, PRESETS } from "../../admin/src/presets.ts";
+import { DEMO_RETENTION, demoCharts, OVERVIEW, PRESETS } from "../../admin/src/presets.ts";
 import { SEGMENTS as BREAKDOWNS, METRIC } from "../../src/catalogue.ts";
 import type { HealthReport, SeriesResult, Summary, TableResult } from "../../src/metrics.ts";
 
@@ -93,6 +93,10 @@ test("the build makes an answer for every chart on every dashboard, for each per
 					assert.equal(compared.days.at(-1), before.to, "the period before ends where this one starts");
 				}
 			}
+			// Explore: every metric and breakdown it offers a visitor (the funnel and retention are checked below).
+			for (const [metric, dims] of demoCharts())
+				for (const dim of dims)
+					if (!METRIC[metric].needs) has(`/games/demo/metrics/${metric}?${query(now, { dim: dim ?? undefined })}`);
 			// The Add a chart drawer's retention from an event, for the pairs the demo has answers for.
 			for (const { start, back } of DEMO_RETENTION) {
 				const extra = { start: JSON.stringify(start), back: JSON.stringify(back) };

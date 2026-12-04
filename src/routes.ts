@@ -235,7 +235,8 @@ export const ROUTES: Route[] = [
 		path: "/games/:game/dashboards/:dashboard",
 		body: {
 			name: "Dashboard name, truncated to 60 characters; defaults to Untitled.",
-			layout: "Array of up to 40 widgets, each with a known metric; at most 32000 serialized characters.",
+			layout:
+				"Array of up to 40 widgets, each with a known metric; at most 32000 serialized characters. A widget may also hold what a metric request takes: dim, event, field, grain (day or hour), funnel (a saved funnel's id; the custom funnel needs one), start and back (event matchers of at most 1 KB; retention from an event needs both), segment (a saved segment's id) and segments (up to 4 saved segments' ids, compared side by side). Ids are letters, digits and _ . : / - (up to 64).",
 			position: "Numeric sort position; defaults to 0.",
 		},
 		need: "analyse",

@@ -5,7 +5,20 @@ import { test } from "node:test";
 import { can, type Principal, type Role, userSession } from "../../src/auth.ts";
 import type { Summary } from "../../src/metrics.ts";
 import { canAddGames } from "../../src/roles.ts";
-import { api, batch, call, count, env, mcp, post, type Rpc, send, type ToolResult, useWorker } from "../worker.ts";
+import {
+	api,
+	batch,
+	call,
+	count,
+	env,
+	mcp,
+	post,
+	type Rpc,
+	send,
+	type ToolResult,
+	today,
+	useWorker,
+} from "../worker.ts";
 
 // The parts of each reply these tests read.
 type Tool = {
@@ -420,4 +433,167 @@ test("every MCP write tool refuses exactly when can() refuses, and scoped member
 		const { name } = (await api<{ name: string }>(`/games/${id}`)).body;
 		await api(`/games/${id}`, { method: "DELETE", body: { confirm: name } });
 	}
+});
+
+// --- get_metric's saved segments, funnels, hourly grain, fields and retention events
+
+const LINUX = { match: "all", rules: [{ kind: "attr", attr: "platform", op: "is", values: ["linux"] }] };
+type Answer = {
+	total: number | null;
+	days: string[];
+	grain?: string;
+	series: { key: string }[];
+	rows: { installs: number }[];
+	segment: { id: string; name: string } | null;
+	funnel: { id: string; name: string } | null;
+};
+
+test("get_metric with a saved segment narrows the answer", async () => {
+	assert.equal((await post(batch({ install: "install-mcp-linux", platform: "linux" }))).status, 204);
+	await api("/games/A/segments/mcp_linux", { method: "PUT", body: { name: "Linux players", def: LINUX } });
+	const all = await call<Answer>("get_metric", { game: "A", metric: "dau", days: 1 });
+	const linux = await call<Answer>("get_metric", { game: "A", metric: "dau", days: 1, segment: "mcp_linux" });
+	assert.ok(!linux.isError, linux.content[0].text);
+	assert.equal(linux.structuredContent.total, 1);
+	assert.ok((all.structuredContent.total ?? 0) > 1, "without the segment, the Windows install counts too");
+	assert.deepEqual(linux.structuredContent.segment, { id: "mcp_linux", name: "Linux players" });
+	// The same number the admin gets for the same question.
+	const viaApi = await api<{ total: number }>(`/games/A/metrics/dau?from=${today}&to=${today}&segment=mcp_linux`);
+	assert.equal(linux.structuredContent.total, viaApi.body.total);
+
+	// An id the game has no segment for is answered in MCP's words, naming the ones it has; never an HTTP route.
+	const unknown = await call("get_metric", { game: "A", metric: "dau", segment: "nope" });
+	assert.equal(unknown.isError, true);
+	assert.match(
+		unknown.content[0].text,
+		/No saved segment "nope" in Game A\. Saved segments: Linux players \(mcp_linux\)/,
+	);
+	assert.doesNotMatch(unknown.content[0].text, /GET |\/api\//);
+	// A segment belongs to its game: B doesn't see A's.
+	const other = await call("get_metric", { game: "B", metric: "dau", segment: "mcp_linux" });
+	assert.match(other.content[0].text, /Game B has no saved segments/);
+	for (const bad of ["no spaces", 'a"b', "x".repeat(65), 7]) {
+		const r = await call("get_metric", { game: "A", metric: "dau", segment: bad });
+		assert.equal(r.isError, true, JSON.stringify(bad));
+		assert.match(r.content[0].text, /"segment"/);
+	}
+	await api("/games/A/segments/mcp_linux", { method: "DELETE" });
+});
+
+test("get_metric runs a saved funnel, and says how to find one when it is missing or unknown", async () => {
+	const t = Date.now() - 60000;
+	await post(
+		batch({
+			install: "install-mcp-fn",
+			session: "session-mcp-fn",
+			events: [
+				{ type: "design", name: "mcpfn:open", ts: t },
+				{ type: "design", name: "mcpfn:buy", ts: t + 1000 },
+			],
+		}),
+	);
+	const def = {
+		steps: [
+			{ type: "design", name: "mcpfn:open" },
+			{ type: "design", name: "mcpfn:buy" },
+		],
+		window_hours: 24,
+	};
+	await api("/games/A/funnels/mcp_shop", { method: "PUT", body: { name: "Shop", def } });
+	const run = await call<Answer>("get_metric", { game: "A", metric: "custom_funnel", funnel: "mcp_shop", days: 7 });
+	assert.ok(!run.isError, run.content[0].text);
+	assert.deepEqual(
+		run.structuredContent.rows.map((r) => r.installs),
+		[1, 1],
+	);
+	assert.deepEqual(run.structuredContent.funnel, { id: "mcp_shop", name: "Shop" });
+
+	const none = await call("get_metric", { game: "A", metric: "custom_funnel" });
+	assert.match(none.content[0].text, /needs "funnel".*Saved funnels: Shop \(mcp_shop\)/);
+	const unknown = await call("get_metric", { game: "A", metric: "custom_funnel", funnel: "nope" });
+	assert.match(unknown.content[0].text, /No saved funnel "nope" in Game A\. Saved funnels: Shop \(mcp_shop\)/);
+	const elsewhere = await call("get_metric", { game: "B", metric: "custom_funnel", funnel: "mcp_shop" });
+	assert.match(elsewhere.content[0].text, /Game B has no saved funnels.*Funnels page/);
+	for (const r of [none, unknown, elsewhere]) assert.doesNotMatch(r.content[0].text, /GET |\/api\//);
+	const stray = await call("get_metric", { game: "A", metric: "dau", funnel: "mcp_shop" });
+	assert.match(stray.content[0].text, /"funnel" is only for custom_funnel/);
+	await api("/games/A/funnels/mcp_shop", { method: "DELETE" });
+});
+
+test("get_metric by the hour, and refusals that read as MCP's, not the HTTP route's", async () => {
+	const hourly = await call<Answer>("get_metric", { game: "A", metric: "sessions", days: 2, grain: "hour" });
+	assert.ok(!hourly.isError, hourly.content[0].text);
+	assert.equal(hourly.structuredContent.grain, "hour");
+	assert.equal(hourly.structuredContent.days.length, 48);
+	const refused: [Record<string, unknown>, RegExp][] = [
+		[{ metric: "sessions", days: 15, grain: "hour" }, /at most 14 days.*"days"/],
+		[{ metric: "d1", days: 7, grain: "hour" }, /can't be charted by the hour.*"grain": "day"/],
+		[{ metric: "sessions", grain: "week" }, /"grain" must be "day" or "hour"/],
+	];
+	for (const [args, why] of refused) {
+		const r = await call("get_metric", { game: "A", ...args });
+		assert.equal(r.isError, true, JSON.stringify(args));
+		assert.match(r.content[0].text, why);
+		assert.doesNotMatch(r.content[0].text, /can be broken down by|grain=/, "only a breakdown error lists breakdowns");
+	}
+	const breakdown = await call("get_metric", { game: "A", metric: "dau", breakdown: "name" });
+	assert.match(breakdown.content[0].text, /can't be broken down by name.*can be broken down by: platform/);
+});
+
+test("get_metric splits by an event field and reads retention from any start event", async () => {
+	await post(
+		batch(
+			{ install: "install-mcp-field", session: "session-mcp-field" },
+			{ type: "design", name: "mcp:round", status: undefined, fields: { hero: "ada" } },
+		),
+	);
+	const byHero = await call<Answer>("get_metric", {
+		game: "A",
+		metric: "event_count",
+		event: "mcp:round",
+		breakdown: "field",
+		field: "hero",
+		days: 1,
+	});
+	assert.ok(!byHero.isError, byHero.content[0].text);
+	assert.deepEqual(
+		byHero.structuredContent.series.map((s) => s.key),
+		["ada"],
+	);
+	const noField = await call("get_metric", { game: "A", metric: "event_count", breakdown: "field" });
+	assert.match(noField.content[0].text, /needs "field"/);
+	const badField = await call("get_metric", { game: "A", metric: "field_value_dist", field: 'a"b' });
+	assert.match(badField.content[0].text, /"field" must be a field name/);
+	const strayField = await call("get_metric", { game: "A", metric: "dau", field: "hero" });
+	assert.match(strayField.content[0].text, /"field" goes with breakdown "field" or metric field_value_dist/);
+
+	const start = { type: "design", name: "mcp:round" };
+	const back = { type: "session_start" };
+	const curve = await call<{ kind: string }>("get_metric", { game: "A", metric: "event_retention", start, back });
+	assert.ok(!curve.isError, curve.content[0].text);
+	assert.equal(curve.structuredContent.kind, "curve");
+	const refused: [Record<string, unknown>, RegExp][] = [
+		[{}, /needs "start" and "back"/],
+		[{ start }, /Pass both "start" and "back"/],
+		[{ start, back: { type: "click" } }, /"back": event type must be one of/],
+		[{ start: "design", back }, /"start": event must be an object/],
+		[{ start: { type: "design", name: "a".repeat(1100) }, back }, /"start" is at most 1 KB/],
+	];
+	for (const [args, why] of refused) {
+		const r = await call("get_metric", { game: "A", metric: "event_retention", ...args });
+		assert.equal(r.isError, true, JSON.stringify(args).slice(0, 80));
+		assert.match(r.content[0].text, why);
+	}
+	const stray = await call("get_metric", { game: "A", metric: "dau", start, back });
+	assert.match(stray.content[0].text, /"start" and "back" are only for event_retention/);
+});
+
+test("get_metric describes each new argument: when to use it, and the segment and funnel rules in plain words", async () => {
+	type Listed = { name: string; inputSchema: { properties: Record<string, { description: string }> } };
+	const { tools } = (await mcp<{ tools: Listed[] }>("tools/list")).body.result;
+	const props = tools.find((t) => t.name === "get_metric")?.inputSchema.properties ?? {};
+	for (const k of ["segment", "funnel", "grain", "field", "start", "back"]) assert.ok(props[k]?.description, k);
+	assert.match(props.segment.description, /without a currency.*unconverted/);
+	assert.match(props.segment.description, /counts? back from the last day/);
+	assert.match(props.funnel.description, /first .*step 1.* in the period/);
 });

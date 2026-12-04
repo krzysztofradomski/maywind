@@ -786,3 +786,60 @@ test("a dashboard widget split by a field saves the field's name, and only a pla
 	assert.match(none.body.error, /field/);
 	await api("/games/A/dashboards/by-field", { method: "DELETE" });
 });
+
+test("a widget keeps everything Explore can ask (grain, funnel, compared segments), and only what can run", async () => {
+	const save = (layout: unknown[]) =>
+		api<Refusal>("/games/A/dashboards/explored", { method: "PUT", body: { name: "Explored", layout } });
+	const start = { type: "design", name: "rt:start" };
+	const back = { type: "session_start" };
+	const kept = [
+		{ metric: "sessions", grain: "hour" },
+		{ metric: "sessions", grain: "day" },
+		{ metric: "custom_funnel", funnel: "shop", dim: "platform" },
+		{ metric: "d1", segments: ["payers", "beat_level_6"] },
+		{ metric: "event_retention", start, back },
+		{ metric: "field_value_dist", field: "score", event: "round:*" },
+	];
+	assert.equal((await save(kept)).status, 200);
+	const stored = await env.DB.prepare(
+		"SELECT layout FROM dashboards WHERE project_id = 'A' AND id = 'explored'",
+	).first<{
+		layout: string;
+	}>();
+	assert.deepEqual(JSON.parse(stored?.layout ?? "null"), kept);
+
+	const refused: [unknown, RegExp][] = [
+		[{ metric: "sessions", grain: "week" }, /grain must be day or hour/],
+		[{ metric: "custom_funnel", funnel: "no spaces" }, /funnel must be a saved funnel's id/],
+		[{ metric: "custom_funnel", funnel: 7 }, /funnel must be a saved funnel's id/],
+		[{ metric: "custom_funnel" }, /needs funnel/],
+		[{ metric: "event_retention", start }, /needs start and back/],
+		[{ metric: "field_value_dist" }, /needs field/],
+		[{ metric: "d1", segments: "payers" }, /segments must be a list of up to 4 saved segments' ids/],
+		[{ metric: "d1", segments: ["a", "b", "c", "d", "e"] }, /up to 4/],
+		[{ metric: "d1", segments: ["a b"] }, /segments must be/],
+		[{ metric: "d1", segments: ["a", "a"] }, /segments must be/],
+		[{ metric: "event_retention", start: { type: "design", name: "a".repeat(1100) }, back }, /start is at most 1 KB/],
+	];
+	for (const [w, why] of refused) {
+		const res = await save([w]);
+		assert.equal(res.status, 400, JSON.stringify(w).slice(0, 80));
+		assert.match(res.body.error, why);
+	}
+	await api("/games/A/dashboards/explored", { method: "DELETE" });
+});
+
+test("a widget comparing segments is told which of them were deleted, and saving it back keeps their ids", async () => {
+	await api("/games/A/segments/cmp_one", { method: "PUT", body: { name: "One", def: LINUX } });
+	const layout = [{ metric: "dau", segments: ["cmp_one", "cmp_gone"] }];
+	await api("/games/A/dashboards/cmp", { method: "PUT", body: { name: "Cmp", layout } });
+	const [w] = (await dashboards("A")).find((d) => d.id === "cmp")?.layout ?? [];
+	assert.deepEqual(w.segments_deleted, ["cmp_gone"]);
+	await api("/games/A/dashboards/cmp", { method: "PUT", body: { name: "Cmp", layout: [w] } });
+	const stored = await env.DB.prepare("SELECT layout FROM dashboards WHERE project_id = 'A' AND id = 'cmp'").first<{
+		layout: string;
+	}>();
+	assert.deepEqual(JSON.parse(stored?.layout ?? "null"), layout, "the flag is worked out on every read, not stored");
+	await api("/games/A/segments/cmp_one", { method: "DELETE" });
+	await api("/games/A/dashboards/cmp", { method: "DELETE" });
+});

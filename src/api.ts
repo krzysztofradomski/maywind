@@ -27,7 +27,15 @@ import {
 import { can, canAddGames } from "./roles.ts";
 import { dispatch, type PublicCtx, type RouteCtx } from "./routes.ts";
 import { deleteSaved, getSaved, listSaved, putSaved, SavedError } from "./saved.ts";
-import { checkMatcher, checkSegment, type FunnelDef, type SegmentDef, SegmentError } from "./segments.ts";
+import {
+	checkMatcher,
+	checkSegment,
+	type FunnelDef,
+	MAX_COMPARED,
+	MAX_MATCHER_BYTES,
+	type SegmentDef,
+	SegmentError,
+} from "./segments.ts";
 import { asText } from "./validate.ts";
 
 export const json = (data: unknown, init?: { status?: number; headers?: Record<string, string> }) =>
@@ -58,38 +66,71 @@ export async function body(req: Request): Promise<Record<string, unknown>> {
 	throw new HttpError(400, "Send a JSON object.");
 }
 
+const isId = (v: unknown): v is string => typeof v === "string" && NAME.test(v);
+
+// A widget holds what a metric request would send (see Widget in the admin), so each part is checked as the request's
+// own parameter is, and a saved widget always runs. Ids are checked for shape only: a deleted segment or funnel is
+// the read's to report (see dashboards).
+function checkWidget(w: Record<string, unknown>) {
+	const def = typeof w.metric === "string" ? METRIC[w.metric] : undefined;
+	if (!def) throw new HttpError(400, "Each widget needs a known metric.");
+	if (w.segment !== undefined && !isId(w.segment))
+		throw new HttpError(400, "A widget's segment must be a saved segment's id.");
+	const { segments } = w;
+	if (
+		segments !== undefined &&
+		!(
+			Array.isArray(segments) &&
+			segments.length <= MAX_COMPARED &&
+			segments.every(isId) &&
+			new Set(segments).size === segments.length
+		)
+	)
+		throw new HttpError(
+			400,
+			`A widget's segments must be a list of up to ${MAX_COMPARED} saved segments' ids, each once.`,
+		);
+	if (w.grain !== undefined && w.grain !== "day" && w.grain !== "hour")
+		throw new HttpError(400, "A widget's grain must be day or hour.");
+	if (w.funnel !== undefined && w.funnel !== null && !isId(w.funnel))
+		throw new HttpError(400, "A widget's funnel must be a saved funnel's id.");
+	if (def.needs === "funnel" && !w.funnel)
+		throw new HttpError(400, `A ${def.title} widget needs funnel: a saved funnel's id.`);
+	if (w.field !== undefined && w.field !== null && !isId(w.field))
+		throw new HttpError(400, "A widget's field must be a field name: up to 64 letters, digits or . _ : / -.");
+	if (w.dim === "field" && !w.field)
+		throw new HttpError(400, "A widget split by field needs field: the name of the field, like hero.");
+	if (def.needs === "field" && !w.field)
+		throw new HttpError(400, `A ${def.title} widget needs field: the name of a numeric event field, like score.`);
+	if (def.needs === "retention" && !(w.start && w.back))
+		throw new HttpError(400, `A ${def.title} widget needs start and back: the events counted from and back to.`);
+	// A retention chart's events are checked as a request's start and back are, so a saved one always runs.
+	for (const k of ["start", "back"] as const) {
+		const m = w[k];
+		if (m === undefined) continue;
+		if (new TextEncoder().encode(JSON.stringify(m)).length > MAX_MATCHER_BYTES)
+			throw new HttpError(
+				400,
+				`A widget's ${k} is at most 1 KB of JSON: an event type with an optional name and status.`,
+			);
+		try {
+			checkMatcher(m);
+		} catch (e) {
+			throw e instanceof SegmentError ? new HttpError(400, `A widget's ${k}: ${e.message}`) : e;
+		}
+	}
+}
+
+// What the read works out about a widget (see dashboards); a layout sent back with it doesn't store it.
+const WORKED_OUT = new Set(["segment_deleted", "segments_deleted"]);
+
 function checkLayout(layout: unknown): string {
 	if (!Array.isArray(layout) || layout.length > 40) throw new HttpError(400, "A dashboard holds up to 40 widgets.");
 	for (const w of layout) {
-		if (
-			!w ||
-			typeof w !== "object" ||
-			typeof (w as { metric?: unknown }).metric !== "string" ||
-			!METRIC[(w as { metric: string }).metric]
-		) {
-			throw new HttpError(400, "Each widget needs a known metric.");
-		}
-		const segment = (w as { segment?: unknown }).segment;
-		if (segment !== undefined && (typeof segment !== "string" || !NAME.test(segment)))
-			throw new HttpError(400, "A widget's segment must be a saved segment's id.");
-		const field = (w as { field?: unknown }).field;
-		if (field !== undefined && field !== null && (typeof field !== "string" || !NAME.test(field)))
-			throw new HttpError(400, "A widget's field must be a field name: up to 64 letters, digits or . _ : / -.");
-		if ((w as { dim?: unknown }).dim === "field" && !field)
-			throw new HttpError(400, "A widget split by field needs field: the name of the field, like hero.");
-		// A retention chart's events are checked as a request's start and back are, so a saved one always runs.
-		for (const k of ["start", "back"] as const) {
-			const m = (w as Record<string, unknown>)[k];
-			if (m === undefined) continue;
-			try {
-				checkMatcher(m);
-			} catch (e) {
-				throw e instanceof SegmentError ? new HttpError(400, `A widget's ${k}: ${e.message}`) : e;
-			}
-		}
+		if (!w || typeof w !== "object" || Array.isArray(w)) throw new HttpError(400, "Each widget needs a known metric.");
+		checkWidget(w as Record<string, unknown>);
 	}
-	// segment_deleted is worked out on every read (see dashboards), so a layout sent back with it doesn't store it.
-	const text = JSON.stringify(layout, (key, value: unknown) => (key === "segment_deleted" ? undefined : value));
+	const text = JSON.stringify(layout, (key, value: unknown) => (WORKED_OUT.has(key) ? undefined : value));
 	if (text.length > 32000) throw new HttpError(400, "Dashboard is too large.");
 	return text;
 }
@@ -149,14 +190,13 @@ function requestField(c: RouteCtx): string | null {
 
 // The events event_retention counts from and back to: two matchers sent as JSON (start= and back=), checked like a
 // segment's. They come from outside, so each is capped at 1 KB (a matcher is far smaller) before it is parsed.
-const MAX_RETENTION_EVENT = 1024;
 function requestRetention(c: RouteCtx): Ctx["retention"] {
 	const p = c.url.searchParams;
 	const sent = { start: p.get("start") || null, back: p.get("back") || null };
 	if (!sent.start && !sent.back) return null;
 	if (!sent.start || !sent.back) throw new HttpError(400, "Send both start and back, or neither.");
 	const read = (name: "start" | "back", text: string) => {
-		if (new TextEncoder().encode(text).length > MAX_RETENTION_EVENT)
+		if (new TextEncoder().encode(text).length > MAX_MATCHER_BYTES)
 			throw new HttpError(400, `${name} is at most 1 KB of JSON: an event type with an optional name and status.`);
 		let json: unknown;
 		try {
@@ -321,10 +361,17 @@ export async function dashboards(c: RouteCtx): Promise<Response> {
 	// A widget whose saved segment is gone is told so: the admin then draws it unsegmented under "segment deleted".
 	// Only an explicit segment= request answers 404; a dashboard keeps working.
 	const saved = new Set((await listSaved(env.DB, "segment", id)).map((s) => s.id));
+	// A comparison leaves out (and names) the segments that are gone, and keeps drawing the others.
 	const widgets = (layout: string) =>
-		(JSON.parse(layout) as Record<string, unknown>[]).map(({ segment_deleted: _, ...w }) =>
-			typeof w.segment === "string" && !saved.has(w.segment) ? { ...w, segment_deleted: true } : w,
-		);
+		(JSON.parse(layout) as Record<string, unknown>[]).map(({ segment_deleted: _, segments_deleted: __, ...w }) => {
+			const ids: unknown[] = Array.isArray(w.segments) ? w.segments : [];
+			const gone = ids.filter((id) => typeof id === "string" && !saved.has(id));
+			return {
+				...w,
+				...(typeof w.segment === "string" && !saved.has(w.segment) ? { segment_deleted: true } : {}),
+				...(gone.length ? { segments_deleted: gone } : {}),
+			};
+		});
 	return json({ dashboards: results.map((d) => ({ ...d, layout: widgets(d.layout) })) });
 }
 

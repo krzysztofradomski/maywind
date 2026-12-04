@@ -1,5 +1,6 @@
 // The dashboards every game starts with. They use the same widgets as custom dashboards,
 // so any of them can be duplicated and changed.
+import { type Dim, SEGMENTS } from "../../src/catalogue.ts";
 import type { Matcher } from "../../src/segments.ts";
 import type { Dashboard } from "./lib.ts";
 
@@ -24,6 +25,21 @@ export const OVERVIEW: Dashboard["layout"] = [
 	{ metric: "top_events", w: 6 },
 	{ metric: "top_errors", w: 6 },
 ];
+
+/** What the public demo can chart from its canned answers (scripts/demo-data.ts): each metric on the Overview and the
+ *  built-in dashboards with the breakdowns they use (null: not split), the saved funnels whole and by each install
+ *  breakdown, and retention from the events in DEMO_RETENTION. Explore offers a visitor only these. */
+export function demoCharts(): Map<string, (Dim | null)[]> {
+	const charts = new Map<string, (Dim | null)[]>([
+		["custom_funnel", [null, ...SEGMENTS]],
+		["event_retention", [null]],
+	]);
+	for (const w of [...OVERVIEW, ...PRESETS.flatMap((p) => p.layout)]) {
+		const dims = charts.get(w.metric) ?? [];
+		if (!w.event && !dims.includes(w.dim ?? null)) charts.set(w.metric, [...dims, w.dim ?? null]);
+	}
+	return charts;
+}
 
 export const PRESETS: (Dashboard & { about: string })[] = [
 	{

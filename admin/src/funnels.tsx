@@ -6,8 +6,8 @@
 import { useEffect, useState } from "preact/hooks";
 import { DIM_LABEL, SEGMENTS } from "../../src/catalogue.ts";
 import type { FunnelDef, Matcher } from "../../src/segments.ts";
-import { DataTable } from "./charts.tsx";
-import { api, can, entityColor, fmt, principal, query, type SavedFunnel, useApi, useApp } from "./lib.ts";
+import { DataTable, FunnelBars } from "./charts.tsx";
+import { api, can, principal, query, type SavedFunnel, useApi, useApp } from "./lib.ts";
 import { FilterBar } from "./pages.tsx";
 import { EventPick, namesFor, Pick, slug, Text } from "./segments.tsx";
 import { Icon } from "./widgets.tsx";
@@ -26,52 +26,6 @@ type Result = {
 
 type Draft = { id: string | null; name: string; def: FunnelDef; edited: boolean };
 const draftOf = (f: SavedFunnel): Draft => ({ id: f.id, name: f.name, def: f.def, edited: false });
-
-function Bars({ rows, dim }: { rows: Row[]; dim: Breakdown }) {
-	// One set of bars per group, in the order the Worker gives (most installs at the first step first).
-	const groups = new Map<string, Row[]>();
-	for (const r of rows) {
-		const k = dim ? String(r[dim]) : "all";
-		groups.set(k, [...(groups.get(k) ?? []), r]);
-	}
-	if (!groups.size) return <div class="empty">No installs did the first step in this period.</div>;
-	return (
-		<>
-			{[...groups].map(([k, steps]) => (
-				<section class="fgroup" key={k}>
-					{dim && <h3>{k}</h3>}
-					<ol class="fbars">
-						{steps.map((r, i) => (
-							// a step is its place in the funnel
-							<li key={i}>
-								<span class="fstep">{String(r.step)}</span>{" "}
-								<span class="fbar" aria-hidden="true">
-									<i
-										style={{
-											width: `${Math.max(0, Math.min(100, Number(r.of_first) || 0))}%`,
-											background: entityColor(dim, k) ?? "var(--wind)",
-										}}
-									/>
-								</span>{" "}
-								<span class="fnums">
-									<b>{fmt(r.installs as number, "count")} installs</b>
-									{i > 0 && (
-										<>
-											{" "}
-											· {fmt(r.of_first as number | null, "percent")} converted ·{" "}
-											{fmt(r.of_previous as number | null, "percent")} from previous step · median{" "}
-											{fmt(r.median_seconds as number | null, "seconds")} from previous step
-										</>
-									)}
-								</span>
-							</li>
-						))}
-					</ol>
-				</section>
-			))}
-		</>
-	);
-}
 
 function FunnelResult({ gameId, id }: { gameId: string; id: string }) {
 	const { filters } = useApp();
@@ -105,7 +59,7 @@ function FunnelResult({ gameId, id }: { gameId: string; id: string }) {
 			) : table ? (
 				<DataTable columns={data.columns} rows={data.rows} />
 			) : (
-				<Bars rows={data.rows} dim={dim} />
+				<FunnelBars rows={data.rows} dim={dim} />
 			)}
 			{data?.note && <p class="muted">{data.note}</p>}
 		</div>

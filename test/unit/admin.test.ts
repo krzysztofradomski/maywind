@@ -10,16 +10,21 @@ import {
 	bucketLabel,
 	bucketTitle,
 	dayLabel,
+	exploreQuery,
+	exploreWidget,
+	type Filters,
 	fmt,
 	hourlyGrain,
 	quadrant,
 	query,
 	range,
+	readExplore,
 	type Scatter,
 	scatterMiddle,
 	scatterTable,
+	type WidgetSpec,
 } from "../../admin/src/lib.ts";
-import { OVERVIEW, PRESETS } from "../../admin/src/presets.ts";
+import { demoCharts, OVERVIEW, PRESETS, RETENTION_DEFAULT } from "../../admin/src/presets.ts";
 import { METRIC } from "../../src/catalogue.ts";
 
 test("numbers read the way a person would say them", () => {
@@ -254,4 +259,117 @@ test("the feature matrix names each point's quadrant by the middle of the points
 	assert.deepEqual(scatterMiddle([]), { x: 0, y: 0 });
 	const one = [{ key: "only", x: 5, y: 1, n: 1 }];
 	assert.equal(quadrant(one[0], scatterMiddle(one)), "core", "a point on the middle counts as high");
+});
+
+// --- Explore's address
+
+const EXPLORED: Filters = {
+	days: 7,
+	platform: "ios",
+	runtime: "app",
+	version: "1.1.0",
+	country: "DE",
+	compare: true,
+	grain: "hour",
+	segment: "whales",
+	segments: ["payers", "beat_level_6"],
+};
+
+test("Explore's address holds the whole question, and reading it back gives the same chart", () => {
+	const questions: WidgetSpec[] = [
+		{ metric: "d1", viz: "line" },
+		{ metric: "custom_funnel", funnel: "shop", dim: "platform" },
+		{
+			metric: "event_retention",
+			start: { type: "design", name: "tutorial:complete" },
+			back: { type: "session_start" },
+		},
+		{ metric: "event_count", dim: "field", field: "hero", event: "round:*" },
+		{ metric: "field_value_dist", field: "score" },
+	];
+	for (const spec of questions) assert.deepEqual(readExplore(exploreQuery(spec, EXPLORED)).spec, spec);
+	assert.deepEqual(readExplore(exploreQuery({ metric: "dau" }, EXPLORED)).filters, EXPLORED);
+	const ranged = {
+		...EXPLORED,
+		from: "2026-01-01",
+		to: "2026-01-31",
+		segments: null,
+		compare: false,
+		grain: "day" as const,
+	};
+	assert.deepEqual(readExplore(exploreQuery({ metric: "dau" }, ranged)).filters, ranged);
+	assert.equal(readExplore("m=sessions").filters, null, "an address without filters keeps the ones already chosen");
+	assert.deepEqual(readExplore("m=dau&seg=").filters?.segments, [], "comparing, with none picked yet");
+});
+
+test("anything odd in Explore's address falls back to the default, and reading it never throws", () => {
+	const spec = (q: string) => readExplore(q).spec;
+	for (const m of ["nope", "", "constructor", "__proto__", "toString"]) assert.equal(spec(`m=${m}`).metric, "dau", m);
+	assert.equal(spec("m=dau&dim=item").dim, undefined, "a breakdown the metric doesn't have");
+	assert.equal(spec("m=event_count&dim=field").dim, undefined, "a field split without a field");
+	assert.equal(spec("m=event_count&dim=field&field=a%22b").field, undefined);
+	assert.equal(spec("m=dau&field=hero").field, undefined, "a field where it means nothing");
+	assert.equal(spec("m=custom_funnel&funnel=no%20spaces").funnel, undefined);
+	assert.equal(spec("m=dau&funnel=shop").funnel, undefined);
+	assert.equal(spec(`m=revenue&event=${"x".repeat(201)}`).event, undefined);
+	assert.equal(spec("m=dau&event=coins").event, undefined, "dau takes no event");
+	assert.equal(spec("m=dau&viz=%3Cscript%3E").viz, undefined);
+	for (const start of [
+		"%7Bnope",
+		encodeURIComponent('{"type":"click"}'),
+		encodeURIComponent(`{"type":"design","name":"${"a".repeat(1100)}"}`),
+	])
+		assert.deepEqual(
+			spec(`m=event_retention&start=${start}&back=${encodeURIComponent('{"type":"session_start"}')}`).start,
+			RETENTION_DEFAULT.start,
+			start.slice(0, 20),
+		);
+	const f = readExplore(
+		"days=0&platform=switch&runtime=native&country=germany&version=" +
+			"v".repeat(40) +
+			"&segment=a%20b&seg=a,a,b%20c,d,e,f,g&from=2026-02-01&to=2026-01-01&cmp=yes&grain=minute",
+	).filters;
+	assert.deepEqual(f, {
+		days: 30,
+		platform: "",
+		runtime: "",
+		version: "",
+		country: "",
+		compare: false,
+		grain: "day",
+		segment: "",
+		segments: ["a", "d", "e", "f"],
+	});
+	assert.equal(readExplore("from=2020-01-01&to=2026-01-01").filters?.from, undefined, "more than a year");
+	for (const junk of ["%%%", "m=%E0%A4%A", "&&&=", "m=dau&m=wau", "start=%7B%7D&m=event_retention"])
+		assert.ok(METRIC[readExplore(junk).spec.metric], junk);
+	assert.equal(readExplore("m=wau", (m) => m.id !== "wau").spec.metric, "dau", "a metric the demo can't answer");
+});
+
+test("Add to dashboard keeps what Explore shows: the comparison, the segment and the hour", () => {
+	const f: Filters = { ...EXPLORED, platform: "", grain: "day", segments: null };
+	assert.deepEqual(exploreWidget({ metric: "d1" }, { ...f, segments: ["a", "b"] }), {
+		metric: "d1",
+		w: 6,
+		segments: ["a", "b"],
+	});
+	assert.deepEqual(
+		exploreWidget({ metric: "d1", dim: "platform" }, { ...f, segments: ["a", "b"] }),
+		{ metric: "d1", dim: "platform", w: 6, segment: "whales" },
+		"a chart with a breakdown isn't compared, so it keeps the one segment",
+	);
+	assert.deepEqual(exploreWidget({ metric: "d1" }, { ...f, segments: [] }).segment, "whales");
+	assert.equal(exploreWidget({ metric: "sessions" }, { ...f, grain: "hour" }).grain, "hour");
+	assert.equal(exploreWidget({ metric: "d1" }, { ...f, grain: "hour" }).grain, undefined, "d1 isn't hourly");
+	assert.equal(exploreWidget({ metric: "sessions" }, { ...f, days: 30, grain: "hour" }).grain, undefined);
+	assert.equal(exploreWidget({ metric: "top_events" }, f).w, 12);
+});
+
+test("the public demo's Explore offers only charts it has answers for", () => {
+	const charts = demoCharts();
+	for (const w of [...OVERVIEW, ...PRESETS.flatMap((p) => p.layout)])
+		assert.ok(charts.get(w.metric)?.includes(w.dim ?? null), `${w.metric} by ${w.dim}`);
+	assert.deepEqual(charts.get("custom_funnel"), [null, "platform", "runtime", "version", "country"]);
+	assert.deepEqual(charts.get("event_count"), ["name"], "split by name: its chart always is");
+	assert.equal(charts.has("field_value_dist"), false, "the demo game sends no fields");
 });

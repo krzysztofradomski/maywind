@@ -9,9 +9,9 @@
 import { NAME, STATUS } from "../sdk/wire.ts";
 
 // session_start is every launch of the game (it takes no name or status): what "any return" means in retention.
-const TYPES = ["session_start", "progress", "design", "business", "resource", "ad", "error"] as const;
+export const MATCHER_TYPES = ["session_start", "progress", "design", "business", "resource", "ad", "error"] as const;
 export type Matcher = {
-	type: (typeof TYPES)[number];
+	type: (typeof MATCHER_TYPES)[number];
 	/** Exact, or a prefix when it ends in "*" ("level-*"). The prefix is compared literally: % and _ are plain characters.
 	 *  A name ending in * is always a prefix, so an error message that really ends in * can't be matched exactly. */
 	name?: string;
@@ -33,12 +33,17 @@ export type SegmentDef = { match: "all" | "any"; rules: Rule[] };
 export class SegmentError extends Error {}
 
 const MAX_RULES = 10;
+/** The most saved segments one chart compares side by side: a line each. */
+export const MAX_COMPARED = 4;
 /** The most values one compiled segment may bind. D1 takes at most 100 per statement, and a metric's own query needs
  *  some of them (its filters, period and names). */
 export const MAX_SEGMENT_VALUES = 40;
 const MAX_VALUES = 20;
 const MAX_WITHIN_DAYS = 365;
 const MAX_TEXT = 500; // error messages are free text; everything else is a NAME
+/** The most bytes of JSON one event matcher sent from outside may take (retention's start and back, a widget's):
+ *  far more than a matcher needs, and checked before the text is parsed. */
+export const MAX_MATCHER_BYTES = 1024;
 
 // The SQL each choice stands for. A rule picks a key; only these strings are written into the query.
 // Platform, runtime and version are what the install started on (as the filters read them); a country the edge did
@@ -181,7 +186,7 @@ function checkRule(r: unknown): Rule {
  *  copy or throws a SegmentError that says what to change. */
 export function checkMatcher(m: unknown): Matcher {
 	if (!isObj(m)) return fail('event must be an object like { "type": "design", "name": "shop:open" }.');
-	if (!oneOf(m.type, TYPES)) return fail(`event type must be one of ${TYPES.join(", ")}.`);
+	if (!oneOf(m.type, MATCHER_TYPES)) return fail(`event type must be one of ${MATCHER_TYPES.join(", ")}.`);
 	const out: Matcher = { type: m.type };
 	if (m.type === "session_start" && m.name !== undefined)
 		return fail("a session_start event takes no name; leave name out.");

@@ -12,13 +12,14 @@ import {
 	MAX_COMPARED,
 	platformColor,
 	query,
+	type SavedFunnel,
 	useApi,
 	useApp,
 	type WidgetSpec,
 } from "./lib.ts";
 import { OVERVIEW, PRESETS, RETENTION_DEFAULT } from "./presets.ts";
 import { EventPick, namesFor } from "./segments.tsx";
-import { Delta, defaultViz, Icon, Sheet, VIZ_OPTIONS, Widget, widgetTitle } from "./widgets.tsx";
+import { Delta, defaultViz, Icon, Sheet, VIZ_OPTIONS, Widget, widgetMissing, widgetTitle } from "./widgets.tsx";
 import { wind } from "./wind.ts";
 
 /** The period, platform and other filters, and the segment picker. `compare` offers the two compare switches, for
@@ -281,19 +282,16 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 	const [search, setSearch] = useState("");
 	const [spec, setSpec] = useState<WidgetSpec | null>(null);
 	const def = spec ? METRIC[spec.metric] : null;
+	const saved = useApi<{ funnels: SavedFunnel[] }>(game && `/games/${game.id}/funnels`);
+	const funnels = saved.data?.funnels ?? [];
 	// The keys the chosen event carried lately (any event's, until one is named, or for a prefix).
 	const known = game?.meta.fields ?? {};
 	const fieldKeys = [
 		...new Set(spec?.event && spec.event in known ? known[spec.event] : Object.values(known).flat()),
 	].sort();
-	// A metric that needs a saved definition (the custom funnel) lives on its own page: a widget can't hold one yet.
-	// Retention from an event needs two events, which a widget does hold (start and back). A field's name it doesn't yet.
-	const found = METRICS.filter(
-		(m) =>
-			m.needs !== "funnel" &&
-			m.needs !== "field" &&
-			`${m.title} ${m.group} ${m.about}`.toLowerCase().includes(search.toLowerCase()),
-	);
+	// A widget holds whatever a metric needs: a saved funnel's id, a start and a return event, or a field's name.
+	const found = METRICS.filter((m) => `${m.title} ${m.group} ${m.about}`.toLowerCase().includes(search.toLowerCase()));
+	const missing = spec && def && widgetMissing(spec, def);
 	return (
 		<div class="drawer" role="dialog" aria-label="Add a chart">
 			<header>
@@ -335,6 +333,7 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 															metric: m.id,
 															w: m.kind === "series" || m.kind === "curve" ? 6 : 12,
 															...(m.needs === "retention" ? RETENTION_DEFAULT : {}),
+															...(m.needs === "funnel" && funnels[0] ? { funnel: funnels[0].id } : {}),
 														})
 													}
 												>
@@ -411,6 +410,27 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 							</div>
 						</>
 					)}
+					{def.needs === "funnel" &&
+						(funnels.length ? (
+							<label class="field">
+								<span>Funnel</span>
+								<select
+									class="select"
+									value={spec.funnel ?? ""}
+									onChange={(e) => setSpec({ ...spec, funnel: e.currentTarget.value })}
+								>
+									{funnels.map((f) => (
+										<option key={f.id} value={f.id}>
+											{f.name}
+										</option>
+									))}
+								</select>
+							</label>
+						) : (
+							<p class="muted">
+								No saved funnels yet. Make one on the <a href={`#/g/${game?.id}/funnels`}>Funnels page</a> first.
+							</p>
+						))}
 					{def.dims && (
 						<label class="field">
 							<span>Split by</span>
@@ -430,9 +450,9 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 							</select>
 						</label>
 					)}
-					{spec.dim === "field" && (
+					{(spec.dim === "field" || def.needs === "field") && (
 						<label class="field">
-							<span>Field to split by</span>
+							<span>{def.needs === "field" ? "Numeric field" : "Field to split by"}</span>
 							<input
 								class="input"
 								list="mw-fields"
@@ -499,8 +519,8 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 					<button
 						type="button"
 						class="btn primary"
-						disabled={spec.dim === "field" && !spec.field}
-						title={spec.dim === "field" && !spec.field ? "Name the field to split by first" : undefined}
+						disabled={!!missing}
+						title={missing || undefined}
 						onClick={() => {
 							onAdd(spec);
 							setSpec(null);
@@ -515,7 +535,8 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 	);
 }
 
-const slug = () => `d${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
+/** A new dashboard's id. */
+export const dashboardId = () => `d${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
 
 export function DashboardPage({ id }: { id: string }) {
 	const { game, dashboards, reloadDashboards, go, viewer } = useApp();
@@ -559,7 +580,7 @@ export function DashboardPage({ id }: { id: string }) {
 	};
 	const duplicate = async () => {
 		const copy: Dashboard = {
-			id: slug(),
+			id: dashboardId(),
 			name: `${(preset ?? saved)!.name} (mine)`,
 			layout: (preset ?? saved)!.layout,
 			position: dashboards.length,
@@ -705,7 +726,7 @@ export function DashboardPage({ id }: { id: string }) {
 }
 
 export async function newDashboard(gameId: string, position: number): Promise<string> {
-	const id = slug();
+	const id = dashboardId();
 	await api(`/games/${gameId}/dashboards/${id}`, {
 		method: "PUT",
 		body: { name: "New dashboard", layout: [], position },

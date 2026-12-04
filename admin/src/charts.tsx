@@ -7,6 +7,7 @@ import {
 	bucketLabel,
 	bucketTitle,
 	dayLabel,
+	entityColor,
 	fmt,
 	quadrant,
 	type Scatter,
@@ -812,5 +813,52 @@ export function ScatterChart({ data, height = 300, label }: { data: Scatter; hei
 				</div>
 			)}
 		</div>
+	);
+}
+
+/** A custom funnel's steps as bars, one set per breakdown group (dim "" for all installs together). */
+export function FunnelBars({ rows, dim }: { rows: Row[]; dim: string }) {
+	// One set of bars per group, in the order the Worker gives (most installs at the first step first).
+	const groups = new Map<string, Row[]>();
+	for (const r of rows) {
+		const k = dim ? String(r[dim]) : "all";
+		groups.set(k, [...(groups.get(k) ?? []), r]);
+	}
+	if (!groups.size) return <div class="empty">No installs did the first step in this period.</div>;
+	return (
+		<>
+			{[...groups].map(([k, steps]) => (
+				<section class="fgroup" key={k}>
+					{dim && <h3>{k}</h3>}
+					<ol class="fbars">
+						{steps.map((r, i) => (
+							// a step is its place in the funnel
+							<li key={i}>
+								<span class="fstep">{String(r.step)}</span>{" "}
+								<span class="fbar" aria-hidden="true">
+									<i
+										style={{
+											width: `${Math.max(0, Math.min(100, Number(r.of_first) || 0))}%`,
+											background: entityColor(dim, k) ?? "var(--wind)",
+										}}
+									/>
+								</span>{" "}
+								<span class="fnums">
+									<b>{fmt(r.installs as number, "count")} installs</b>
+									{i > 0 && (
+										<>
+											{" "}
+											· {fmt(r.of_first as number | null, "percent")} converted ·{" "}
+											{fmt(r.of_previous as number | null, "percent")} from previous step · median{" "}
+											{fmt(r.median_seconds as number | null, "seconds")} from previous step
+										</>
+									)}
+								</span>
+							</li>
+						))}
+					</ol>
+				</section>
+			))}
+		</>
 	);
 }

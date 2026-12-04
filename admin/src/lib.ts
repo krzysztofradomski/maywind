@@ -1,9 +1,18 @@
 // API client, formatting and the small shared state of the admin app.
 import { createContext } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
-import { type Dim, MAX_HOURLY_DAYS, type Unit } from "../../src/catalogue.ts";
+import { isPlatform, isRuntime, NAME } from "../../sdk/wire.ts";
+import { type Dim, MAX_HOURLY_DAYS, METRIC, type MetricDef, type Unit } from "../../src/catalogue.ts";
 import { can, canAddGames, type Principal } from "../../src/roles.ts";
-import type { FunnelDef, Matcher, SegmentDef } from "../../src/segments.ts";
+import {
+	checkMatcher,
+	type FunnelDef,
+	MAX_COMPARED,
+	MAX_MATCHER_BYTES,
+	type Matcher,
+	type SegmentDef,
+} from "../../src/segments.ts";
+import { RETENTION_DEFAULT } from "./presets.ts";
 
 export { can, canAddGames };
 
@@ -272,8 +281,7 @@ export type Filters = {
 	/** The saved segments compared side by side, up to four; null when not comparing. */
 	segments: string[] | null;
 };
-/** The most segments compared side by side: one series each. */
-export const MAX_COMPARED = 4;
+export { MAX_COMPARED };
 export type SavedSegment = { id: string; name: string; def: SegmentDef; updated_at: number };
 export type SavedFunnel = { id: string; name: string; def: FunnelDef; updated_at: number };
 export type WidgetSpec = {
@@ -292,6 +300,14 @@ export type WidgetSpec = {
 	segment?: string;
 	/** Set by the server when that segment no longer exists: the widget runs unsegmented and says "segment deleted". */
 	segment_deleted?: boolean;
+	/** Saved segments' ids, up to four: a one-line chart drawn once per segment, side by side (as "Compare segments"). */
+	segments?: string[];
+	/** Set by the server: the compared segments that no longer exist, which the widget leaves out and names. */
+	segments_deleted?: string[];
+	/** "hour" draws the chart by the UTC hour when the period is short enough and the metric allows it; "day" never does. */
+	grain?: "day" | "hour";
+	/** For the custom funnel: the saved funnel's id. */
+	funnel?: string;
 };
 export type Dashboard = { id: string; name: string; layout: WidgetSpec[]; position?: number };
 
@@ -353,6 +369,140 @@ export function query(f: Filters, extra: Record<string, string | null | undefine
 	// extra wins, an empty value included: { segment: "" } asks for all installs whatever the filter bar says.
 	for (const [k, v] of Object.entries({ ...picked, ...extra })) if (v) p.set(k, v);
 	return p.toString();
+}
+
+// --- Explore's address: the whole question is in it (#/g/<id>/explore?m=…&dim=…&seg=…), so a reload or a copied
+// link shows the same chart.
+
+/** The metric Explore opens with, and falls back to. */
+const EXPLORE_METRIC = "dau";
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+// The filter bar's part of the address. An address with none of these keeps the filters already chosen.
+const FILTER_KEYS = [
+	"days",
+	"from",
+	"to",
+	"platform",
+	"runtime",
+	"version",
+	"country",
+	"segment",
+	"seg",
+	"cmp",
+	"grain",
+];
+
+// An event matcher from the address: checked as the API checks start= and back=, or nothing.
+function matcherFrom(text: string | null): Matcher | undefined {
+	if (!text || new TextEncoder().encode(text).length > MAX_MATCHER_BYTES) return undefined;
+	try {
+		return checkMatcher(JSON.parse(text));
+	} catch {
+		return undefined;
+	}
+}
+
+function readFilters(p: URLSearchParams): Filters {
+	const days = Number(p.get("days"));
+	const from = p.get("from") ?? "";
+	const to = p.get("to") ?? "";
+	const span = Date.parse(to) - Date.parse(from);
+	const ranged = DAY_RE.test(from) && DAY_RE.test(to) && span >= 0 && span <= 366 * 86400000;
+	const platform = p.get("platform");
+	const runtime = p.get("runtime");
+	const version = p.get("version") ?? "";
+	const country = p.get("country") ?? "";
+	const segment = p.get("segment") ?? "";
+	const compared = [...new Set((p.get("seg") ?? "").split(",").filter((id) => NAME.test(id)))];
+	return {
+		days: Number.isInteger(days) && days >= 1 && days <= 365 ? days : 30,
+		...(ranged ? { from, to } : {}),
+		platform: isPlatform(platform) ? platform : "",
+		runtime: isRuntime(runtime) ? runtime : "",
+		version: version.length <= 32 ? version : "",
+		country: /^[A-Z]{2}$/.test(country) ? country : "",
+		compare: p.get("cmp") === "1",
+		grain: p.get("grain") === "hour" ? "hour" : "day",
+		segment: NAME.test(segment) ? segment : "",
+		segments: p.has("seg") ? compared.slice(0, MAX_COMPARED) : null,
+	};
+}
+
+/** Explore's question from its address's query. The address can be typed, edited or pasted, so each part is checked
+ *  as the API would and anything wrong is left at its default: this never throws. `filters` is null when the address
+ *  names no filter, so the ones already chosen stay. `allow` narrows the metrics (the public demo's). */
+export function readExplore(
+	search: string,
+	allow: (m: MetricDef) => boolean = () => true,
+): { spec: WidgetSpec; filters: Filters | null } {
+	const p = new URLSearchParams(search);
+	const m = p.get("m") ?? "";
+	// Own keys only: "constructor" is not a metric.
+	const asked = Object.hasOwn(METRIC, m) ? METRIC[m] : undefined;
+	const def = asked && allow(asked) ? asked : METRIC[EXPLORE_METRIC];
+	const spec: WidgetSpec = { metric: def.id };
+	const named = (k: string) => {
+		const v = p.get(k);
+		return v && NAME.test(v) ? v : undefined;
+	};
+	const field = named("field");
+	const dim = def.dims?.find((d) => d === p.get("dim"));
+	if (dim && (dim !== "field" || field)) spec.dim = dim;
+	if (field && (spec.dim === "field" || def.needs === "field")) spec.field = field;
+	const event = p.get("event");
+	if (def.event && event && event.length <= 200) spec.event = event;
+	const funnel = named("funnel");
+	if (def.needs === "funnel" && funnel) spec.funnel = funnel;
+	if (def.needs === "retention") {
+		const start = matcherFrom(p.get("start"));
+		const back = matcherFrom(p.get("back"));
+		Object.assign(spec, start && back ? { start, back } : RETENTION_DEFAULT);
+	}
+	const viz = p.get("viz");
+	if (viz && /^[a-z]{1,12}$/.test(viz)) spec.viz = viz;
+	return { spec, filters: FILTER_KEYS.some((k) => p.has(k)) ? readFilters(p) : null };
+}
+
+/** The query of Explore's address for a question: what readExplore reads back. */
+export function exploreQuery(spec: WidgetSpec, f: Filters): string {
+	const p = new URLSearchParams({ m: spec.metric });
+	const set = (k: string, v: string | null | undefined | false) => {
+		if (v) p.set(k, v);
+	};
+	set("dim", spec.dim);
+	set("event", spec.event);
+	set("field", spec.field);
+	set("funnel", spec.funnel);
+	set("start", spec.start && JSON.stringify(spec.start));
+	set("back", spec.back && JSON.stringify(spec.back));
+	set("viz", spec.viz);
+	set("days", String(f.days));
+	set("from", f.from && f.to && f.from);
+	set("to", f.from && f.to && f.to);
+	set("platform", f.platform);
+	set("runtime", f.runtime);
+	set("version", f.version);
+	set("country", f.country);
+	set("segment", f.segment);
+	if (f.segments) p.set("seg", f.segments.join(","));
+	set("cmp", f.compare && "1");
+	set("grain", f.grain === "hour" && "hour");
+	return p.toString();
+}
+
+/** The dashboard widget that shows what Explore shows: its chart, by the hour if it is drawn so, for the segment it
+ *  is narrowed to or the segments it compares. The period and the platform, runtime, version and country filters
+ *  stay the dashboard's own. */
+export function exploreWidget(spec: WidgetSpec, f: Filters): WidgetSpec {
+	const def = METRIC[spec.metric];
+	const oneLine = !spec.dim && (def.kind === "series" || def.kind === "curve");
+	const compared = oneLine && f.segments?.length ? f.segments.slice(0, MAX_COMPARED) : null;
+	return {
+		...spec,
+		w: def.kind === "series" || def.kind === "curve" ? 6 : 12,
+		...(hourlyGrain(f, def) ? { grain: "hour" as const } : {}),
+		...(compared ? { segments: compared } : f.segment ? { segment: f.segment } : {}),
+	};
 }
 
 export function csv(columns: string[], rows: (string | number | null)[][], name: string) {

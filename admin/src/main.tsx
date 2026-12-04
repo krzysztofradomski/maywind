@@ -3,6 +3,7 @@ import { render } from "preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import "./styles.css";
 import { METRICS } from "../../src/catalogue.ts";
+import { ExplorePage } from "./explore.tsx";
 import { FunnelsPage } from "./funnels.tsx";
 import {
 	type App,
@@ -120,7 +121,8 @@ function Palette({ commands, onClose }: { commands: Command[]; onClose: () => vo
 
 function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 	const hash = useHash();
-	const [, gameId, page = "overview", sub] = hash.match(/^#\/g\/([^/]+)(?:\/([^/]+))?(?:\/([^/]+))?/) ?? [];
+	// The part after "?" is the page's own (Explore keeps its question there), not part of the page's name.
+	const [, gameId, page = "overview", sub] = hash.match(/^#\/g\/([^/?]+)(?:\/([^/?]+))?(?:\/([^/?]+))?/) ?? [];
 	const games = useApi<{ games: GameListItem[] }>("/games");
 	const gameApi = useApi<Game>(gameId ? `/games/${gameId}` : null);
 	const dash = useApi<{ dashboards: Dashboard[] }>(gameId ? `/games/${gameId}/dashboards` : null);
@@ -143,7 +145,8 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 	const tokens = !viewer && !!p && p.kind !== "share";
 	const tune = !viewer && !!p && can(p, "tune", gameId);
 	const analyse = !viewer && !!p && can(p, "analyse", gameId);
-	const globalPage = hash.slice(2);
+	// Without the query: a page keeps its own state there (Explore), and changing it must not remount the page.
+	const globalPage = hash.slice(2).split("?")[0];
 	const game = gameApi.data && gameApi.data.id === gameId ? gameApi.data : null;
 	const go = (h: string) => {
 		location.hash = h;
@@ -217,6 +220,7 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 						{ label: "Live", hint: "Page", run: () => go(g("live")) },
 						...PRESETS.map((p) => ({ label: p.name, hint: "Dashboard", run: () => go(g(`d/${p.id}`)) })),
 						...app.dashboards.map((d) => ({ label: d.name, hint: "Your dashboard", run: () => go(g(`d/${d.id}`)) })),
+						{ label: "Explore", hint: "Page", run: () => go(g("explore")) },
 						{ label: "Segments", hint: "Page", run: () => go(g("segments")) },
 						{ label: "Funnels", hint: "Page", run: () => go(g("funnels")) },
 						...(!tune
@@ -300,6 +304,8 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 			<Overview />
 		) : page === "live" ? (
 			<LivePage />
+		) : page === "explore" ? (
+			<ExplorePage />
 		) : page === "d" && sub ? (
 			<DashboardPage id={sub} />
 		) : page === "segments" ? (
@@ -367,6 +373,9 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 								</Nav>
 								<Nav to="live" icon="wind">
 									Live
+								</Nav>
+								<Nav to="explore" icon="search">
+									Explore
 								</Nav>
 								<div class="navgroup">Dashboards</div>
 								{PRESETS.map((p) => (

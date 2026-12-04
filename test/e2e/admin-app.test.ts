@@ -16,7 +16,7 @@ import {
 import type { ComponentChild } from "preact";
 import { build } from "vite";
 import { getPlatformProxy } from "wrangler";
-import { type App, type Dashboard, fmt, type Game, type GameListItem } from "../../admin/src/lib.ts";
+import { type App, addDays, type Dashboard, fmt, type Game, type GameListItem } from "../../admin/src/lib.ts";
 import { MAX_EVENTS, MAX_EXPERIMENTS, STATUS } from "../../sdk/wire.ts";
 import { METRIC, type Unit } from "../../src/catalogue.ts";
 import type { Experiment } from "../../src/config.ts";
@@ -2240,4 +2240,198 @@ test("a chart can be split by an event field, and the picker offers it only when
 	await type("Split by", "", drawer);
 	await until(() => queryOf(lastRequest("/metrics/event_count?")).get("field") === null, "no field without the split");
 	await server(`/api/games/${id}/dashboards/${location.hash.split("/").at(-1)}`, { method: "DELETE" });
+});
+
+// --- Explore
+
+// A chart drawn with two lines, each named in the legend: what comparing two segments draws.
+const twoLines = (title: string) =>
+	until(() => {
+		const w = widget(title);
+		return w && $$(".legend span", w).length === 2 && $(".wbody svg", w) ? w : null;
+	}, `two lines on "${title}"`);
+// A chart drawn, with no error on it.
+const drawn = (title: string) =>
+	until(() => {
+		const w = widget(title);
+		return w && !$(".err", w) && $(".wbody svg", w) ? w : null;
+	}, `"${title}" drawn`);
+
+test("explore a metric, compare two segments, add it to a dashboard, reload the link and see the same chart", async (t) => {
+	await platformSegment("ex_windows", "On Windows", "is");
+	await platformSegment("ex_elsewhere", "Elsewhere", "is_not");
+	const made: string[] = [];
+	t.after(async () => {
+		for (const id of ["ex_windows", "ex_elsewhere"])
+			await server(`/api/games/demo/segments/${id}`, { method: "DELETE" });
+		for (const id of made) await server(`/api/games/demo/dashboards/${id}`, { method: "DELETE" });
+	});
+	await open("#/g/demo/overview");
+	await loaded("Daily active installs");
+	await click("Explore", $(".side"));
+	await until(() => text($(".head h1")) === "Explore", "the Explore page");
+	assert.equal(text($(".side [aria-current=page]")), "Explore");
+	await drawn("Daily active installs");
+	await type("Search metrics", "day 1");
+	const listed = $$(".seglist button").map(text);
+	assert.ok(listed.includes("Day 1 retention") && listed.length < 10, listed.join());
+	await click("Day 1 retention", $(".seglist"));
+	await drawn("Day 1 retention");
+	assert.equal(queryOf(location.hash).get("m"), "d1", "the address follows");
+	await check("Compare segments", true);
+	await check("On Windows", true);
+	await check("Elsewhere", true);
+	const chart = await twoLines("Day 1 retention");
+	assert.deepEqual($$(".legend span", chart).map(text).sort(), ["Elsewhere", "On Windows"]);
+	await until(
+		() => queryOf(location.hash).get("seg") === "ex_windows,ex_elsewhere",
+		"the address keeps the comparison",
+	);
+	await click("7 days");
+	await until(() => queryOf(location.hash).get("days") === "7", "and the period");
+
+	await click("Copy link");
+	await until(() => copied, "the link copied");
+	assert.equal(copied, location.href);
+
+	// Add to a new dashboard: its widget compares the same two segments.
+	await click("Add to dashboard…");
+	await click("A new dashboard");
+	await until(() => control("Open it"), "the new dashboard's link");
+	const boards = async () => (await server<Boards>("/api/games/demo/dashboards")).dashboards;
+	const board = (await boards()).find((d) => d.name === "Day 1 retention");
+	assert.ok(board, "a dashboard named after the chart");
+	made.push(board.id);
+	assert.deepEqual(board.layout, [{ metric: "d1", w: 6, segments: ["ex_windows", "ex_elsewhere"] }]);
+	// Adding again, to that dashboard, puts a second chart on it.
+	await click("Add to dashboard…");
+	await click("Day 1 retention", await until(() => $(".actions .menu"), "the list of dashboards"));
+	for (let i = 0; i < 100 && (await boards()).find((d) => d.id === board.id)?.layout.length !== 2; i++) await tick();
+	assert.equal((await boards()).find((d) => d.id === board.id)?.layout.length, 2);
+
+	// The link, opened afresh, shows the same chart: the same metric, period and comparison.
+	const link = copied;
+	await open(link.slice(link.indexOf("#")));
+	await until(() => text($(".head h1")) === "Explore", "Explore again");
+	await twoLines("Day 1 retention");
+	assert.equal(field("Compare segments")?.checked, true);
+	assert.equal(text($(".filters [aria-pressed=true]")), "7 days");
+	await until(() => {
+		const q = queryOf(lastRequest("/metrics/d1?"));
+		return q.get("segment") === "ex_elsewhere" && q.get("from") === addDays(q.get("to") ?? "", -6);
+	}, "each segment asked for, over the week");
+
+	// And so does the dashboard, whatever its own filter bar says.
+	location.hash = `#/g/demo/d/${board.id}`;
+	await until(() => text($(".head h1")) === "Day 1 retention", "the dashboard");
+	const onBoard = await until(() => {
+		const w = $$("section.cell").filter((s) => text($("h3", s)) === "Day 1 retention");
+		return w.length === 2 && w.every((c) => $$(".legend span", c).length === 2) ? w : null;
+	}, "both charts comparing the two segments");
+	assert.deepEqual($$(".legend span", onBoard[0]).map(text).sort(), ["Elsewhere", "On Windows"]);
+});
+
+test("Explore's address falls back to defaults for what it can't use, and asks for a funnel or events where a metric needs them", async (t) => {
+	await server("/api/games/demo/funnels/ex_shop", {
+		method: "PUT",
+		body: {
+			name: "Shop",
+			def: { steps: [{ type: "design", name: "shop:open" }, { type: "business" }], window_hours: 24 },
+		},
+	});
+	t.after(() => server("/api/games/demo/funnels/ex_shop", { method: "DELETE" }));
+	const junk = [
+		"m=nope",
+		"dim=%22",
+		"seg=a%20b,ghost",
+		"segment=ghost",
+		`start=${encodeURIComponent("{nope")}`,
+		"days=-3",
+		"platform=switch",
+		"viz=stream",
+	].join("&");
+	await open(`#/g/demo/explore?${junk}`);
+	await drawn("Daily active installs");
+	await until(() => queryOf(location.hash).get("seg") === "", "a segment the game doesn't have dropped");
+	const q = queryOf(location.hash);
+	assert.equal(q.get("m"), "dau", "the address says what is shown");
+	assert.equal(q.get("segment"), null);
+	assert.equal(q.get("days"), "30");
+	assert.equal(q.get("platform"), null);
+	assert.equal(q.get("viz"), null, "a way of drawing the metric doesn't have");
+
+	// The custom funnel asks for a saved funnel, and the request carries it.
+	await type("Search metrics", "custom funnel");
+	await click("Custom funnel", $(".seglist"));
+	await type("Funnel", "ex_shop");
+	await until(() => queryOf(lastRequest("/metrics/custom_funnel?")).get("funnel") === "ex_shop", "asked with it");
+	await until(() => $$(".fbars li").length === 2, "its two steps as bars");
+	assert.equal(queryOf(location.hash).get("funnel"), "ex_shop");
+
+	// Retention from an event asks for the events it counts from and back to.
+	await type("Search metrics", "from an event");
+	await click("Retention from an event", $(".seglist"));
+	const start = await until(() => $('[aria-label="Start event"]'), "the start event");
+	await type("Event type", "design", start);
+	await type("Event name", "tutorial:complete", start);
+	await until(
+		() =>
+			queryOf(lastRequest("/metrics/event_retention?")).get("start") === '{"type":"design","name":"tutorial:complete"}',
+		"asked from the tutorial",
+	);
+	assert.equal(queryOf(location.hash).get("back"), '{"type":"session_start"}');
+
+	// An address edited by hand is read again.
+	location.hash = "#/g/demo/explore?m=revenue&dim=country";
+	await loaded("Revenue by country");
+	assert.equal(field("Split by")?.value, "country");
+});
+
+test("on the public demo Explore offers only the charts it has canned answers for", async () => {
+	const usual = env;
+	const untouchable = {
+		prepare() {
+			throw new Error("the demo reached the database");
+		},
+	};
+	env = { ...env, DEMO_HOST: "x", DB: untouchable as unknown as D1Database };
+	try {
+		await open("#/", { signedIn: false, shows: ".shell" });
+		await until(() => location.hash === "#/g/demo/overview", "the demo game's overview");
+		await loaded("Daily active installs");
+		await click("Explore", $(".side"));
+		await drawn("Daily active installs");
+		const offered = $$(".seglist button").map(text);
+		assert.ok(offered.includes("Custom funnel") && offered.includes("Revenue"), offered.join());
+		assert.ok(!offered.includes("Event field spread"), "the demo game sends no fields");
+		assert.equal(control("Add to dashboard…"), undefined, "nothing is saved");
+		assert.ok(control("Copy link"));
+		assert.equal($('[aria-label="Chart grain"]'), null, "no hourly answers");
+		await type("Search metrics", "event count");
+		await click("Event count", $(".seglist"));
+		await drawn("Event count by name");
+		assert.equal(field("Split by"), undefined, "the one split it has answers for");
+		await type("Search metrics", "retention");
+		await click("Day 1 retention", $(".seglist"));
+		await drawn("Day 1 retention");
+		await check("Compare segments", true);
+		await check("Payers", true);
+		await check("Beat level 6", true);
+		await twoLines("Day 1 retention");
+		await click("Retention from an event", $(".seglist"));
+		await type("Retention events", "1");
+		await until(() => {
+			const w = $("section.cell");
+			return w && /tutorial:complete/.test(text($("h3", w))) && $(".wbody svg", w);
+		}, "retention from the tutorial");
+		await type("Search metrics", "funnel");
+		await click("Custom funnel", $(".seglist"));
+		await until(() => $$(".fbars li").length >= 2, "the canned funnel");
+		await type("Split by", "platform");
+		await until(() => $$(".fgroup h3").length > 1, "bars per platform");
+		assert.ok(!/no data for this view/.test(text($(".main"))), "every chart asked for has an answer");
+		assert.deepEqual([...new Set(requests)], ["GET /api/me"], "the Worker is asked nothing else");
+	} finally {
+		env = usual;
+	}
 });

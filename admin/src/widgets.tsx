@@ -8,6 +8,7 @@ import {
 	CohortHeatmap,
 	DataTable,
 	type Flag,
+	FunnelBars,
 	FunnelStream,
 	Histogram,
 	type Line,
@@ -146,7 +147,21 @@ export const widgetTitle = (spec: WidgetSpec, def: MetricDef) =>
 	spec.title ??
 	`${def.title}${spec.event ? `: ${spec.event}` : ""}${
 		spec.start && spec.back ? `: ${eventName(spec.start)} to ${eventName(spec.back)}` : ""
-	}${spec.dim ? ` by ${spec.dim === "field" && spec.field ? `field ${spec.field}` : DIM_LABEL[spec.dim].toLowerCase()}` : ""}`;
+	}${spec.funnel ? `: ${spec.funnel}` : ""}${def.needs === "field" && spec.field ? ` of ${spec.field}` : ""}${
+		spec.dim
+			? ` by ${spec.dim === "field" && spec.field ? `field ${spec.field}` : DIM_LABEL[spec.dim].toLowerCase()}`
+			: ""
+	}`;
+
+/** What a widget still lacks before it can run, as a hint for the button that would save it; "" when nothing. */
+export const widgetMissing = (spec: WidgetSpec, def: MetricDef) =>
+	def.needs === "funnel" && !spec.funnel
+		? "Pick a saved funnel first"
+		: def.needs === "field" && !spec.field
+			? "Name the numeric field first"
+			: spec.dim === "field" && !spec.field
+				? "Name the field to split by first"
+				: "";
 
 export const defaultViz = (def: MetricDef, spec: WidgetSpec) =>
 	def.kind === "series"
@@ -273,15 +288,19 @@ export function Widget({
 	const extra = {
 		dim: spec.dim ?? undefined,
 		event: spec.event ?? undefined,
-		field: spec.dim === "field" ? (spec.field ?? undefined) : undefined,
-		grain: def ? hourlyGrain(filters, def) : undefined,
+		field: spec.dim === "field" || def?.needs === "field" ? (spec.field ?? undefined) : undefined,
+		// The widget's own grain wins over the Day/Hour switch; either way only where the period and metric allow it.
+		grain: def ? hourlyGrain(spec.grain ? { ...filters, grain: spec.grain } : filters, def) : undefined,
+		funnel: spec.funnel ?? undefined,
 		...events,
 		...own,
 	};
 	// Comparing segments draws a one-line chart (a series or a curve, with no breakdown) once per segment, one line
 	// each. A chart with a breakdown already has a line per group, so it keeps the filter bar's segment instead.
+	// A widget that compares segments of its own (saved from Explore) compares those, less any that were deleted.
 	const oneLine = !spec.dim && (def?.kind === "curve" || def?.kind === "series");
-	const compared = !spec.segment && oneLine ? (filters.segments ?? []).slice(0, MAX_COMPARED) : [];
+	const mine = spec.segments?.filter((id) => !spec.segments_deleted?.includes(id));
+	const compared = !oneLine ? [] : (mine ?? (spec.segment ? [] : (filters.segments ?? []))).slice(0, MAX_COMPARED);
 	const one = useApi<Data>(base && !compared.length ? `${base}?${query(filters, extra)}` : null);
 	const many = useApis<SeriesData | CurveData>(
 		base ? compared.map((id) => `${base}?${query(filters, { ...extra, segment: id })}`) : [],
@@ -421,7 +440,11 @@ export function Widget({
 			);
 		body =
 			data.kind === "funnel" && viz !== "table" ? (
-				<FunnelStream rows={data.rows} />
+				def.needs === "funnel" ? (
+					<FunnelBars rows={data.rows} dim={spec.dim ?? ""} />
+				) : (
+					<FunnelStream rows={data.rows} />
+				)
 			) : (
 				<DataTable columns={data.columns} rows={data.rows} currency={currency} />
 			);
@@ -524,6 +547,11 @@ export function Widget({
 			{data && (data.kind === "series" || data.kind === "histogram" || data.kind === "scatter") && data.note && (
 				<p class="muted" style={{ fontSize: "12px", marginTop: "6px" }}>
 					{data.note}
+				</p>
+			)}
+			{!!spec.segments_deleted?.length && (
+				<p class="muted" style={{ fontSize: "12px", marginTop: "6px" }}>
+					Segment deleted: {spec.segments_deleted.join(", ")}. This chart leaves it out.
 				</p>
 			)}
 			{spec.segment && (

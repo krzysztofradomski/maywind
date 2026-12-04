@@ -2,15 +2,16 @@ import { audit } from "./audit.ts";
 // MCP server at POST /mcp (Streamable HTTP, JSON responses, stateless: no sessions, every request stands alone).
 // Tools are shaped around the jobs people ask an agent to do, not around tables or endpoints.
 
-import { isPlatform, isRuntime, PLATFORMS, RUNTIMES } from "../sdk/wire.ts";
+import { isPlatform, isRuntime, NAME, PLATFORMS, RUNTIMES } from "../sdk/wire.ts";
 import { can, type Principal, seesGame } from "./auth.ts";
-import { type Dim, GROUPS, METRIC, METRICS } from "./catalogue.ts";
+import { type Dim, GROUPS, MAX_HOURLY_DAYS, METRIC, METRICS, type MetricDef } from "./catalogue.ts";
 import { ConfigError, getConfig, publishConfig } from "./config.ts";
 import { listProjects, projectQuery, setUpGame } from "./db.ts";
 // Every number comes from the same metric engine the admin uses, so an agent and the admin never disagree.
 import {
 	addDays,
 	type Ctx,
+	type Grain,
 	insights,
 	MetricError,
 	meta,
@@ -21,6 +22,8 @@ import {
 	today,
 } from "./metrics.ts";
 import { canAddGames } from "./roles.ts";
+import { getSaved, listSaved, type Saved, type SavedKind } from "./saved.ts";
+import { checkMatcher, MATCHER_TYPES, MAX_MATCHER_BYTES, SegmentError } from "./segments.ts";
 import { asText } from "./validate.ts";
 
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -56,6 +59,17 @@ const versionArg = {
 	description: 'Only this game version, exactly as the game reports it, e.g. "1.0.1". Omit for all.',
 };
 const countryArg = { type: "string", description: 'Only this country, as a two-letter code, e.g. "DE". Omit for all.' };
+// An event as retention's start and back take it: a type, and optionally a name (or a prefix ending in *) and a status.
+const matcherArg = (description: string) => ({
+	type: "object",
+	properties: {
+		type: { type: "string", enum: MATCHER_TYPES },
+		name: { type: "string", description: 'Exact, or a prefix ending in "*". session_start takes none.' },
+		status: { type: "string", description: "For progress, resource and ad events, like complete or sink." },
+	},
+	required: ["type"],
+	description,
+});
 const filterProps = {
 	days: daysArg,
 	platform: platformArg,
@@ -127,6 +141,7 @@ const TOOLS = [
 		description:
 			"One metric for the last N days, day by day, optionally split by a breakdown. Use it for questions like 'revenue by country', " +
 			"'is day-7 retention better on 1.1.0', 'how many shop purchases per day' (metric event_count with event \"shop:buy\" or a prefix like \"shop:*\"). " +
+			"It can also narrow to a saved segment, run a saved funnel (custom_funnel), count by the hour, split by an event field, or count retention from any start event (event_retention). " +
 			"The reply carries the metric's plain-language definition. A breakdown a metric does not support fails with the ones it does. " +
 			`Metrics, by group. ${METRIC_LIST}. ` +
 			"NOT for an overview (use get_game_report) or reading error messages (use search_errors).",
@@ -139,14 +154,52 @@ const TOOLS = [
 				metric: { type: "string", enum: METRICS.map((m) => m.id) },
 				breakdown: {
 					type: "string",
-					enum: ["platform", "runtime", "version", "country", "name", "status", "item"],
-					description: "Split the metric by this. Omit for one line.",
+					enum: ["platform", "runtime", "version", "country", "name", "status", "item", "field"],
+					description:
+						'Split the metric by this. Omit for one line. "field" splits by the values of one event field (name it in field).',
 				},
 				event: {
 					type: "string",
 					description:
 						'For custom-event metrics: the event name, or a prefix ending in "*". For currency metrics: the currency.',
 				},
+				segment: {
+					type: "string",
+					description:
+						"A saved segment's id: count only the installs in it, such as payers or installs that finished the tutorial. " +
+						"Use it when the question is about a group of players the game has saved as a segment (on the admin's Segments page); " +
+						"an id the game has no segment for fails with the segments it has. Two of a segment's rules read differently from what you may expect: " +
+						'"within N days" counts back from the last day of the range asked for, not from today; ' +
+						"spent without a currency adds up amounts in different currencies as they are, unconverted. " +
+						"NOT for splitting by platform, version or country: use breakdown or the filters.",
+				},
+				funnel: {
+					type: "string",
+					description:
+						"A saved funnel's id, for metric custom_funnel only, which needs one: how many installs did each of the funnel's steps in order, within its time window. " +
+						"Each install's window starts at its first step 1 event in the period; doing step 1 again later doesn't restart it, so an install that retries step 1 and then converts isn't counted. " +
+						"Omit it and custom_funnel fails with the funnels the game has. NOT for the level progression funnel: use metric funnel.",
+				},
+				grain: {
+					type: "string",
+					enum: ["day", "hour"],
+					description:
+						'"hour" for one value per UTC hour, when the question is about time of day or the hours after a launch. ' +
+						"Only for days up to 14 and metrics counted by the hour (active and new installs, sessions, revenue, purchases, custom events, errors, ads, currency). " +
+						'Omit it, or "day", for day by day.',
+				},
+				field: {
+					type: "string",
+					description:
+						'The name of an event field, like hero or score. With breakdown "field" it splits the metric by that field\'s values (the 7 largest, the rest as Other); ' +
+						"metric field_value_dist needs it, and reads it as a number. NOT for anything else.",
+				},
+				start: matcherArg(
+					'For metric event_retention, which needs it with back: the event installs are counted from, from their first time doing it in the period, like {"type": "design", "name": "tutorial_done"}.',
+				),
+				back: matcherArg(
+					'For metric event_retention, which needs it with start: the event that counts as coming back, like {"type": "session_start"} for any launch. Day N means exactly N days after the start event.',
+				),
 				...filterProps,
 			},
 		},
@@ -264,6 +317,105 @@ function ctxFor(env: Env, id: string, args: Json): Ctx & { days: number } {
 		f: { from: addDays(to, -(days - 1)), to, platform, runtime, version: str(args, "version", { max: 32 }), country },
 	};
 }
+
+// get_metric's saved segment or funnel, by id, looked up in this game only. An id it doesn't know is answered with
+// the ones it does, since an agent has no list tool for them.
+const KIND_PAGE = { segment: "Segments", funnel: "Funnels" } as const;
+async function savedArg<K extends SavedKind>(
+	env: Env,
+	game: { id: string; name: string },
+	args: Json,
+	kind: K,
+): Promise<Saved<K> | null> {
+	const v = args[kind];
+	if (v === undefined || v === null || v === "") return null;
+	if (typeof v !== "string" || !NAME.test(v))
+		throw new ToolError(
+			`"${kind}" must be a saved ${kind}'s id: up to 64 letters, digits or _ . : / -, got ${JSON.stringify(v).slice(0, 80)}.`,
+		);
+	const found = await getSaved(env.DB, kind, game.id, v);
+	if (found) return found;
+	throw new ToolError(`No saved ${kind} "${v}" in ${game.name}. ${await savedList(env, game, kind)}`);
+}
+async function savedList(env: Env, game: { id: string; name: string }, kind: SavedKind) {
+	const all = await listSaved(env.DB, kind, game.id);
+	return all.length
+		? `Saved ${kind}s: ${all
+				.slice(0, 20)
+				.map((s) => `${s.name} (${s.id})`)
+				.join(", ")}. Pass one of these ids.`
+		: `${game.name} has no saved ${kind}s yet; someone can make one on the admin's ${KIND_PAGE[kind]} page.`;
+}
+
+async function funnelArg(env: Env, game: { id: string; name: string }, args: Json, metric: string) {
+	const needs = METRIC[metric].needs === "funnel";
+	if (!needs && args.funnel !== undefined)
+		throw new ToolError(`"funnel" is only for custom_funnel. Leave it out for ${metric}.`);
+	const funnel = await savedArg(env, game, args, "funnel");
+	if (needs && !funnel)
+		throw new ToolError(`custom_funnel needs "funnel": a saved funnel's id. ${await savedList(env, game, "funnel")}`);
+	return funnel;
+}
+
+// By the hour only where the HTTP route allows it, said in the words of this tool's own arguments.
+function grainArg(args: Json, def: MetricDef, days: number): Grain {
+	const grain = args.grain ?? "day";
+	if (grain !== "day" && grain !== "hour")
+		throw new ToolError(`"grain" must be "day" or "hour", got ${JSON.stringify(grain).slice(0, 40)}.`);
+	if (grain === "hour" && !def.hourly)
+		throw new ToolError(
+			`${def.title} can't be charted by the hour: it is worked out per day. Pass "grain": "day", or leave grain out.`,
+		);
+	if (grain === "hour" && days > MAX_HOURLY_DAYS)
+		throw new ToolError(
+			`Hourly answers cover at most ${MAX_HOURLY_DAYS} days. Pass "days" of ${MAX_HOURLY_DAYS} or fewer, or "grain": "day".`,
+		);
+	return grain;
+}
+
+// The event field: a NAME, since it ends up in a json path, and only where it means something.
+function fieldArg(args: Json, metric: string, dim: Dim | null): string | null {
+	const wanted = dim === "field" || METRIC[metric].needs === "field";
+	const v = args.field;
+	if (v === undefined || v === null || v === "") {
+		if (wanted)
+			throw new ToolError(
+				`${dim === "field" ? 'breakdown "field"' : metric} needs "field": the name of an event field, like hero or score.`,
+			);
+		return null;
+	}
+	if (typeof v !== "string" || !NAME.test(v))
+		throw new ToolError(`"field" must be a field name: up to 64 letters, digits or _ . : / -, like hero.`);
+	if (!wanted)
+		throw new ToolError(`"field" goes with breakdown "field" or metric field_value_dist. Leave it out here.`);
+	return v;
+}
+
+// Retention's start and back events, checked as the HTTP route checks them (size first, then checkMatcher).
+function retentionArg(args: Json, metric: string): Ctx["retention"] {
+	const needs = METRIC[metric].needs === "retention";
+	const sent = { start: args.start, back: args.back };
+	if (sent.start === undefined && sent.back === undefined) {
+		if (needs)
+			throw new ToolError(
+				'event_retention needs "start" and "back": the event installs are counted from and the one that counts as coming back, like {"start": {"type": "design", "name": "tutorial_done"}, "back": {"type": "session_start"}}.',
+			);
+		return null;
+	}
+	if (!needs) throw new ToolError(`"start" and "back" are only for event_retention. Leave them out for ${metric}.`);
+	if (sent.start === undefined || sent.back === undefined) throw new ToolError('Pass both "start" and "back".');
+	const read = (k: "start" | "back", m: unknown) => {
+		if (new TextEncoder().encode(JSON.stringify(m)).length > MAX_MATCHER_BYTES)
+			throw new ToolError(`"${k}" is at most 1 KB of JSON: an event type with an optional name and status.`);
+		try {
+			return checkMatcher(m);
+		} catch (e) {
+			throw e instanceof SegmentError ? new ToolError(`"${k}": ${e.message}`) : e;
+		}
+	};
+	return { start: read("start", sent.start), back: read("back", sent.back) };
+}
+
 const shown = (c: Ctx) => ({
 	range: { from: c.f.from, to: c.f.to, timezone: "UTC" },
 	filter: { platform: c.f.platform, runtime: c.f.runtime, version: c.f.version, country: c.f.country },
@@ -363,13 +515,29 @@ async function callTool(env: Env, name: string, args: Json, origin: string, prin
 			const def = METRIC[id];
 			if (!def) throw new ToolError(`Unknown metric "${id}". Metrics, by group. ${METRIC_LIST}.`);
 			const event = str(args, "event", { max: 65 });
-			const c = { ...ctxFor(env, game.id, args), dim: str(args, "breakdown") as Dim | null, event };
+			const dim = str(args, "breakdown") as Dim | null;
+			if (dim && !def.dims?.includes(dim))
+				throw new ToolError(
+					`${def.title} can't be broken down by ${dim}. ${def.title} can be broken down by: ${def.dims?.join(", ") ?? "nothing"}.`,
+				);
+			const base = ctxFor(env, game.id, args);
+			const segment = await savedArg(env, game, args, "segment");
+			const funnel = await funnelArg(env, game, args, id);
+			const c: Ctx & { days: number } = {
+				...base,
+				f: { ...base.f, grain: grainArg(args, def, base.days) },
+				dim,
+				event,
+				segment: segment?.def ?? null,
+				funnel: funnel?.def ?? null,
+				field: fieldArg(args, id, dim),
+				retention: retentionArg(args, id),
+			};
 			let result: Awaited<ReturnType<typeof runMetric>>;
 			try {
 				result = await runMetric(c, id);
 			} catch (e) {
-				if (e instanceof MetricError)
-					throw new ToolError(`${e.message} ${def.title} can be broken down by: ${def.dims?.join(", ") ?? "nothing"}.`);
+				if (e instanceof MetricError || e instanceof SegmentError) throw new ToolError(e.message);
 				throw e;
 			}
 			// An empty chart for a named event: say so only if the event really never happened. A total can be zero or
@@ -395,6 +563,10 @@ async function callTool(env: Env, name: string, args: Json, origin: string, prin
 				...shown(c),
 				breakdown: c.dim,
 				event,
+				segment: segment && { id: segment.id, name: segment.name },
+				funnel: funnel && { id: funnel.id, name: funnel.name },
+				field: c.field ?? null,
+				...c.retention,
 				...result,
 				untrusted_text: UNTRUSTED,
 			};
