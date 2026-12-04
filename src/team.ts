@@ -292,6 +292,8 @@ export async function revokeToken(c: RouteCtx) {
 		.bind(c.params.token)
 		.first<{ user_id: string | null }>();
 	if (!found) throw new HttpError(404, "No such token.");
+	// Revoking is a write, though the route's need is "read" so a viewer can revoke their own tokens.
+	if (!c.p.write) throw new HttpError(403, "A read-only token can't revoke tokens.");
 	if (!can(c.p, "manage_team") && (found.user_id === null || found.user_id !== (await creator(c))))
 		throw new HttpError(403, "Only the token's owner or a team manager can revoke it.");
 	if (found.user_id === null || found.user_id !== (await creator(c))) {

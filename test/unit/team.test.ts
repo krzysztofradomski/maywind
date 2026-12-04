@@ -342,6 +342,18 @@ test("malformed stored member scopes are refused without writing or throwing", a
 	}
 });
 
+test("a read-only API token can't revoke tokens, even its owner's", async () => {
+	const editor = await member("editor", ["A"]);
+	const mint = (write: boolean) =>
+		api<Minted>("/tokens", { ...editor, method: "POST", body: { name: "Agent", role: "editor", games: ["A"], write } });
+	const reader = await mint(false);
+	const sibling = await mint(true);
+	const refused = await api(`/tokens/${sibling.body.id}`, { token: reader.body.token, method: "DELETE" });
+	assert.equal(refused.status, 403);
+	assert.equal((await api("/me", { token: sibling.body.token })).status, 200);
+	assert.equal((await api(`/tokens/${sibling.body.id}`, { token: sibling.body.token, method: "DELETE" })).status, 200);
+});
+
 test("a member's own API token cannot change its owner's role or games", async () => {
 	const admin = await member("admin", ["A"]);
 	const minted = await api<Minted>("/tokens", {
