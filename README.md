@@ -253,7 +253,7 @@ Every metric has its definition one click away in the admin (the "i" on each cha
 | Group         | Metrics                                                                                                                                                           |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Engagement    | Daily, weekly and monthly active installs, new and returning installs, stickiness (DAU/MAU), sessions, sessions per install, session length, playtime per install |
-| Retention     | Day 1, 3, 7 and 30 retention, retention curve, cohort heatmap                                                                                                     |
+| Retention     | Day 1, 3, 7 and 30 retention, retention curve, cohort heatmap, retention from any start event to any return event (`start=` and `back=`)                          |
 | Progression   | Funnel by stage, attempts, completions, fails, win rate                                                                                                           |
 | Monetization  | Revenue, purchases, paying installs, daily conversion, ARPDAU, ARPPU, revenue per install by day (LTV), best sellers, ads shown, ad revenue                       |
 | Economy       | Currency earned and spent, sources and sinks                                                                                                                      |

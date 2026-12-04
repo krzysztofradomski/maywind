@@ -8,7 +8,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { DEMO_PERIODS, type DemoIndex, demoKey, type ReelEvent } from "../admin/src/demo.ts";
 import { addDays, type Filters, query } from "../admin/src/lib.ts";
-import { OVERVIEW, PRESETS } from "../admin/src/presets.ts";
+import { DEMO_RETENTION, OVERVIEW, PRESETS } from "../admin/src/presets.ts";
 import { METRIC, SEGMENTS } from "../src/catalogue.ts";
 import { DEMO_ID, DEMO_PARTS, seedDemo, simulateLive } from "../src/demo.ts";
 import worker from "../src/index.ts";
@@ -159,6 +159,11 @@ export async function buildDemoData(out: string) {
 			for (const { id } of DEMO_FUNNELS)
 				for (const dim of [undefined, ...SEGMENTS])
 					await keep(`${game}/metrics/custom_funnel?${query(now, { funnel: id, dim })}`);
+			// Retention from an event, for the pairs the Add a chart drawer can show.
+			for (const { start, back } of DEMO_RETENTION)
+				await keep(
+					`${game}/metrics/event_retention?${query(now, { start: JSON.stringify(start), back: JSON.stringify(back) })}`,
+				);
 			save(segment ? `${days}-segment-${segment}` : `${days}-${platform || "all"}`, answers);
 		}
 	}

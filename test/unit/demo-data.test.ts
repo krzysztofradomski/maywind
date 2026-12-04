@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { afterEach, test } from "node:test";
 import { DEMO_PERIODS, type DemoIndex, demoApi, demoKey, demoLive } from "../../admin/src/demo.ts";
 import { addDays, type Filters, query } from "../../admin/src/lib.ts";
-import { OVERVIEW, PRESETS } from "../../admin/src/presets.ts";
+import { DEMO_RETENTION, OVERVIEW, PRESETS } from "../../admin/src/presets.ts";
 import { SEGMENTS as BREAKDOWNS, METRIC } from "../../src/catalogue.ts";
 import type { HealthReport, SeriesResult, Summary, TableResult } from "../../src/metrics.ts";
 
@@ -92,6 +92,12 @@ test("the build makes an answer for every chart on every dashboard, for each per
 					const compared = has(`/games/demo/metrics/${w.metric}?${query(before, extra)}`) as SeriesResult;
 					assert.equal(compared.days.at(-1), before.to, "the period before ends where this one starts");
 				}
+			}
+			// The Add a chart drawer's retention from an event, for the pairs the demo has answers for.
+			for (const { start, back } of DEMO_RETENTION) {
+				const extra = { start: JSON.stringify(start), back: JSON.stringify(back) };
+				const data = has(`/games/demo/metrics/event_retention?${query(now, extra)}`) as { kind: string };
+				assert.equal(data.kind, "curve", JSON.stringify(start));
 			}
 			// The Funnels page: each saved funnel, as a whole and by each breakdown it offers.
 			for (const funnel of FUNNELS)

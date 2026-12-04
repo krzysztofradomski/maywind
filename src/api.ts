@@ -26,7 +26,7 @@ import {
 import { can, canAddGames } from "./roles.ts";
 import { dispatch, type PublicCtx, type RouteCtx } from "./routes.ts";
 import { deleteSaved, getSaved, listSaved, putSaved, SavedError } from "./saved.ts";
-import { checkSegment, type FunnelDef, type SegmentDef, SegmentError } from "./segments.ts";
+import { checkMatcher, checkSegment, type FunnelDef, type SegmentDef, SegmentError } from "./segments.ts";
 import { asText } from "./validate.ts";
 
 export const json = (data: unknown, init?: { status?: number; headers?: Record<string, string> }) =>
@@ -71,6 +71,16 @@ function checkLayout(layout: unknown): string {
 		const segment = (w as { segment?: unknown }).segment;
 		if (segment !== undefined && (typeof segment !== "string" || !NAME.test(segment)))
 			throw new HttpError(400, "A widget's segment must be a saved segment's id.");
+		// A retention chart's events are checked as a request's start and back are, so a saved one always runs.
+		for (const k of ["start", "back"] as const) {
+			const m = (w as Record<string, unknown>)[k];
+			if (m === undefined) continue;
+			try {
+				checkMatcher(m);
+			} catch (e) {
+				throw e instanceof SegmentError ? new HttpError(400, `A widget's ${k}: ${e.message}`) : e;
+			}
+		}
 	}
 	// segment_deleted is worked out on every read (see dashboards), so a layout sent back with it doesn't store it.
 	const text = JSON.stringify(layout, (key, value: unknown) => (key === "segment_deleted" ? undefined : value));
@@ -120,6 +130,35 @@ async function requestFunnel(c: RouteCtx): Promise<FunnelDef | null> {
 	if (!saved)
 		throw new HttpError(404, `No funnel "${id}" in this game. GET /api/games/${c.params.game}/funnels lists them.`);
 	return saved.def;
+}
+
+// The events event_retention counts from and back to: two matchers sent as JSON (start= and back=), checked like a
+// segment's. They come from outside, so each is capped at 1 KB (a matcher is far smaller) before it is parsed.
+const MAX_RETENTION_EVENT = 1024;
+function requestRetention(c: RouteCtx): Ctx["retention"] {
+	const p = c.url.searchParams;
+	const sent = { start: p.get("start") || null, back: p.get("back") || null };
+	if (!sent.start && !sent.back) return null;
+	if (!sent.start || !sent.back) throw new HttpError(400, "Send both start and back, or neither.");
+	const read = (name: "start" | "back", text: string) => {
+		if (new TextEncoder().encode(text).length > MAX_RETENTION_EVENT)
+			throw new HttpError(400, `${name} is at most 1 KB of JSON: an event type with an optional name and status.`);
+		let json: unknown;
+		try {
+			json = JSON.parse(text);
+		} catch {
+			throw new HttpError(
+				400,
+				`${name} must be an event matcher as JSON, like {"type":"design","name":"tutorial_done"}.`,
+			);
+		}
+		try {
+			return checkMatcher(json);
+		} catch (e) {
+			throw e instanceof SegmentError ? new HttpError(400, `${name}: ${e.message}`) : e;
+		}
+	};
+	return { start: read("start", sent.start), back: read("back", sent.back) };
 }
 
 async function metricCtx(c: RouteCtx): Promise<Ctx> {
@@ -381,7 +420,12 @@ export async function readGame(c: RouteCtx): Promise<Response> {
 }
 
 export async function metric(c: RouteCtx): Promise<Response> {
-	return json(await runMetric({ ...(await metricCtx(c)), funnel: await requestFunnel(c) }, c.params.metric));
+	return json(
+		await runMetric(
+			{ ...(await metricCtx(c)), funnel: await requestFunnel(c), retention: requestRetention(c) },
+			c.params.metric,
+		),
+	);
 }
 
 export async function gameLive(c: RouteCtx): Promise<Response> {

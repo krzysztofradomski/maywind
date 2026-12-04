@@ -19,7 +19,7 @@ import {
 	type Summary,
 	type TableResult,
 } from "../../src/metrics.ts";
-import type { FunnelDef, SegmentDef } from "../../src/segments.ts";
+import { checkSegment, type FunnelDef, type Matcher, type SegmentDef } from "../../src/segments.ts";
 import { api, batch, type Created, env, now, post, send, today, useWorker } from "../worker.ts";
 
 type Live = Awaited<ReturnType<typeof live>>;
@@ -77,6 +77,7 @@ test("the demo game seeds and every metric runs with every breakdown", async () 
 				...(dim ? { dim } : {}),
 				...(m.event === "custom" ? { event: "shop:*" } : {}),
 				...(m.needs === "funnel" ? { funnel: "loop" } : {}),
+				...(m.needs === "retention" ? { start: JSON.stringify(TUTORIAL), back: JSON.stringify(LAUNCH) } : {}),
 			});
 			const res = await api<SeriesResult>(`/games/demo/metrics/${m.id}?${qs}`);
 			assert.equal(res.status, 200, `${m.id} by ${dim}: ${JSON.stringify(res.body)}`);
@@ -103,6 +104,7 @@ test("the demo game seeds and every metric runs with every breakdown", async () 
 					dim: dim ?? null,
 					event: m.event === "custom" ? "shop:*" : null,
 					funnel: m.needs === "funnel" ? loop : null,
+					retention: m.needs === "retention" ? { start: TUTORIAL, back: LAUNCH } : null,
 					segment,
 				},
 				m.id,
@@ -622,4 +624,119 @@ test("each step after the first reads only a time range of its event type, not i
 		assert.ok(ranged.length >= 3, `each later step reads a range:\n${lines.join("\n")}`);
 		assert.equal(whole.length, 0, `no step reads its type's whole history:\n${lines.join("\n")}`);
 	}
+});
+
+// --- retention from any start event
+
+type Curve = { kind: "curve"; x: number[]; series: { key: string; values: (number | null)[] }[] };
+const DAY_MS = 24 * HOUR;
+const retentionOf = async (
+	id: string,
+	start: Matcher,
+	back: Matcher,
+	more: { dim?: Dim | null; segment?: SegmentDef | null; f?: Filters } = {},
+) =>
+	(await runMetric(
+		{ db: env.DB, id, f: more.f ?? month, dim: more.dim ?? null, segment: more.segment, retention: { start, back } },
+		"event_retention",
+	)) as Curve;
+const TUTORIAL: Matcher = { type: "design", name: "tutorial_done" };
+const LAUNCH: Matcher = { type: "session_start" };
+
+test("retention from 'tutorial_done' counts returns doing any session_start, day by day", async () => {
+	const { id, key } = await newGame("Event retention");
+	const t = now - 10 * DAY_MS;
+	// 20 installs finish the tutorial ten days ago; 5 launch the game the next day, 2 more three days later.
+	for (let i = 0; i < 20; i++) {
+		const events: Record<string, unknown>[] = [{ type: "design", name: "tutorial_done", ts: t }];
+		if (i < 5) events.push({ type: "session_start", ts: t + DAY_MS });
+		if (i >= 5 && i < 7) events.push({ type: "session_start", ts: t + 3 * DAY_MS });
+		// Launching on the start event's own day is not a return.
+		events.push({ type: "session_start", ts: t + 1000 });
+		await play(key, `install-rt${i}`, events);
+	}
+	const { x, series } = await retentionOf(id, TUTORIAL, LAUNCH);
+	assert.equal(series.length, 1);
+	assert.equal(x.length, 31);
+	const curve = series[0].values;
+	assert.equal(curve[0], 100);
+	assert.equal(curve[1], 25);
+	assert.equal(curve[2], 0, "nobody returned on day 2");
+	assert.equal(curve[3], 10, "exactly the third day after, not 'by' it");
+	// Installs whose first start event came in a period that has not reached day N yet don't count towards day N.
+	const recent = await retentionOf(id, TUTORIAL, LAUNCH, { f: { from: addDays(today, -9), to: today } });
+	assert.deepEqual(recent.series, [], "no install started the tutorial in the last 9 days");
+	// A different return event: nobody bought anything.
+	assert.equal((await retentionOf(id, TUTORIAL, { type: "business" })).series[0].values[1], 0);
+	// A segment narrows it like any metric, and a breakdown splits it.
+	const ios = await retentionOf(id, TUTORIAL, LAUNCH, {
+		segment: { match: "all", rules: [{ kind: "attr", attr: "platform", op: "is", values: ["ios"] }] },
+	});
+	assert.deepEqual(ios.series, []);
+	const byPlatform = await retentionOf(id, TUTORIAL, LAUNCH, { dim: "platform" });
+	assert.deepEqual(
+		byPlatform.series.map((s) => [s.key, s.values[1]]),
+		[["windows", 25]],
+	);
+});
+
+test("retention needs a start and a return event", async () => {
+	await assert.rejects(
+		runMetric({ db: env.DB, id: "demo", f: month }, "event_retention"),
+		/needs a start and a return event: send start=.*back=/,
+	);
+});
+
+test("retention reads only a time range of each event type, not its whole history", async () => {
+	const seen: { sql: string; args: unknown[] }[] = [];
+	const db = {
+		prepare: (sql: string) => ({
+			bind: (...args: unknown[]) => {
+				seen.push({ sql, args });
+				return env.DB.prepare(sql).bind(...args);
+			},
+		}),
+	} as unknown as D1Database;
+	const { id } = await newGame("Retention plan");
+	await runMetric({ db, id, f: month, retention: { start: TUTORIAL, back: { type: "business" } } }, "event_retention");
+	assert.ok(seen.length >= 2);
+	for (const { sql, args } of seen) {
+		const plan = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+			.bind(...args)
+			.all<{ detail: string }>();
+		const lines = plan.results.map((r) => r.detail);
+		const whole = lines.filter((l) => /events_by_type_ts \(project_id=\? AND type=\?\)/.test(l));
+		assert.equal(whole.length, 0, `no read of an event type's whole history:\n${lines.join("\n")}`);
+		const ranged = lines.filter((l) => /events_by_day \(project_id=\? AND day>\? AND day<\?\)/.test(l));
+		assert.ok(ranged.length >= 1, `every read of events is a range of days:\n${lines.join("\n")}`);
+		const events = lines.filter((l) => /SEARCH events|SCAN events/.test(l));
+		assert.equal(events.length, ranged.length, `no other way into events:\n${lines.join("\n")}`);
+	}
+});
+
+test("retention with the largest segment and the largest matchers stays within D1's 100 values", async () => {
+	const bound: number[] = [];
+	const db = {
+		prepare: (sql: string) => ({
+			bind: (...args: unknown[]) => {
+				bound.push(args.length);
+				return env.DB.prepare(sql).bind(...args);
+			},
+		}),
+	} as unknown as D1Database;
+	const segment = checkSegment({
+		match: "all",
+		rules: Array.from({ length: 6 }, (_, i) => ({
+			kind: "did",
+			event: { type: "progress", name: `level-${i}*`, status: "complete" },
+			min: 1,
+			max: 9,
+			within_days: 30,
+		})),
+	});
+	const start = { type: "progress", name: "level-1*", status: "complete" } as const;
+	for (const dim of [null, "platform", "country"] as const)
+		await runMetric({ db, id: "demo", f: month, dim, segment, retention: { start, back: start } }, "event_retention");
+	assert.ok(bound.length > 0);
+	assert.ok(Math.max(...bound) <= 100, `at most ${Math.max(...bound)} values bound`);
 });

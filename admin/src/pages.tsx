@@ -15,7 +15,8 @@ import {
 	useApp,
 	type WidgetSpec,
 } from "./lib.ts";
-import { OVERVIEW, PRESETS } from "./presets.ts";
+import { OVERVIEW, PRESETS, RETENTION_DEFAULT } from "./presets.ts";
+import { EventPick, namesFor } from "./segments.tsx";
 import { Delta, defaultViz, Icon, Sheet, VIZ_OPTIONS, Widget, widgetTitle } from "./widgets.tsx";
 import { wind } from "./wind.ts";
 
@@ -264,8 +265,9 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 	const [spec, setSpec] = useState<WidgetSpec | null>(null);
 	const def = spec ? METRIC[spec.metric] : null;
 	// A metric that needs a saved definition (the custom funnel) lives on its own page: a widget can't hold one yet.
+	// Retention from an event needs two events, which a widget does hold (start and back).
 	const found = METRICS.filter(
-		(m) => !m.needs && `${m.title} ${m.group} ${m.about}`.toLowerCase().includes(search.toLowerCase()),
+		(m) => m.needs !== "funnel" && `${m.title} ${m.group} ${m.about}`.toLowerCase().includes(search.toLowerCase()),
 	);
 	return (
 		<div class="drawer" role="dialog" aria-label="Add a chart">
@@ -304,7 +306,11 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 													type="button"
 													key={m.id}
 													onClick={() =>
-														setSpec({ metric: m.id, w: m.kind === "series" || m.kind === "curve" ? 6 : 12 })
+														setSpec({
+															metric: m.id,
+															w: m.kind === "series" || m.kind === "curve" ? 6 : 12,
+															...(m.needs === "retention" ? RETENTION_DEFAULT : {}),
+														})
 													}
 												>
 													<b>{m.title}</b>
@@ -351,6 +357,34 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 								))}
 							</datalist>
 						</label>
+					)}
+					{def.needs === "retention" && spec.start && spec.back && (
+						<>
+							<div class="field">
+								<span>Start event: installs are counted from the first time they do this in the period</span>
+								<div class="row">
+									<EventPick
+										event={spec.start}
+										set={(start) => setSpec({ ...spec, start })}
+										off={false}
+										names={game ? namesFor(game, spec.start.type) : []}
+										list="mw-rt-start"
+									/>
+								</div>
+							</div>
+							<div class="field">
+								<span>Return event: day N is the Nth day after the start event</span>
+								<div class="row">
+									<EventPick
+										event={spec.back}
+										set={(back) => setSpec({ ...spec, back })}
+										off={false}
+										names={game ? namesFor(game, spec.back.type) : []}
+										list="mw-rt-back"
+									/>
+								</div>
+							</div>
+						</>
 					)}
 					{def.dims && (
 						<label class="field">

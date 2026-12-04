@@ -2145,3 +2145,36 @@ test("CSV export quotes what needs quoting and disarms spreadsheet formulas", as
 		'"say ""hi""",0',
 	]);
 });
+
+test("a retention chart from any start event to any return event is added from the chart picker", async () => {
+	await open("#/g/demo/d/retention");
+	await loaded("Day 1 retention");
+	await click("Duplicate to customise");
+	await until(() => /Retention \(mine\)/.test(text($(".head h1"))), "the copy");
+	const copy = location.hash.split("/").at(-1);
+	await click("Edit");
+	await click("Add a chart");
+	const drawer = await until(() => $(".drawer"), "the chart picker");
+	await type("Search metrics, e.g. retention, revenue, level", "from an event", drawer);
+	await click("Retention from an event", drawer);
+	const part = (label: string) => $$(".field", drawer).find((f) => text(f).startsWith(label));
+	const start = await until(() => part("Start event"), "the start event picker");
+	const back = await until(() => part("Return event"), "the return event picker");
+	// It starts as ordinary retention: the first launch, back on any launch.
+	assert.equal(field("Event type", start)?.value, "session_start");
+	assert.equal(field("Event name", start), undefined, "a launch has no name");
+	await until(() => {
+		const q = queryOf(lastRequest("/metrics/event_retention?"));
+		return q.get("start") === '{"type":"session_start"}' && q.get("back") === '{"type":"session_start"}';
+	}, "the preview to ask for launches");
+	// Counted from the tutorial, back on a purchase.
+	await type("Event type", "design", start);
+	await type("Event name", "tutorial:complete", start);
+	await type("Event type", "business", back);
+	await until(() => {
+		const q = queryOf(lastRequest("/metrics/event_retention?"));
+		return q.get("start") === '{"type":"design","name":"tutorial:complete"}' && q.get("back") === '{"type":"business"}';
+	}, "the preview to follow both events");
+	assert.match(text($("section.cell h3", drawer)), /Retention from an event: tutorial:complete to any business/);
+	await server(`/api/games/demo/dashboards/${copy}`, { method: "DELETE" });
+});

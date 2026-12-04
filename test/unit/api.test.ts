@@ -678,3 +678,65 @@ test("an unknown funnel id answers 404 with how to list funnels", async () => {
 	assert.equal(res.body.error, 'No funnel "nope" in this game. GET /api/games/A/funnels lists them.');
 	assert.equal((await api<Refusal>("/games/A/metrics/custom_funnel?funnel=no%20spaces")).status, 400);
 });
+
+// --- retention from any start event
+
+test("retention from an event takes start= and back= as JSON matchers, and refuses a bad one with how to fix it", async () => {
+	const t = Date.now() - 2 * 86400000;
+	await post(
+		batch({
+			install: "install-rt1",
+			session: "session-rt1",
+			events: [
+				{ type: "design", name: "rt:start", ts: t },
+				{ type: "session_start", ts: t + 86400000 },
+			],
+		}),
+	);
+	const start = JSON.stringify({ type: "design", name: "rt:start" });
+	const back = JSON.stringify({ type: "session_start" });
+	const run = (qs: string) =>
+		api<{ kind: string; series: { values: (number | null)[] }[]; error: string }>(
+			`/games/A/metrics/event_retention?${qs}`,
+		);
+	const ok = await run(new URLSearchParams({ start, back }).toString());
+	assert.equal(ok.status, 200);
+	assert.equal(ok.body.kind, "curve");
+	// A segment narrows it like any metric.
+	const seg = JSON.stringify({ match: "all", rules: [{ kind: "attr", attr: "platform", op: "is", values: ["ios"] }] });
+	assert.equal((await run(new URLSearchParams({ start, back, seg }).toString())).status, 200);
+
+	const refused: [Record<string, string>, RegExp][] = [
+		[{}, /needs a start and a return event: send start=/],
+		[{ start }, /Send both start and back/],
+		[{ back }, /Send both start and back/],
+		[{ start: "{nope", back }, /start must be an event matcher as JSON/],
+		[{ start, back: "[1]" }, /back: event must be an object/],
+		[{ start: JSON.stringify({ type: "click" }), back }, /start: event type must be one of/],
+		[
+			{ start, back: JSON.stringify({ type: "session_start", name: "x" }) },
+			/back: a session_start event takes no name/,
+		],
+		[{ start: JSON.stringify({ type: "design", name: "a".repeat(1100) }), back }, /start is at most 1 KB of JSON/],
+		[{ start, back: JSON.stringify({ type: "design", name: "ü".repeat(600) }) }, /back is at most 1 KB of JSON/],
+	];
+	for (const [params, why] of refused) {
+		const res = await run(new URLSearchParams(params).toString());
+		assert.equal(res.status, 400, JSON.stringify(params).slice(0, 80));
+		assert.match(res.body.error, why);
+	}
+
+	// A dashboard widget keeps its events, and a bad one is refused when saved.
+	const widget = {
+		metric: "event_retention",
+		start: { type: "design", name: "rt:start" },
+		back: { type: "session_start" },
+	};
+	const save = (w: unknown) =>
+		api<Refusal>("/games/A/dashboards/rt", { method: "PUT", body: { name: "Rt", layout: [w] } });
+	assert.equal((await save(widget)).status, 200);
+	const bad = await save({ ...widget, back: { type: "click" } });
+	assert.equal(bad.status, 400);
+	assert.match(bad.body.error, /A widget's back: event type must be one of/);
+	await api("/games/A/dashboards/rt", { method: "DELETE" });
+});

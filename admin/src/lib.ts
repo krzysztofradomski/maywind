@@ -3,7 +3,7 @@ import { createContext } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import type { Dim, Unit } from "../../src/catalogue.ts";
 import { can, canAddGames, type Principal } from "../../src/roles.ts";
-import type { FunnelDef, SegmentDef } from "../../src/segments.ts";
+import type { FunnelDef, Matcher, SegmentDef } from "../../src/segments.ts";
 
 export { can, canAddGames };
 
@@ -275,6 +275,9 @@ export type WidgetSpec = {
 	dim?: Dim | null;
 	event?: string | null;
 	title?: string;
+	/** For a retention-from-an-event chart: the event installs are counted from, and the one that counts as a return. */
+	start?: Matcher;
+	back?: Matcher;
 	/** A saved segment's id: the widget always shows only those installs. */
 	segment?: string;
 	/** Set by the server when that segment no longer exists: the widget runs unsegmented and says "segment deleted". */

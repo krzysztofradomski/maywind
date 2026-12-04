@@ -1,6 +1,19 @@
 // The dashboards every game starts with. They use the same widgets as custom dashboards,
 // so any of them can be duplicated and changed.
+import type { Matcher } from "../../src/segments.ts";
 import type { Dashboard } from "./lib.ts";
+
+// A new retention-from-an-event chart starts as ordinary retention: counted from the first launch, back on any launch.
+export const RETENTION_DEFAULT: { start: Matcher; back: Matcher } = {
+	start: { type: "session_start" },
+	back: { type: "session_start" },
+};
+// The start and return events the public demo has canned answers for (scripts/demo-data.ts): the default above, and
+// the demo game's tutorial. Any other pair a visitor picks has no answer there.
+export const DEMO_RETENTION: { start: Matcher; back: Matcher }[] = [
+	RETENTION_DEFAULT,
+	{ start: { type: "design", name: "tutorial:complete" }, back: { type: "session_start" } },
+];
 
 export const OVERVIEW: Dashboard["layout"] = [
 	{ metric: "dau", viz: "area", w: 8, title: "Daily active installs" },

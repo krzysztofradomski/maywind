@@ -7,9 +7,9 @@ import { useEffect, useState } from "preact/hooks";
 import { DIM_LABEL, SEGMENTS } from "../../src/catalogue.ts";
 import type { FunnelDef, Matcher } from "../../src/segments.ts";
 import { DataTable } from "./charts.tsx";
-import { api, can, entityColor, fmt, type Game, principal, query, type SavedFunnel, useApi, useApp } from "./lib.ts";
+import { api, can, entityColor, fmt, principal, query, type SavedFunnel, useApi, useApp } from "./lib.ts";
 import { FilterBar } from "./pages.tsx";
-import { EventPick, Pick, slug, Text } from "./segments.tsx";
+import { EventPick, namesFor, Pick, slug, Text } from "./segments.tsx";
 import { Icon } from "./widgets.tsx";
 
 const MIN_STEPS = 2;
@@ -26,16 +26,6 @@ type Result = {
 
 type Draft = { id: string | null; name: string; def: FunnelDef; edited: boolean };
 const draftOf = (f: SavedFunnel): Draft => ({ id: f.id, name: f.name, def: f.def, edited: false });
-
-// The game's own names for a step's type, offered as it is typed.
-const namesFor = (game: Game, type: Matcher["type"]) =>
-	type === "design"
-		? game.meta.events
-		: type === "progress"
-			? game.meta.stages
-			: type === "resource"
-				? game.meta.currencies
-				: [];
 
 function Bars({ rows, dim }: { rows: Row[]; dim: Breakdown }) {
 	// One set of bars per group, in the order the Worker gives (most installs at the first step first).

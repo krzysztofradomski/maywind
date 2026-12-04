@@ -355,6 +355,9 @@ export const ROUTES: Route[] = [
 		query: {
 			...metricQuery,
 			funnel: "For custom_funnel, which needs one: a saved funnel's id. An id this game has no funnel for answers 404.",
+			start:
+				'For event_retention, which needs it with back: the event installs are counted from, as JSON of at most 1 KB, like {"type":"design","name":"tutorial_done"}. Types: session_start, progress, design, business, resource, ad, error; name is exact or a prefix ending in *.',
+			back: 'For event_retention, which needs it with start: the event that counts as a return, in the same form, like {"type":"session_start"}. Day N means it happened exactly N days after the install\'s first start event in the period.',
 		},
 		need: "read",
 		summary: "Read a metric.",

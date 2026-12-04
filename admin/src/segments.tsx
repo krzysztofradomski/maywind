@@ -6,7 +6,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { STATUS } from "../../sdk/wire.ts";
 import type { Matcher, Rule, SegmentDef } from "../../src/segments.ts";
-import { api, can, fmt, principal, type SavedSegment, useApi, useApp } from "./lib.ts";
+import { api, can, fmt, type Game, principal, type SavedSegment, useApi, useApp } from "./lib.ts";
 import { Icon } from "./widgets.tsx";
 
 type Kind = Rule["kind"];
@@ -19,6 +19,7 @@ const KINDS: [Kind, string][] = [
 	["field", "Did something with a field value"],
 ];
 const TYPES: [Matcher["type"], string][] = [
+	["session_start", "App launch"],
 	["progress", "Stage progress"],
 	["design", "Custom event"],
 	["business", "Purchase"],
@@ -123,6 +124,16 @@ export function Pick<T extends string>({
 	);
 }
 
+/** The game's own names for an event type, offered as a name is typed. */
+export const namesFor = (game: Game, type: Matcher["type"]) =>
+	type === "design"
+		? game.meta.events
+		: type === "progress"
+			? game.meta.stages
+			: type === "resource"
+				? game.meta.currencies
+				: [];
+
 /** An event's type, name and status. `names` are the game's own names for that type, offered as suggestions under
  *  the datalist id `list`. */
 export function EventPick({
@@ -143,17 +154,19 @@ export function EventPick({
 	return (
 		<>
 			<Pick label="Event type" value={event.type} options={TYPES} off={off} set={(type) => set({ type })} />
-			<Text
-				label="Event name"
-				width={190}
-				placeholder={
-					event.type === "error" ? "Any message, or a prefix ending in *" : "Any name, or a prefix like level-*"
-				}
-				value={event.name}
-				off={off}
-				list={suggest}
-				set={(name) => set({ ...event, name: name || undefined })}
-			/>
+			{event.type !== "session_start" && (
+				<Text
+					label="Event name"
+					width={190}
+					placeholder={
+						event.type === "error" ? "Any message, or a prefix ending in *" : "Any name, or a prefix like level-*"
+					}
+					value={event.name}
+					off={off}
+					list={suggest}
+					set={(name) => set({ ...event, name: name || undefined })}
+				/>
+			)}
 			{suggest && (
 				<datalist id={suggest}>
 					{names.map((n) => (

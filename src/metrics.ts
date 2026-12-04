@@ -31,6 +31,8 @@ export type Ctx = {
 	segment?: SegmentDef | null;
 	/** The custom funnel's steps and window (a checked definition: see checkFunnel). Only custom_funnel reads it. */
 	funnel?: FunnelDef | null;
+	/** The events retention counts from and back to (checked matchers: see checkMatcher). Only event_retention reads it. */
+	retention?: { start: Matcher; back: Matcher } | null;
 	memo?: Map<string, Promise<unknown[]>>;
 };
 
@@ -252,6 +254,35 @@ function cohortCurve(data: Awaited<ReturnType<typeof cohorts>>, maxN: number, cu
 		.slice(0, 8);
 }
 
+// Retention from any start event to any return event, in the shape cohorts() gives, so cohortCurve folds it.
+// An install's cohort day is the day of its first start event in the period; it returned on day N if it did the return
+// event exactly N days after. Both reads keep to the days that can matter (:rt_lo, :rt_hi: the period's start to its
+// end plus the curve's longest day), so neither scans its event type's whole history. Their values are named :rt0,
+// :rt1, ... (matcherSql), apart from a segment's :sg names.
+async function eventCohorts(c: Ctx, start: Matcher, back: Matcher, maxN: number) {
+	const dimI = c.dim === "country" ? "COALESCE(i.country, 'unknown')" : isSegment(c.dim) ? `i.${c.dim}` : `'${ALL}'`;
+	const values: Record<string, unknown> = { rt_lo: c.f.from, rt_hi: addDays(c.f.to, maxN) };
+	const first = `st AS MATERIALIZED (SELECT install_id, MIN(day) AS d0 FROM ev
+         WHERE ${matcherSql(start, "rt", values)} AND day BETWEEN :from AND :to GROUP BY install_id)`;
+	const sizes = q<{ d0: string; k: string; size: number }>(
+		c,
+		`, ${first}
+     SELECT st.d0 AS d0, ${dimI} AS k, COUNT(*) AS size FROM st JOIN fi i ON i.install_id = st.install_id GROUP BY d0, k`,
+		values,
+	);
+	const cells = q<{ d0: string; k: string; n: number; v: number }>(
+		c,
+		`, ${first}
+     SELECT st.d0 AS d0, ${dimI} AS k, CAST(julianday(e.day) - julianday(st.d0) AS INTEGER) AS n, COUNT(DISTINCT st.install_id) AS v
+     FROM st JOIN fi i ON i.install_id = st.install_id
+       JOIN ev e ON e.install_id = st.install_id AND e.day > st.d0 AND e.day <= date(st.d0, :reach)
+         AND e.day BETWEEN :rt_lo AND :rt_hi AND ${matcherSql(back, "rt", values, "e")}
+     GROUP BY 1, 2, 3`, // by position: ev has a column called n, which a name here would mean
+		{ ...values, reach: `+${maxN} day` },
+	);
+	return { sizes: await sizes, cells: await cells };
+}
+
 // --- shaping
 
 const round = (v: number, unit: Unit) => (unit === "count" ? Math.round(v) : Math.round(v * 100) / 100);
@@ -468,6 +499,7 @@ export const MEDIAN_ROW_LIMIT = 100_000;
 const FUNNEL_GROUPS = 20;
 
 const ANY_EVENT: Record<Matcher["type"], string> = {
+	session_start: "any session start",
 	progress: "any stage",
 	design: "any custom event",
 	business: "any purchase",
@@ -663,6 +695,16 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
 	},
 	retention_curve: async (c) => {
 		const curve = cohortCurve(await cohorts(c, 30), 30, false, 100);
+		return {
+			kind: "curve",
+			unit: "percent",
+			x: Array.from({ length: 31 }, (_, i) => i),
+			series: curve.map((s) => ({ key: s.key, values: [s.installs ? 100 : null, ...s.values] })),
+		};
+	},
+	event_retention: async (c) => {
+		const { start, back } = c.retention!; // runMetric refuses a request without both
+		const curve = cohortCurve(await eventCohorts(c, start, back, 30), 30, false, 100);
 		return {
 			kind: "curve",
 			unit: "percent",
@@ -883,6 +925,10 @@ export async function runMetric(c: Ctx, metric: string): Promise<Result> {
 	if (def.needs === "funnel" && !c.funnel)
 		throw new MetricError(
 			`${def.title} needs a funnel: send funnel=<a saved funnel's id>. GET /api/games/${c.id}/funnels lists them.`,
+		);
+	if (def.needs === "retention" && !c.retention)
+		throw new MetricError(
+			`${def.title} needs a start and a return event: send start=<an event matcher as JSON> and back=<another>, like start={"type":"design","name":"tutorial_done"}&back={"type":"session_start"}.`,
 		);
 	if (def.event === "custom" && def.kind === "series" && !c.event && c.dim !== "name")
 		c = { ...c, dim: c.dim ?? "name" };

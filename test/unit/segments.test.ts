@@ -7,11 +7,13 @@ import { METRICS, type MetricDef } from "../../src/catalogue.ts";
 import { addDays, type Ctx, runMetric, type SeriesResult } from "../../src/metrics.ts";
 import {
 	checkFunnel,
+	checkMatcher,
 	checkSegment,
 	compileSegment,
 	type FunnelDef,
 	FunnelError,
 	MAX_SEGMENT_VALUES,
+	type Matcher,
 	matcherSql,
 	type Rule,
 	type SegmentDef,
@@ -28,9 +30,11 @@ const ctx = (id: string, segment: SegmentDef | null, f = period): Ctx => ({ db: 
 const game = async (name: string) => (await api<Created>("/games", { method: "POST", body: { name } })).body;
 // What a metric needs beyond the period to run: a custom event's name, or a funnel.
 const SHOP: FunnelDef = { steps: [{ type: "design", name: "shop:open" }, { type: "business" }], window_hours: 24 };
+const START: Matcher = { type: "design", name: "shop:open" };
 const needs = (m: MetricDef) => ({
 	event: m.event === "custom" ? "shop:*" : null,
 	funnel: m.needs === "funnel" ? SHOP : null,
+	retention: m.needs === "retention" ? { start: START, back: { type: "session_start" } satisfies Matcher } : null,
 });
 const lastDau = async (id: string, segment: SegmentDef | null, f = period) =>
 	((await runMetric(ctx(id, segment, f), "dau")) as SeriesResult).series[0]?.values.at(-1) ?? 0;
@@ -410,4 +414,12 @@ test("the largest funnel with the largest segment runs on every breakdown, withi
 		await runMetric({ db, id: "demo", f: period, segment, funnel, dim }, custom.id);
 	assert.ok(bound.length > 0);
 	assert.ok(Math.max(...bound) <= 100, `at most ${Math.max(...bound)} values bound`);
+});
+
+test("checkMatcher reads session_start (no name, no status) and is what retention checks its events with", () => {
+	assert.deepEqual(checkMatcher({ type: "session_start", junk: 1 }), { type: "session_start" });
+	assert.throws(() => checkMatcher({ type: "session_start", name: "x" }), /takes no name/);
+	assert.throws(() => checkMatcher({ type: "session_start", status: "start" }), /takes no status/);
+	const rule = { kind: "did", event: { type: "session_start" }, min: 3 };
+	assert.deepEqual(checkSegment({ match: "all", rules: [rule] }).rules, [rule]);
 });

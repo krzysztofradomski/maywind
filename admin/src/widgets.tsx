@@ -3,6 +3,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { DIM_LABEL, METRIC, type MetricDef, type Unit } from "../../src/catalogue.ts";
+import type { Matcher } from "../../src/segments.ts";
 import { CohortHeatmap, DataTable, type Flag, FunnelStream, type Line, Spark, TimeChart } from "./charts.tsx";
 import {
 	addDays,
@@ -121,9 +122,13 @@ type CohortData = {
 };
 type Data = SeriesData | CurveData | TableData | CohortData;
 
+const eventName = (m: Matcher) => m.name ?? (m.type === "session_start" ? "app launch" : `any ${m.type}`);
+
 export const widgetTitle = (spec: WidgetSpec, def: MetricDef) =>
 	spec.title ??
-	`${def.title}${spec.event ? `: ${spec.event}` : ""}${spec.dim ? ` by ${DIM_LABEL[spec.dim].toLowerCase()}` : ""}`;
+	`${def.title}${spec.event ? `: ${spec.event}` : ""}${
+		spec.start && spec.back ? `: ${eventName(spec.start)} to ${eventName(spec.back)}` : ""
+	}${spec.dim ? ` by ${DIM_LABEL[spec.dim].toLowerCase()}` : ""}`;
 
 export const defaultViz = (def: MetricDef, spec: WidgetSpec) =>
 	def.kind === "series"
@@ -229,7 +234,8 @@ export function Widget({
 	const base = game && def ? `/games/${game.id}/metrics/${spec.metric}` : null;
 	// A widget's own segment wins over the filter bar's. One that was deleted leaves the widget showing all installs.
 	const own = spec.segment ? { segment: spec.segment_deleted ? "" : spec.segment } : {};
-	const extra = { dim: spec.dim ?? undefined, event: spec.event ?? undefined, ...own };
+	const events = spec.start && spec.back ? { start: JSON.stringify(spec.start), back: JSON.stringify(spec.back) } : {};
+	const extra = { dim: spec.dim ?? undefined, event: spec.event ?? undefined, ...events, ...own };
 	// Comparing segments draws a one-line chart (a series or a curve, with no breakdown) once per segment, one line
 	// each. A chart with a breakdown already has a line per group, so it keeps the filter bar's segment instead.
 	const oneLine = !spec.dim && (def?.kind === "curve" || def?.kind === "series");

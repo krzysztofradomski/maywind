@@ -26,7 +26,9 @@ export type MetricDef = {
 	event?: "custom" | "currency" | "text"; // needs (custom) or accepts (currency) a name to narrow it; "text" searches messages
 	good?: "up" | "down"; // which direction is good news
 	additive?: boolean; // daily values can be summed across days and across breakdown groups
-	needs?: "funnel"; // runs only with a saved funnel (funnel=<id>): it has no meaning without one
+	// runs only with a saved funnel (funnel=<id>), or with a start and a return event (start=<matcher>&back=<matcher>):
+	// it has no meaning without them
+	needs?: "funnel" | "retention";
 };
 
 /** The dimensions every event and install has, which every metric can be split and filtered by. */
@@ -169,6 +171,18 @@ export const METRICS: MetricDef[] = [
 		good: "up",
 		about:
 			"Share of new installs that play again N days after their first day, over all cohorts old enough to measure.",
+	},
+	{
+		id: "event_retention",
+		title: "Retention from an event",
+		group: "Retention",
+		unit: "percent",
+		kind: "curve",
+		dims: SEG,
+		needs: "retention",
+		good: "up",
+		about:
+			"Of the installs that did a start event in this period (counted from each install's first time doing it in the period), the share that did a return event exactly N days later. Day N means the Nth day after that first start event, not any time up to it: an install that returns on day 3 only counts on day 3. A day with fewer than 15 eligible installs is left empty.",
 	},
 	{
 		id: "d1",

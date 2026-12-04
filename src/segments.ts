@@ -8,7 +8,8 @@
 
 import { NAME, STATUS } from "../sdk/wire.ts";
 
-const TYPES = ["progress", "design", "business", "resource", "ad", "error"] as const;
+// session_start is every launch of the game (it takes no name or status): what "any return" means in retention.
+const TYPES = ["session_start", "progress", "design", "business", "resource", "ad", "error"] as const;
 export type Matcher = {
 	type: (typeof TYPES)[number];
 	/** Exact, or a prefix when it ends in "*" ("level-*"). The prefix is compared literally: % and _ are plain characters.
@@ -176,10 +177,14 @@ function checkRule(r: unknown): Rule {
 	}
 }
 
-function checkMatcher(m: unknown): Matcher {
+/** Reads an event matcher from outside (a rule, a funnel step, retention's start and return events). Returns a clean
+ *  copy or throws a SegmentError that says what to change. */
+export function checkMatcher(m: unknown): Matcher {
 	if (!isObj(m)) return fail('event must be an object like { "type": "design", "name": "shop:open" }.');
 	if (!oneOf(m.type, TYPES)) return fail(`event type must be one of ${TYPES.join(", ")}.`);
 	const out: Matcher = { type: m.type };
+	if (m.type === "session_start" && m.name !== undefined)
+		return fail("a session_start event takes no name; leave name out.");
 	if (m.name !== undefined) {
 		if (m.name === "*") return fail("leave name out to match every name.");
 		const base = typeof m.name === "string" ? m.name.replace(/\*$/, "") : "";
