@@ -283,7 +283,10 @@ export function compileSegment(def: SegmentDef): { sql: string; values: Record<s
 // --- funnels
 
 /** A custom funnel: events installs do in this order, each within window_hours of the first. Steps are matchers, so
- *  they compile through matcherSql like a segment's events do: no name ever reaches the SQL text. */
+ *  they compile through matcherSql like a segment's events do: no name ever reaches the SQL text.
+ *  The window runs from an install's first step-1 event in the period; a later repeat of step 1 doesn't restart it
+ *  (R3-16). Each step must come strictly later than the one before, so one event can't fill two steps, and two steps
+ *  sent in the same millisecond don't chain. */
 export type FunnelDef = { steps: Matcher[]; window_hours: number };
 
 /** A funnel definition that can't be used. It is a SegmentError too, so the API answers it as a 400 the same way. */

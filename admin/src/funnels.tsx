@@ -274,7 +274,8 @@ export function FunnelsPage() {
 									set={(v) => change({ def: { ...draft.def, window_hours: Number(v) } })}
 								/>
 								<small class="muted">
-									Each step counts only if it came within this many hours of the first step (1 to 720).
+									Each step counts only if it came within this many hours (1 to 720) of the install's first time doing
+									step 1 in the period; doing step 1 again later doesn't restart the clock.
 								</small>
 							</div>
 						</div>

@@ -293,7 +293,8 @@ export const ROUTES: Route[] = [
 			def: 'Definition: { "steps": [...], "window_hours": 1 to 720 } with 2 to 10 steps, each an event like { "type": "design", "name": "shop:open" } (a name ending in * is a prefix; status is optional).',
 		},
 		need: "analyse",
-		summary: "Save a funnel.",
+		summary:
+			"Save a funnel. Its window runs from each install's first step-1 event in the period; a later repeat of step 1 doesn't restart it.",
 		audit: "funnel.save",
 		handler: (c) => api.saveFunnel(c),
 	},

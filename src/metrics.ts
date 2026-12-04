@@ -464,7 +464,7 @@ async function funnelRows(c: Ctx): Promise<FunnelRow[]> {
 
 /** Median times are worked out only for steps reached by fewer installs than this: sorting more is too slow. */
 export const MEDIAN_ROW_LIMIT = 100_000;
-// ponytail: a breakdown shows the 20 largest groups (by installs at the first step) and says nothing of the rest.
+// A breakdown shows the 20 largest groups (by installs at the first step), and a note says how many there were.
 const FUNNEL_GROUPS = 20;
 
 const ANY_EVENT: Record<Matcher["type"], string> = {
@@ -479,11 +479,19 @@ const stepLabel = (m: Matcher, i: number) =>
 	`${i + 1}. ${m.name ?? ANY_EVENT[m.type]}${m.status ? ` (${m.status})` : ""}`;
 
 // One CTE per step. s0 is each install's first matching event in the period; s1, s2, ... its first matching event
-// after the step before, while still within the window from s0. Each step reads f, so the filters and a segment
-// narrow a funnel like any metric. k is the breakdown group, read from the install's first-step event. The steps'
-// values are named :fn0, :fn1, ... (matcherSql), apart from a segment's :sg names.
+// after the step before, while still within the window from s0 (R3-16: a later repeat of step 1 doesn't restart it).
+// Each step reads f, so the filters and a segment narrow a funnel like any metric. k is the breakdown group, read
+// from the install's first-step event. The steps' values are named :fn0, :fn1, ... (matcherSql), apart from a
+// segment's :sg names.
+// Every later step also keeps to the time from the period's start to its end plus the window (:fn_lo, :fn_hi): the
+// conditions on s are per install, so without this range each step would read its event type's whole history.
 function funnelSteps(c: Ctx, def: FunnelDef) {
-	const values: Record<string, unknown> = { window_ms: def.window_hours * 3600000 };
+	const window = def.window_hours * 3600000;
+	const values: Record<string, unknown> = {
+		window_ms: window,
+		fn_lo: Date.parse(c.f.from),
+		fn_hi: Date.parse(c.f.to) + DAY - 1 + window,
+	};
 	const k = isSegment(c.dim) ? DIM_SQL[c.dim] : `'${ALL}'`;
 	const ctes = def.steps.map((m, i) =>
 		i === 0
@@ -492,7 +500,7 @@ function funnelSteps(c: Ctx, def: FunnelDef) {
            FROM f WHERE ${matcherSql(m, "fn", values)} AND day BETWEEN :from AND :to GROUP BY install_id))`
 			: `s${i} AS MATERIALIZED (SELECT s.install_id, MIN(e.ts) AS t, s.t0, s.t AS tp, s.k FROM s${i - 1} s
            JOIN f e ON e.install_id = s.install_id AND e.ts > s.t AND e.ts <= s.t0 + :window_ms
-             AND ${matcherSql(m, "fn", values, "e")}
+             AND e.ts BETWEEN :fn_lo AND :fn_hi AND ${matcherSql(m, "fn", values, "e")}
            GROUP BY s.install_id)`,
 	);
 	// Each later step's installs are some of s0's, so one LEFT JOIN per step lines them all up on s0's rows.
@@ -513,7 +521,8 @@ export async function customFunnel(c: Ctx, medianRows = MEDIAN_ROW_LIMIT): Promi
 	const counts = await q(
 		c,
 		`${ctes}
-     SELECT s0.k AS k, ${steps.map((i) => `COUNT(s${i}.install_id) AS n${i}, SUM(COUNT(s${i}.install_id)) OVER () AS t${i}`).join(", ")}
+     SELECT s0.k AS k, COUNT(*) OVER () AS n_groups,
+       ${steps.map((i) => `COUNT(s${i}.install_id) AS n${i}, SUM(COUNT(s${i}.install_id)) OVER () AS t${i}`).join(", ")}
      FROM s0${joins} GROUP BY s0.k ORDER BY n0 DESC, k LIMIT ${FUNNEL_GROUPS}`,
 		values,
 	);
@@ -553,6 +562,15 @@ export async function customFunnel(c: Ctx, medianRows = MEDIAN_ROW_LIMIT): Promi
 		});
 	});
 	const slow = steps.some((i) => i > 0 && total(i) >= medianRows);
+	const all = Number(counts[0]?.n_groups ?? 0);
+	const notes = [
+		...(slow
+			? [
+					`Median times are left out for steps reached by ${medianRows.toLocaleString("en-US")} installs or more: sorting that many takes too long.`,
+				]
+			: []),
+		...(all > FUNNEL_GROUPS ? [`Showing the ${FUNNEL_GROUPS} largest of ${all} groups.`] : []),
+	];
 	return {
 		kind: "funnel",
 		columns: [
@@ -564,11 +582,7 @@ export async function customFunnel(c: Ctx, medianRows = MEDIAN_ROW_LIMIT): Promi
 			{ key: "median_seconds", title: "Median time from previous step", unit: "seconds" },
 		],
 		rows,
-		...(slow
-			? {
-					note: `Median times are left out for steps reached by ${medianRows.toLocaleString("en-US")} installs or more: sorting that many takes too long.`,
-				}
-			: {}),
+		...(notes.length ? { note: notes.join(" ") } : {}),
 	};
 }
 

@@ -566,5 +566,60 @@ test("the median's row cap counts every group, not only the groups a breakdown s
 		"25 installs reached step 2, over the limit of 21",
 	);
 	assert.match(shown.note ?? "", /Median times are left out for steps reached by 21 installs or more/);
-	assert.equal((await customFunnel(c, 26)).rows[1].median_seconds, 1, "under the limit, the medians are there");
+	assert.match(shown.note ?? "", /Showing the 20 largest of 25 groups/);
+	const under = await customFunnel(c, 26);
+	assert.equal(under.rows[1].median_seconds, 1, "under the limit, the medians are there");
+	assert.equal(under.note, "Showing the 20 largest of 25 groups.", "the groups left out are said");
+	assert.equal((await customFunnel({ ...c, dim: "platform" })).note, undefined, "no note when every group is shown");
+});
+
+test("the window runs from an install's first step-1 event in the period; a later repeat doesn't restart it", async () => {
+	const { id, key } = await newGame("First occurrence");
+	// Opens the shop and leaves; comes back three days later, opens it again and buys a minute after.
+	await play(key, "install-r1", [open(now - 4 * 24 * HOUR), open(now - 24 * HOUR), buy(now - 24 * HOUR + 60000)]);
+	assert.deepEqual(installs(await funnelOf(id, OPEN_BUY)), [1, 0]);
+});
+
+test("a step after the period's last day still counts while it is within the window", async () => {
+	const { id, key } = await newGame("After the period");
+	const t = now - 48 * HOUR;
+	await play(key, "install-x1", [open(t), buy(t + 30 * HOUR)]);
+	const upToStepOne = { from: addDays(today, -29), to: addDays(today, -2) };
+	assert.deepEqual(installs(await funnelOf(id, { ...OPEN_BUY, window_hours: 48 }, null, upToStepOne)), [1, 1]);
+});
+
+test("each step after the first reads only a time range of its event type, not its whole history", async () => {
+	const seen: { sql: string; args: unknown[] }[] = [];
+	// Only prepare(...).bind(...).all() is used by projectQuery, so the fake records those and passes them on.
+	const db = {
+		prepare: (sql: string) => ({
+			bind: (...args: unknown[]) => {
+				seen.push({ sql, args });
+				return env.DB.prepare(sql).bind(...args);
+			},
+		}),
+	} as unknown as D1Database;
+	const { id, key } = await newGame("Plan");
+	await play(key, "install-q1", [open(now - HOUR), buy(now - HOUR + 1000)]);
+	const steps: FunnelDef = {
+		steps: [
+			{ type: "design", name: "shop:open" },
+			{ type: "design", name: "shop:buy" },
+			{ type: "progress" },
+			{ type: "business" },
+		],
+		window_hours: 24,
+	};
+	await runMetric({ db, id, f: month, funnel: steps }, "custom_funnel");
+	assert.equal(seen.length, 2, "the counts and the medians");
+	for (const { sql, args } of seen) {
+		const plan = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+			.bind(...args)
+			.all<{ detail: string }>();
+		const lines = plan.results.map((r) => r.detail);
+		const ranged = lines.filter((l) => /events_by_type_ts \(project_id=\? AND type=\? AND ts>\? AND ts<\?\)/.test(l));
+		const whole = lines.filter((l) => /events_by_type_ts \(project_id=\? AND type=\?\)/.test(l));
+		assert.ok(ranged.length >= 3, `each later step reads a range:\n${lines.join("\n")}`);
+		assert.equal(whole.length, 0, `no step reads its type's whole history:\n${lines.join("\n")}`);
+	}
 });

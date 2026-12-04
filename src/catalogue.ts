@@ -233,7 +233,7 @@ export const METRICS: MetricDef[] = [
 		needs: "funnel",
 		good: "up",
 		about:
-			"Of the installs that did a funnel's first step in this period, how many went on to do each next step, in order and within the funnel's time window from the first step. Shows the share converted from the first step and from the step before, and the median time between steps.",
+			"Of the installs that did a funnel's first step in this period, how many went on to do each next step, in order and within the funnel's time window from the first step. The window starts at each install's first time doing step 1 in the period; doing step 1 again later doesn't restart it. Shows the share converted from the first step and from the step before, and the median time between steps.",
 	},
 	{
 		id: "stage_starts",
