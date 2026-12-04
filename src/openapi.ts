@@ -28,7 +28,8 @@ export function openapi(origin: string): Record<string, unknown> {
 				schema: { type: "string" },
 			})),
 		];
-		const creates = route.method === "POST" && ["/games", "/users", "/tokens"].includes(route.path);
+		const creates =
+			route.method === "POST" && ["/games", "/users", "/tokens", "/games/:game/shares"].includes(route.path);
 		const responses: Record<string, unknown> = {
 			[creates ? "201" : "200"]: {
 				description: "JSON response.",

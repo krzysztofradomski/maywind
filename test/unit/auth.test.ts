@@ -4,6 +4,7 @@ import { describe, test } from "node:test";
 import {
 	type Action,
 	authenticate,
+	authenticateShare,
 	can,
 	checkPassword,
 	DUMMY_HASH,
@@ -12,6 +13,7 @@ import {
 	type Principal,
 	parseGames,
 	type Role,
+	SHARE_HEADER,
 	seesGame,
 	sessionValue,
 	signIn,
@@ -400,5 +402,70 @@ describe("tokens follow their creator's current access", () => {
 		assert.deepEqual((await authenticate(request(`Bearer ${token}`), env))?.games, ["A", "B"]);
 		await env.DB.prepare("UPDATE users SET games = '{}' WHERE id = 'creator'").run();
 		assert.equal(await authenticate(request(`Bearer ${token}`), env), null);
+	});
+});
+
+describe("share links", () => {
+	useWorker();
+	test("a share token reads as a viewer of one game, with what each chart asks, and only while it lives", async () => {
+		const token = `mws_${"ab".repeat(32)}`;
+		const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))).toString("hex");
+		await env.DB.prepare(
+			"INSERT INTO segments (project_id, id, name, def, updated_at) VALUES ('A', 'kept', 'Kept', '{}', 0)",
+		).run();
+		const layout = [
+			{ metric: "dau", grain: "hour" },
+			{ metric: "new_installs", segments: ["kept", "gone"] },
+			{ metric: "custom_funnel", funnel: "gone" },
+			{ metric: "revenue", dim: "platform", field: "ignored", segment: "gone" },
+		];
+		await env.DB.prepare(
+			"INSERT INTO dashboards (project_id, id, name, layout, position, updated_at) VALUES ('A', 'shown', 'Shown', ?, 0, 0)",
+		)
+			.bind(JSON.stringify(layout))
+			.run();
+		await env.DB.prepare(
+			"INSERT INTO shares (project_id, id, token_hash, dashboard, created_by, created_at) VALUES ('A', 's1', ?, 'shown', 'u', 0)",
+		)
+			.bind(hash)
+			.run();
+		const none = {
+			dim: null,
+			field: null,
+			segment: null,
+			funnel: null,
+			start: null,
+			back: null,
+			grain: null,
+			event: null,
+		};
+		assert.deepEqual(await authenticateShare(env, token), {
+			kind: "share",
+			id: "s1",
+			name: "Share link",
+			role: "viewer",
+			games: ["A"],
+			write: false,
+			metrics: ["dau", "new_installs", "revenue"],
+			dashboard: "shown",
+			asks: [
+				{ ...none, metric: "dau", grain: "hour" },
+				{ ...none, metric: "dau" },
+				{ ...none, metric: "new_installs", segment: "kept" },
+				{ ...none, metric: "revenue", dim: "platform" },
+			],
+		});
+		// The header is the admin API's alone: authenticate never reads it.
+		assert.equal(await authenticate(new Request("http://x", { headers: { [SHARE_HEADER]: token } }), env), null);
+		assert.equal(await authenticate(request(`Bearer ${token}`), env), null);
+		assert.equal(await authenticateShare(env, token.slice(0, -1)), null, "not a token's shape");
+		await env.DB.prepare("UPDATE shares SET expires_at = 1 WHERE id = 's1'").run();
+		assert.equal(await authenticateShare(env, token), null);
+		await env.DB.prepare("UPDATE shares SET expires_at = NULL, revoked_at = 1 WHERE id = 's1'").run();
+		assert.equal(await authenticateShare(env, token), null);
+		await env.DB.prepare("UPDATE shares SET revoked_at = NULL WHERE id = 's1'").run();
+		assert.ok(await authenticateShare(env, token));
+		await env.DB.prepare("DELETE FROM dashboards WHERE id = 'shown'").run();
+		assert.equal(await authenticateShare(env, token), null);
 	});
 });

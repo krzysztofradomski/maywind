@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { can, hashPassword, type Principal, type Role, seesGame } from "../../src/auth.ts";
 import { DEMO_ID } from "../../src/demo.ts";
-import { canAddGames } from "../../src/roles.ts";
+import { canAddGames, canEditTemplates } from "../../src/roles.ts";
 import { ROUTES, type Route } from "../../src/routes.ts";
 import { api, env, useWorker } from "../worker.ts";
 
@@ -96,7 +96,9 @@ for (const route of ROUTES) {
 					? need === "read"
 					: route.method === "POST" && route.path === "/games"
 						? canAddGames(principal)
-						: can(principal, need, route.path === "/demo" ? DEMO_ID : "A");
+						: route.method !== "GET" && route.path === "/templates/:template"
+							? canEditTemplates(principal)
+							: can(principal, need, route.path === "/demo" ? DEMO_ID : "A");
 			// Team handlers resolve these placeholder ids after the dispatcher grants access.
 			// An error group with no events also answers 404, once the dispatcher has let the caller in.
 			const missingTeamTarget = [
@@ -104,6 +106,7 @@ for (const route of ROUTES) {
 				"/users/:user/reset",
 				"/tokens/:token",
 				"/games/:game/errors/:fp",
+				"/games/:game/shares/:share",
 			].includes(route.path);
 			assert.ok(
 				allowed ? !(missingTeamTarget ? [401, 403] : [401, 403, 404]).includes(onA.status) : onA.status === 403,
@@ -119,6 +122,28 @@ for (const route of ROUTES) {
 			}
 		});
 	}
+}
+
+// A share link reads one dashboard: its game, that dashboard and the metrics it shows. Every other route refuses it.
+const SHARE_READS = ["GET /me", "GET /games/:game", "GET /games/:game/dashboards", "GET /games/:game/metrics/:metric"];
+let shareToken = "";
+async function shareLink() {
+	if (shareToken) return shareToken;
+	await api("/games/A/dashboards/matrix", { method: "PUT", body: { name: "Matrix", layout: [{ metric: "dau" }] } });
+	const made = await api<{ link: string }>("/games/A/shares", { method: "POST", body: { dashboard: "matrix" } });
+	shareToken = made.body.link.split("#/s/")[1];
+	return shareToken;
+}
+for (const route of ROUTES) {
+	if (route.need === "public") continue;
+	test(`share link ${route.method} ${route.path}`, async () => {
+		const auth = { token: null, headers: { "x-maywind-share": await shareLink(), origin: "http://x" } };
+		const onA = await callRoute(route, "A", auth);
+		if (SHARE_READS.includes(`${route.method} ${route.path}`))
+			assert.ok(![401, 403, 404].includes(onA.status), `${onA.status} ${onA.body.error}`);
+		else assert.equal(onA.status, 403, onA.body.error);
+		if (route.path.includes(":game")) assert.equal((await callRoute(route, "B", auth)).status, 404);
+	});
 }
 
 for (const path of ["/demo", "/games"]) {

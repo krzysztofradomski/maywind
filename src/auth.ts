@@ -1,4 +1,6 @@
-import { contains, type Principal, type Role } from "./roles.ts";
+import { METRIC } from "./catalogue.ts";
+import { contains, type Principal, type Role, type ShareAsk } from "./roles.ts";
+import { listSaved } from "./saved.ts";
 
 export { type Action, can, type Principal, type Role, seesGame } from "./roles.ts";
 
@@ -233,6 +235,82 @@ export async function authenticate(req: Request, env: Env): Promise<Principal | 
 	}
 	const issued = cookie.split(".")[0];
 	return fresh(issued) && (await same(cookie, await sessionValue(token, issued))) ? admin : null;
+}
+
+// --- share links
+
+/** The header a share link's token travels in. Only the admin API reads it (see dispatch): /mcp and every other
+ *  address use authenticate, which never looks at it. */
+export const SHARE_HEADER = "x-maywind-share";
+/** A share link's token: mws_ and 32 random bytes as hex. It is shown once, in the link, and stored as its hash. */
+const SHARE_TOKEN = /^mws_[0-9a-f]{64}$/;
+
+/** The principal a share link's token stands for, or null when no live link has it: unknown, revoked, expired, or
+ *  its dashboard deleted. It reads one game as a viewer, without writes, and only what its dashboard shows. */
+export async function authenticateShare(env: Env, token: string): Promise<Principal | null> {
+	if (!SHARE_TOKEN.test(token)) return null;
+	// Looked up by hash across games, as API tokens are; the dashboard is joined in its own game only.
+	const row = await env.DB.prepare(
+		`SELECT s.id, s.project_id, s.dashboard, s.expires_at, s.revoked_at, d.layout FROM shares s
+		 JOIN dashboards d ON d.project_id = s.project_id AND d.id = s.dashboard WHERE s.token_hash = ?`,
+	)
+		.bind(await digest(token))
+		.first<{
+			id: string;
+			project_id: string;
+			dashboard: string;
+			expires_at: number | null;
+			revoked_at: number | null;
+			layout: string;
+		}>();
+	if (!row || row.revoked_at !== null || (row.expires_at !== null && row.expires_at <= Date.now())) return null;
+	const asks = await shareAsks(env.DB, row.project_id, JSON.parse(row.layout) as Record<string, unknown>[]);
+	return {
+		kind: "share",
+		id: row.id,
+		name: "Share link",
+		role: "viewer",
+		games: [row.project_id],
+		write: false,
+		metrics: [...new Set(asks.map((a) => a.metric))],
+		dashboard: row.dashboard,
+		asks,
+	};
+}
+
+// What each chart of a stored layout sends to the metric route, worked out as the admin's Widget does when the
+// dashboard is read (see dashboards in api.ts): a deleted segment shows all installs, a comparison asks once per
+// segment still saved, a chart whose funnel is gone asks for nothing, and an hourly chart falls back to days when the
+// period is too long for hours.
+async function shareAsks(db: D1Database, project: string, layout: Record<string, unknown>[]): Promise<ShareAsk[]> {
+	const segments = new Set((await listSaved(db, "segment", project)).map((s) => s.id));
+	const funnels = new Set((await listSaved(db, "funnel", project)).map((f) => f.id));
+	const text = (v: unknown) => (typeof v === "string" && v ? v : null);
+	return layout.flatMap((w) => {
+		const metric = text(w.metric);
+		// Own keys only: "constructor" is not a metric.
+		const def = metric && Object.hasOwn(METRIC, metric) ? METRIC[metric] : undefined;
+		const funnel = text(w.funnel);
+		if (!metric || !def || (funnel && !funnels.has(funnel))) return [];
+		const dim = text(w.dim);
+		const both = w.start && w.back;
+		const base = {
+			metric,
+			dim,
+			field: dim === "field" || def.needs === "field" ? text(w.field) : null,
+			funnel,
+			start: both ? JSON.stringify(w.start) : null,
+			back: both ? JSON.stringify(w.back) : null,
+			event: text(w.event),
+		};
+		const own = text(w.segment);
+		const compared = Array.isArray(w.segments)
+			? w.segments.filter((id): id is string => typeof id === "string" && segments.has(id))
+			: [];
+		const asked: (string | null)[] = own ? [segments.has(own) ? own : null] : compared.length ? compared : [null];
+		const grains: (string | null)[] = w.grain === "hour" ? ["hour", null] : [null];
+		return asked.flatMap((segment) => grains.map((grain) => ({ ...base, segment, grain })));
+	});
 }
 
 // Login and invitation acceptance must issue identical session cookies.

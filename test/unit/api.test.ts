@@ -1143,3 +1143,300 @@ test("two games with one fingerprint keep their own statuses", async () => {
 	await setStatus(a.id, ga.id, { status: "resolved" });
 	assert.equal((await groupsOf(b.id))[0].status, "open");
 });
+
+// --- share links and dashboard templates
+
+type ShareLink = { id: string; link: string; expires_at: number | null };
+type ShareRow = { id: string; dashboard: string; created_by: string; created_at: number; expires_at: number | null };
+const SHARE = "x-maywind-share";
+// Saves a dashboard in a game and shares it; the token is the part of the link after #/s/.
+async function shared(game: string, dashboard: string, layout: unknown[], expires_days?: number) {
+	assert.equal(
+		(await api(`/games/${game}/dashboards/${dashboard}`, { method: "PUT", body: { name: dashboard, layout } })).status,
+		200,
+	);
+	const made = await api<ShareLink & Refusal>(`/games/${game}/shares`, {
+		method: "POST",
+		body: { dashboard, ...(expires_days === undefined ? {} : { expires_days }) },
+	});
+	assert.equal(made.status, 201, made.body.error);
+	const token = made.body.link.split("#/s/")[1];
+	return { ...made.body, token };
+}
+const asShare = <T = unknown>(token: string, path: string, init: { method?: string; body?: unknown } = {}) =>
+	api<T & Refusal>(path, { ...init, token: null, headers: { [SHARE]: token } });
+const hashOf = async (text: string) =>
+	Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))).toString("hex");
+
+test("a share link reads only its dashboard's metrics", async () => {
+	const s = await shared("A", "share_read", [{ metric: "dau" }, { metric: "revenue", dim: "platform" }]);
+	assert.match(s.link, /^http:\/\/x\/#\/s\/mws_[0-9a-f]{64}$/, "32 random bytes, in the address's hash");
+	assert.equal(s.expires_at, null);
+	// Stored only as its hash, as API tokens are.
+	const row = await env.DB.prepare("SELECT * FROM shares WHERE id = ?").bind(s.id).first<Record<string, unknown>>();
+	assert.ok(row);
+	assert.equal(row.token_hash, await hashOf(s.token));
+	assert.ok(!Object.values(row).includes(s.token), "the token itself is not stored");
+
+	assert.equal((await asShare(s.token, "/games/A/metrics/dau")).status, 200);
+	const filtered = `from=${day()}&to=${day()}&platform=windows&runtime=browser&version=1.0.0&country=PL`;
+	assert.equal((await asShare(s.token, `/games/A/metrics/dau?${filtered}`)).status, 200, "the filter bar is free");
+	assert.equal((await asShare(s.token, "/games/A/metrics/revenue?dim=platform")).status, 200);
+	const other = await asShare(s.token, "/games/A/metrics/new_installs");
+	assert.equal(other.status, 403);
+	assert.match(other.body.error, /share link/i);
+	assert.equal((await asShare(s.token, "/games/A/metrics/revenue")).status, 403, "the widget is split by platform");
+	assert.equal((await asShare(s.token, "/games/A/metrics/dau?dim=version")).status, 403);
+	assert.equal((await asShare(s.token, "/games/A/metrics/dau?grain=hour")).status, 403);
+	assert.equal((await asShare(s.token, "/games/B/metrics/dau")).status, 404, "another game is not there");
+});
+
+test("a share link asks only what one of its widgets asks: no other segment, funnel, field or inline segment", async () => {
+	for (const id of ["sh_payers", "sh_other"])
+		await api(`/games/A/segments/${id}`, { method: "PUT", body: { name: id, def: LINUX } });
+	for (const id of ["sh_shop", "sh_shop2"])
+		await api(`/games/A/funnels/${id}`, { method: "PUT", body: { name: id, def: OPEN_BUY } });
+	const start = { type: "design", name: "fn:open" };
+	const back = { type: "session_start" };
+	const s = await shared("A", "share_params", [
+		{ metric: "dau", segment: "sh_payers" },
+		{ metric: "custom_funnel", funnel: "sh_shop" },
+		{ metric: "field_value_dist", field: "score", event: "fn:*" },
+		{ metric: "new_installs", segments: ["sh_payers", "sh_other"] },
+		{ metric: "event_retention", start, back },
+	]);
+	const get = (q: string) => asShare(s.token, `/games/A/metrics/${q}`);
+	const json = (m: unknown) => encodeURIComponent(JSON.stringify(m));
+	const ok = [
+		"dau?segment=sh_payers",
+		"custom_funnel?funnel=sh_shop",
+		"field_value_dist?field=score&event=fn%3A*",
+		"new_installs?segment=sh_payers",
+		"new_installs?segment=sh_other",
+		`event_retention?start=${json(start)}&back=${json(back)}`,
+	];
+	for (const q of ok) assert.equal((await get(q)).status, 200, q);
+	const refused = [
+		"dau", // the widget is narrowed to a segment
+		"dau?segment=sh_other", // another saved segment
+		`dau?segment=sh_payers&seg=${json(LINUX)}`, // an inline segment, always
+		`dau?seg=${json(LINUX)}`,
+		"dau?segment=sh_payers&dim=platform", // the widget's metric with another breakdown
+		"custom_funnel?funnel=sh_shop2", // another funnel
+		"field_value_dist?field=level&event=fn%3A*", // another field
+		"field_value_dist?field=score", // another event
+		"new_installs", // a comparison asks once per segment
+		"new_installs?segment=sh_payers&segments=sh_payers",
+		`event_retention?start=${json(back)}&back=${json(back)}`,
+		"dau?segment=sh_payers&segment=sh_other", // one value per parameter
+	];
+	for (const q of refused) assert.equal((await get(q)).status, 403, q);
+	// A widget whose segment was deleted shows all installs, as the dashboard does.
+	await api("/games/A/segments/sh_payers", { method: "DELETE" });
+	assert.equal((await get("dau")).status, 200);
+	assert.equal((await get("dau?segment=sh_payers")).status, 403);
+	assert.equal((await get("new_installs?segment=sh_other")).status, 200);
+	// A funnel chart whose funnel is gone asks for nothing.
+	await api("/games/A/funnels/sh_shop", { method: "DELETE" });
+	assert.equal((await get("custom_funnel?funnel=sh_shop")).status, 403);
+	await api("/games/A/segments/sh_other", { method: "DELETE" });
+	await api("/games/A/funnels/sh_shop2", { method: "DELETE" });
+});
+
+test("revoked or expired share gives 404", async () => {
+	const s = await shared("A", "share_revoke", [{ metric: "dau" }], 30);
+	assert.ok(s.expires_at && Math.abs(s.expires_at - (Date.now() + 30 * 86400000)) < 60000);
+	assert.equal((await asShare(s.token, "/games/A/dashboards")).status, 200);
+	const listed = await api<{ shares: ShareRow[] }>("/games/A/shares");
+	const mine = listed.body.shares.find((x) => x.id === s.id);
+	assert.ok(mine);
+	assert.equal(mine.dashboard, "share_revoke");
+	assert.deepEqual(Object.keys(mine).sort(), ["created_at", "created_by", "dashboard", "expires_at", "id"]);
+	assert.equal(mine.created_by, "admin_token");
+	assert.ok(!JSON.stringify(listed.body).includes(s.token), "the list has no token");
+	assert.equal((await api(`/games/B/shares/${s.id}`, { method: "DELETE" })).status, 404, "another game's link");
+	assert.equal((await api(`/games/A/shares/${s.id}`, { method: "DELETE" })).status, 200);
+	const gone = await asShare(s.token, "/games/A/metrics/dau");
+	assert.equal(gone.status, 404);
+	assert.match(gone.body.error, /revoked|expired|deleted/);
+	assert.equal((await asShare(s.token, "/me")).status, 404);
+	assert.ok(!(await api<{ shares: ShareRow[] }>("/games/A/shares")).body.shares.some((x) => x.id === s.id));
+	assert.equal((await api(`/games/A/shares/${s.id}`, { method: "DELETE" })).status, 404, "revoked once");
+
+	const old = await shared("A", "share_expire", [{ metric: "dau" }], 1);
+	assert.equal((await asShare(old.token, "/me")).status, 200);
+	await env.DB.prepare("UPDATE shares SET expires_at = ? WHERE id = ?")
+		.bind(Date.now() - 1, old.id)
+		.run();
+	assert.equal((await asShare(old.token, "/me")).status, 404);
+	assert.equal((await asShare(`mws_${"0".repeat(64)}`, "/me")).status, 404, "an unknown link");
+	assert.equal((await asShare("", "/me")).status, 404);
+
+	for (const expires_days of [0, 366, 1.5, "7", -1])
+		assert.equal(
+			(await api("/games/A/shares", { method: "POST", body: { dashboard: "share_expire", expires_days } })).status,
+			400,
+			String(expires_days),
+		);
+	assert.equal(
+		(await api("/games/A/shares", { method: "POST", body: { dashboard: "share_expire", expires_days: 365 } })).status,
+		201,
+	);
+	assert.equal(
+		(await api("/games/A/shares", { method: "POST", body: { dashboard: "engagement" } })).status,
+		404,
+		"a dashboard this game hasn't saved",
+	);
+	assert.equal((await api("/games/B/shares", { method: "POST", body: { dashboard: "share_expire" } })).status, 404);
+
+	// Creating and revoking are audited, and the audit keeps no token.
+	const actions = (
+		await env.DB.prepare("SELECT action, game, detail FROM audit WHERE target = ? ORDER BY id")
+			.bind(s.id)
+			.all<{ action: string; game: string; detail: string | null }>()
+	).results;
+	assert.deepEqual(
+		actions.map((a) => [a.action, a.game]),
+		[
+			["share.create", "A"],
+			["share.revoke", "A"],
+		],
+	);
+	assert.ok(!actions.some((a) => a.detail?.includes(s.token)));
+});
+
+test("a deleted dashboard ends its share", async () => {
+	const s = await shared("A", "share_delete", [{ metric: "dau" }]);
+	assert.equal((await asShare(s.token, "/games/A/metrics/dau")).status, 200);
+	assert.equal((await api("/games/A/dashboards/share_delete", { method: "DELETE" })).status, 200);
+	assert.equal((await asShare(s.token, "/games/A/metrics/dau")).status, 404);
+	// A dashboard saved again under the same id doesn't bring the link back.
+	await api("/games/A/dashboards/share_delete", {
+		method: "PUT",
+		body: { name: "again", layout: [{ metric: "dau" }] },
+	});
+	assert.equal((await asShare(s.token, "/games/A/dashboards")).status, 404);
+});
+
+test("a share link sees its game's name, its own dashboard and nothing else", async () => {
+	await api("/games/A/dashboards/share_other", {
+		method: "PUT",
+		body: { name: "Private", layout: [{ metric: "dau" }] },
+	});
+	const s = await shared("A", "share_scope", [{ metric: "dau" }]);
+	const me = await asShare<Record<string, unknown>>(s.token, "/me");
+	assert.equal(me.status, 200);
+	assert.deepEqual(me.body, { ok: true, kind: "share", name: "Share link", role: "viewer", games: ["A"] });
+	const game = await asShare<Record<string, unknown>>(s.token, "/games/A");
+	assert.equal(game.status, 200);
+	assert.deepEqual(Object.keys(game.body).sort(), ["id", "meta", "name"]);
+	assert.equal(game.body.name, "Game A");
+	assert.deepEqual(Object.keys(game.body.meta as object).sort(), ["money", "platforms"]);
+	assert.ok(!JSON.stringify(game.body).includes("pk_a"), "never the ingest key");
+	const boards = await asShare<{ dashboards: Dashboard[] }>(s.token, "/games/A/dashboards");
+	assert.deepEqual(
+		boards.body.dashboards.map((d) => d.id),
+		["share_scope"],
+	);
+	for (const path of [
+		"/games",
+		"/games/A/segments",
+		"/games/A/funnels",
+		"/games/A/errors",
+		"/games/A/segment-count?segment=x",
+		"/games/A/summary",
+		"/games/A/live",
+		"/games/A/health",
+		"/games/A/config",
+		"/games/A/experiments",
+		"/games/A/shares",
+		"/audit",
+		"/users",
+		"/tokens",
+		"/templates",
+	])
+		assert.equal((await asShare(s.token, path)).status, 403, path);
+	for (const [method, path] of [
+		["PUT", "/games/A/dashboards/share_scope"],
+		["DELETE", "/games/A/dashboards/share_scope"],
+		["POST", "/games/A/shares"],
+		["POST", "/tokens"],
+		["PUT", "/templates/t"],
+	])
+		assert.equal((await asShare(s.token, path, { method, body: { dashboard: "share_scope" } })).status, 403, path);
+	// The admin token sent along changes nothing: the share header decides.
+	assert.equal((await api("/games", { headers: { [SHARE]: s.token } })).status, 403);
+});
+
+test("a share token is not an API token, and /mcp doesn't take the share header", async () => {
+	const s = await shared("A", "share_mcp", [{ metric: "dau" }]);
+	assert.equal((await api("/me", { token: s.token })).status, 401);
+	const rpc = await send("/mcp", {
+		method: "POST",
+		headers: { "content-type": "application/json", accept: "application/json, text/event-stream", [SHARE]: s.token },
+		body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+	});
+	assert.equal(rpc.status, 401);
+});
+
+test("a template saved in game A creates the same layout in game B", async () => {
+	await api("/games/A/segments/tpl_seg", { method: "PUT", body: { name: "Only in A", def: LINUX } });
+	await api("/games/A/funnels/tpl_fn", { method: "PUT", body: { name: "Only in A", def: OPEN_BUY } });
+	const layout = [
+		{ metric: "dau", w: 6, segment: "tpl_seg" },
+		{ metric: "custom_funnel", funnel: "tpl_fn", w: 12 },
+		{ metric: "revenue", dim: "platform", viz: "table" },
+	];
+	const saved = await api("/templates/tpl_one", { method: "PUT", body: { name: "Launch week", layout } });
+	assert.equal(saved.status, 200);
+	const list = await api<{ templates: { id: string; name: string; layout: unknown[] }[] }>("/templates");
+	const t = list.body.templates.find((x) => x.id === "tpl_one");
+	assert.ok(t);
+	assert.equal(t.name, "Launch week");
+	assert.deepEqual(t.layout, layout);
+	// Applied to B: the same charts; the segment and funnel B doesn't have show as deleted, never an error.
+	const applied = await api("/games/B/dashboards/from_tpl", {
+		method: "PUT",
+		body: { name: t.name, layout: t.layout },
+	});
+	assert.equal(applied.status, 200);
+	const inB = (await dashboards("B")).find((d) => d.id === "from_tpl");
+	assert.ok(inB);
+	assert.deepEqual(inB.layout, [
+		{ ...layout[0], segment_deleted: true },
+		{ ...layout[1], funnel_deleted: true },
+		layout[2],
+	]);
+	await api("/games/A/dashboards/from_tpl", { method: "PUT", body: { name: t.name, layout: t.layout } });
+	assert.deepEqual(
+		(await dashboards("A")).find((d) => d.id === "from_tpl")?.layout,
+		layout,
+		"in its own game nothing is missing",
+	);
+
+	const bad = await api("/templates/tpl_bad", { method: "PUT", body: { name: "Bad", layout: [{ metric: "nope" }] } });
+	assert.equal(bad.status, 400);
+	// Templates belong to every game: only an owner, or an admin with every game, changes them.
+	const tokenFor = async (id: string, role: string, games: string) => {
+		const token = `mw_${id}_secret`;
+		await env.DB.prepare(
+			"INSERT INTO api_tokens (id, hash, name, role, games, write, created_at) VALUES (?, ?, ?, ?, ?, 1, 0)",
+		)
+			.bind(id, await hashOf(token), id, role, games)
+			.run();
+		return token;
+	};
+	const put = (token: string) => api("/templates/tpl_one", { method: "PUT", token, body: { name: "Mine", layout } });
+	assert.equal((await put(await tokenFor("tpl_editor", "editor", "*"))).status, 403);
+	assert.equal((await put(await tokenFor("tpl_admin_a", "admin", '["A"]'))).status, 403);
+	assert.equal((await put(await tokenFor("tpl_admin", "admin", "*"))).status, 200);
+	const viewer = await tokenFor("tpl_viewer", "viewer", '["A"]');
+	assert.equal((await api("/templates", { token: viewer })).status, 200, "anyone signed in lists them");
+	assert.equal((await api("/templates/tpl_one", { method: "DELETE", token: viewer })).status, 403);
+	assert.equal((await api("/templates/tpl_one", { method: "DELETE" })).status, 200);
+	assert.ok(!(await api<{ templates: { id: string }[] }>("/templates")).body.templates.some((x) => x.id === "tpl_one"));
+	const audited = (
+		await env.DB.prepare("SELECT action FROM audit WHERE target = 'tpl_one' ORDER BY id").all<{ action: string }>()
+	).results.map((a) => a.action);
+	assert.deepEqual(audited, ["template.save", "template.save", "template.delete"]);
+});

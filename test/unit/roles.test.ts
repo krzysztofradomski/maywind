@@ -19,6 +19,27 @@ test("adding games requires manage_games and access to every game, with the owne
 			}
 });
 
+test("changing dashboard templates, which every game shares, needs an owner or an admin with every game", () => {
+	for (const role of ["owner", "admin", "editor", "viewer"] as const)
+		for (const games of ["*", ["A"]] as const)
+			for (const write of [true, false])
+				for (const kind of ["user", "api_token", "share"] as const) {
+					const p: roles.Principal = {
+						kind,
+						id: "u",
+						name: "u",
+						role,
+						games: games === "*" ? games : [...games],
+						write,
+					};
+					assert.equal(
+						roles.canEditTemplates(p),
+						kind !== "share" && write && (role === "owner" || (role === "admin" && games === "*")),
+						`${kind} ${role} ${String(games)} ${write}`,
+					);
+				}
+});
+
 test("containing access compares role rank and the complete game scope", () => {
 	const caller: roles.Principal = { kind: "user", id: "u", name: "Admin", role: "admin", games: ["A"], write: true };
 	assert.equal(roles.contains(caller, { role: "viewer", games: ["A"] }), true);

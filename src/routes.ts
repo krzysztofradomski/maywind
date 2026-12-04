@@ -2,11 +2,12 @@
 import { NAME } from "../sdk/wire.ts";
 import * as api from "./api.ts";
 import { audit, listAudit } from "./audit.ts";
-import { type Action, authenticate, can, type Principal, seesGame } from "./auth.ts";
+import { type Action, authenticate, authenticateShare, can, type Principal, SHARE_HEADER, seesGame } from "./auth.ts";
 import { getProject, type Project } from "./db.ts";
 import { ERROR_ID } from "./fingerprint.ts";
 import { HttpError } from "./http.ts";
 import { openapi } from "./openapi.ts";
+import { SHARE_ASKS } from "./roles.ts";
 import * as team from "./team.ts";
 
 export type PublicCtx = {
@@ -249,9 +250,65 @@ export const ROUTES: Route[] = [
 		method: "DELETE",
 		path: "/games/:game/dashboards/:dashboard",
 		need: "analyse",
-		summary: "Delete a custom dashboard.",
+		summary: "Delete a custom dashboard. Its share links stop working.",
 		audit: "dashboard.delete",
 		handler: (c) => api.deleteDashboard(c),
+	},
+	{
+		method: "GET",
+		path: "/games/:game/shares",
+		need: "analyse",
+		summary: "List the game's live share links: id, dashboard, who made it, when, and when it expires. Never the link.",
+		handler: (c) => api.shares(c),
+	},
+	{
+		method: "POST",
+		path: "/games/:game/shares",
+		body: {
+			dashboard: "The id of a custom dashboard of this game.",
+			expires_days: "Optional whole number of days from 1 to 365 until the link stops working; omitted means never.",
+		},
+		need: "analyse",
+		summary:
+			"Share a custom dashboard read-only. The reply's link is shown once; its token, sent as the x-maywind-share header, reads that dashboard and its charts only.",
+		audit: "share.create",
+		handler: (c) => api.createShare(c),
+	},
+	{
+		method: "DELETE",
+		path: "/games/:game/shares/:share",
+		need: "analyse",
+		summary: "Revoke a share link. It stops working at once.",
+		audit: "share.revoke",
+		handler: (c) => api.revokeShare(c),
+	},
+	{
+		method: "GET",
+		path: "/templates",
+		need: "read",
+		summary: "List dashboard templates, which every game can start a dashboard from.",
+		handler: (c) => api.templates(c),
+	},
+	{
+		method: "PUT",
+		path: "/templates/:template",
+		body: {
+			name: "Template name, truncated to 60 characters; defaults to Untitled.",
+			layout:
+				"Widgets, as a dashboard's layout takes them. A segment or funnel a game doesn't have shows as deleted there.",
+		},
+		need: "analyse",
+		summary: "Save a dashboard template. Templates belong to every game: owners, and admins with every game, only.",
+		audit: "template.save",
+		handler: (c) => api.saveTemplate(c),
+	},
+	{
+		method: "DELETE",
+		path: "/templates/:template",
+		need: "analyse",
+		summary: "Delete a dashboard template. Dashboards made from it stay.",
+		audit: "template.delete",
+		handler: (c) => api.deleteTemplate(c),
 	},
 	{
 		method: "GET",
@@ -467,7 +524,8 @@ function match(pattern: string, path: string): Record<string, string> | null {
 		const value = tail ? parts.slice(i).join("/") : parts[i];
 		if (!value) return null;
 		if (key === "game" && !/^[A-Za-z0-9_-]{1,64}$/.test(value)) return null;
-		if (key === "dashboard" && !/^[A-Za-z0-9_-]{1,40}$/.test(value)) return null;
+		if ((key === "dashboard" || key === "share" || key === "template") && !/^[A-Za-z0-9_-]{1,40}$/.test(value))
+			return null;
 		if (key === "experiment" && !/^[A-Za-z0-9_.:/-]{1,64}$/.test(value)) return null;
 		if ((key === "segment" || key === "funnel") && !NAME.test(value)) return null;
 		// An error group's id is a fingerprint (or n_ and a hash): anything else is not a route.
@@ -483,8 +541,41 @@ export function managesTeamWhileSignedIn(p: Principal, need: Action | "public", 
 	return need !== "manage_team" || method === "GET" || p.kind === "user" || p.kind === "admin_token";
 }
 
-// Audited actions whose reply names what they made: a game for the first two, a member or token for the rest.
-const CREATIONS = new Set(["game.create", "demo.load", "member.invite", "token.create"]);
+// What a share link may read: its game's name, its own dashboard, and (see shareAsked) what that dashboard's charts ask.
+const SHARE_READS = new Set(["GET /me", "GET /games/:game", "GET /games/:game/dashboards"]);
+const SHARE_METRIC = "GET /games/:game/metrics/:metric";
+// The metric route's parameters a shared chart's viewer may change: the period and the filter bar.
+const SHARE_FREE = new Set(["from", "to", "platform", "runtime", "version", "country"]);
+
+// False when a share link may not use this route with these parameters. The one allowlist for share principals:
+// everything else (segments, funnels, errors, the audit log, members, tokens, config, experiments, any write) is
+// refused here, before the route's own check. Other principals pass.
+function shareMayUse(route: Route, params: Record<string, string>, url: URL, p: Principal): boolean {
+	if (p.kind !== "share") return true;
+	const name = `${route.method} ${route.path}`;
+	if (SHARE_READS.has(name)) return true;
+	return name === SHARE_METRIC && shareAsked(params.metric, url.searchParams, p);
+}
+
+// A metric request is a share link's when it asks exactly what one chart of its dashboard asks (R3-21): the same
+// metric, breakdown, field, segment, funnel, start and back events, grain and event name. Only the period and the
+// filter bar are free, each parameter comes once, and an inline segment (seg=) is never taken: a link must not
+// become a way to ask the game anything.
+function shareAsked(metric: string, q: URLSearchParams, p: Principal): boolean {
+	const keys = [...q.keys()];
+	const known = (k: string) => SHARE_FREE.has(k) || (k !== "metric" && (SHARE_ASKS as readonly string[]).includes(k));
+	if (new Set(keys).size !== keys.length || !keys.every(known)) return false;
+	const sent = (k: (typeof SHARE_ASKS)[number]) => {
+		const v = k === "metric" ? metric : q.get(k) || null;
+		// The metric route reads no grain as day.
+		return k === "grain" && v === "day" ? null : v;
+	};
+	return !!p.metrics?.includes(metric) && !!p.asks?.some((a) => SHARE_ASKS.every((k) => a[k] === sent(k)));
+}
+
+// Audited actions whose reply names what they made: a game for the first two, a member, token or share link for the
+// rest.
+const CREATIONS = new Set(["game.create", "demo.load", "member.invite", "token.create", "share.create"]);
 
 export async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
 	const path = url.pathname.slice(4).replace(/\/$/, "");
@@ -492,7 +583,11 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 	if (route?.need === "public") {
 		return route.handler({ req, env, url, params: match(route.path, path)! });
 	}
-	const p = await authenticate(req, env);
+	// A request carrying a share link is that link's, whatever else it carries (a member's cookie included).
+	const shared = req.headers.get(SHARE_HEADER);
+	const p = shared === null ? await authenticate(req, env) : await authenticateShare(env, shared);
+	if (!p && shared !== null)
+		throw new HttpError(404, "This share link was revoked or has expired, or its dashboard was deleted.");
 	if (!p) throw new HttpError(401, "Sign in, or send an API token as Authorization: Bearer <token>.");
 	// Writes reject a foreign Origin; the SameSite=Strict session cookie covers requests with no Origin.
 	const origin = req.headers.get("origin");
@@ -508,6 +603,8 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 	}
 	// Only a signed-in member or the admin token manages members: links and accounts would outlive a token or share.
 	if (!managesTeamWhileSignedIn(p, route.need, req.method)) throw new HttpError(403, "Manage members while signed in.");
+	if (!shareMayUse(route, params, url, p))
+		throw new HttpError(403, "A share link shows its own dashboard's charts only, as they are drawn there.");
 	if (!can(p, route.need, params.game)) throw new HttpError(403, "Your role can't do that.");
 	// Clone before the handler consumes the body; DELETE and reset requests may have no body.
 	const requestCopy = route.audit ? req.clone() : null;
@@ -532,6 +629,8 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 			params.segment ??
 			params.funnel ??
 			params.fp ??
+			params.share ??
+			params.template ??
 			null;
 		// A creation has no id in its address: read it from the reply. The token or link itself is never stored.
 		if (CREATIONS.has(route.audit)) {
@@ -540,7 +639,8 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 				.json<{ id?: unknown }>()
 				.catch(() => ({}));
 			if (typeof made.id === "string") {
-				if (route.audit === "member.invite" || route.audit === "token.create") target = made.id;
+				if (route.audit === "member.invite" || route.audit === "token.create" || route.audit === "share.create")
+					target = made.id;
 				else game = made.id;
 			}
 		}

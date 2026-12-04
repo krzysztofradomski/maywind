@@ -7,7 +7,17 @@ export type Principal = {
 	role: Role;
 	games: "*" | string[];
 	write: boolean;
+	/** A share link's: the metric ids its dashboard shows. */
+	metrics?: string[];
+	/** A share link's: the dashboard it shows, and what each of its charts asks the metric route (see shareMayUse). */
+	dashboard?: string;
+	asks?: ShareAsk[];
 };
+
+/** What one chart of a shared dashboard sends to the metric route besides the period and the filter bar: each
+ *  parameter as the request carries it, or null when it is not sent. A comparison of segments is one per segment. */
+export type ShareAsk = Record<(typeof SHARE_ASKS)[number], string | null> & { metric: string };
+export const SHARE_ASKS = ["metric", "dim", "field", "segment", "funnel", "start", "back", "grain", "event"] as const;
 
 export function seesGame(p: Principal, gameId: string): boolean {
 	return p.role === "owner" || p.games === "*" || p.games.includes(gameId);
@@ -29,6 +39,12 @@ export function can(p: Principal, action: Action, gameId?: string): boolean {
 
 export function canAddGames(p: Principal): boolean {
 	return can(p, "manage_games") && (p.role === "owner" || p.games === "*");
+}
+
+// Dashboard templates belong to every game, so changing one needs "analyse" on every game: an owner, or an admin
+// with access to all of them. Editors use them, they don't change them.
+export function canEditTemplates(p: Principal): boolean {
+	return p.kind !== "share" && can(p, "analyse") && (p.role === "owner" || (p.role === "admin" && p.games === "*"));
 }
 
 const rank: Record<Role, number> = { owner: 4, admin: 3, editor: 2, viewer: 1 };

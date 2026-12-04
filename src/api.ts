@@ -1,7 +1,7 @@
 // Admin JSON API handlers and sign-in, used by the admin app.
 
 import { isPlatform, isRuntime, NAME, PLATFORMS, RUNTIMES } from "../sdk/wire.ts";
-import { COOKIE, same, seesGame, sessionResponse, sessionValue, signIn } from "./auth.ts";
+import { COOKIE, digest, same, seesGame, sessionResponse, sessionValue, signIn } from "./auth.ts";
 import { type Dim, METRIC } from "./catalogue.ts";
 import { ConfigError, deleteExperiment, getConfig, listExperiments, publishConfig, saveExperiment } from "./config.ts";
 import { eraseProject, listProjects, projectQuery, randomHex, renameProject, setUpGame } from "./db.ts";
@@ -25,7 +25,7 @@ import {
 	summary,
 	today,
 } from "./metrics.ts";
-import { can, canAddGames } from "./roles.ts";
+import { can, canAddGames, canEditTemplates } from "./roles.ts";
 import { dispatch, type PublicCtx, type RouteCtx } from "./routes.ts";
 import { deleteSaved, getSaved, listSaved, putSaved, SavedError } from "./saved.ts";
 import {
@@ -266,6 +266,8 @@ export async function logout(): Promise<Response> {
 }
 
 export async function me(c: RouteCtx): Promise<Response> {
+	// A share link learns which game it reads, and nothing about the deployment.
+	if (c.p.kind === "share") return json({ ok: true, kind: c.p.kind, name: c.p.name, role: c.p.role, games: c.p.games });
 	return json({
 		ok: true,
 		kind: c.p.kind,
@@ -388,7 +390,99 @@ export async function dashboards(c: RouteCtx): Promise<Response> {
 				...(typeof w.funnel === "string" && !funnels.has(w.funnel) ? { funnel_deleted: true } : {}),
 			};
 		});
-	return json({ dashboards: results.map((d) => ({ ...d, layout: widgets(d.layout) })) });
+	// A share link sees its own dashboard only.
+	const shown = c.p.kind === "share" ? results.filter((d) => d.id === c.p.dashboard) : results;
+	return json({ dashboards: shown.map((d) => ({ ...d, layout: widgets(d.layout) })) });
+}
+
+// --- share links: a dashboard shown read-only to whoever holds the link, without an account
+
+const DASHBOARD_ID = /^[A-Za-z0-9_-]{1,40}$/;
+const MAX_SHARE_DAYS = 365;
+
+export async function shares(c: RouteCtx): Promise<Response> {
+	const { results } = await c.env.DB.prepare(
+		`SELECT id, dashboard, created_by, created_at, expires_at FROM shares
+		 WHERE project_id = ? AND revoked_at IS NULL ORDER BY created_at DESC`,
+	)
+		.bind(c.params.game)
+		.all<{ id: string; dashboard: string; created_by: string; created_at: number; expires_at: number | null }>();
+	return json({ shares: results });
+}
+
+export async function createShare(c: RouteCtx): Promise<Response> {
+	const { env } = c;
+	const game = c.params.game;
+	const b = await body(c.req);
+	const days = b.expires_days ?? null;
+	if (days !== null && !(typeof days === "number" && Number.isInteger(days) && days >= 1 && days <= MAX_SHARE_DAYS))
+		throw new HttpError(
+			400,
+			`expires_days must be a whole number of days from 1 to ${MAX_SHARE_DAYS}, or left out for a link that doesn't expire.`,
+		);
+	const dashboard = b.dashboard;
+	if (typeof dashboard !== "string" || !DASHBOARD_ID.test(dashboard))
+		throw new HttpError(400, "dashboard must be the id of a custom dashboard of this game.");
+	const found = await env.DB.prepare("SELECT id FROM dashboards WHERE project_id = ? AND id = ?")
+		.bind(game, dashboard)
+		.first();
+	if (!found)
+		throw new HttpError(
+			404,
+			`No custom dashboard "${dashboard}" in this game. A built-in dashboard is shared once it is duplicated.`,
+		);
+	// The token is shown once, in the link's hash (which browsers never send to a server), and stored as its hash.
+	const token = `mws_${randomHex(32)}`;
+	const id = `s_${randomHex(8)}`;
+	const expires_at = days === null ? null : Date.now() + days * 86400000;
+	await env.DB.prepare(
+		`INSERT INTO shares (project_id, id, token_hash, dashboard, created_by, created_at, expires_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+	)
+		.bind(game, id, await digest(token), dashboard, c.p.id ?? c.p.kind, Date.now(), expires_at)
+		.run();
+	return json({ id, dashboard, expires_at, link: `${c.url.origin}/#/s/${token}` }, { status: 201 });
+}
+
+export async function revokeShare(c: RouteCtx): Promise<Response> {
+	const done = await c.env.DB.prepare(
+		"UPDATE shares SET revoked_at = ? WHERE project_id = ? AND id = ? AND revoked_at IS NULL",
+	)
+		.bind(Date.now(), c.params.game, c.params.share)
+		.run();
+	if (!done.meta.changes) throw new HttpError(404, "No live share link with that id in this game.");
+	return json({ ok: true });
+}
+
+// --- dashboard templates: layouts saved once for the whole deployment, that any game starts a dashboard from
+
+const TEMPLATE_OWNERS = "Templates belong to every game: only an owner, or an admin with every game, changes them.";
+
+export async function templates(c: RouteCtx): Promise<Response> {
+	const { results } = await c.env.DB.prepare(
+		"SELECT id, name, layout, updated_at FROM dashboard_templates ORDER BY name, id",
+	).all<{ id: string; name: string; layout: string; updated_at: number }>();
+	return json({ templates: results.map((t) => ({ ...t, layout: JSON.parse(t.layout) as unknown })) });
+}
+
+export async function saveTemplate(c: RouteCtx): Promise<Response> {
+	if (!canEditTemplates(c.p)) throw new HttpError(403, TEMPLATE_OWNERS);
+	const b = await body(c.req);
+	const name = asText(b.name).trim().slice(0, 60) || "Untitled";
+	// Checked as a dashboard's layout is. Segment and funnel ids stay: a game without them shows them as deleted.
+	await c.env.DB.prepare(
+		`INSERT INTO dashboard_templates (id, name, layout, updated_at) VALUES (?1, ?2, ?3, ?4)
+		 ON CONFLICT (id) DO UPDATE SET name = ?2, layout = ?3, updated_at = ?4`,
+	)
+		.bind(c.params.template, name, checkLayout(b.layout), Date.now())
+		.run();
+	return json({ ok: true });
+}
+
+export async function deleteTemplate(c: RouteCtx): Promise<Response> {
+	if (!canEditTemplates(c.p)) throw new HttpError(403, TEMPLATE_OWNERS);
+	await c.env.DB.prepare("DELETE FROM dashboard_templates WHERE id = ?").bind(c.params.template).run();
+	return json({ ok: true });
 }
 
 // --- saved segments
@@ -452,7 +546,11 @@ export async function deleteDashboard(c: RouteCtx): Promise<Response> {
 	const { env } = c;
 	const id = c.params.game;
 
-	await env.DB.prepare("DELETE FROM dashboards WHERE project_id = ? AND id = ?").bind(id, c.params.dashboard).run();
+	// Its share links go with it, so a dashboard saved later under the same id isn't shared by them.
+	await env.DB.batch([
+		env.DB.prepare("DELETE FROM dashboards WHERE project_id = ? AND id = ?").bind(id, c.params.dashboard),
+		env.DB.prepare("DELETE FROM shares WHERE project_id = ? AND dashboard = ?").bind(id, c.params.dashboard),
+	]);
 	return json({ ok: true });
 }
 
@@ -494,7 +592,16 @@ export async function deleteGameExperiment(c: RouteCtx): Promise<Response> {
 }
 
 export async function readGame(c: RouteCtx): Promise<Response> {
-	return json({ ...c.game, ingest_url: c.env.INGEST_URL || c.url.origin, meta: await meta(c.env.DB, c.params.game) });
+	const about = await meta(c.env.DB, c.params.game);
+	// A share link's view needs the game's name, its platforms (the one filter it offers) and the currency its money
+	// is shown in: never the ingest key or address, or the events, versions and fields an editor works with.
+	if (c.p.kind === "share")
+		return json({
+			id: c.params.game,
+			name: c.game?.name,
+			meta: { platforms: about.platforms, money: about.money },
+		});
+	return json({ ...c.game, ingest_url: c.env.INGEST_URL || c.url.origin, meta: about });
 }
 
 // grain=hour asks for hourly buckets. Whether the metric and the range allow it is runMetric's to say (and it says why).
