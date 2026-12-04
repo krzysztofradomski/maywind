@@ -9,14 +9,13 @@ import {
 	MAX_FIELDS,
 	MAX_MESSAGE,
 	NAME,
-	NAME_MAX,
 	PLATFORMS,
 	problem,
-	REFUSAL_REASONS,
 	RUNTIMES,
 	SDK_ID,
 	STATUS,
 } from "../../sdk/wire.ts";
+import { NAME_MAX, REFUSAL_REASONS } from "../../src/refusals.ts";
 import { MAX_BODY_BYTES, MAX_EVENTS, validate } from "../../src/validate.ts";
 import { batch, now } from "../worker.ts";
 

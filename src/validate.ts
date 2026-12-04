@@ -7,12 +7,10 @@ import {
 	type Fields,
 	isPlatform,
 	isRuntime,
-	MAX_AGE_MS,
 	MAX_BODY_BYTES,
 	MAX_EVENTS,
 	MAX_EXPERIMENTS,
 	MAX_FIELD_TEXT,
-	MAX_SKEW_MS,
 	NAME,
 	NAMED,
 	problem,
@@ -20,6 +18,7 @@ import {
 	STATUS,
 } from "../sdk/wire.ts";
 import type { EventRow } from "./db.ts";
+import { MAX_AGE_MS, MAX_SKEW_MS } from "./refusals.ts";
 
 export { MAX_BODY_BYTES, MAX_EVENTS };
 

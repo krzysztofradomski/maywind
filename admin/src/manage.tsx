@@ -1,6 +1,7 @@
 // Games, remote config, experiments, setup and sign-in.
 import { useEffect, useRef, useState } from "preact/hooks";
-import { EVENTS_RATE, MAX_AGE_MS, MAX_EVENTS, MAX_EXPERIMENTS, MAX_SKEW_MS, NAME_MAX } from "../../sdk/wire.ts";
+import { MAX_EVENTS, MAX_EXPERIMENTS } from "../../sdk/wire.ts";
+import { EVENTS_RATE, MAX_AGE_MS, MAX_SKEW_MS, NAME_MAX } from "../../src/refusals.ts";
 import { Spark } from "./charts.tsx";
 import {
 	ago,

@@ -13,5 +13,5 @@
 		"skipLibCheck": true,
 		"types": []
 	},
-	"include": ["src", "theme.ts", "../example", "../src/catalogue.ts", "../sdk/wire.ts"]
+	"include": ["src", "theme.ts", "../example", "../src/catalogue.ts", "../src/refusals.ts"]
 }

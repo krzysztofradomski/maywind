@@ -17,19 +17,12 @@ import type { ComponentChild } from "preact";
 import { build } from "vite";
 import { getPlatformProxy } from "wrangler";
 import { type App, type Dashboard, fmt, type Game, type GameListItem } from "../../admin/src/lib.ts";
-import {
-	EVENTS_RATE,
-	MAX_AGE_MS,
-	MAX_EVENTS,
-	MAX_EXPERIMENTS,
-	MAX_SKEW_MS,
-	NAME_MAX,
-	REFUSAL_REASONS,
-} from "../../sdk/wire.ts";
+import { MAX_EVENTS, MAX_EXPERIMENTS } from "../../sdk/wire.ts";
 import { METRIC, type Unit } from "../../src/catalogue.ts";
 import type { Experiment } from "../../src/config.ts";
 import { DEMO_PARTS } from "../../src/demo.ts";
 import type { Insight, SeriesResult, Summary } from "../../src/metrics.ts";
+import { EVENTS_RATE, MAX_AGE_MS, MAX_SKEW_MS, NAME_MAX, REFUSAL_REASONS } from "../../src/refusals.ts";
 import { type Created, handle, type Served } from "../worker.ts";
 
 // What the tests read from the Worker's replies.

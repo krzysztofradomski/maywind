@@ -1,7 +1,7 @@
 // Rate limits. On Cloudflare the ratelimits bindings in wrangler.jsonc decide. Where there are none (celld, which
 // runs this Worker on your own machines), a counter in the isolate stands in, with the same limits.
 
-import { EVENTS_RATE } from "../sdk/wire.ts";
+import { EVENTS_RATE } from "./refusals.ts";
 
 type Rule = { limit: number; period: number };
 // Must match wrangler.jsonc's ratelimits (a test checks).
