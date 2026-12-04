@@ -45,7 +45,7 @@ import {
 	type WireEvent,
 } from "./wire.ts";
 
-const { queue: Q, install: ID, optOut: OFF, config: CFG, ab: AB, seq: SEQ } = STORAGE;
+const { queue: Q, install: ID, optOut: OFF, config: CFG, ab: AB } = STORAGE;
 
 export type Options = {
 	key: string;
@@ -63,7 +63,7 @@ type Remote = { v: number; values: Record<string, unknown>; experiments: { id: s
 let opts: Required<Options> | null = null;
 let where: { platform: Platform; runtime: Runtime } = { platform: "other", runtime: "browser" };
 let queue: Event[] = [];
-let seq = 0; // the last event number handed out in this launch
+let seq = 0; // the next event number in this session
 let session = "";
 let sessionStart = 0;
 let hiddenAt = 0;
@@ -156,17 +156,6 @@ function detect(): { platform: Platform; runtime: Runtime } {
 	return { platform: osOf(nav), runtime: app ? "app" : "browser" };
 }
 
-// The next event number: the saved counter plus one, or the time in ms when none is saved (see SEQ_START). It is kept
-// in memory too, so storage that refuses to save still never repeats a number within a launch.
-function nextSeq() {
-	const text = store.get(SEQ);
-	const saved = text === null ? NaN : Number(text);
-	const last = Number.isSafeInteger(saved) && saved >= 0 ? saved : Date.now();
-	seq = Math.max(seq, last) + 1;
-	store.set(SEQ, String(seq));
-	return seq;
-}
-
 function push(e: Omit<Event, "ts" | "s" | "v" | "n">) {
 	if (!opts || optedOut()) return;
 	// The server refuses a whole batch for one bad event, so an event it would refuse is dropped here, by the same rule.
@@ -179,13 +168,14 @@ function push(e: Omit<Event, "ts" | "s" | "v" | "n">) {
 			if (typeof value === "string") fields[key] = value.replace(CONTROL, " ").slice(0, MAX_FIELD_TEXT);
 		}
 	}
-	queue.push({ ...e, fields, n: nextSeq(), ts: Date.now(), s: session, v: opts.version });
+	queue.push({ ...e, fields, n: seq++, ts: Date.now(), s: session, v: opts.version });
 	if (queue.length > MAX_QUEUE) queue = queue.slice(-MAX_QUEUE);
 	save();
 }
 
 function startSession() {
 	session = randomId();
+	seq = 0; // n counts events within a session, so two tabs or processes (each with its own session) never share a key
 	sessionStart = Date.now();
 	push({ type: "session_start" });
 }
@@ -420,7 +410,7 @@ export function init(o: Options): void {
 	opts = { endpoint: DEFAULT_ENDPOINT, flushInterval: FLUSH_INTERVAL_MS, performance: true, errors: true, ...o };
 	where = detect();
 	opts.endpoint = opts.endpoint.replace(/\/+$/, "");
-	// ponytail: one saved queue per game, so two open tabs can both send what one of them saved. Key it per tab if that shows up.
+	// ponytail: one saved queue per game, so two open tabs overwrite each other's saved queue (a batch both send is stored once, by session and n). Key it per tab if that shows up.
 	try {
 		queue = JSON.parse(store.get(Q) ?? "[]");
 	} catch {

@@ -277,7 +277,6 @@ public enum Contract {
 	static let optOutFile = "mw_off"
 	static let configFile = "mw_cfg"
 	static let abFile = "mw_ab"
-	static let seqFile = "mw_n"
 	/// The most an event number may be: JavaScript's largest safe integer, which the server also accepts.
 	static let maxSeq: Int64 = 9_007_199_254_740_991
 
@@ -585,7 +584,7 @@ struct Frames {
 struct State {
 	var queue: [(id: Int, e: Event)] = []
 	var nextId = 0
-	/// The last event number handed out (see `Core.init`).
+	/// The next event number in this session: 0 at its start, then up by 1 per queued event.
 	var seq: Int64 = 0
 	var session = ""
 	var sessionStart: Int64 = 0
@@ -658,12 +657,6 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 		let saved = Core.read(dir, Contract.installFile)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 		install = saved.isEmpty ? randomId() : saved
 		if saved.isEmpty { Core.write(dir, Contract.installFile, install) }
-		// The event counter continues from the saved number. With none saved (a new install, or storage partly lost) it
-		// starts at the current time in ms, so a lost counter can never repeat a number the server has stored.
-		let savedSeq = Core.read(dir, Contract.seqFile).flatMap {
-			Int64($0.trimmingCharacters(in: .whitespacesAndNewlines))
-		}
-		state.seq = savedSeq.flatMap { (0...Contract.maxSeq).contains($0) ? $0 : nil } ?? nowMs()
 		// A damaged queue is dropped: starting empty beats not starting.
 		let queued =
 			Core.read(dir, Contract.queueFile).flatMap { try? JSONDecoder().decode([Event].self, from: Data($0.utf8)) }
@@ -753,10 +746,8 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 				return value
 			}
 		}
-		guard st.seq < Contract.maxSeq else { return }
-		st.seq += 1
 		e.n = st.seq
-		Core.write(dir, Contract.seqFile, String(st.seq))
+		st.seq += 1
 		e.ts = nowMs()
 		e.s = st.session
 		e.v = version
@@ -768,6 +759,7 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 
 	private func startSession(_ st: inout State) {
 		st.session = randomId()
+		st.seq = 0
 		st.sessionStart = nowMs()
 		push(&st, Event("session_start"))
 	}

@@ -46,12 +46,10 @@ func event(_ json: [String: Any]) -> Event {
 	#expect(contract["status"] as? [String: [String]] == Contract.status)
 	let storage = contract["storage"] as! [String: String]
 	#expect(
-		[storage["queue"], storage["install"], storage["optOut"], storage["config"], storage["ab"], storage["seq"]]
-			== [
-				Contract.queueFile, Contract.installFile, Contract.optOutFile, Contract.configFile, Contract.abFile,
-				Contract.seqFile,
-			])
-	#expect(contract["seqStart"] as? String == "time in ms when missing")
+		[storage["queue"], storage["install"], storage["optOut"], storage["config"], storage["ab"]]
+			== [Contract.queueFile, Contract.installFile, Contract.optOutFile, Contract.configFile, Contract.abFile])
+	#expect(storage["seq"] == nil && contract["seqStart"] == nil)
+	#expect(contract["seqRule"] as? String == "0 at the start of a session, +1 per event")
 	#expect((contract["platforms"] as! [String]).contains(Contract.platform))
 	#expect((contract["runtimes"] as! [String]).contains(Contract.runtime))
 }
@@ -239,41 +237,23 @@ func queuedNs(_ core: Core) -> [Int64] { core.locked { $0.queue.map { $0.e.n! } 
 	#expect(Core.read(dir, Contract.queueFile) == "[]")
 }
 
-@Test func everyEventCarriesTheInstallsCounterWhichGrowsByOneAndContinuesAfterARestart() throws {
+@Test func nStartsAtZeroInASessionGrowsByOneAndQueuedEventsKeepTheirsAcrossARestart() throws {
 	let fake = Fake()
 	fake.status = 503
 	let dir = tempDir()
-	let before = nowMs()
 	let core = try open(fake, dir)
 	core.push(Event("design", name: "a"))
 	core.push(Event("design", name: "b"))
-	let first = queuedNs(core)[0]
-	#expect(first >= before, "a new install starts at the time in ms")
-	#expect(queuedNs(core) == [first, first + 1, first + 2])
+	#expect(queuedNs(core) == [0, 1, 2])
 	core.send(wait: 5)
 	core.save()
-	let again = try open(fake, dir)  // a restart: the queue and the counter are kept
+	#expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("mw_n").path), "no counter is kept")
+	let again = try open(fake, dir)  // a restart: the queue is kept, the session is new and counts from 0
 	again.push(Event("design", name: "c"))
-	#expect(queuedNs(again) == [first, first + 1, first + 2, first + 3, first + 4])
+	#expect(queuedNs(again) == [0, 1, 2, 0, 1])
 	again.send(wait: 5)
 	let sent = fake.posts.flatMap { $0["events"] as! [[String: Any]] }.map { ($0["n"] as! NSNumber).int64Value }
-	#expect(Array(sent.prefix(3)) == [first, first + 1, first + 2], "a resent batch carries the same numbers")
-}
-
-@Test func withTheCounterDeletedButTheInstallKeptTheNextNumberIsAtLeastTheTimeInMs() throws {
-	let fake = Fake()
-	let dir = tempDir()
-	_ = try open(fake, dir)
-	for damage in [nil, "garbage", "-4"] as [String?] {
-		if let damage {
-			Core.write(dir, Contract.seqFile, damage)
-		} else {
-			try? FileManager.default.removeItem(at: dir.appendingPathComponent(Contract.seqFile))
-		}
-		let before = nowMs()
-		let core = try open(fake, dir)
-		#expect(queuedNs(core).last! >= before, "\(String(describing: damage))")
-	}
+	#expect(Array(sent.prefix(3)) == [0, 1, 2], "a resent batch carries the same numbers")
 }
 
 @Test func anEventTheServerWouldRefuseIsDroppedBeforeItIsQueued() throws {

@@ -370,11 +370,11 @@ Installed with pnpm, with these rules in `pnpm-workspace.yaml`: a release is not
 
 `platform` is the OS (`ios`, `android`, `windows`, `macos`, `linux`, `tvos`, `visionos` or `other`) and `runtime` is `browser` or `app`; the SDKs detect both.
 
-Types: `session_start`, `session_end`, `progress`, `design`, `business`, `resource`, `ad`, `error`, `perf` (a measurement: `name` such as `lcp` or `fps`, and a `value`). Up to 100 events per batch; timestamps up to 30 days old are accepted. Any invalid event rejects the whole batch with `400`, so the SDK checks names before queueing. Each event may carry `n`, its install's counter (a non-negative safe integer): the Worker stores an event with the same install and `n` once, so a batch resent after a lost response adds nothing. Events without `n` are always stored.
+Types: `session_start`, `session_end`, `progress`, `design`, `business`, `resource`, `ad`, `error`, `perf` (a measurement: `name` such as `lcp` or `fps`, and a `value`). Up to 100 events per batch; timestamps up to 30 days old are accepted. Any invalid event rejects the whole batch with `400`, so the SDK checks names before queueing. Each event may carry `n`, its number within its session (a non-negative safe integer, 0 for the first event of a session): the Worker stores an event with the same install, session and `n` once, so a batch resent after a lost response adds nothing. Events without `n` are always stored.
 
 ### Known limits
 
-- Two tabs of one game share one saved queue, so events one tab saved and had not sent yet can be sent by both.
+- Two tabs of one game share one saved queue and overwrite each other's copy of it, so an event one tab had queued but not sent can be lost. A batch both tabs send is stored once.
 - A game runs at most 10 A/B tests at once.
 - Revenue is summed per currency and dashboards show your most used one. There is no currency conversion.
 - A/B results use a two-proportion z-test against the first variant and need at least 30 installs per group.

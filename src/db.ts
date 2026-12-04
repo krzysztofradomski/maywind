@@ -99,7 +99,7 @@ export type EventRow = {
 	fields: string | null;
 	detail: string | null;
 	fp: string | null;
-	/** The install's event counter: a row with one is stored once per install, however often it is sent. */
+	/** The event's number within its session: a row with one is stored once per install and session, however often it is sent. */
 	n?: number | null;
 	country: string | null;
 	ts: number;
@@ -154,7 +154,7 @@ export async function append(
 		const f = firsts.get(e.install_id);
 		if (!f || e.ts < f.ts) firsts.set(e.install_id, e);
 	}
-	// A retried batch repeats its events' (project, install, n): the partial unique index skips them. Events without n
+	// A retried batch repeats its events' (project, install, session, n): the partial unique index skips them. Events without n
 	// (older SDKs) are always new. install_log and assignments are idempotent already.
 	await db.batch([
 		...inserts(

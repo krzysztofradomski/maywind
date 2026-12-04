@@ -49,12 +49,12 @@ fn the_constants_are_the_contracts() {
 			&storage["install"],
 			&storage["optOut"],
 			&storage["config"],
-			&storage["ab"],
-			&storage["seq"]
+			&storage["ab"]
 		],
-		[QUEUE_FILE, INSTALL_FILE, OPT_OUT_FILE, CONFIG_FILE, AB_FILE, SEQ_FILE]
+		[QUEUE_FILE, INSTALL_FILE, OPT_OUT_FILE, CONFIG_FILE, AB_FILE]
 	);
-	assert_eq!(c["seqStart"], "time in ms when missing");
+	assert!(storage.get("seq").is_none() && c.get("seqStart").is_none());
+	assert_eq!(c["seqRule"], "0 at the start of a session, +1 per event");
 	assert!(strings(&c["platforms"]).contains(&PLATFORM), "{PLATFORM} is a platform");
 	assert!(strings(&c["runtimes"]).contains(&RUNTIME));
 }
@@ -344,23 +344,21 @@ fn queued_ns(core: &Core) -> Vec<u64> {
 }
 
 #[test]
-fn every_event_carries_the_installs_counter_which_grows_by_one_and_continues_after_a_restart() {
+fn n_starts_at_0_in_a_session_grows_by_one_and_queued_events_keep_theirs_across_a_restart() {
 	let fake = Fake::new();
 	*lock(&fake.status) = 503;
 	let dir = temp_dir();
-	let before = now_ms();
 	let core = open(&fake, &dir);
 	core.push(Event::new("design").name("a"));
 	core.push(Event::new("design").name("b"));
-	let first = queued_ns(&core)[0];
-	assert!(first >= before, "a new install starts at the time in ms");
-	assert_eq!(queued_ns(&core), [first, first + 1, first + 2]);
+	assert_eq!(queued_ns(&core), [0, 1, 2]);
 	core.flush(REQUEST_WAIT);
 	core.save();
 	drop(core);
-	let again = open(&fake, &dir); // a restart: the queue and the counter are kept
+	assert!(!dir.join("mw_n").exists(), "no counter is kept between launches");
+	let again = open(&fake, &dir); // a restart: the queue is kept, the session is new and counts from 0
 	again.push(Event::new("design").name("c"));
-	assert_eq!(queued_ns(&again), [first, first + 1, first + 2, first + 3, first + 4]);
+	assert_eq!(queued_ns(&again), [0, 1, 2, 0, 1]);
 	again.flush(REQUEST_WAIT);
 	let ns: Vec<u64> = fake
 		.posts()
@@ -368,28 +366,19 @@ fn every_event_carries_the_installs_counter_which_grows_by_one_and_continues_aft
 		.flat_map(|b| b["events"].as_array().cloned().unwrap_or_default())
 		.map(|e| e["n"].as_u64().expect("n is sent"))
 		.collect();
-	assert!(
-		ns.starts_with(&[first, first + 1, first + 2]),
-		"a resent batch carries the same numbers"
-	);
+	assert!(ns.starts_with(&[0, 1, 2]), "a resent batch carries the same numbers");
 }
 
 #[test]
-fn with_the_counter_deleted_but_the_install_kept_the_next_number_is_at_least_the_time_in_ms() {
+fn n_restarts_at_0_in_a_session_started_after_a_break() {
 	let fake = Fake::new();
-	let dir = temp_dir();
-	drop(open(&fake, &dir));
-	for damage in [None, Some("garbage"), Some("-4")] {
-		match damage {
-			None => {
-				let _ = fs::remove_file(dir.join(SEQ_FILE));
-			}
-			Some(text) => write_file(&dir.join(SEQ_FILE), text),
-		}
-		let before = now_ms();
-		let core = open(&fake, &dir);
-		assert!(*queued_ns(&core).last().unwrap() >= before, "{damage:?}");
+	let core = open(&fake, &temp_dir());
+	core.push(Event::new("design").name("a"));
+	{
+		let mut st = lock(&core.state);
+		core.start_session(&mut st);
 	}
+	assert_eq!(queued_ns(&core), [0, 1, 0]);
 }
 
 #[test]

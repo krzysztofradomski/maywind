@@ -28,7 +28,7 @@ import {
 	PLATFORMS,
 	problem,
 	RUNTIMES,
-	SEQ_START,
+	SEQ_RULE,
 	STATUS,
 	STORAGE,
 	variantFor,
@@ -367,7 +367,7 @@ export function contract() {
 		flushIntervalMs: FLUSH_INTERVAL_MS,
 		newSessionAfterMs: NEW_SESSION_AFTER_MS,
 		storage: STORAGE,
-		seqStart: SEQ_START,
+		seqRule: SEQ_RULE,
 		problem: EVENTS.map((event) => ({ event, expect: problem(event) })),
 		assign: INSTALLS.flatMap((install) =>
 			EXPERIMENTS.map((experiment) => ({ install, experiment, expect: variantFor(install, experiment) })),

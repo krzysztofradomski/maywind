@@ -50,7 +50,7 @@ const STATUS := {
 	"ad": ["show", "click", "reward", "fail"],
 	"error": ["info", "warning", "error", "critical"],
 }
-const STORAGE := {"queue": "mw_q", "install": "mw_id", "optOut": "mw_off", "config": "mw_cfg", "ab": "mw_ab", "seq": "mw_n"}
+const STORAGE := {"queue": "mw_q", "install": "mw_id", "optOut": "mw_off", "config": "mw_cfg", "ab": "mw_ab"}
 ## The most an event number may be: JavaScript's largest safe integer, which the server also accepts.
 const MAX_SEQ := 9007199254740991
 
@@ -67,7 +67,7 @@ var _platform := ""
 var _runtime := ""
 var _performance := true
 var _queue: Array = []
-var _seq := 0  # the last event number handed out
+var _seq := 0  # the next event number in this session
 var _session := ""
 var _session_start := 0
 var _paused_at := -1
@@ -114,10 +114,6 @@ func start(options: Dictionary) -> bool:
 	if _install.is_empty():
 		_install = Crypto.new().generate_random_bytes(16).hex_encode()
 		_write(STORAGE.install, _install)
-	# The event counter continues from the saved number. With none saved (a new install, or storage partly lost) it
-	# starts at the current time in ms, so a lost counter can never repeat a number the server has stored.
-	var saved_seq := _read(STORAGE.seq).strip_edges()
-	_seq = int(saved_seq) if saved_seq.is_valid_int() and int(saved_seq) >= 0 and int(saved_seq) <= MAX_SEQ else _now()
 	var saved = _parse(_read(STORAGE.queue))
 	if saved is Array:  # a damaged queue is dropped: starting empty beats not starting
 		for e in saved:
@@ -505,11 +501,8 @@ func _push(e: Dictionary) -> void:
 			for key in e.fields:
 				if typeof(e.fields[key]) in [TYPE_STRING, TYPE_STRING_NAME]:
 					e.fields[key] = _control_rule.sub(String(e.fields[key]), " ", true).substr(0, MAX_FIELD_TEXT)
-	if _seq >= MAX_SEQ:
-		return
-	_seq += 1
 	e.n = _seq
-	_write(STORAGE.seq, str(_seq))
+	_seq += 1
 	e.ts = _now()
 	e.s = _session
 	e.v = _version
@@ -521,6 +514,7 @@ func _push(e: Dictionary) -> void:
 
 func _start_session() -> void:
 	_session = Crypto.new().generate_random_bytes(16).hex_encode()
+	_seq = 0
 	_session_start = _now()
 	_push({type = "session_start"})
 

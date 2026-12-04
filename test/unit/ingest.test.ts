@@ -294,6 +294,13 @@ test("a batch with a repeated event and a new one stores only the new one; anoth
 	assert.equal(await count("A"), before + 3);
 });
 
+test("the same install and n in another session is a new event", async () => {
+	const before = await count("A");
+	await post(batch({ install: "install-two", session: "session-one" }, { n: 0 }));
+	await post(batch({ install: "install-two", session: "session-two" }, { n: 0 }));
+	assert.equal(await count("A"), before + 2);
+});
+
 test("events without n are never deduplicated", async () => {
 	const before = await count("A");
 	const b = batch({ install: "install-old", session: "session-old" });

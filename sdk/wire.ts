@@ -36,13 +36,12 @@ export const STORAGE = {
 	optOut: "mw_off",
 	config: "mw_cfg",
 	ab: "mw_ab",
-	seq: "mw_n",
 } as const;
-/** The event counter: each install numbers its events with the last number it used plus one, saved with the queue and
- *  sent as `n`, so the Worker stores a retried batch once. When none is saved (a new install, or storage partly lost)
- *  it starts at the current time in milliseconds, never 0: a lost counter must not repeat a number the Worker has
- *  already stored, which would silently drop real events. */
-export const SEQ_START = "time in ms when missing";
+/** The event number `n`: it counts events within a session, starting at 0 when the SDK starts a session and going up
+ *  by 1 per queued event, held in memory and stored with each queued event. A retried batch keeps its session, so it
+ *  carries the same values and the Worker stores it once, by (project, install, session, n). Every process, tab and
+ *  window draws its own random session id, so two of them never share a key. */
+export const SEQ_RULE = "0 at the start of a session, +1 per event";
 
 /** Names of events, stages, items and experiments: letters, digits and _ . : / - up to 64 characters. */
 export const NAME = /^[A-Za-z0-9_.:/-]{1,64}$/;
@@ -186,7 +185,7 @@ export type WireEvent = {
 	currency?: string;
 	fields?: Fields;
 	detail?: string;
-	/** The install's event counter (see SEQ_START). Events without one are never deduplicated. */
+	/** The event's number within its session (see SEQ_RULE). Events without one are never deduplicated. */
 	n?: number;
 	ts: number;
 };

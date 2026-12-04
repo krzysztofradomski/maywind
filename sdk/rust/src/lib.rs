@@ -82,7 +82,6 @@ const INSTALL_FILE: &str = "mw_id";
 const OPT_OUT_FILE: &str = "mw_off";
 const CONFIG_FILE: &str = "mw_cfg";
 const AB_FILE: &str = "mw_ab";
-const SEQ_FILE: &str = "mw_n";
 /// The most an event number may be: JavaScript's largest safe integer, which the server also accepts.
 const MAX_SEQ: u64 = 9_007_199_254_740_991;
 
@@ -869,7 +868,7 @@ struct Queued {
 struct State {
 	queue: Vec<Queued>,
 	next_id: u64,
-	/// The last event number handed out (see `Core::open`).
+	/// The next event number in this session: 0 at its start, then up by 1 per queued event.
 	seq: u64,
 	session: String,
 	session_start: u64,
@@ -1053,12 +1052,6 @@ impl Core {
 				id
 			}
 		};
-		// The event counter continues from the saved number. With none saved (a new install, or storage partly lost) it
-		// starts at the current time in ms, so a lost counter can never repeat a number the server has stored.
-		let seq = read_file(&dir.join(SEQ_FILE))
-			.and_then(|t| t.trim().parse::<u64>().ok())
-			.filter(|n| *n <= MAX_SEQ)
-			.unwrap_or_else(now_ms);
 		// A damaged queue is dropped: starting empty beats not starting.
 		let saved: Vec<Event> = read_file(&dir.join(QUEUE_FILE))
 			.and_then(|t| serde_json::from_str(&t).ok())
@@ -1076,7 +1069,6 @@ impl Core {
 			install,
 			agent,
 			state: Mutex::new(State {
-				seq,
 				opted_out: read_file(&dir.join(OPT_OUT_FILE)).is_some_and(|t| t == "1"),
 				queue: saved
 					.into_iter()
@@ -1136,12 +1128,8 @@ impl Core {
 			log::warn!("maywind: dropped a {} event: {why} ({e:?})", e.kind);
 			return;
 		}
-		if st.seq >= MAX_SEQ {
-			return;
-		}
-		st.seq += 1;
 		e.n = Some(st.seq);
-		write_file(&self.dir.join(SEQ_FILE), &st.seq.to_string());
+		st.seq += 1;
 		e.ts = now_ms();
 		e.s = st.session.clone();
 		e.v = self.version.clone();
@@ -1156,6 +1144,7 @@ impl Core {
 
 	fn start_session(&self, st: &mut State) {
 		st.session = random_id();
+		st.seq = 0;
 		st.session_start = now_ms();
 		self.push_locked(st, Event::new("session_start"));
 	}

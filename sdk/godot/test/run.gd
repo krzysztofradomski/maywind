@@ -125,7 +125,8 @@ func _constants() -> void:
 	check(c.eventTypes == SDK.EVENT_TYPES and c.named == SDK.NAMED, "event types")
 	check(c.status == SDK.STATUS, "statuses")
 	check(c.storage == SDK.STORAGE, "storage names")
-	check(c.seqStart == "time in ms when missing", "the counter starts at the time in ms")
+	check(not c.has("seqStart") and not c.storage.has("seq"), "no per-install counter")
+	check(c.seqRule == "0 at the start of a session, +1 per event", "the n rule")
 	check(c.platforms.has(SDK.detect_platform()), "the platform is one of the contract's")
 	check(c.runtimes.has("app") and c.runtimes.has("browser"), "runtimes")
 
@@ -196,35 +197,20 @@ func _counter() -> void:
 	var fake := _fake()
 	fake.status = 503
 	var dir := _dir()
-	var before := int(Time.get_unix_time_from_system() * 1000)
 	var sdk := await _open(fake, dir)
 	sdk.design("a")
 	sdk.design("b")
-	var first: int = _ns(sdk)[0]
-	check(first >= before, "a new install starts at the time in ms")
-	check(_ns(sdk) == [first, first + 1, first + 2], "n grows by 1: %s" % [_ns(sdk)])
+	check(_ns(sdk) == [0, 1, 2], "n starts at 0 and grows by 1: %s" % [_ns(sdk)])
 	await sdk.flush()
 	sdk._save()
 	sdk.queue_free()
-	var again := await _open(fake, dir)  # a restart: the queue and the counter are kept
+	check(not FileAccess.file_exists(dir.path_join("mw_n")), "no counter is kept between launches")
+	var again := await _open(fake, dir)  # a restart: the queue is kept, the session is new and counts from 0
 	again.design("c")
-	check(_ns(again).slice(0, 3) == [first, first + 1, first + 2], "the queue keeps its numbers")
-	check(_ns(again).slice(3) == [first + 3, first + 4], "the counter continues: %s" % [_ns(again)])
+	check(_ns(again) == [0, 1, 2, 0, 1], "the queue keeps its numbers: %s" % [_ns(again)])
 	for body in fake.bodies:
 		check(RegEx.create_from_string('"n":\\d+[,}]').search(body) != null, "whole n on the wire: " + body)
 	again.queue_free()
-	# The counter deleted, the install kept (and a damaged one): the next number is at least the time in ms.
-	for damage in [null, "garbage", "-4"]:
-		if damage == null:
-			DirAccess.remove_absolute(dir.path_join("mw_n"))
-		else:
-			var f := FileAccess.open(dir.path_join("mw_n"), FileAccess.WRITE)
-			f.store_string(damage)
-			f.close()
-		var floor_ms := int(Time.get_unix_time_from_system() * 1000)
-		var lost := await _open(fake, dir)
-		check(_ns(lost).back() >= floor_ms, "after losing the counter (%s): %s" % [damage, _ns(lost).back()])
-		lost.queue_free()
 	fake.queue_free()
 
 

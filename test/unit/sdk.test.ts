@@ -47,7 +47,7 @@ type Post = {
 	path: string;
 	via: "fetch" | "beacon";
 	body: {
-		events: { type: string; value?: number }[];
+		events: { type: string; value?: number; n?: number }[];
 		ab?: Record<string, string>;
 		platform?: string;
 		runtime?: string;
@@ -55,7 +55,7 @@ type Post = {
 	status: number;
 };
 type Net = {
-	mode: "online" | "offline" | number;
+	mode: "online" | "offline" | "lost" | number; // "lost": the Worker stores the batch, but the reply never arrives
 	posts: Post[];
 	pending: Set<Promise<unknown>>;
 	hold: Promise<void> | null;
@@ -104,6 +104,10 @@ beforeEach(() => {
 		const post: Post = { path, via, body: body ? JSON.parse(body) : { events: [] }, status: 0 };
 		if (path === "/v1/e") net.posts.push(post);
 		if (net.hold) await net.hold;
+		if (net.mode === "lost") {
+			await handle(new Request(`http://x${path}`, { method: init.method, body }), env);
+			throw new TypeError("Failed to fetch");
+		}
 		const res =
 			typeof net.mode === "number"
 				? new Response(null, { status: net.mode })
@@ -427,46 +431,45 @@ test("opting out drops the queue, sends nothing and is remembered; opting back i
 
 const queuedNs = () => (JSON.parse(page.storage.get("mw_q") ?? "[]") as { n: number }[]).map((e) => e.n);
 
-test("sdk: n counts up by one per event and keeps counting across reloads", async () => {
+test("sdk: n starts at 0 in a session and grows by 1 per event", async () => {
 	const game = await newGame();
 	net.mode = "offline";
-	const before = Date.now();
 	const sdk = await start(game);
 	sdk.design("a");
 	sdk.design("b");
-	const [first] = queuedNs();
-	assert.ok(first >= before, "a new install starts at the time in ms");
-	assert.deepEqual(queuedNs(), [first, first + 1, first + 2]);
-	assert.equal(page.storage.get("mw_n"), String(first + 2));
-	const again = await start(game); // a reload: the queue and the counter are kept
-	again.design("c");
-	assert.deepEqual(queuedNs(), [first, first + 1, first + 2, first + 3, first + 4]);
+	assert.deepEqual(queuedNs(), [0, 1, 2]);
+	assert.equal(page.storage.has("mw_n"), false, "no counter is kept between launches");
 });
 
-test("sdk: with the counter deleted but the install kept, the next n is at least the time in ms", async () => {
+test("sdk: n restarts at 0 in the next session, and queued events keep theirs across a restart", async () => {
 	const game = await newGame();
 	net.mode = "offline";
-	await start(game);
-	page.storage.delete("mw_n");
-	const before = Date.now();
-	await start(game);
-	assert.ok(queuedNs().at(-1)! >= before);
-	page.storage.set("mw_n", "garbage");
-	const again = Date.now();
-	await start(game);
-	assert.ok(queuedNs().at(-1)! >= again, "a damaged counter is a missing one");
+	const sdk = await start(game);
+	sdk.design("a");
+	assert.deepEqual(queuedNs(), [0, 1]);
+	const again = await start(game); // a reload: a new session, the queue is kept
+	again.design("c");
+	assert.deepEqual(queuedNs(), [0, 1, 0, 1]);
+	const sessions = (JSON.parse(page.storage.get("mw_q") ?? "[]") as { s: string }[]).map((e) => e.s);
+	assert.equal(sessions[0], sessions[1]);
+	assert.equal(sessions[2], sessions[3]);
+	assert.notEqual(sessions[0], sessions[2]);
 });
 
-test("sdk: a retried batch carries the same n and is stored once", async () => {
+test("sdk: a batch the Worker stored but whose reply was lost is retried with the same n and stored once", async () => {
 	const game = await newGame();
 	const sdk = await start(game);
-	net.mode = 503;
+	net.mode = "lost";
 	sdk.design("once");
 	await sdk.flush();
+	assert.equal((await stored(game.id)).length, 2, "the Worker stored the batch");
 	net.mode = "online";
 	await sdk.flush();
-	const nums = net.posts.flatMap((p) => p.body.events.map((e) => (e as { n?: number }).n));
-	assert.ok(nums.every((n) => typeof n === "number"));
+	const posts = net.posts.filter((p) => p.body.events.some((e) => e.type === "design"));
+	assert.equal(posts.length, 2);
+	const nums = (post: Post) => post.body.events.map((e) => e.n);
+	assert.deepEqual(nums(posts[1]), nums(posts[0]));
+	assert.ok(nums(posts[0]).every((x) => typeof x === "number"));
 	assert.deepEqual(
 		(await stored(game.id)).map((r) => r.name ?? r.type),
 		["session_start", "once"],
@@ -551,6 +554,11 @@ test("going to the background ends the session with its length; coming back afte
 	assert.equal(sessions.length, 2);
 	assert.equal(rows.find((r) => r.name === "back-soon")?.session_id, sessions[0]);
 	assert.equal(rows.at(-1)?.session_id, sessions[1]);
+	assert.deepEqual(
+		net.posts.at(-1)?.body.events.map((e) => e.n),
+		[0, 1],
+		"a session that starts after a break counts from 0",
+	);
 });
 
 test("events already on their way are not sent a second time when the page is hidden", async () => {

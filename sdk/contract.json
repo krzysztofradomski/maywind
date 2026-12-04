@@ -131,10 +131,9 @@
 		"install": "mw_id",
 		"optOut": "mw_off",
 		"config": "mw_cfg",
-		"ab": "mw_ab",
-		"seq": "mw_n"
+		"ab": "mw_ab"
 	},
-	"seqStart": "time in ms when missing",
+	"seqRule": "0 at the start of a session, +1 per event",
 	"problem": [
 		{
 			"event": {
