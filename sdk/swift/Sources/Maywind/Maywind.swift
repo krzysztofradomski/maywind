@@ -410,23 +410,27 @@ func isControl(_ c: Unicode.Scalar) -> Bool {
 	c.value <= 0x1F || (0x7F...0x9F).contains(c.value) || c.value == 0x2028 || c.value == 0x2029
 }
 
-/// Cut a URL at its first `?` or `#`. The match is linear: no greedy class followed by a delimiter to backtrack to.
+/// A URL: its authority runs to the first `/` or whitespace (a `?`, `#` or `)` there may be part of a password), then
+/// its path to whitespace or `)`. Each part is scanned once and the match never backtracks, so the work stays linear.
+private let urlPattern = try! NSRegularExpression(
+	pattern: #"[a-z][a-z0-9+.-]{0,31}://[^\s\uFEFF/]*(?:/[^\s\uFEFF)]*)?"#, options: .caseInsensitive)
+
+/// Remove a URL's credentials, then cut it at its first `?` or `#`.
 private func redactURLs(_ text: String) -> String {
-	let re = try! NSRegularExpression(pattern: #"[a-z][a-z0-9+.-]{0,31}://[^\s\uFEFF)]*"#, options: .caseInsensitive)
 	let ns = text as NSString
 	var out = ""
 	var last = 0
-	for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+	for m in urlPattern.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
 		let url = ns.substring(with: m.range)
 		// Search scalars: a combining mark after `?` must not hide it inside one grapheme.
 		var scalars = Array(url.unicodeScalars)
-		scalars.removeSubrange((scalars.firstIndex { $0 == "?" || $0 == "#" } ?? scalars.endIndex)...)
-		// Credentials: everything up to the last @ before the path. The scheme has no colon, so the first ends it.
+		// Credentials first: everything up to the last @ in the authority. The scheme has no colon, so the first ends it.
 		if let colon = scalars.firstIndex(of: ":") {
 			let host = colon + 3
 			let path = scalars[host...].firstIndex(of: "/") ?? scalars.endIndex
 			if let at = scalars[host..<path].lastIndex(of: "@") { scalars.removeSubrange(host...at) }
 		}
+		scalars.removeSubrange((scalars.firstIndex { $0 == "?" || $0 == "#" } ?? scalars.endIndex)...)
 		out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
 			+ String(String.UnicodeScalarView(scalars))
 		last = m.range.location + m.range.length
@@ -471,7 +475,12 @@ private func homeName(_ u: [UInt16], _ start: Int, windows: Bool) -> (length: In
 		return i - start
 	}
 	let separator = { (c: UInt16) in c == 0x2F || (windows && c == 0x5C) }
-	let folder = run { [0x5C, 0x2F, 0x0A, 0x3A, 0x22, 0x28, 0x29].contains($0) }
+	let folder = run { c in
+		switch c {
+		case 0x5C, 0x2F, 0x0A, 0x3A, 0x22, 0x28, 0x29: return true
+		default: return false
+		}
+	}
 	if folder > 0, start + folder < u.count, separator(u[start + folder]) { return (folder, true) }
 	let quote = { (c: UInt16) in c == 0x27 || c == 0x22 || c == 0x29 }
 	let end = run { $0 == 0x5C || $0 == 0x2F || quote($0) || isJSSpace(UInt32($0)) }
@@ -480,19 +489,35 @@ private func homeName(_ u: [UInt16], _ start: Int, windows: Bool) -> (length: In
 	return next == u.count || quote(u[next]) || isJSSpace(UInt32(u[next])) ? (end, false) : nil
 }
 
+// The ASCII words redaction looks for, as UTF-16 code units, built once: matching compares code units in place, with
+// no String or Array made per position. The caseless ones are lower case.
+private let fileSlashes = Array("file:///".utf16)
+private let usersWord = Array("users".utf16)
+private let unixUsers = Array("/Users/".utf16)
+private let unixHome = Array("/home/".utf16)
+private let homeTilde = Array("~".utf16)
+private let windowsTilde = Array("~\\".utf16)
+private let fileTilde = Array("file://~".utf16)
+private let fileTildeSlash = Array("file://~/".utf16)
+
+/// Whether `word` is at `i`. Caseless folds ASCII letters only, as JavaScript's `i` flag does for an ASCII pattern:
+/// `İ` (U+0130) never matches `i`, nor the Kelvin sign `k`.
+private func starts(_ u: [UInt16], _ i: Int, _ word: [UInt16], caseless: Bool = false) -> Bool {
+	guard i + word.count <= u.count else { return false }
+	for k in 0..<word.count {
+		var c = u[i + k]
+		if caseless, c >= 0x41, c <= 0x5A { c |= 0x20 }
+		if c != word[k] { return false }
+	}
+	return true
+}
+
 /// `C:\Users\` or `c:/users/` at `i`, as sdk/wire.ts matches it.
 private func windowsHome(_ u: [UInt16], _ i: Int) -> Bool {
 	let slash = { (c: UInt16) in c == 0x2F || c == 0x5C }
 	let letter = { (c: UInt16) in (0x41...0x5A).contains(c) || (0x61...0x7A).contains(c) }
 	return i + 9 <= u.count && letter(u[i]) && u[i + 1] == 0x3A && slash(u[i + 2])
-		&& String(decoding: u[(i + 3)..<(i + 8)], as: UTF16.self).lowercased() == "users" && slash(u[i + 8])
-}
-
-private func starts(_ u: [UInt16], _ i: Int, _ prefix: String, caseless: Bool = false) -> Bool {
-	let p = Array(prefix.utf16)
-	guard i + p.count <= u.count else { return false }
-	let found = String(decoding: u[i..<(i + p.count)], as: UTF16.self)
-	return caseless ? found.lowercased() == prefix : found == prefix
+		&& starts(u, i + 3, usersWord, caseless: true) && slash(u[i + 8])
 }
 
 /// Home folders become `~`, in three passes as sdk/wire.ts runs them, each over the last one's output:
@@ -507,13 +532,12 @@ private func redactHomes(_ text: String) -> String {
 		while i < u.count {
 			let prefix: Int? =
 				switch pass {
-				case 0: starts(u, i, "file:///", caseless: true) && windowsHome(u, i + 8) ? 17 : nil
+				case 0: starts(u, i, fileSlashes, caseless: true) && windowsHome(u, i + 8) ? 17 : nil
 				case 1: windowsHome(u, i) ? 9 : nil
-				default: starts(u, i, "/Users/") ? 7 : starts(u, i, "/home/") ? 6 : nil
+				default: starts(u, i, unixUsers) ? 7 : starts(u, i, unixHome) ? 6 : nil
 				}
 			if let prefix, let (length, folder) = homeName(u, i + prefix, windows: pass < 2) {
-				let by = pass == 0 ? (folder ? "file://~/" : "file://~") : pass == 1 && folder ? "~\\" : "~"
-				out += Array(by.utf16)
+				out += pass == 0 ? (folder ? fileTildeSlash : fileTilde) : pass == 1 && folder ? windowsTilde : homeTilde
 				i += prefix + length + (pass < 2 && folder ? 1 : 0)
 				continue
 			}

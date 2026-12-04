@@ -637,3 +637,12 @@ test("every string in a sample loses query strings, credentials and home folders
 	assert.deepEqual(sample.fields, { path: "~\\save.dat", home: "~", url: "https://x/a" });
 	assert.deepEqual(sample.extra, ["open ~", { deep: "~/x" }]);
 });
+
+test("a sample's keys are cleaned like its strings: a field named after a home folder keeps no name", async () => {
+	await fresh();
+	await post(batch({}, { type: "design", name: "x", fields: { "C:\\Users\\John Smith\\save": 1 } }));
+	const r = await health("bad field name");
+	assert.ok(r?.sample);
+	assert.doesNotMatch(r.sample, /John|Smith/);
+	assert.deepEqual(JSON.parse(r.sample).fields, { "~\\save": 1 });
+});

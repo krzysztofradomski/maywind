@@ -748,6 +748,31 @@ test("events already on their way are not sent a second time when the page is hi
 	);
 });
 
+test("an event saved before event numbers existed is left to the normal flush, so it is stored once", async () => {
+	const game = await newGame();
+	net.mode = 503; // the first send fails: the saved event stays queued
+	browser({
+		mw_q: JSON.stringify([{ type: "design", name: "unnumbered", ts: Date.now(), s: "old-session", v: "1.0.0" }]),
+	});
+	const sdk = await start(game);
+	net.mode = "online";
+	sdk.design("numbered");
+	hide();
+	await drain();
+	const beaconed = net.posts
+		.filter((p) => p.via === "beacon")
+		.flatMap((p) => p.body.events.map((e) => ("name" in e ? e.name : undefined)));
+	assert.ok(beaconed.includes("numbered"), "a numbered event goes in the beacon");
+	assert.ok(!beaconed.includes("unnumbered"), "an unnumbered one does not: the Worker can't tell a resend from it");
+	await sdk.flush();
+	assert.equal(page.storage.get("mw_q"), "[]");
+	assert.deepEqual(
+		(await stored(game.id)).filter((r) => r.name === "unnumbered").length,
+		1,
+		"stored once, by the flush",
+	);
+});
+
 test("a page that is closing sends through a keepalive request when the beacon is refused", async () => {
 	const game = await newGame();
 	const sdk = await start(game);

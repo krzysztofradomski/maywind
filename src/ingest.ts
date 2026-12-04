@@ -67,12 +67,15 @@ const reply = (status: number, error?: string) =>
 	});
 
 // A refused event as the Setup page shows it. It is the client's own text, so it gets the cleaning an accepted event
-// gets before it is stored, on every string in it: no query strings, credentials or home folders, no control characters.
+// gets before it is stored, on every string in it, its keys too: no query strings, credentials or home folders, no
+// control characters.
+const scrubText = (s: string) =>
+	redact(boundErrorText(s, MAX_FIELD_TEXT).replace(CONTROL, " ")).slice(0, MAX_FIELD_TEXT);
 function scrub(v: unknown, key = "", type?: unknown, depth = 0): unknown {
 	if (typeof v === "string") {
 		if (key === "detail") return cleanDetail(v);
 		if (key === "name" && type === "error") return cleanMessage(v);
-		return redact(boundErrorText(v, MAX_FIELD_TEXT).replace(CONTROL, " ")).slice(0, MAX_FIELD_TEXT);
+		return scrubText(v);
 	}
 	if (!v || typeof v !== "object") return v;
 	if (depth >= 3) return "…";
@@ -81,7 +84,7 @@ function scrub(v: unknown, key = "", type?: unknown, depth = 0): unknown {
 	return Object.fromEntries(
 		Object.entries(own)
 			.slice(0, 40)
-			.map(([k, x]) => [k.replace(CONTROL, " ").slice(0, MAX_FIELD_TEXT), scrub(x, k, own.type, depth + 1)]),
+			.map(([k, x]) => [scrubText(k), scrub(x, k, own.type, depth + 1)]),
 	);
 }
 

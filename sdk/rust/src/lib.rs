@@ -659,13 +659,21 @@ fn redact_error_text(s: &str) -> String {
 				.take_while(|b| b.is_ascii_alphanumeric() || b"+.-".contains(b))
 				.count();
 			if rest[scheme..].starts_with("://") {
-				let end = rest.find(|c: char| js_space(c) || c == ')').unwrap_or(rest.len());
-				let url = rest[..end].split(['?', '#']).next().unwrap();
-				// Credentials: everything up to the last @ before the path.
-				let after = &url[scheme + 3..];
-				let host = &after[..after.find('/').unwrap_or(after.len())];
-				urls.push_str(&url[..scheme + 3]);
-				urls.push_str(host.rfind('@').map_or(after, |at| &after[at + 1..]));
+				// The authority runs to the first `/` or whitespace (a `?`, `#` or `)` there may be part of a
+				// password), then the path to whitespace or `)`. Each part is scanned once.
+				let host = scheme + 3;
+				let to =
+					|from: usize, stop: fn(char) -> bool| from + rest[from..].find(stop).unwrap_or(rest.len() - from);
+				let path = to(host, |c| js_space(c) || c == '/');
+				let end = if rest[path..].starts_with('/') {
+					to(path, |c| js_space(c) || c == ')')
+				} else {
+					path
+				};
+				// Credentials first, everything up to the last @ in the authority; then the query and fragment.
+				let from = rest[host..path].rfind('@').map_or(host, |at| host + at + 1);
+				urls.push_str(&rest[..host]);
+				urls.push_str(rest[from..end].split(['?', '#']).next().unwrap());
 				rest = &rest[end..];
 				continue;
 			}

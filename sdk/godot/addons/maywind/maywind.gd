@@ -267,7 +267,7 @@ func flush() -> void:
 		return
 	_sending = true
 	while not _opted_out and not _queue.is_empty():
-		var next := _next_batch()
+		var next := _next_batch(_queue)
 		var err := _http.request(
 			"%s%s?%s" % [_endpoint, EVENTS_PATH, event_query(_key)],
 			["content-type: text/plain"],
@@ -351,23 +351,25 @@ static func _error_pattern(pattern: String) -> RegEx:
 
 
 static func _redact_error_text(text: String) -> String:
-	# Match the whole URL first, then cut it at its first ? or # in code: one pass, no backtracking.
+	# Match the whole URL first, then redact it in code: one pass, no backtracking. Its authority runs to the first / or
+	# whitespace (a ?, # or ")" there may be part of a password), then its path to whitespace or ")".
 	var cleaned := ""
 	var last := 0
-	for m in _error_pattern(r"(?i)[a-z][a-z0-9+.-]{0,31}://[^\s)]*").search_all(text):
+	for m in _error_pattern(r"(?i)[a-z][a-z0-9+.-]{0,31}://[^\s/]*(?:/[^\s)]*)?").search_all(text):
 		var url := m.get_string()
-		var cut := url.length()
-		for mark in ["?", "#"]:
-			var at := url.find(mark)
-			if at >= 0:
-				cut = mini(cut, at)
-		url = url.substr(0, cut)
-		# Credentials: everything up to the last @ before the path.
+		# Credentials first: everything up to the last @ in the authority.
 		var host := url.find("://") + 3
 		var path := url.find("/", host)
 		var at := url.rfind("@", (path if path >= 0 else url.length()) - 1)
 		if at >= host:
 			url = url.substr(0, host) + url.substr(at + 1)
+		# Then the query and fragment.
+		var cut := url.length()
+		for mark in ["?", "#"]:
+			var found := url.find(mark)
+			if found >= 0:
+				cut = mini(cut, found)
+		url = url.substr(0, cut)
 		cleaned += text.substr(last, m.get_start() - last) + url
 		last = m.get_end()
 	cleaned += text.substr(last)
@@ -385,7 +387,7 @@ static func _redact_homes(text: String) -> String:
 		while i < text.length():
 			var prefix := 0
 			var c := text.unicode_at(i)
-			if pass_no == 0 and (c == 0x66 or c == 0x46) and text.substr(i, 8).to_lower() == "file:///":
+			if pass_no == 0 and (c == 0x66 or c == 0x46) and _caseless_at(text, i, "file:///"):
 				prefix = 17 if _windows_home(text, i + 8) else 0
 			elif pass_no == 1 and _windows_home(text, i):
 				prefix = 9
@@ -420,9 +422,23 @@ static func _windows_home(text: String, i: int) -> bool:
 		and text.unicode_at(i) < 0x80
 		and text[i + 1] == ":"
 		and slash.call(i + 2)
-		and text.substr(i + 3, 5).to_lower() == "users"
+		and _caseless_at(text, i + 3, "users")
 		and slash.call(i + 8)
 	)
+
+
+## Whether the lower-case ASCII `word` is at `i`, folding ASCII letters only, as JavaScript's i flag does for an ASCII
+## pattern: to_lower() would turn U+0130 into an "i" that JavaScript never matches.
+static func _caseless_at(text: String, i: int, word: String) -> bool:
+	if i + word.length() > text.length():
+		return false
+	for k in word.length():
+		var c := text.unicode_at(i + k)
+		if c >= 0x41 and c <= 0x5A:
+			c |= 0x20
+		if c != word.unicode_at(k):
+			return false
+	return true
 
 
 ## What follows a home folder's prefix at `start`, as sdk/wire.ts reads it, counting UTF-16 units as JavaScript does:
@@ -757,10 +773,10 @@ func _tick() -> void:
 	_save()
 
 
-## The next batch from the queue's event `from` on: its events (the queue's own), the body to send, and the variants to
+## The next batch from `queue`'s event `from` on: its events (the queue's own), the body to send, and the variants to
 ## remember once it's sent.
-func _next_batch(from: int = 0) -> Dictionary:
-	var head := _queue.slice(from, from + MAX_EVENTS)
+func _next_batch(queue: Array, from: int = 0) -> Dictionary:
+	var head := queue.slice(from, from + MAX_EVENTS)
 	var wire := []
 	for e in head:
 		var w: Dictionary = e.duplicate()
@@ -887,13 +903,22 @@ func _shown() -> void:
 func _beacon() -> void:
 	if _sending:
 		return  # the send under way stays queued; it goes again next time
-	var from := 0
-	while from < _queue.size() and not _opted_out:
-		var next := _next_batch(from)
+	var url := JSON.stringify("%s%s?%s" % [_endpoint, EVENTS_PATH, event_query(_key)])
+	for body in _beacon_bodies():
 		var js := "navigator.sendBeacon(%s, new Blob([%s], {type: 'text/plain'}))"
-		JavaScriptBridge.eval(
-			js % [JSON.stringify("%s%s?%s" % [_endpoint, EVENTS_PATH, event_query(_key)]), JSON.stringify(next.body)]
-		)
-		from += next.events.size()
+		JavaScriptBridge.eval(js % [url, JSON.stringify(body)])
 	_dirty = true
 	_save()
+
+
+## The batches a beacon sends: the queue's numbered events, in order. One saved before events had an n can't be told
+## from a resent copy, so only the normal flush sends it, once, and then drops it from the queue.
+func _beacon_bodies() -> Array[String]:
+	var bodies: Array[String] = []
+	var numbered := _queue.filter(func(e): return e.has("n"))
+	var from := 0
+	while from < numbered.size() and not _opted_out:
+		var next := _next_batch(numbered, from)
+		bodies.append(next.body)
+		from += next.events.size()
+	return bodies

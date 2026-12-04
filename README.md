@@ -406,9 +406,9 @@ Types: `session_start`, `session_end`, `progress`, `design`, `business`, `resour
 
 A batch may carry `sdk`, which SDK and version sent it, such as `ts/1.0.0`, `rust/0.3.0`, `swift/1.0.0`, `godot/0.1.0` or `cpp/0.3.0`. A malformed value is ignored.
 
-**The key goes in the address too.** `POST /v1/e?k=<key>` looks the key up and rate-limits it before the body is read. A request with `?k=` may be up to 4 MiB (4,194,304 bytes); one without it (builds from before `?k=`) may be up to 64 KiB (65,536 bytes), the limit those builds were made for, because its key is only known after the body is read. Every SDK now sends `?k=`. If both are sent, they must match.
+**The key goes in the address too.** `POST /v1/e?k=<key>` looks the key up and rate-limits it before the body is read. A request with `?k=` may be up to 4 MiB (4,194,304 bytes); one without it (builds from before `?k=`) may be up to 64 KiB (65,536 bytes), the limit those builds were made for, because its key is only known after the body is read. Every SDK now sends `?k=`. If both are sent, they must match. The remote config request is `GET /v1/c?k=<key>&i=<install>&p=<platform>&r=<runtime>&v=<version>`: the key, the install id, the platform, the runtime and the game's version, URL-encoded, in this order.
 
-**Upgrade the Worker first.** Deploy this version of the Worker (`pnpm run deploy` applies its migrations) before you ship a game built with the new SDKs. An older Worker doesn't know their event numbers, fields, error detail or SDK id. The remote config request is `GET /v1/c?k=<key>&i=<install>&p=<platform>&r=<runtime>&v=<version>`: the key, the install id, the platform, the runtime and the game's version, URL-encoded, in this order.
+**Upgrade the Worker first.** Deploy this version of the Worker (`pnpm run deploy` applies its migrations) before you ship a game built with the new SDKs. An older Worker doesn't know their event numbers, fields, error detail or SDK id.
 
 ### Integration health
 

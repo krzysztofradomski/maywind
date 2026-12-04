@@ -124,12 +124,22 @@ const FILE_HOME = new RegExp(`file:///${WINDOWS}`, "gi");
 const WINDOWS_HOME = new RegExp(WINDOWS, "gi");
 const UNIX_HOME = new RegExp(`/(?:Users|home)/(?:${FOLDER}(?=/)|${AT_END})`, "g");
 
+// A URL: its authority runs to the first `/` or whitespace (a `?`, `#` or `)` there may be part of a password), then
+// its path to whitespace or `)`. Each part is scanned once and the match never backtracks, so the work stays linear.
+const URL_TEXT = /[a-z][a-z0-9+.-]{0,31}:\/\/[^\s/]*(?:\/[^\s)]*)?/gi;
+
+// Credentials first, everything up to the last `@` in the authority; then the query and fragment.
+const redactURL = (url: string): string => {
+	const host = url.indexOf("://") + 3;
+	const path = url.indexOf("/", host);
+	const at = url.slice(host, path < 0 ? url.length : path).lastIndexOf("@");
+	return (url.slice(0, host) + url.slice(host + at + 1)).split(/[?#]/, 1)[0];
+};
+
 // Query strings, fragments and credentials leave URLs; home folders become `~`. Run on bounded text only.
 export const redact = (s: string): string =>
 	s
-		.replace(/[a-z][a-z0-9+.-]{0,31}:\/\/[^\s)]*/gi, (url) =>
-			url.split(/[?#]/, 1)[0].replace(/^([a-z][a-z0-9+.-]{0,31}:\/\/)[^/]*@/i, "$1"),
-		)
+		.replace(URL_TEXT, redactURL)
 		.replace(FILE_HOME, (_, folder?: string) => (folder ? "file://~/" : "file://~"))
 		.replace(WINDOWS_HOME, (_, folder?: string) => (folder ? "~\\" : "~"))
 		.replace(UNIX_HOME, "~");

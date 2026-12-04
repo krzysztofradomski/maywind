@@ -373,6 +373,14 @@ func _beacon_keeps() -> void:
 	check(saved.any(func(e): return e.get("name") == "last-words"), "still saved")
 	await sdk.flush()
 	check(sdk._queue.is_empty() and "design:last-words" in fake.sent, "sent by the next flush")
+	# An event saved before event numbers existed has no n, so the Worker can't tell a resent copy from it: a beacon
+	# leaves it to the normal flush, which removes it once it is sent.
+	sdk._queue.append({type = "design", name = "unnumbered", ts = sdk._now(), s = sdk._session, v = "1.2.3"})
+	sdk.design("numbered")
+	var beaconed := "\n".join(sdk._beacon_bodies())
+	check(beaconed.contains("numbered") and not beaconed.contains("unnumbered"), "no unnumbered event: " + beaconed)
+	await sdk.flush()
+	check(fake.sent.count("design:unnumbered") == 1, "sent once, by the flush")
 	sdk.queue_free()
 	fake.queue_free()
 
@@ -560,7 +568,7 @@ func _fields() -> void:
 		"StringName values sent as bounded strings"
 	)
 	check(typeof(sdk._queue[0].fields.named) == TYPE_STRING, "StringName queued as a string")
-	var batch: Dictionary = JSON.parse_string(sdk._next_batch().body)
+	var batch: Dictionary = JSON.parse_string(sdk._next_batch(sdk._queue).body)
 	check(batch.events[0].fields == saved[0].fields, "fields serialize as a JSON object")
 	check(batch.events[0].fields.lvl == 3 and batch.events[0].fields.boss == true, "primitive values")
 	check(batch.events[0].fields.flag == false and batch.events[0].fields.ratio == 1.5, "false and floats")
@@ -621,6 +629,6 @@ func _detail() -> void:
 	check(saved[0].detail == "one\n\tstack  " and saved[0].fields.hero == "mage", "saved clean detail and fields")
 	check(not saved[1].has("detail") and not saved[2].has("detail"), "omit empty and absent")
 	check(not saved[3].has("detail"), "omit detail that cleaning empties")
-	var batch: Dictionary = JSON.parse_string(sdk._next_batch().body)
+	var batch: Dictionary = JSON.parse_string(sdk._next_batch(sdk._queue).body)
 	check(batch.events[0].detail == saved[0].detail, "detail on wire")
 	sdk.free()

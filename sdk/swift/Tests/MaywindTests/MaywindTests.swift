@@ -621,6 +621,20 @@ func queuedNs(_ core: Core) -> [Int64] { core.locked { $0.queue.map { $0.e.n! } 
 	#expect(ContinuousClock.now - start < .milliseconds(50))
 }
 
+@Test func cleaningATypicalStackTakesAFewMilliseconds() {
+	let line = "    at fn (https://game.example/assets/index-abc123.js?v=1#x:12:34) /Users/ana/game.ts\n"
+	let stack = String(String(repeating: line, count: 50).prefix(4000))
+	#expect(cleanDetail(stack).contains("~/game.ts"))
+	// The best of five, so a busy machine's pauses don't count. About 1-2 ms in a release build; generous for a debug one.
+	var best = Duration.seconds(1)
+	for _ in 0..<5 {
+		let start = ContinuousClock.now
+		_ = cleanDetail(stack)
+		best = min(best, ContinuousClock.now - start)
+	}
+	#expect(best < .milliseconds(20), "\(best)")
+}
+
 @Test func urlRedactionScansLongUrlsWithoutQueryOrFragmentLinearly() {
 	let url = "https://game.test/" + String(repeating: "a", count: 7900)
 	// Stay below the input bound so dropping a partial token cannot mask URL scanning cost.

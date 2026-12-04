@@ -217,6 +217,26 @@
 			"expect": "https://x.test/a@b"
 		},
 		{
+			"input": "https://user:pa#ss@x.test/a",
+			"expect": "https://x.test/a"
+		},
+		{
+			"input": "https://u:p?q@x.test/a?t=1",
+			"expect": "https://x.test/a"
+		},
+		{
+			"input": "https://u:p)q@x.test/a",
+			"expect": "https://x.test/a"
+		},
+		{
+			"input": "https://x.test/a?b=c@d",
+			"expect": "https://x.test/a"
+		},
+		{
+			"input": "fİle:///C:/Users/ana/x",
+			"expect": "fİle:///~\\x"
+		},
+		{
 			"input": "file:///C:/Users/John Smith/game.ts",
 			"expect": "file://~/game.ts"
 		},

@@ -415,8 +415,9 @@ export async function flush(): Promise<void> {
 // stores a resent event once (by its session and n).
 function flushNow() {
 	if (!opts || optedOut()) return;
-	// What flush is already sending is on a keepalive request of its own.
-	let rest = queue.filter((e) => !inFlight.includes(e));
+	// What flush is already sending is on a keepalive request of its own. An event saved before events had an n can't
+	// be told from a resent copy, so only a normal flush sends it, once, and then drops it from the queue.
+	let rest = queue.filter((e) => !inFlight.includes(e) && e.n !== undefined);
 	const url = `${opts.endpoint}${PATHS.events}?${eventQuery(opts.key)}`;
 	while (rest.length) {
 		const { n, body } = nextBatch(rest);

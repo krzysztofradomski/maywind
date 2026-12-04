@@ -216,6 +216,12 @@ test("home folders with spaces, at the end of the text, and URL credentials are 
 		["https://user:pass@x.test/a", "https://x.test/a"],
 		["https://user:p@ss@x.test/a?k=1 ftp://anon@host/b", "https://x.test/a ftp://host/b"],
 		["https://x.test/a@b", "https://x.test/a@b"],
+		// Credentials go before the query and fragment are cut: a `?`, `#` or `)` in them doesn't end the host.
+		["https://user:pa#ss@x.test/a", "https://x.test/a"],
+		["https://u:p?q@x.test/a?t=1", "https://x.test/a"],
+		["https://u:p)q@x.test/a", "https://x.test/a"],
+		["https://x.test/a?b=c@d", "https://x.test/a"],
+		["f\u0130le:///C:/Users/ana/x", "f\u0130le:///~\\x"],
 		["file:///C:/Users/John Smith/game.ts", "file://~/game.ts"],
 		["/Users/ana and /Users/bob/x", "~~/x"],
 		["C:\\Users\\ana and C:\\Users\\bob\\x", "~ and ~\\x"],
@@ -241,6 +247,8 @@ test("redaction stays linear on 4 million characters of adversarial input", () =
 		`C:\\Users\\${" ".repeat(63)}`.repeat(56_000),
 		`/home/${"a".repeat(63)} `.repeat(60_000),
 		"https://a:".repeat(400_000),
+		"x://)".repeat(800_000),
+		"x://a)@".repeat(600_000),
 		`file:///C:/Users/${"x".repeat(70)}`.repeat(46_000),
 		`/Users/${"x".repeat(63)}`.repeat(58_000),
 	];
