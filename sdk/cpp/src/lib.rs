@@ -97,6 +97,17 @@ fn give(s: &str, out: *mut c_char, cap: usize) -> usize {
 
 /// 0: started (or already running). 1: key or version missing. 2: no data_dir on an OS that needs one (Android).
 /// 3: the data folder could not be made.
+/// What maywind_init starts with, including what maywind_set_auto_memory said before it.
+fn start_options(key: String, version: String, endpoint: Option<String>, data_dir: Option<String>) -> Options {
+	let mut o = Options::new(key, version);
+	if let Some(e) = endpoint.filter(|e| !e.is_empty()) {
+		o.endpoint = e;
+	}
+	o.memory = AUTO_MEMORY.load(Ordering::Relaxed);
+	o.data_dir = data_dir.filter(|d| !d.is_empty()).map(PathBuf::from);
+	o
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn maywind_init(
 	key: *const c_char,
@@ -106,17 +117,7 @@ pub extern "C" fn maywind_init(
 ) -> c_int {
 	// Batches say "cpp/<this crate's version>", not the Rust crate's. First call wins, so set it before starting.
 	maywind::set_sdk_id(SDK_ID);
-	let mut o = Options {
-		key: text(key),
-		version: text(version),
-		..Options::default()
-	};
-	if let Some(e) = opt_text(endpoint).filter(|e| !e.is_empty()) {
-		o.endpoint = e;
-	}
-	o.memory = AUTO_MEMORY.load(Ordering::Relaxed);
-	o.data_dir = opt_text(data_dir).filter(|d| !d.is_empty()).map(PathBuf::from);
-	match maywind::init(o) {
+	match maywind::init(start_options(text(key), text(version), opt_text(endpoint), opt_text(data_dir))) {
 		Ok(()) => 0,
 		Err(InitError::MissingKeyOrVersion) => 1,
 		Err(InitError::NoDataDir) => 2,
@@ -485,8 +486,9 @@ mod tests {
 	fn automatic_memory_sampling_can_be_turned_off_before_init() {
 		assert!(AUTO_MEMORY.load(Ordering::Relaxed), "on by default");
 		maywind_set_auto_memory(false);
-		assert!(!AUTO_MEMORY.load(Ordering::Relaxed));
+		assert!(!start_options("k".into(), "1".into(), None, None).memory, "init starts without it");
 		maywind_set_auto_memory(true);
+		assert!(start_options("k".into(), "1".into(), None, None).memory);
 	}
 
 	#[test]

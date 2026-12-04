@@ -12,20 +12,13 @@ fn every_call_in_the_api_table() {
 	assert_eq!(maywind::config("speed", 1.0), 1.0);
 
 	let dir = std::env::temp_dir().join(format!("maywind-rs-api-{}", std::process::id()));
-	let options = |key: &str| maywind::Options {
-		key: key.into(),
-		version: "1.0.0".into(),
-		endpoint: "http://127.0.0.1:9".into(), // nothing listens: everything stays queued
-		data_dir: Some(dir.clone()),
-		..Default::default()
+	let options = |key: &str| {
+		let mut o = maywind::Options::new(key, "1.0.0");
+		o.endpoint = "http://127.0.0.1:9".into(); // nothing listens: everything stays queued
+		o.data_dir = Some(dir.clone());
+		o
 	};
-	assert!(
-		maywind::init(maywind::Options {
-			key: String::new(),
-			..options("")
-		})
-		.is_err()
-	);
+	assert!(maywind::init(options("")).is_err());
 	maywind::init(options("pk_api")).expect("starts");
 	maywind::init(options("pk_other")).expect("a second init is ignored");
 	assert!(

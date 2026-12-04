@@ -6,12 +6,9 @@
 //! ```no_run
 //! use maywind::{AdAction, Progress, Severity};
 //!
-//! maywind::init(maywind::Options {
-//!     key: "pk_...".into(),
-//!     version: env!("CARGO_PKG_VERSION").into(),
-//!     endpoint: "https://your-maywind.example".into(),
-//!     ..Default::default()
-//! })
+//! let mut options = maywind::Options::new("pk_...", env!("CARGO_PKG_VERSION"));
+//! options.endpoint = "https://your-maywind.example".into();
+//! maywind::init(options)
 //! .expect("a key, a version and a folder for the queue");
 //!
 //! maywind::progress("level-3", Progress::Complete, Some(980.0), None);
@@ -178,8 +175,10 @@ impl Severity {
 	}
 }
 
-/// What `init` needs. `key` and `version` are required; the rest have defaults.
+/// What `init` needs. `key` and `version` are required; the rest have defaults. Build it with `Options::new` and set
+/// the fields you want to change: the struct is `non_exhaustive`, so a new option never breaks your code.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Options {
 	/// The game's public key, from the admin's Setup page. It ships in the game.
 	pub key: String,
@@ -196,6 +195,17 @@ pub struct Options {
 	/// Sample resident memory every 60 seconds while the game is in front. Default true. It reads `/proc` on Linux
 	/// and Android and sends nothing elsewhere (Apple platforms would need the `libc` crate): call `memory` yourself.
 	pub memory: bool,
+}
+
+impl Options {
+	/// The two required options; everything else has its default.
+	pub fn new(key: impl Into<String>, version: impl Into<String>) -> Options {
+		Options {
+			key: key.into(),
+			version: version.into(),
+			..Options::default()
+		}
+	}
 }
 
 impl Default for Options {
@@ -1180,9 +1190,7 @@ impl Core {
 			st.kick = false;
 			drop(st);
 			self.flush(REQUEST_WAIT);
-			if self.memory {
-				self.sample_memory(Instant::now(), resident_mb);
-			}
+			self.tick_memory(Instant::now(), resident_mb);
 			self.save();
 		}
 	}
@@ -1199,16 +1207,26 @@ impl Core {
 		self.push_locked(&mut st, e);
 	}
 
-	/// Queues the process's resident memory once 60 seconds have passed since the last sample, unless paused.
-	fn sample_memory(&self, now: Instant, read: impl FnOnce() -> Option<f64>) {
-		let mut st = lock(&self.state);
-		let last = st.last_memory.or(st.boot_start).unwrap_or(now);
-		if st.paused_at.is_some() || now.saturating_duration_since(last) < MEMORY_INTERVAL {
-			return;
+	/// The timer's memory step: nothing happens when automatic memory is off.
+	fn tick_memory(&self, now: Instant, read: impl FnOnce() -> Option<f64>) {
+		if self.memory {
+			self.sample_memory(now, read);
 		}
-		st.last_memory = Some(now);
+	}
+
+	/// Queues the process's resident memory once 60 seconds have passed since the last sample, unless paused.
+	/// The state lock is not held while reading it (that can be a file read).
+	fn sample_memory(&self, now: Instant, read: impl FnOnce() -> Option<f64>) {
+		{
+			let mut st = lock(&self.state);
+			let last = st.last_memory.or(st.boot_start).unwrap_or(now);
+			if st.paused_at.is_some() || now.saturating_duration_since(last) < MEMORY_INTERVAL {
+				return;
+			}
+			st.last_memory = Some(now);
+		}
 		if let Some(mb) = read() {
-			self.push_locked(&mut st, memory_event(mb));
+			self.push(memory_event(mb));
 		}
 	}
 

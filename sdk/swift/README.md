@@ -120,7 +120,8 @@ Maywind.isOptedOut()
 - **Time to playable and memory.** `Maywind.playable()` sends the milliseconds since `start` as the `boot`
   performance number, once per session (call it when the game can be played). `Maywind.memory(mb)` sends resident
   memory as `memory_mb`; every 60 seconds while the game is in front the SDK samples the app's footprint
-  (`task_info`, `phys_footprint`) by itself. `memory: false` in `start` turns the sampling off.
+  (`task_info`, `phys_footprint`) by itself. `memory: false` in `start` turns the sampling off. Call `memory(mb)`
+  occasionally (for example per level), not every frame.
 - **Storage.** Files in the data folder: `mw_q` (the queue), `mw_id` (the install id), `mw_cfg` (the cached config),
   `mw_off` (opted out) and `mw_ab` (the variants last reported), each written atomically. No `UserDefaults`.
 - **Platform.** Where it runs, not what it was built for: `ios` on iPhone and iPad (and an iPad app running as it is

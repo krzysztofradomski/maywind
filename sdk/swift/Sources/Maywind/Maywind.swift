@@ -297,11 +297,11 @@ public enum Contract {
 	static let optOutFile = "mw_off"
 	static let configFile = "mw_cfg"
 	static let abFile = "mw_ab"
-	/// The most an event number may be: JavaScript's largest safe integer, which the server also accepts.
 	/// The `perf` event names every SDK shares (PERF_BOOT and PERF_MEMORY in sdk/wire.ts).
 	static let perfBoot = "boot"
 	static let perfMemory = "memory_mb"
 	static let memoryInterval: Double = 60
+	/// The most an event number may be: JavaScript's largest safe integer, which the server also accepts.
 	static let maxSeq: Int64 = 9_007_199_254_740_991
 
 	/// The OS this runs on, as the contract names it: where it runs, not what it was built for.
@@ -751,7 +751,7 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 		t.schedule(deadline: .now() + interval, repeating: interval)
 		t.setEventHandler { [weak self] in
 			self?.send(wait: 30)
-			if self?.memory == true { self?.sampleMemory(at: uptime(), read: residentMB) }
+			self?.tickMemory(at: uptime(), read: residentMB)
 			self?.save()
 		}
 		t.resume()
@@ -829,6 +829,11 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 			let ms = (now - st.bootStart) * 1000
 			push(&st, Event("perf", name: Contract.perfBoot, value: (max(ms, 0) * 1000).rounded() / 1000))
 		}
+	}
+
+	/// The timer's memory step: nothing happens when automatic memory is off.
+	func tickMemory(at now: Double, read: () -> Double?) {
+		if memory { sampleMemory(at: now, read: read) }
 	}
 
 	/// Queues the process's resident memory once 60 seconds have passed since the last sample, unless paused.

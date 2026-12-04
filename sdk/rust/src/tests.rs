@@ -785,7 +785,7 @@ fn the_perf_names_are_the_contracts() {
 }
 
 #[test]
-fn playable_sends_boot_once_per_session_and_again_in_a_new_one() {
+fn playable_sends_boot_once_per_session() {
 	let fake = Fake::new();
 	let core = open(&fake, &temp_dir());
 	let start = lock(&core.state).boot_start.unwrap();
@@ -793,14 +793,24 @@ fn playable_sends_boot_once_per_session_and_again_in_a_new_one() {
 	core.playable(start + Duration::from_secs(9)); // the second call in a session does nothing
 	assert_eq!(perf(&core, "boot"), [2345.678]);
 	assert!(lock(&core.state).queue.iter().all(|q| problem(&q.e).is_none()));
+}
+
+#[test]
+fn a_new_session_measures_boot_from_its_own_start() {
+	let fake = Fake::new();
+	let core = open(&fake, &temp_dir());
+	lock(&core.state).boot_start = Instant::now().checked_sub(Duration::from_secs(5));
+	core.playable(Instant::now());
+	let first = perf(&core, "boot")[0];
+	assert!(first >= 5000.0, "the first session started five seconds ago: {first}");
 
 	core.record_pause();
 	lock(&core.state).paused_at = Some(now_ms() - NEW_SESSION_AFTER_MS - 1);
-	core.resume(); // a new session starts here
-	let again = lock(&core.state).boot_start.unwrap();
-	assert!(again >= start);
-	core.playable(again + Duration::from_millis(250));
-	assert_eq!(perf(&core, "boot"), [2345.678, 250.0]);
+	core.resume(); // a new session starts here, with a new start
+	core.playable(Instant::now());
+	let second = perf(&core, "boot")[1];
+	assert!(second < first, "measured from the resume, not the first start: {second} vs {first}");
+	assert!(second < 5000.0);
 }
 
 #[test]
@@ -844,14 +854,16 @@ fn resident_memory_is_read_on_linux_and_android_only() {
 #[test]
 fn automatic_memory_sampling_can_be_turned_off() {
 	let fake = Fake::new();
-	assert!(open(&fake, &temp_dir()).memory, "on by default");
-	let off = Core::open(Options {
-		key: "pk_test".into(),
-		version: "1".into(),
-		data_dir: Some(temp_dir()),
-		memory: false,
-		..Options::default()
-	})
-	.unwrap();
-	assert!(!off.memory);
+	let mut o = Options::new("pk_test", "1");
+	o.data_dir = Some(temp_dir());
+	o.memory = false;
+	let off = Core::open(o).unwrap();
+	let start = lock(&off.state).boot_start.unwrap();
+	off.tick_memory(start + Duration::from_secs(600), || Some(100.0));
+	assert!(perf(&off, "memory_mb").is_empty(), "off: nothing is queued");
+
+	let on = open(&fake, &temp_dir());
+	let start = lock(&on.state).boot_start.unwrap();
+	on.tick_memory(start + Duration::from_secs(600), || Some(100.0));
+	assert_eq!(perf(&on, "memory_mb"), [100.0], "on by default");
 }

@@ -92,7 +92,8 @@ void maywind_playable(void);
 /* Resident memory in megabytes, from the game's own measurement. The SDK also samples it every 60 seconds where it
  * can read it (Linux and Android) while a session is active. */
 void maywind_memory(double mb);
-/* Turns that 60-second sampling on (the default) or off. Call it before maywind_init. */
+/* Turns that 60-second sampling on (the default) or off. Call it before maywind_init: a call after it has no effect.
+ * Call maywind_memory yourself occasionally (for example per level), not every frame. */
 void maywind_set_auto_memory(bool on);
 /* Once per frame, optional: frame rate and the share of slow frames on the Performance dashboard. */
 void maywind_frame(void);

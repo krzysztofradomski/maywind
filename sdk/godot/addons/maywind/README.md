@@ -113,8 +113,10 @@ Maywind.is_opted_out()
   session's end once there are 60 frames. `performance = false` turns it off.
 - **Time to playable and memory.** `Maywind.playable()` sends the milliseconds since `start` as the `boot`
   performance number, once per session (call it when the game can be played). `Maywind.memory(mb)` sends resident
-  memory as `memory_mb`; every 60 seconds while the game is in front the SDK samples `OS.get_static_memory_usage()`
-  by itself. `memory = false` in the start options turns the sampling off.
+  memory as `memory_mb`; call it occasionally (for example per level), not every frame. In debug builds, every 60
+  seconds while the game is in front the SDK samples `OS.get_static_memory_usage()` by itself: that is Godot's own
+  allocations only, and it reads 0 in release exports, so a release game should call `memory(mb)` itself. `memory =
+  false` in the start options turns the sampling off.
 - **Storage.** Files in the data folder (IndexedDB on the web): `mw_q`, `mw_id`, `mw_cfg`, `mw_off`, `mw_ab`, each
   written through a temporary file.
 - **Platform.** The OS from `OS.get_name()`; on a web export, from the browser (`web_windows`, `web_macos` and the

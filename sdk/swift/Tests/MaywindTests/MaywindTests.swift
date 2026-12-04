@@ -571,21 +571,30 @@ func perf(_ core: Core, _ name: String) -> [Double] {
 	#expect(perf["memory"] == Contract.perfMemory)
 }
 
-@Test func playableSendsBootOncePerSessionAndAgainInANewOne() throws {
+@Test func playableSendsBootOncePerSession() throws {
 	let core = try open(Fake(), tempDir())
 	let start = core.locked { $0.bootStart }
 	core.playable(at: start + 2.345678)
 	core.playable(at: start + 9)  // the second call in a session does nothing
 	#expect(perf(core, "boot") == [2345.678])
 	#expect(core.locked { $0.queue.allSatisfy { problem($0.e) == nil } })
+}
+
+@Test func aNewSessionMeasuresBootFromItsOwnStart() throws {
+	let core = try open(Fake(), tempDir())
+	core.locked { $0.bootStart = uptime() - 5 }
+	core.playable()
+	let first = try #require(perf(core, "boot").first)
+	#expect(first >= 5000, "the first session started five seconds ago")
 
 	core.hidden()
 	core.locked { $0.pausedAt = nowMs() - Contract.newSessionAfterMs - 1 }
-	core.shown()  // a new session starts here
-	let again = core.locked { $0.bootStart }
-	#expect(again >= start)
-	core.playable(at: again + 0.25)
-	#expect(perf(core, "boot") == [2345.678, 250])
+	core.shown()  // a new session starts here, with a new start
+	core.playable()
+	let second = try #require(perf(core, "boot").last)
+	#expect(perf(core, "boot").count == 2)
+	#expect(second < first, "measured from the resume, not the first start")
+	#expect(second < 5000)
 }
 
 @Test func memorySendsMemoryMbRoundedToOneDecimal() throws {
@@ -621,8 +630,14 @@ func perf(_ core: Core, _ name: String) -> [Double] {
 }
 
 @Test func automaticMemorySamplingCanBeTurnedOff() throws {
-	#expect(try open(Fake(), tempDir()).memory, "on by default")
 	let off = try Core(
 		key: "pk_test", version: "1", endpoint: Contract.defaultEndpoint, directory: tempDir(), memory: false)
-	#expect(!off.memory)
+	let start = off.locked { $0.bootStart }
+	off.tickMemory(at: start + 600) { 100 }
+	#expect(perf(off, "memory_mb").isEmpty, "off: nothing is queued")
+
+	let on = try open(Fake(), tempDir())
+	let onStart = on.locked { $0.bootStart }
+	on.tickMemory(at: onStart + 600) { 100 }
+	#expect(perf(on, "memory_mb") == [100], "on by default")
 }

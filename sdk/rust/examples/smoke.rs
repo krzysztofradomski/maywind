@@ -6,14 +6,10 @@ use std::time::Duration;
 
 fn main() {
 	let env = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} is not set"));
-	maywind::init(maywind::Options {
-		key: env("MAYWIND_KEY"),
-		version: "2.0.0-rust".into(),
-		endpoint: env("MAYWIND_ENDPOINT"),
-		data_dir: Some(env("MAYWIND_DIR").into()),
-		..Default::default()
-	})
-	.expect("starts");
+	let mut options = maywind::Options::new(env("MAYWIND_KEY"), "2.0.0-rust");
+	options.endpoint = env("MAYWIND_ENDPOINT");
+	options.data_dir = Some(env("MAYWIND_DIR").into());
+	maywind::init(options).expect("starts");
 	maywind::wait_ready(Duration::from_secs(10));
 	maywind::progress("level-1", Progress::Complete, Some(980.0), None);
 	maywind::design("smoke:rust", None, None);

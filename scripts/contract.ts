@@ -300,7 +300,7 @@ export const API: {
 		godot: "memory",
 		cpp: "memory",
 		why: "browsers don't expose memory reliably",
-		note: "memory(mb) sends one perf event `memory_mb` (MB, one decimal); native SDKs also sample it every 60 seconds while a session is active where the platform allows, and start options can turn that off",
+		note: "memory(mb) sends one perf event `memory_mb` (MB, one decimal); native SDKs also sample it every 60 seconds while a session is active where the platform allows, and start options (C: maywind_set_auto_memory before init) can turn that off",
 	},
 	{ ts: "optOut", rust: "opt_out", swift: "optOut", godot: "opt_out", cpp: "opt_out" },
 	{ ts: "isOptedOut", rust: "is_opted_out", swift: "isOptedOut", godot: "is_opted_out", cpp: "is_opted_out" },

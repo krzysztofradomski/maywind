@@ -166,7 +166,8 @@ inline void resume() { maywind_resume(); }
 inline void frame() { maywind_frame(); }
 inline void playable() { maywind_playable(); }
 inline void memory(double mb) { maywind_memory(mb); }
-/// Turns the 60-second memory sampling on (the default) or off. Call it before init.
+/// Turns the 60-second memory sampling on (the default) or off. Call it before init: after it, this has no effect.
+/// Call memory() occasionally (for example per level), not every frame.
 inline void set_auto_memory(bool on) { maywind_set_auto_memory(on); }
 inline void shutdown() { maywind_shutdown(); }
 

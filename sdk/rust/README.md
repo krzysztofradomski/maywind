@@ -22,12 +22,10 @@ Not for the browser: a Rust game compiled to WebAssembly should load the TypeScr
 ```rust
 use maywind::{AdAction, Progress, Severity};
 
-maywind::init(maywind::Options {
-	key: "pk_...".into(),                              // the game's public key, from the admin
-	version: env!("CARGO_PKG_VERSION").into(),         // letters, digits and . _ + -, up to 32 characters
-	endpoint: "https://your-maywind.example".into(),   // your deployment
-	..Default::default()
-})?;
+// the game's public key from the admin; the version: letters, digits and . _ + -, up to 32 characters
+let mut options = maywind::Options::new("pk_...", env!("CARGO_PKG_VERSION"));
+options.endpoint = "https://your-maywind.example".into(); // your deployment
+maywind::init(options)?; // Options is non_exhaustive: set fields on it as above, never a struct literal
 ```
 
 | Option           | Default                  | What it is                                                                                                                                                                                                                |
@@ -121,7 +119,8 @@ maywind::shutdown(); // before exit: ends the session and sends, waiting at most
 the game can be played. `memory(mb)` sends resident memory as `memory_mb`. The SDK also samples it every 60 seconds
 while the game is in front on Linux and Android (from `/proc/self/status`; `Options { memory: false, .. }` turns that
 off). On macOS, iOS and Windows it sends nothing by itself, because reading memory there needs the `libc` or Windows
-crates, which this crate doesn't depend on: call `memory(mb)` yourself.
+crates, which this crate doesn't depend on: call `memory(mb)` yourself. Call it occasionally (for example per level), not
+every frame.
 
 `pause` ends the session, reports frame rate (once there are 60 frames) and sends what is queued. Whatever
 `shutdown` can't send in time is sent at the next launch. In Bevy, call `pause` and `resume` from the window focus

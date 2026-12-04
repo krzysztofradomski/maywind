@@ -57,7 +57,9 @@ The TypeScript SDK above is the reference. The others are ports of it with the s
 **[Rust](sdk/rust/README.md)** (`sdk/rust`; Bevy, macroquad, Fyrox; Windows, macOS, Linux, iOS, Android):
 
 ```rust
-maywind::init(maywind::Options { key: "pk_...".into(), version: "1.0.0".into(), endpoint: "https://your-maywind.example".into(), ..Default::default() })?;
+let mut options = maywind::Options::new("pk_...", "1.0.0");
+options.endpoint = "https://your-maywind.example".into();
+maywind::init(options)?;
 maywind::progress("level-3", maywind::Progress::Complete, Some(980.0), None);
 let speed: f64 = maywind::config("level6_wind_speed", 1.0);
 maywind::shutdown(); // before exit

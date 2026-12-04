@@ -17,7 +17,7 @@
 ##   Maywind.config_changed.connect(apply_settings)
 ##   Maywind.variant("level6_difficulty")   # null when not running
 ##   Maywind.playable()                     # the game can be played: sends the time since start, once per session
-##   Maywind.memory(412.5)                  # resident memory in MB (also sampled every 60 seconds)
+##   Maywind.memory(412.5)                  # resident memory in MB (sampled by itself in debug builds only)
 ##   Maywind.opt_out(true)
 ##
 ## The platform (the OS) and the runtime (browser for a web export, app otherwise) are detected. Frame rate is measured
@@ -161,7 +161,8 @@ func playable() -> void:
 
 
 ## Reports resident memory in megabytes (one decimal) from the game's own measurement. The SDK also samples it itself
-## every 60 seconds while the game is in front (start option memory = false turns that off).
+## every 60 seconds while the game is in front in debug builds only (Godot's own allocations; release exports report
+## nothing, so call this yourself, for example per level). Start option memory = false turns the sampling off.
 func memory(mb: float) -> void:
 	_push({type = "perf", name = PERF_MEMORY, value = snappedf(mb, 0.1)})
 
@@ -554,8 +555,11 @@ func _playable_at(now_msec: int) -> void:
 	_push({type = "perf", name = PERF_BOOT, value = maxf(now_msec - _boot_start, 0)})
 
 
-## Queues resident memory once 60 seconds have passed since the last sample, unless paused.
+## Queues resident memory once 60 seconds have passed since the last sample, unless paused or turned off. A reading of
+## 0 or less means the engine can't tell (release export templates), and sends nothing.
 func _sample_memory(now_msec: int, bytes: int) -> void:
+	if not _memory or bytes <= 0:
+		return
 	var last := _last_memory if _last_memory >= 0 else _boot_start
 	if _paused_at >= 0 or now_msec - last < MEMORY_INTERVAL_MS:
 		return
@@ -593,7 +597,8 @@ func _save() -> void:
 
 func _tick() -> void:
 	await flush()
-	if _memory:
+	# OS.get_static_memory_usage() counts nothing in release exports and only Godot's own allocations in debug ones.
+	if OS.is_debug_build():
 		_sample_memory(Time.get_ticks_msec(), OS.get_static_memory_usage())
 	_save()
 

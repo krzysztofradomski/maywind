@@ -1179,7 +1179,7 @@
 			"godot": "memory",
 			"cpp": "memory",
 			"why": "browsers don't expose memory reliably",
-			"note": "memory(mb) sends one perf event `memory_mb` (MB, one decimal); native SDKs also sample it every 60 seconds while a session is active where the platform allows, and start options can turn that off"
+			"note": "memory(mb) sends one perf event `memory_mb` (MB, one decimal); native SDKs also sample it every 60 seconds while a session is active where the platform allows, and start options (C: maywind_set_auto_memory before init) can turn that off"
 		},
 		{
 			"ts": "optOut",

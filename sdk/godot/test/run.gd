@@ -382,12 +382,20 @@ func _boot_and_memory() -> void:
 	sdk._playable_at(start + 9000)  # the second call in a session does nothing
 	check(_perf(sdk, "boot") == [2345.0], "boot once: %s" % [_perf(sdk, "boot")])
 	check(sdk.problem(sdk._queue[-1]) == "", "the Worker would accept it")
-	sdk._hidden()
-	sdk._paused_at -= SDK.NEW_SESSION_AFTER_MS + 1
-	sdk._shown()  # a new session starts here
-	sdk._boot_start = start + 100000
-	sdk._playable_at(start + 100250)
-	check(_perf(sdk, "boot") == [2345.0, 250.0], "boot again in a new session: %s" % [_perf(sdk, "boot")])
+
+	var timed := await _open(fake, _dir())
+	timed._boot_start -= 5000  # this session started five seconds ago
+	timed.playable()
+	var first: float = _perf(timed, "boot")[0]
+	check(first >= 5000.0, "boot measured from the start: %s" % [first])
+	timed._hidden()
+	timed._paused_at -= SDK.NEW_SESSION_AFTER_MS + 1
+	timed._shown()  # a new session starts here, through the real path
+	timed.playable()
+	var boots: Array = _perf(timed, "boot")
+	check(boots.size() == 2, "boot again in a new session: %s" % [boots])
+	check(boots[1] < first and boots[1] < 5000.0, "measured from the resume: %s vs %s" % [boots[1], first])
+	timed.queue_free()
 
 	sdk.memory(412.349)
 	check(_perf(sdk, "memory_mb") == [412.3], "memory rounded to one decimal: %s" % [_perf(sdk, "memory_mb")])
@@ -406,11 +414,16 @@ func _boot_and_memory() -> void:
 	fresh._sample_memory(t0 + 300000, 300 * 1048576)
 	check(_perf(fresh, "memory_mb") == [100.0, 300.0], "sampled again once back")
 
+	fresh._sample_memory(t0 + 600000, 0)
+	check(_perf(fresh, "memory_mb") == [100.0, 300.0], "a reading of 0 is not sent")
+
 	check(fresh._memory, "automatic sampling is on by default")
 	var off: Node = SDK.new()
 	root.add_child(off)
 	off.start({key = "pk_off", version = "1", endpoint = fake.endpoint, dir = _dir(), flush_interval = 3600, memory = false})
 	check(not off._memory, "memory = false turns automatic sampling off")
+	off._sample_memory(off._boot_start + 600000, 100 * 1048576)
+	check(_perf(off, "memory_mb").is_empty(), "off: nothing is queued")
 	for node in [off, fresh, sdk, fake]:
 		node.queue_free()
 

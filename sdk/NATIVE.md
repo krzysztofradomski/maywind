@@ -130,7 +130,9 @@ deploy.
 Time to playable and memory: `playable()` sends the `perf` event `boot` (milliseconds since init or start, on a monotonic
 clock), once per session; `memory(mb)` sends `memory_mb` and every 60 seconds a native SDK samples it while a session is
 active: Rust on Linux and Android only (`/proc/self/status`), Swift from `task_info`, Godot from
-`OS.get_static_memory_usage()`. The TS SDK has `playable()` and no `memory`.
+`OS.get_static_memory_usage()`, which is Godot's own allocations and only in debug builds (it reads 0 in a release
+export, so Godot samples nothing there: release games call `memory(mb)` themselves). Call `memory(mb)` occasionally,
+for example per level, not every frame. The TS SDK has `playable()` and no `memory`.
 
 C++ behaves exactly as Rust, being Rust. Godot differs in three places: storage is `user://maywind/` (IndexedDB on
 the web, so it works in a browser too); the timer, lifecycle and frame rate come from the autoload node itself
@@ -146,12 +148,9 @@ device is read: no IDFA, no vendor id, no hardware id, no user agent.
 ```rust
 use maywind::{AdAction, Progress, Severity};
 
-maywind::init(maywind::Options {
-	key: "pk_...".into(),
-	version: env!("CARGO_PKG_VERSION").into(),
-	endpoint: "https://your-maywind.example".into(),
-	..Default::default() // flush_interval 10 s, data_dir: the OS app-data folder; platform is the OS, detected
-})?; // Err only for an empty key or version, a data_dir it can't create, or none given on Android
+let mut options = maywind::Options::new("pk_...", env!("CARGO_PKG_VERSION"));
+options.endpoint = "https://your-maywind.example".into(); // flush_interval 10 s, data_dir: the OS app-data folder
+maywind::init(options)?; // platform is the OS, detected; Err only for an empty key or version, a data_dir it can't create, or none given on Android
 
 maywind::progress("level-3", Progress::Complete, Some(score), None);
 maywind::design("shop:open", None, None);

@@ -131,7 +131,8 @@ maywind::resume();   // it's back; after more than 5 minutes away, a new session
 maywind::frame();    // once per frame, if you want frame rate on the Performance dashboard
 maywind::playable(); // the game can be played: sends the time since init as `boot`, once per session
 maywind::memory(412.5); // resident memory in MB; sampled every 60 seconds on Linux and Android, not on Apple or Windows
-// maywind::set_auto_memory(false) before init turns the 60-second sampling off
+// maywind::set_auto_memory(false) before init turns the 60-second sampling off (after init it has no effect)
+// call memory() occasionally, for example per level, not every frame
 maywind::shutdown(); // before exit: ends the session and sends, waiting at most 2 seconds
 maywind::flush();    // send now and wait for the replies
 maywind::opt_out(true); // stop sending and drop the queue, remembered; opt_out(false) starts again
