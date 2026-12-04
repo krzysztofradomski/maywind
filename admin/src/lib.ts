@@ -186,6 +186,28 @@ export type Game = {
 		installs: number;
 	};
 };
+/** GET /games/<id>/health (src/metrics.ts `health`; a test checks the two agree). */
+export type HealthReport = {
+	counts: { day: string; reason: string; n: number; sample: string | null }[];
+	sdks: { sdk: string; n: number; last_day: string }[];
+	last_event: Record<string, number>;
+	latest_ts_sdk: string;
+	events: {
+		type: string;
+		name: string | null;
+		status: string | null;
+		value: number | null;
+		item: string | null;
+		currency: string | null;
+		fields: string | null;
+		detail: string | null;
+		platform: string;
+		runtime: string;
+		version: string;
+		country: string | null;
+		ts: number;
+	}[];
+};
 export type GameListItem = { id: string; name: string; created_at: number; week: number[] };
 export type Filters = {
 	days: number;

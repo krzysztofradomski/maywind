@@ -1,4 +1,6 @@
 // Runs the metrics in catalogue.ts. Every read goes through projectQuery, so it is scoped to one project.
+
+import { TS_SDK_VERSION } from "../sdk/wire.ts";
 import { type Dim, METRIC, SEGMENTS, type Unit } from "./catalogue.ts";
 import { projectQuery } from "./db.ts";
 
@@ -992,6 +994,58 @@ export async function live(db: D1Database, id: string, since: number) {
 		stages,
 	};
 }
+
+// --- integration health: is the game's SDK sending, and what was turned away
+
+/** An event as the inspector shows it: `fields` is the stored JSON text. */
+export type InspectedEvent = {
+	type: string;
+	name: string | null;
+	status: string | null;
+	value: number | null;
+	item: string | null;
+	currency: string | null;
+	fields: string | null;
+	detail: string | null;
+	platform: string;
+	runtime: string;
+	version: string;
+	country: string | null;
+	ts: number;
+};
+
+export async function health(db: D1Database, id: string) {
+	const since = addDays(today(), -6);
+	const [counts, last, events] = await Promise.all([
+		projectQuery<{ day: string; reason: string; n: number; sample: string | null }>(
+			db,
+			id,
+			"SELECT day, reason, n, sample FROM health WHERE day >= :since ORDER BY day, reason",
+			{ since },
+		),
+		projectQuery<{ type: string; ts: number }>(db, id, "SELECT type, MAX(ts) AS ts FROM ev GROUP BY type"),
+		projectQuery<InspectedEvent>(
+			db,
+			id,
+			"SELECT type, name, status, value, item, currency, fields, detail, platform, runtime, version, country, ts FROM ev ORDER BY ts DESC LIMIT 50",
+		),
+	]);
+	const sdkRows = counts.filter((c) => c.reason.startsWith("sdk:"));
+	return {
+		// Batches by reason and day ("ok" and the refusals), oldest day first. The sample is the day's first.
+		counts: counts.filter((c) => !c.reason.startsWith("sdk:")),
+		// "ts/1.0.0" and the like, with the batches counted over the week and the last day seen.
+		sdks: [...new Set(sdkRows.map((c) => c.reason.slice(4)))].map((sdk) => {
+			const rows = sdkRows.filter((c) => c.reason === `sdk:${sdk}`);
+			return { sdk, n: rows.reduce((t, r) => t + r.n, 0), last_day: rows.at(-1)?.day ?? since };
+		}),
+		last_event: Object.fromEntries(last.map((r) => [r.type, r.ts])),
+		latest_ts_sdk: TS_SDK_VERSION,
+		events,
+	};
+}
+
+export type HealthReport = Awaited<ReturnType<typeof health>>;
 
 // --- A/B results: one row per variant
 

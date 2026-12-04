@@ -106,7 +106,7 @@ async function server<T = unknown>(path: string, { method = "GET", body }: { met
 	);
 	return res.json<T>();
 }
-const ingest = (key: string, install: string, events: object[]) =>
+const ingest = (key: string, install: string, events: object[], sdk?: string) =>
 	handle(
 		new Request("http://x/v1/e", {
 			method: "POST",
@@ -117,6 +117,7 @@ const ingest = (key: string, install: string, events: object[]) =>
 				platform: "windows",
 				runtime: "browser",
 				version: "1.0.0",
+				sdk,
 				events: events.map((e) => ({ ts: Date.now(), ...e })),
 			}),
 		}),
@@ -1086,6 +1087,147 @@ test("the live page shows who is playing and describes each event as it arrives"
 	await click("Send demo players");
 	await until(() => lastRequest("POST /api/games/demo/simulate"), "the simulate call");
 	assert.match(text(control("Players arriving…") ?? win.document.body), /Players arriving/);
+});
+
+// --- integration health on the setup page
+
+const GENERIC_FIX = "Update the SDK and compare the sample with what the SDK sends.";
+const healthRequests = (id: string) => requests.filter((r) => r === `GET /api/games/${id}/health`).length;
+
+test("Setup shows what arrived, a refusal with its reason, sample and fix, the SDK version and the last events", async () => {
+	const { id, key } = await server<Created>("/api/games", { method: "POST", body: { name: "Health One" } });
+	await ingest(key, "install-hlth1", [{ type: "session_start" }, { type: "design", name: "shop:open" }], "ts/0.9.0");
+	await ingest(key, "install-hlth1", [{ type: "design", name: "<b>bad name</b>" }]);
+	await ingest(key, "install-hlth2", [{ type: "error", name: "<img src=x onerror=alert(1)>", detail: "<i>stack</i>" }]);
+	await open(`#/g/${id}/setup`);
+	await until(() => /Set up Health One/.test(text($(".head"))), "the setup page");
+	assert.equal(healthRequests(id), 0, "nothing is fetched while the card is closed");
+	await click("Show health");
+	await until(() => $(".health .steps"), "the checklist");
+
+	const lines = $$(".health .steps li").map((li) => [text(li), li.className]);
+	assert.deepEqual(
+		lines.map(([t, c]) => [t.replace(/( ts\/| last seen| not seen).*/, ""), c]),
+		[
+			["First event", "done"],
+			["Sessions", "done"],
+			["Progress", ""],
+			["Purchases", ""],
+			["Errors", "done"],
+			["SDK and version", "done"],
+		],
+	);
+	assert.match(lines[0][0], /last seen \d+s ago/);
+	assert.match(lines[2][0], /not seen yet/);
+	assert.match(lines[5][0], /ts\/0\.9\.0, last seen/);
+
+	const refusal = await until(() => $('.health [data-reason="bad name"]'), "the refusal");
+	assert.match(text(refusal), /1 batch, latest/);
+	assert.match(text($(".fix", refusal)), /letters, digits and _ \. : \/ - only/);
+	const sample = $("pre", refusal);
+	assert.match(text(sample), /<b>bad name<\/b>/, "the sample shows the offending event as text");
+	assert.equal($("b", sample), null, "and is never parsed as HTML");
+
+	assert.match(
+		text($$(".health h3").find((h) => /SDK versions/.test(text(h)))?.parentElement),
+		/ts\/0\.9\.0.*newer version/,
+	);
+	// The inspector: newest first, text only.
+	const rows = $$(".health table.data tbody tr");
+	assert.ok(rows.length >= 3);
+	assert.match(text(rows[0]), /error.*<img src=x onerror=alert\(1\)>.*<i>stack<\/i>/);
+	assert.equal($("img", $(".health")), null);
+	assert.equal($("i", $(".health table")), null);
+});
+
+test("every refusal reason the Worker counts has its own fix line, and an unknown one gets the general advice", async () => {
+	const { id } = await server<Created>("/api/games", { method: "POST", body: { name: "Health Fixes" } });
+	const reasons = [
+		"bad event type",
+		"bad name",
+		"bad item",
+		"bad field name",
+		"bad status",
+		"bad value",
+		"bad n",
+		"bad error message",
+		"detail is only for errors",
+		"bad detail",
+		"business needs a value >= 0",
+		"business needs an ISO 4217 currency",
+		"resource needs a value > 0",
+		"perf needs a value >= 0",
+		"too many fields",
+		"bad field value",
+		"old timestamp",
+		"too far in the future",
+		"rate limited",
+		"key mismatch",
+		"bad key",
+		"bad install",
+		"bad session",
+		"bad platform",
+		"bad runtime",
+		"bad version",
+		"bad ab",
+		"bad event",
+	];
+	const day = new Date().toISOString().slice(0, 10);
+	for (const reason of [...reasons, "something new"])
+		await env.DB.prepare("INSERT INTO ingest_health (project_id, day, reason, n, sample) VALUES (?, ?, ?, 2, NULL)")
+			.bind(id, day, reason)
+			.run();
+	await open(`#/g/${id}/setup`);
+	await until(() => /Set up Health Fixes/.test(text($(".head"))), "the setup page");
+	await click("Show health");
+	await until(() => $$(".health .refusal").length === reasons.length + 1, "every refusal");
+	const fixes = new Set<string>();
+	for (const reason of reasons) {
+		const fix = text($(".fix", $(`.health [data-reason="${reason}"]`)));
+		assert.ok(fix && fix !== GENERIC_FIX, `${reason} has a fix of its own`);
+		fixes.add(fix);
+	}
+	assert.ok(fixes.size >= reasons.length - 3, "fix lines are not all the same");
+	assert.equal(text($(".fix", $('.health [data-reason="something new"]'))), GENERIC_FIX);
+});
+
+test("the event inspector refreshes every 5 seconds while the card is open, and stops when it closes or the tab hides", async (t) => {
+	const { id, key } = await server<Created>("/api/games", { method: "POST", body: { name: "Health Live" } });
+	await ingest(key, "install-live-a", [{ type: "design", name: "first:event" }]);
+	await open(`#/g/${id}/setup`);
+	await until(() => /Set up Health Live/.test(text($(".head"))), "the setup page");
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	await click("Show health");
+	await until(() => $$(".health table.data tbody tr").some((r) => /first:event/.test(text(r))), "the first event");
+	const asked = healthRequests(id);
+	assert.equal(asked, 1);
+
+	await ingest(key, "install-live-b", [{ type: "design", name: "second:event" }]);
+	t.mock.timers.tick(5000);
+	await until(() => $$(".health table.data tbody tr").some((r) => /second:event/.test(text(r))), "the refreshed table");
+	assert.equal(healthRequests(id), asked + 1);
+
+	// A hidden tab stops asking, and asks again at once when it is shown.
+	const hide = (hidden: boolean) => {
+		Object.defineProperty(win.document, "hidden", { configurable: true, value: hidden });
+		win.document.dispatchEvent(new win.Event("visibilitychange"));
+	};
+	hide(true);
+	await tick();
+	t.mock.timers.tick(20000);
+	await tick();
+	assert.equal(healthRequests(id), asked + 1, "nothing while hidden");
+	hide(false);
+	await until(() => healthRequests(id) === asked + 2, "a refresh when shown again");
+
+	// Closing the card stops it.
+	await click("Hide health");
+	await tick();
+	t.mock.timers.tick(20000);
+	await tick();
+	assert.equal(healthRequests(id), asked + 2, "nothing while closed");
+	assert.equal($(".health table"), null);
+	t.mock.timers.reset();
 });
 
 // --- getting around

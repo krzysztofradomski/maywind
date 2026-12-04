@@ -51,6 +51,9 @@ export const PERF_MEMORY = "memory_mb";
 /** Names of events, stages, items and experiments: letters, digits and _ . : / - up to 64 characters. */
 export const NAME = /^[A-Za-z0-9_.:/-]{1,64}$/;
 
+/** The TS SDK's own version. The SDK exports it as `SDK_VERSION`; the Worker compares the versions it has seen with it. */
+export const TS_SDK_VERSION = "1.0.0";
+
 /** What a batch's `sdk` says: the SDK's name, a slash, and its own version (not the game's). */
 export const SDK_ID = /^(ts|rust|swift|godot|cpp)\/[0-9A-Za-z.+-]{1,20}$/;
 

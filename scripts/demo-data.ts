@@ -125,11 +125,29 @@ export async function buildDemoData(out: string) {
 		}
 	}
 
+	// What the Setup page's Health card shows: a week of accepted batches from the SDK, and one kind of refusal.
+	const insertHealth = sqlite.prepare(
+		"INSERT INTO ingest_health (project_id, day, reason, n, sample) VALUES (?, ?, ?, ?, ?)",
+	);
+	for (let back = 0; back < 7; back++) {
+		const day = addDays(today, -back);
+		insertHealth.run(DEMO_ID, day, "ok", 400 - back * 23, null);
+		insertHealth.run(DEMO_ID, day, "sdk:ts/1.0.0", 400 - back * 23, null);
+	}
+	insertHealth.run(
+		DEMO_ID,
+		addDays(today, -2),
+		"bad name",
+		3,
+		JSON.stringify({ type: "design", name: "shop open", ts: Date.now() - 2 * 86400000 }),
+	);
+
 	// A minute and a half of made-up players for the Live page, recorded once and replayed on a loop.
 	const index: Omit<DemoIndex, "reel" | "reelMs"> = {
 		generated: today,
 		games: await ask("/games"),
 		game: (await ask(game)) as { id: string },
+		health: await ask(`${game}/health`),
 	};
 	const start = Date.now();
 	await simulateLive(env, start);

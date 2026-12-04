@@ -1,7 +1,19 @@
 // Games, remote config, experiments, setup and sign-in.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Spark } from "./charts.tsx";
-import { ago, api, can, canAddGames, fmt, focusNow, principal, useApi, useApp } from "./lib.ts";
+import {
+	ago,
+	api,
+	can,
+	canAddGames,
+	dayLabel,
+	fmt,
+	focusNow,
+	type HealthReport,
+	principal,
+	useApi,
+	useApp,
+} from "./lib.ts";
 import { Code, Icon } from "./widgets.tsx";
 import { wind } from "./wind.ts";
 
@@ -762,6 +774,210 @@ export function ExperimentsPage() {
 	);
 }
 
+// --- integration health
+
+const HEALTH_REFRESH_MS = 5000;
+
+// One line of advice for each reason the Worker counts a refusal under (what `problem()` and `validate` say).
+const NAME_RULE = "Names use letters, digits and _ . : / - only, up to 64 characters: no spaces.";
+const FIXES: Record<string, string> = {
+	"bad event type":
+		"Send only the events the SDK has calls for, and update the SDK if you call it through your own wrapper.",
+	"bad name": NAME_RULE,
+	"bad item": NAME_RULE,
+	"bad field name": NAME_RULE,
+	"bad status":
+		"Use the status the call documents: progress start, complete or fail; resource source or sink; ad show, click or reward.",
+	"bad value": "A value must be a finite number: check for NaN or Infinity.",
+	"bad n": "Event numbers come from the SDK: update it instead of numbering events yourself.",
+	"bad error message": "Pass a message to error(): it can't be empty.",
+	"detail is only for errors": "Only error() takes a stack trace or other detail.",
+	"bad detail": "The detail of an error is text.",
+	"business needs a value >= 0": "A purchase's price is zero or more.",
+	"business needs an ISO 4217 currency": "Give the currency as three capital letters, like USD.",
+	"resource needs a value > 0": "Earning or spending takes an amount above zero.",
+	"perf needs a value >= 0": "A measurement is zero or more.",
+	"too many fields": "Send fewer custom fields with the event.",
+	"bad field value": "A field is text, a number or true/false, not a list or an object.",
+	"old timestamp":
+		"These events are over 30 days old: a device that was offline for weeks. They are dropped, as intended.",
+	"too far in the future":
+		"The device's clock is more than an hour ahead. Nothing to fix in the game; it is the player's clock.",
+	"rate limited":
+		"The game sent over 1,000 requests in 10 seconds. Send fewer, larger batches: the SDK does this itself.",
+	"key mismatch": "The key in the address and the key in the body differ. Use the SDK, which sends one key.",
+	"bad key": "The key is missing or too long. Copy it from the Key box on this page.",
+	"bad install": "The install id is 8 to 64 letters, digits, _ or -. The SDK makes it; don't pass your own.",
+	"bad session": "The session id is 8 to 64 letters, digits, _ or -. The SDK makes it; don't pass your own.",
+	"bad platform": "Use one of ios, android, windows, macos, linux, tvos, visionos or other.",
+	"bad runtime": "The runtime is browser or app.",
+	"bad version": "The game's version is up to 32 letters, digits and . _ + -.",
+	"bad ab": "Tell the SDK about experiments through its calls: names use the same rule as events.",
+	"bad event": "Each event is an object.",
+};
+const GENERIC_FIX = "Update the SDK and compare the sample with what the SDK sends.";
+
+// 1.10.0 is newer than 1.9.0: compare the parts as numbers.
+const older = (have: string, latest: string) => {
+	const a = have.split(".").map((p) => Number.parseInt(p, 10) || 0);
+	const b = latest.split(".").map((p) => Number.parseInt(p, 10) || 0);
+	for (let i = 0; i < Math.max(a.length, b.length); i++)
+		if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0);
+	return false;
+};
+
+const batches = (n: number) => `${fmt(n, "count")} ${n === 1 ? "batch" : "batches"}`;
+const cut = (s: string | null, n: number) => (s && s.length > n ? `${s.slice(0, n)}…` : (s ?? ""));
+
+function HealthCard({ gameId }: { gameId: string }) {
+	const [open, setOpen] = useState(false);
+	const [hidden, setHidden] = useState(document.hidden);
+	useEffect(() => {
+		const onChange = () => setHidden(document.hidden);
+		document.addEventListener("visibilitychange", onChange);
+		return () => document.removeEventListener("visibilitychange", onChange);
+	}, []);
+	// Closed or in a hidden tab, nothing is fetched: the request and its timer only run while someone can see them.
+	const { data: h, error } = useApi<HealthReport>(
+		open && !hidden ? `/games/${gameId}/health` : null,
+		HEALTH_REFRESH_MS,
+	);
+
+	const seen = (...types: string[]) => {
+		const times = types.flatMap((t) => h?.last_event[t] ?? []);
+		return times.length ? `last seen ${ago(Math.max(...times))} ago` : null;
+	};
+	// SDK rows are counted by day, so the last sighting is a day.
+	const sdkDay = h?.sdks
+		.map((s) => s.last_day)
+		.sort()
+		.at(-1);
+	const checks: [string, string | null][] = [
+		["First event", seen(...Object.keys(h?.last_event ?? {}))],
+		["Sessions", seen("session_start")],
+		["Progress", seen("progress")],
+		["Purchases", seen("business")],
+		["Errors", seen("error")],
+		["SDK and version", sdkDay ? `${h?.sdks.map((s) => s.sdk).join(", ")}, last seen ${dayLabel(sdkDay)}` : null],
+	];
+	const refusals = new Map<string, { n: number; sample: string | null; day: string }>();
+	for (const c of h?.counts ?? []) {
+		if (c.reason === "ok") continue;
+		const was = refusals.get(c.reason);
+		refusals.set(c.reason, { n: (was?.n ?? 0) + c.n, sample: c.sample ?? was?.sample ?? null, day: c.day });
+	}
+	const accepted = (h?.counts ?? []).filter((c) => c.reason === "ok").reduce((t, c) => t + c.n, 0);
+
+	return (
+		<div class="panel stack health">
+			<div class="row">
+				<div class="grow">
+					<h2>Health</h2>
+					<p class="muted">
+						What has reached Maywind, what was turned away and why, and the latest events as they arrive.
+					</p>
+				</div>
+				<button type="button" class="btn quiet" aria-expanded={open} onClick={() => setOpen(!open)}>
+					{open ? "Hide health" : "Show health"}
+				</button>
+			</div>
+			{open && error && !h && <p class="muted">Couldn’t load the health report: {error}</p>}
+			{open && h && (
+				<>
+					<ul class="steps" aria-label="Checklist">
+						{checks.map(([label, seenText]) => (
+							<li key={label} class={seenText ? "done" : ""}>
+								<span>
+									<b>{label}</b> <span class="muted">{seenText ?? "not seen yet"}</span>
+								</span>
+							</li>
+						))}
+					</ul>
+					<div class="stack">
+						<h3>Turned away, last 7 days</h3>
+						{refusals.size === 0 && (
+							<p class="muted">Nothing was refused{accepted ? ` (${batches(accepted)} accepted)` : ""}.</p>
+						)}
+						{[...refusals].map(([reason, r]) => (
+							<div key={reason} class="refusal stack" data-reason={reason}>
+								<div>
+									<b>{reason}</b>{" "}
+									<span class="muted">
+										{batches(r.n)}, latest {dayLabel(r.day)}
+									</span>
+								</div>
+								<span class="fix">{FIXES[reason] ?? GENERIC_FIX}</span>
+								{r.sample && <pre>{r.sample}</pre>}
+							</div>
+						))}
+					</div>
+					<div class="stack">
+						<h3>SDK versions</h3>
+						{h.sdks.length === 0 && <p class="muted">No batch has said which SDK sent it yet.</p>}
+						{h.sdks.map((s) => {
+							const [name, version = ""] = s.sdk.split("/");
+							return (
+								<div key={s.sdk}>
+									<b>{s.sdk}</b>{" "}
+									<span class="muted">
+										{batches(s.n)}, last {dayLabel(s.last_day)}
+									</span>
+									{name === "ts" && older(version, h.latest_ts_sdk) && (
+										<span class="pill"> a newer version is available ({h.latest_ts_sdk})</span>
+									)}
+								</div>
+							);
+						})}
+					</div>
+					<div class="stack">
+						<h3>Event inspector</h3>
+						<p class="muted">The last {h.events.length} events, refreshed every 5 seconds while this is open.</p>
+						<div class="tablewrap">
+							<table class="data">
+								<thead>
+									<tr>
+										<th class="text">When</th>
+										<th class="text">Type</th>
+										<th class="text">Name</th>
+										<th class="text">Status</th>
+										<th>Value</th>
+										<th class="text">Fields</th>
+										<th class="text">Detail</th>
+										<th class="text">Platform</th>
+										<th class="text">Version</th>
+									</tr>
+								</thead>
+								<tbody>
+									{h.events.map((e, i) => (
+										<tr key={i}>
+											<td class="text">{ago(e.ts)} ago</td>
+											<td class="text">{e.type}</td>
+											<td class="text">{cut(e.name, 80)}</td>
+											<td class="text">{e.status ?? ""}</td>
+											<td>{e.value ?? ""}</td>
+											<td class="text">{cut(e.fields, 120)}</td>
+											<td class="text">{cut(e.detail, 120)}</td>
+											<td class="text">{e.platform}</td>
+											<td class="text">{e.version}</td>
+										</tr>
+									))}
+									{!h.events.length && (
+										<tr>
+											<td class="text" colSpan={9}>
+												No events yet.
+											</td>
+										</tr>
+									)}
+								</tbody>
+							</table>
+						</div>
+					</div>
+				</>
+			)}
+		</div>
+	);
+}
+
 // --- setup
 
 export function SetupPage() {
@@ -954,6 +1170,7 @@ export function SetupPage() {
 					)}
 				</div>
 			</div>
+			<HealthCard gameId={game.id} />
 		</>
 	);
 }

@@ -410,3 +410,110 @@ test("a body whose key differs from ?k= is refused", async () => {
 	assert.deepEqual(await res.json(), { error: "key mismatch" });
 	assert.equal(await count("A"), before);
 });
+
+// --- integration health (ingest_health)
+
+// Health counts per day and reason, and the tests above write some: each of these starts from none.
+const fresh = () => env.DB.prepare("DELETE FROM ingest_health").run();
+const health = (reason: string) =>
+	env.DB.prepare("SELECT n, sample FROM ingest_health WHERE project_id = 'A' AND reason = ?")
+		.bind(reason)
+		.first<{ n: number; sample: string | null }>();
+
+test("a refused batch with a known key is counted with its reason and a sample", async () => {
+	await fresh();
+	await post(batch({}, { type: "design", name: "bad name" }));
+	await post(batch({}, { type: "design", name: "bad name" }));
+	const r = await oneRow<{ n: number; sample: string }>(
+		"SELECT n, sample FROM ingest_health WHERE project_id = 'A' AND reason = 'bad name'",
+	);
+	assert.equal(r.n, 2);
+	assert.match(r.sample, /bad name/);
+	assert.equal(JSON.parse(r.sample).type, "design", "the sample is the offending event, as JSON text");
+});
+
+test("an old time and one too far ahead have their own reasons; a bad batch header counts without a sample", async () => {
+	await fresh();
+	await post(batch({}, { ts: now - 40 * 86400000 }));
+	await post(batch({}, { ts: now + 3 * 3600000 }));
+	await post(batch({ install: "x" }));
+	assert.equal((await health("old timestamp"))?.n, 1);
+	assert.equal((await health("too far in the future"))?.n, 1);
+	assert.deepEqual(await health("bad install"), { n: 1, sample: null });
+});
+
+test("a key that mismatches the URL's counts as a mismatch without naming the body's key", async () => {
+	await fresh();
+	const res = await send("/v1/e?k=pk_a", { method: "POST", body: JSON.stringify(batch({ key: "pk_b" })) });
+	assert.equal(res.status, 400);
+	assert.deepEqual(await health("key mismatch"), { n: 1, sample: null });
+	assert.equal((await oneRow("SELECT COUNT(*) AS n FROM ingest_health WHERE project_id = 'B'")).n, 0);
+});
+
+test("an unknown key records nothing, and neither does an unparseable body", async () => {
+	await fresh();
+	const total = async () => (await oneRow<{ n: number }>("SELECT COUNT(*) AS n FROM ingest_health")).n;
+	const before = await total();
+	await post(batch({ key: "pk_missing" }, { type: "design", name: "bad name" }));
+	await send("/v1/e?k=pk_missing", { method: "POST", body: JSON.stringify(batch({}, { name: "bad name" })) });
+	await post("{nope");
+	await post(batch({ key: 5 }));
+	assert.equal(await total(), before);
+});
+
+test("a sample is cut to 500 characters and the first of the day is kept", async () => {
+	await fresh();
+	await post(batch({}, { type: "design", name: "x".repeat(300), detail: "d".repeat(600) }));
+	const first = await health("bad name");
+	assert.ok(first && (first.sample?.length ?? 0) === 500, "cut to 500");
+	await post(batch({}, { type: "design", name: "z".repeat(70) }));
+	const again = await health("bad name");
+	assert.equal(again?.n, 2);
+	assert.equal(again?.sample, first?.sample);
+});
+
+test("an accepted batch counts as ok and under its SDK id, and a bad SDK id adds no row", async () => {
+	await fresh();
+	await post(batch({ sdk: "ts/1.0.0" }));
+	await post(batch({ sdk: "ts/1.0.0", session: "session-0002" }));
+	await post(batch({ sdk: "ts/9.9.9", session: "session-0003" }));
+	await post(batch({ sdk: "not an id", session: "session-0004" }));
+	assert.equal((await health("ok"))?.n, 4);
+	assert.equal((await health("sdk:ts/1.0.0"))?.n, 2);
+	assert.equal((await health("sdk:ts/9.9.9"))?.n, 1);
+	assert.equal((await oneRow<{ n: number }>("SELECT COUNT(*) AS n FROM ingest_health WHERE reason LIKE 'sdk:%'")).n, 2);
+});
+
+test("an accepted batch's health rows go in the same db.batch as its events", async () => {
+	await fresh();
+	const sizes: number[] = [];
+	const real = env.DB.batch.bind(env.DB);
+	const spied = Object.assign(Object.create(env.DB), {
+		batch: (statements: D1PreparedStatement[]) => {
+			sizes.push(statements.length);
+			return real(statements);
+		},
+	}) as D1Database;
+	const res = await handle(
+		new Request("http://x/v1/e", { method: "POST", body: JSON.stringify(batch({ sdk: "ts/1.0.0" })) }),
+		{ ...env, DB: spied },
+	);
+	assert.equal(res.status, 204);
+	// the event, its install, "ok" and the SDK: one round trip
+	assert.deepEqual(sizes, [4]);
+});
+
+test("a rate-limited ?k= request counts as rate limited", async () => {
+	await fresh();
+	const limited = { ...env, LIMITER: { limit: async () => ({ success: false }) } };
+	const res = await handle(new Request("http://x/v1/e?k=pk_a", { method: "POST", body: "{}" }), limited);
+	assert.equal(res.status, 429);
+	assert.deepEqual(await health("rate limited"), { n: 1, sample: null });
+});
+
+test("a refusal for a game that no longer exists writes nothing", async () => {
+	await fresh();
+	await env.KEYS.put("pk_gone", "gone");
+	await post(batch({ key: "pk_gone" }, { type: "design", name: "bad name" }));
+	assert.equal((await oneRow("SELECT COUNT(*) AS n FROM ingest_health WHERE project_id = 'gone'")).n, 0);
+});

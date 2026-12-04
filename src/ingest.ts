@@ -15,7 +15,7 @@ import {
 	type Runtime,
 } from "../sdk/wire.ts";
 import { liveConfig } from "./config.ts";
-import { append } from "./db.ts";
+import { append, recordHealth } from "./db.ts";
 import { DEMO_ID } from "./demo.ts";
 import { fingerprint } from "./fingerprint.ts";
 import { allowed, EVENTS } from "./limit.ts";
@@ -60,11 +60,25 @@ const reply = (status: number, error?: string) =>
 		headers: error ? { ...CORS, "content-type": "application/json" } : CORS,
 	});
 
-async function project(env: Env, key: string): Promise<string | Response> {
+// Counts an outcome on a game's health. On an instance others can reach, the demo game stays as it was loaded.
+async function note(env: Env, projectId: string, reason: string, sample?: unknown) {
+	if (projectId === DEMO_ID && env.DEMO_READ_ONLY === "true") return;
+	await recordHealth(env.DB, projectId, reason, sample === undefined ? null : JSON.stringify(sample));
+}
+
+// `limited` is told about a game's key that is over its limit, so the event path can count it on the game's health.
+async function project(
+	env: Env,
+	key: string,
+	limited?: (projectId: string) => Promise<void>,
+): Promise<string | Response> {
 	const projectId = await env.KEYS.get(key, { cacheTtl: 300 });
 	if (!projectId) return reply(403, "unknown key");
 	// Counted only once the key is known to be a game's: made-up keys never reach the limiter's counts.
-	if (!(await allowed(env.LIMITER, key, EVENTS))) return reply(429, "rate limited");
+	if (!(await allowed(env.LIMITER, key, EVENTS))) {
+		await limited?.(projectId);
+		return reply(429, "rate limited");
+	}
 	return projectId;
 }
 
@@ -82,7 +96,7 @@ async function events(req: Request, env: Env, url: URL): Promise<Response> {
 	let known: string | null = null;
 	if (urlKey !== null) {
 		if (!urlKey || urlKey.length > 64) return reply(400, "bad key");
-		const found = await project(env, urlKey);
+		const found = await project(env, urlKey, (id) => note(env, id, "rate limited"));
 		if (found instanceof Response) return found;
 		known = found;
 	}
@@ -95,9 +109,21 @@ async function events(req: Request, env: Env, url: URL): Promise<Response> {
 		return reply(400, "invalid json");
 	}
 	const batch = validate(body);
-	if (typeof batch === "string") return reply(400, batch);
+	// A refusal is counted against the game once its key is known to be one's: before that, nobody's health. The
+	// legacy path looks the key up here, which also rate-limits it; the answer to the game stays the refusal.
+	const refused = async (reason: string, sample: unknown, key: string | null) => {
+		const id = known ?? (key ? await project(env, key) : null);
+		if (typeof id === "string") await note(env, id, reason, sample);
+	};
+	if ("error" in batch) {
+		await refused(batch.reason, batch.event, batch.key);
+		return reply(400, batch.error);
+	}
 
-	if (urlKey !== null && batch.key !== urlKey) return reply(400, "key mismatch");
+	if (known && batch.key !== urlKey) {
+		await refused("key mismatch", undefined, null); // no sample: the body's key may be another game's
+		return reply(400, "key mismatch");
+	}
 	const projectId = known ?? (await project(env, batch.key));
 	if (projectId instanceof Response) return projectId;
 	// On an instance others can reach, the demo game stays as it was loaded: nobody outside can add to it.
@@ -122,6 +148,7 @@ async function events(req: Request, env: Env, url: URL): Promise<Response> {
 			install_id: batch.rows[0].install_id,
 			day: firstDay,
 		})),
+		{ health: [{ reason: "ok" }, ...(batch.sdk ? [{ reason: `sdk:${batch.sdk}` }] : [])] },
 	);
 	return reply(204);
 }

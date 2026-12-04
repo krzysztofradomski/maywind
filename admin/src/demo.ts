@@ -26,6 +26,7 @@ export type DemoIndex = {
 	generated: string; // the day the files were made; dates in them are moved forward from it
 	games: unknown; // GET /games
 	game: { id: string }; // GET /games/<id>
+	health: unknown; // GET /games/<id>/health
 	reelMs: number; // how long the recording of live players runs before it repeats
 	reel: ReelEvent[];
 };
@@ -122,6 +123,7 @@ export async function demoApi<T>(path: string, method = "GET"): Promise<T> {
 	const game = `/games/${index.game.id}`;
 	if (route === "/games") return moved(index.games, shift) as T;
 	if (route === game) return moved(index.game, shift) as T;
+	if (route === `${game}/health`) return moved(index.health, shift) as T;
 	if (route === `${game}/dashboards`) return { dashboards: [] } as T;
 	if (route === `${game}/live`) return demoLive(index, Number(new URLSearchParams(search).get("since")) || 0) as T;
 	const at = demoKey(path, today);

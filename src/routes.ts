@@ -300,6 +300,13 @@ export const ROUTES: Route[] = [
 	},
 	{
 		method: "GET",
+		path: "/games/:game/health",
+		need: "read",
+		summary: "Read integration health: batches by reason, the SDKs seen, the last events.",
+		handler: (c) => api.gameHealth(c),
+	},
+	{
+		method: "GET",
 		path: "/games/:game/config",
 		need: "read",
 		summary: "Read remote config.",

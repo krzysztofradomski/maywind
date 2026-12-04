@@ -4,7 +4,7 @@
 //
 // Reading. Each query sees pre-filtered views of ONE project:
 //   ev      = its events          inst    = its installs (first-seen day, platform, runtime, version, country)
-//   asg     = its A/B assignments project = its row
+//   asg     = its A/B assignments project = its row     health  = its integration health (day, reason, n, sample)
 // and may not name the real tables, so a query cannot read another tenant's rows even if it forgets a WHERE.
 // Values go in by name: write :since in the SQL and pass { since }. The store numbers the slots itself, so no query
 // counts them and two helpers can't claim the same one. A name with no value is an error; a value nobody names is ignored.
@@ -14,10 +14,19 @@ const SCOPE = [
 	"inst AS (SELECT * FROM install_log WHERE project_id = ?1)",
 	"asg AS (SELECT * FROM assignments WHERE project_id = ?1)",
 	"project AS (SELECT * FROM projects WHERE id = ?1)",
+	"health AS (SELECT * FROM ingest_health WHERE project_id = ?1)",
 ].join(", ");
 // Every table keyed by project_id. The read guard and eraseProject both come from this list: add a new table here.
 // Deployment-wide tables users, invites, api_tokens and audit are refused by the read guard but not erased with a game.
-const PROJECT_TABLES = ["events", "install_log", "assignments", "experiments", "configs", "dashboards"] as const;
+const PROJECT_TABLES = [
+	"events",
+	"install_log",
+	"assignments",
+	"experiments",
+	"configs",
+	"dashboards",
+	"ingest_health",
+] as const;
 const FORBIDDEN = new RegExp(
 	`\\b(${PROJECT_TABLES.join("|")}|projects|users|invites|api_tokens|audit|sqlite_\\w*|attach|pragma)\\b|;`,
 	"i",
@@ -105,6 +114,8 @@ export type EventRow = {
 	ts: number;
 	day: string;
 };
+/** One line of integration health: a batch's outcome (a refusal's reason, "ok" or "sdk:<id>") with a sample to show. */
+export type Health = { reason: string; sample?: string | null };
 export type Assignment = { experiment: string; install_id: string; variant: string; day: string };
 
 type Value = string | number | null;
@@ -136,9 +147,26 @@ function inserts(db: D1Database, into: string, tail: string, rows: Value[][], in
 	return out;
 }
 
+// How the batches a game sends fared today, counted by reason. The first sample of the day is kept, cut short, so the
+// Setup page can show what was wrong without a row per refused batch.
+const SAMPLE_CHARS = 500;
+const today = () => new Date().toISOString().slice(0, 10);
+function healthRow(db: D1Database, projectId: string, { reason, sample }: Health) {
+	return db
+		.prepare(
+			"INSERT INTO ingest_health (project_id, day, reason, n, sample) SELECT ?1, ?2, ?3, 1, ?4 WHERE EXISTS (SELECT 1 FROM projects WHERE id = ?1) ON CONFLICT DO UPDATE SET n = n + 1",
+		)
+		.bind(projectId, today(), reason, sample?.slice(0, SAMPLE_CHARS) ?? null);
+}
+
+/** Counts one outcome for a game (a refusal, a rate limit). Accepted batches are counted by append, in its batch. */
+export async function recordHealth(db: D1Database, projectId: string, reason: string, sample?: string | null) {
+	await healthRow(db, projectId, { reason, sample }).run();
+}
+
 // Appends events for one project, in one transaction, and keeps what follows from them in step: each install's first
 // day (and the platform, runtime, version and country it started on) and its A/B assignments. A project that does not exist
-// gets nothing written.
+// gets nothing written. `health` rows (the batch's outcome) go in the same transaction.
 // `generated` is for rows this Worker made up itself (the demo game), where thousands must fit in a few statements:
 // their values are written into the SQL text. Never set it for anything a client sent: those stay bound parameters.
 export async function append(
@@ -146,7 +174,7 @@ export async function append(
 	projectId: string,
 	events: EventRow[],
 	assignments: Assignment[] = [],
-	{ generated: inline = false } = {},
+	{ generated: inline = false, health = [] }: { generated?: boolean; health?: Health[] } = {},
 ) {
 	if (!projectId) throw new Error("append: projectId is required");
 	const firsts = new Map<string, EventRow>();
@@ -198,6 +226,7 @@ export async function append(
 			assignments.map((a) => [projectId, a.experiment, a.install_id, a.variant, a.day]),
 			inline,
 		),
+		...health.map((h) => healthRow(db, projectId, h)),
 	]);
 }
 

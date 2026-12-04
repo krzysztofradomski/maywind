@@ -13,6 +13,7 @@ import {
 	type Ctx,
 	experimentResults,
 	type Filters,
+	health,
 	insights,
 	live,
 	MetricError,
@@ -288,6 +289,10 @@ export async function metric(c: RouteCtx): Promise<Response> {
 
 export async function gameLive(c: RouteCtx): Promise<Response> {
 	return json(await live(c.env.DB, c.params.game, Number(c.url.searchParams.get("since")) || 0));
+}
+
+export async function gameHealth(c: RouteCtx): Promise<Response> {
+	return json(await health(c.env.DB, c.params.game));
 }
 
 export async function readConfig(c: RouteCtx): Promise<Response> {

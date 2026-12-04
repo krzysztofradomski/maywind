@@ -45,6 +45,7 @@ test("projectQuery refuses to name real tables", async () => {
 		"SELECT * FROM assignments",
 		"SELECT * FROM projects",
 		"SELECT * FROM configs",
+		"SELECT * FROM ingest_health",
 		"SELECT * FROM sqlite_master",
 		"SELECT 1; DELETE FROM ev",
 		"PRAGMA table_info(ev)",
@@ -275,7 +276,7 @@ test("append stores error detail and fingerprint within the game", async () => {
 	const parsed = validate(
 		batch({}, { type: "error", name: "stored-stack", status: undefined, detail: "at spawn (game.js:1:2)" }),
 	);
-	if (typeof parsed === "string") assert.fail(parsed);
+	if ("error" in parsed) assert.fail(parsed.error);
 	await append(
 		env.DB,
 		"A",
@@ -289,4 +290,22 @@ test("append stores error detail and fingerprint within the game", async () => {
 		await projectQuery(env.DB, "B", "SELECT detail, fp FROM ev WHERE name = :name", { name: "stored-stack" }),
 		[],
 	);
+});
+
+test("erasing a game removes its health rows", async () => {
+	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Health Doomed" } })).body;
+	const rows = async () =>
+		(await oneRow<{ n: number }>("SELECT COUNT(*) AS n FROM ingest_health WHERE project_id = ?", id)).n;
+	await post(batch({ key, install: "install-health", sdk: "ts/1.0.0" }));
+	await post(batch({ key, install: "install-health" }, { type: "design", name: "bad name" }));
+	assert.equal(await rows(), 3, "ok, the SDK and the refusal");
+	assert.equal((await api(`/games/${id}`, { method: "DELETE", body: { confirm: "Health Doomed" } })).status, 200);
+	assert.equal(await rows(), 0);
+});
+
+test("projectQuery reads the game's own health through its view, and no one else's", async () => {
+	await post(batch({ sdk: "ts/1.0.0" }));
+	const rows = await projectQuery<{ reason: string }>(env.DB, "A", "SELECT reason FROM health");
+	assert.ok(rows.length > 0);
+	assert.deepEqual(await projectQuery(env.DB, "nobody", "SELECT reason FROM health"), []);
 });

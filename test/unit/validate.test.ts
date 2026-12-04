@@ -18,10 +18,15 @@ import { MAX_BODY_BYTES, MAX_EVENTS, validate } from "../../src/validate.ts";
 import { batch, now } from "../worker.ts";
 
 // The stored form of a batch the Worker accepts; the test fails with the reason if it is refused.
-const accepted = (body: unknown, at = now): Exclude<ReturnType<typeof validate>, string> => {
+const accepted = (body: unknown, at = now): Extract<ReturnType<typeof validate>, { rows: unknown }> => {
 	const b = validate(body, at);
-	if (typeof b === "string") assert.fail(b);
+	if ("error" in b) assert.fail(b.error);
 	return b;
+};
+// Why the Worker refuses a batch, or null when it accepts it.
+const refusal = (body: unknown, at = now) => {
+	const r = validate(body, at);
+	return "error" in r ? r.error : null;
 };
 
 test("validate accepts a good batch and derives the UTC day", () => {
@@ -40,8 +45,7 @@ test("validate accepts purchases, economy, ads and experiment assignments", () =
 		{ type: "error", name: "boom", status: "critical" },
 		{ type: "error", name: "boom" },
 	];
-	for (const e of ok)
-		assert.equal(typeof validate(batch({ events: [{ ...e, ts: now }] }), now), "object", JSON.stringify(e));
+	for (const e of ok) assert.equal(refusal(batch({ events: [{ ...e, ts: now }] })), null, JSON.stringify(e));
 	assert.equal(accepted(batch({ events: [{ type: "error", name: "boom", ts: now }] })).rows[0].status, "error");
 });
 
@@ -79,14 +83,14 @@ test("validate rejects bad payloads", () => {
 		batch({}, { type: "resource", name: "coins", status: "sink" }),
 		batch({}, { type: "resource", name: "coins", status: "spend", value: 5 }),
 	];
-	for (const b of bad) assert.equal(typeof validate(b, now), "string", JSON.stringify(b));
+	for (const b of bad) assert.notEqual(refusal(b), null, JSON.stringify(b));
 });
 
 test("validate keeps n only as a non-negative safe integer", () => {
 	assert.equal(accepted(batch({}, { n: 42 })).rows[0].n, 42);
 	assert.equal(accepted(batch({}, {})).rows[0].n, null);
 	for (const n of [-1, 1.5, "1", null, Number.MAX_SAFE_INTEGER + 1])
-		assert.equal(validate(batch({}, { n })), "bad n", String(n));
+		assert.equal(refusal(batch({}, { n })), "bad n", String(n));
 });
 
 test("validate keeps only known fields and strips control characters from error text", () => {
@@ -142,18 +146,18 @@ test("the SDK and the Worker judge an event by the same rule", () => {
 	];
 	for (const [e, why] of cases as [Record<string, unknown>, string | null][]) {
 		assert.equal(problem(e), why, JSON.stringify(e));
-		const got = validate(batch({}, { status: undefined, name: undefined, ...e }), now);
-		assert.equal(typeof got === "string" ? got : null, why, `the Worker agrees about ${JSON.stringify(e)}`);
+		const got = refusal(batch({}, { status: undefined, name: undefined, ...e }));
+		assert.equal(got, why, `the Worker agrees about ${JSON.stringify(e)}`);
 	}
 });
 
 test("the SDK and the Worker read the wire format from one file, and the built SDK is self-contained", () => {
-	for (const platform of PLATFORMS) assert.equal(typeof validate(batch({ platform })), "object", platform);
-	for (const runtime of RUNTIMES) assert.equal(typeof validate(batch({ runtime })), "object", runtime);
+	for (const platform of PLATFORMS) assert.equal(refusal(batch({ platform })), null, platform);
+	for (const runtime of RUNTIMES) assert.equal(refusal(batch({ runtime })), null, runtime);
 	assert.equal(accepted(batch({ platform: "macos", runtime: "app" })).rows[0].runtime, "app");
 	for (const [type, statuses] of Object.entries(STATUS)) {
 		for (const status of statuses)
-			assert.equal(typeof validate(batch({}, { type, name: "x", status, value: 1 })), "object", `${type} ${status}`);
+			assert.equal(refusal(batch({}, { type, name: "x", status, value: 1 })), null, `${type} ${status}`);
 	}
 	assert.ok(
 		!/A-Za-z0-9_\.:|"complete" \||"steam" \|/.test(readFileSync("sdk/maywind.ts", "utf8")),
@@ -195,8 +199,8 @@ test("a performance measurement is a named number, zero or more", () => {
 		["perf", "lcp", 1840, null],
 	);
 	assert.equal(
-		typeof validate(batch({}, { type: "perf", name: "cls", status: undefined, value: 0 }), now),
-		"object",
+		refusal(batch({}, { type: "perf", name: "cls", status: undefined, value: 0 })),
+		null,
 		"a perfect score of 0 counts",
 	);
 	for (const [e, why] of [
@@ -205,7 +209,7 @@ test("a performance measurement is a named number, zero or more", () => {
 		[{ type: "perf", value: 5 }, "bad name"],
 	] as [Record<string, unknown>, string][]) {
 		assert.equal(problem(e), why);
-		assert.equal(validate(batch({}, { status: undefined, name: undefined, ...e }), now), why);
+		assert.equal(refusal(batch({}, { status: undefined, name: undefined, ...e })), why);
 	}
 });
 
@@ -319,7 +323,7 @@ test("the body cap fits 100 full-field events with six-byte JSON-escaped text wi
 test("detail is only accepted as text on errors and cleaned without losing stack lines", () => {
 	assert.equal(problem({ type: "design", name: "x", detail: "stack" }), "detail is only for errors");
 	for (const detail of [null, 1, {}, []])
-		assert.equal(validate(batch({}, { type: "error", name: "x", status: undefined, detail }), now), "bad detail");
+		assert.equal(refusal(batch({}, { type: "error", name: "x", status: undefined, detail })), "bad detail");
 	const row = accepted(
 		batch(
 			{},
@@ -349,4 +353,23 @@ test("a bad sdk value is ignored, not refused", () => {
 	for (const sdk of ["", "ts", "ruby/1.0", "ts/", `ts/${"1".repeat(21)}`, "ts/1 0", 7, null, {}, ["ts/1.0.0"]])
 		assert.equal(accepted(batch({ sdk })).sdk, null, JSON.stringify(sdk));
 	assert.match("godot/1.2.3-rc.1+b5", SDK_ID);
+});
+
+test("a refusal says which event was refused, and tells an old time from one too far ahead", () => {
+	const refused = (e: Record<string, unknown>, at = now) => {
+		const r = validate(batch({ events: [{ type: "design", name: "ok", ts: now }, e] }), at);
+		if (!("error" in r)) assert.fail("expected a refusal");
+		return r;
+	};
+	const bad = refused({ type: "design", name: "bad name", ts: now });
+	assert.deepEqual([bad.error, bad.reason, bad.key, bad.index], ["bad name", "bad name", "pk_a", 1]);
+	assert.deepEqual(bad.event, { type: "design", name: "bad name", ts: now });
+	const old = refused({ type: "design", name: "x", ts: now - 31 * 86400000 });
+	assert.deepEqual([old.error, old.reason], ["bad ts", "old timestamp"]);
+	const ahead = refused({ type: "design", name: "x", ts: now + 2 * 3600000 });
+	assert.deepEqual([ahead.error, ahead.reason], ["bad ts", "too far in the future"]);
+	const header = validate(batch({ install: "x" }));
+	assert.ok("error" in header && header.index === null && header.key === "pk_a", "a fault in the batch has no event");
+	const nokey = validate(batch({ key: 5 }));
+	assert.ok("error" in nokey && nokey.key === null, "no key to count it against");
 });

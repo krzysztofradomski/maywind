@@ -2,10 +2,10 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Game } from "../../admin/src/lib.ts";
+import type { HealthReport as AdminHealth, Game } from "../../admin/src/lib.ts";
 import { METRICS } from "../../src/catalogue.ts";
 import { DEMO_PARTS } from "../../src/demo.ts";
-import type { Insight, live, SeriesResult, Summary, TableResult } from "../../src/metrics.ts";
+import type { HealthReport, Insight, live, SeriesResult, Summary, TableResult } from "../../src/metrics.ts";
 import { api, batch, type Created, now, post, send, useWorker } from "../worker.ts";
 
 type Live = Awaited<ReturnType<typeof live>>;
@@ -262,4 +262,58 @@ test("web vitals are the 75th percentile, per day and over the period; frame rat
 		false,
 	);
 	assert.equal(feed.active_installs, 4);
+});
+
+test("health lists the last events newest first, with fields, plus the week's counts and the SDKs seen", async () => {
+	const at = Date.now();
+	await post(
+		batch(
+			{ sdk: "ts/0.9.0", install: "install-health", session: "session-health" },
+			{ type: "design", name: "shop:open", ts: at - 2000, fields: { tab: "gems" } },
+		),
+	);
+	await post(
+		batch(
+			{ sdk: "ts/0.9.0", install: "install-health", session: "session-health2" },
+			{ type: "error", name: "Boss crashed", status: undefined, detail: "at spawn (game.js:1:2)", ts: at - 1000 },
+		),
+	);
+	await post(batch({ install: "install-health" }, { type: "design", name: "bad name" }));
+	const { status, body } = await api<HealthReport>("/games/A/health");
+	assert.equal(status, 200);
+	assert.ok((body satisfies AdminHealth).events); // the two descriptions of the reply must agree
+	assert.deepEqual(
+		body.events.slice(0, 2).map((e) => [e.type, e.name, e.fields, e.detail]),
+		[
+			["error", "Boss crashed", null, "at spawn (game.js:1:2)"],
+			["design", "shop:open", '{"tab":"gems"}', null],
+		],
+		"newest first, with fields and detail",
+	);
+	assert.ok(body.events.length <= 50);
+	assert.ok(body.events.every((e, i, all) => i === 0 || e.ts <= all[i - 1].ts));
+	const refused = body.counts.find((c) => c.reason === "bad name");
+	assert.equal(refused?.n, 1);
+	assert.match(refused?.sample ?? "", /bad name/);
+	assert.ok((body.counts.find((c) => c.reason === "ok")?.n ?? 0) >= 2);
+	assert.ok(
+		body.counts.every((c) => !c.reason.startsWith("sdk:")),
+		"SDK rows are listed apart",
+	);
+	assert.deepEqual(
+		body.sdks.map((s) => [s.sdk, s.n]),
+		[["ts/0.9.0", 2]],
+	);
+	assert.equal(body.latest_ts_sdk, "1.0.0");
+	assert.equal(body.last_event.error, at - 1000);
+	assert.equal(body.last_event.design, at - 2000);
+	assert.equal(body.last_event.business, undefined, "a type never seen has no time");
+});
+
+test("health is one game's only, and needs read access", async () => {
+	const b = (await api<HealthReport>("/games/B/health")).body;
+	assert.ok(b.events.every((e) => e.name !== "shop:open"));
+	assert.deepEqual(b.sdks, []);
+	assert.equal((await api("/games/nope/health")).status, 404);
+	assert.equal((await api("/games/A/health", { token: null })).status, 401);
 });

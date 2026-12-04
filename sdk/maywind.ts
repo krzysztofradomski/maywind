@@ -44,14 +44,15 @@ import {
 	type Runtime,
 	type Severity,
 	STORAGE,
+	TS_SDK_VERSION,
 	variantFor,
 	type WireBatch,
 	type WireEvent,
 } from "./wire.ts";
 
-/** This SDK's own version, sent as `ts/<SDK_VERSION>` on every batch. Bump it with sdk/README.md, whose "SDK version"
+/** This SDK's own version (set in wire.ts), sent as `ts/<SDK_VERSION>` on every batch. Bump it with sdk/README.md, whose "SDK version"
  *  line a test checks. It is not the game's version and not package.json's. */
-export const SDK_VERSION = "1.0.0";
+export const SDK_VERSION = TS_SDK_VERSION;
 
 const { queue: Q, install: ID, optOut: OFF, config: CFG, ab: AB } = STORAGE;
 

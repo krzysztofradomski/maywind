@@ -8,7 +8,7 @@ import { DEMO_PERIODS, type DemoIndex, demoApi, demoKey, demoLive } from "../../
 import { addDays, type Filters, query } from "../../admin/src/lib.ts";
 import { OVERVIEW, PRESETS } from "../../admin/src/presets.ts";
 import { METRIC } from "../../src/catalogue.ts";
-import type { SeriesResult, Summary } from "../../src/metrics.ts";
+import type { HealthReport, SeriesResult, Summary } from "../../src/metrics.ts";
 
 // `pnpm test` builds first; these are the build's files, as the Worker serves them.
 const DIR = "public/demo-data";
@@ -174,4 +174,18 @@ test("the Live page's recording repeats, so players keep arriving whenever someo
 	assert.ok(first && again && again.session !== first.session, "a repeat is a new session, not the old one back");
 	// Two visitors looking at the same moment see the same players.
 	assert.deepEqual(demoLive(index, start - 5000, start), demoLive(index, start - 5000, start));
+});
+
+test("the demo answers the Setup page's health request from its canned files, with dates moved to today", async () => {
+	serveFiles();
+	const h = await demoApi<HealthReport>("/games/demo/health");
+	assert.equal(
+		h.counts.some((c) => c.day === today() && c.reason === "ok"),
+		true,
+	);
+	assert.ok(h.sdks.length > 0 && h.events.length > 0 && h.events.length <= 50);
+	assert.ok(
+		h.counts.some((c) => c.reason !== "ok" && c.sample),
+		"a refusal with its sample, for the card to show",
+	);
 });
