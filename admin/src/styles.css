@@ -1606,3 +1606,23 @@ table.data tr[aria-current="true"] td {
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
+
+/* A share link's view: one dashboard, no sidebar. */
+.shared {
+	max-width: 1280px;
+	margin: 0 auto;
+	padding: 22px clamp(16px, 3vw, 36px) 64px;
+}
+.shares ul,
+.templates ul {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: 6px;
+}
+.shares li {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}

@@ -3,16 +3,26 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { DIM_LABEL, type Dim, GROUPS, METRIC, METRICS, type Unit } from "../../src/catalogue.ts";
 import { Spark } from "./charts.tsx";
 import {
+	type App,
+	AppCtx,
 	ago,
 	api,
+	can,
+	canEditTemplates,
+	copy,
 	type Dashboard,
+	type Filters,
 	fmt,
 	focusNow,
+	type Game,
 	hourlyGrain,
 	MAX_COMPARED,
 	platformColor,
+	principal,
 	query,
 	type SavedFunnel,
+	type ShareLink,
+	type Template,
 	useApi,
 	useApp,
 	type WidgetSpec,
@@ -544,16 +554,147 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 /** A new dashboard's id. */
 export const dashboardId = () => `d${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
 
+/** A dashboard's share links: making one (shown once), the live ones, and revoking them. */
+function SharePanel({ dashboard }: { dashboard: Dashboard }) {
+	const { game } = useApp();
+	const base = `/games/${game?.id}/shares`;
+	const list = useApi<{ shares: ShareLink[] }>(game && base);
+	const [days, setDays] = useState("");
+	const [link, setLink] = useState("");
+	const [error, setError] = useState("");
+	const mine = (list.data?.shares ?? []).filter((s) => s.dashboard === dashboard.id);
+	const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+	const run = async (change: () => Promise<void>) => {
+		setError("");
+		try {
+			await change();
+		} catch (e) {
+			setError((e as Error).message);
+		}
+	};
+	return (
+		<section class="panel stack shares" aria-label="Share links">
+			<h2>Share links</h2>
+			<p class="muted">
+				Anyone with a link sees this dashboard's charts, read-only and without signing in. A link stops working when it
+				is revoked or expires, when this dashboard is deleted, or when whoever made it loses access to this game.
+			</p>
+			<form
+				class="filters"
+				onSubmit={(e) => {
+					e.preventDefault();
+					void run(async () => {
+						const made = await api<{ link: string }>(base, {
+							method: "POST",
+							body: { dashboard: dashboard.id, ...(days ? { expires_days: Number(days) } : {}) },
+						});
+						setLink(made.link);
+						list.reload();
+					});
+				}}
+			>
+				<label class="field">
+					<span>Expires in days (empty for never)</span>
+					<input
+						class="input"
+						type="number"
+						min="1"
+						max="365"
+						step="1"
+						value={days}
+						onInput={(e) => setDays(e.currentTarget.value)}
+					/>
+				</label>
+				<button class="btn primary" type="submit">
+					Create link
+				</button>
+			</form>
+			{error && (
+				<p class="err" role="alert">
+					{error}
+				</p>
+			)}
+			{link && (
+				<div class="stack one-time">
+					<p>Copy it now: it won't be shown again.</p>
+					<input class="input" readOnly aria-label="New link" value={link} ref={focusNow} />
+					<button type="button" class="btn" onClick={() => void copy(link)}>
+						Copy
+					</button>
+				</div>
+			)}
+			{list.data && !mine.length && <p>No links yet.</p>}
+			<ul>
+				{mine.map((s) => (
+					<li key={s.id}>
+						Made {day(s.created_at)}, {s.expires_at ? `expires ${day(s.expires_at)}` : "never expires"}{" "}
+						<button
+							type="button"
+							class="btn quiet danger"
+							onClick={() =>
+								void run(async () => {
+									await api(`${base}/${s.id}`, { method: "DELETE" });
+									list.reload();
+								})
+							}
+						>
+							Revoke
+						</button>
+					</li>
+				))}
+			</ul>
+		</section>
+	);
+}
+
+/** The deployment's templates, to start a dashboard in this game from. */
+function TemplatePicker({ onPick }: { onPick: (t: Template) => void }) {
+	const list = useApi<{ templates: Template[] }>("/templates");
+	return (
+		<section class="panel stack templates" aria-label="Templates">
+			<h2>New from a template</h2>
+			<p class="muted">
+				Templates are dashboards saved for every game. A chart whose segment or funnel this game doesn't have says so.
+			</p>
+			{list.error && (
+				<p class="err" role="alert">
+					{list.error}
+				</p>
+			)}
+			{list.data && !list.data.templates.length && (
+				<p>No templates yet: an owner or admin saves one from any dashboard.</p>
+			)}
+			<ul>
+				{list.data?.templates.map((t) => (
+					<li key={t.id}>
+						<button type="button" class="btn quiet" onClick={() => onPick(t)}>
+							{t.name}
+						</button>
+					</li>
+				))}
+			</ul>
+		</section>
+	);
+}
+
 export function DashboardPage({ id }: { id: string }) {
-	const { game, dashboards, reloadDashboards, go, viewer } = useApp();
+	const { game, dashboards, reloadDashboards, go, viewer, me } = useApp();
 	const preset = PRESETS.find((p) => p.id === id);
 	const saved = dashboards.find((d) => d.id === id);
 	const [draft, setDraft] = useState<Dashboard | null>(null);
 	const [adding, setAdding] = useState(false);
 	const [busy, setBusy] = useState(false);
+	const [panel, setPanel] = useState<"" | "share" | "templates">("");
+	const [note, setNote] = useState("");
+	// The public demo never shares or makes templates; the Worker remains the authority for everyone else.
+	const p = !viewer && me ? principal(me) : null;
+	const analyse = !!p && !!game && can(p, "analyse", game.id);
+	const templating = !!p && canEditTemplates(p);
 	useEffect(() => {
 		setDraft(null);
 		setAdding(false);
+		setPanel("");
+		setNote("");
 	}, [id]);
 	// A brand-new custom dashboard opens straight into editing.
 	useEffect(() => {
@@ -595,6 +736,45 @@ export function DashboardPage({ id }: { id: string }) {
 		reloadDashboards();
 		go(`#/g/${game.id}/d/${copy.id}`);
 	};
+	const saveTemplate = async () => {
+		const from = (saved ?? preset)!;
+		await api(`/templates/${dashboardId()}`, { method: "PUT", body: { name: from.name, layout: from.layout } });
+		setNote(`Saved as a template: “${from.name}” can start a dashboard in any game.`);
+	};
+	const fromTemplate = async (t: Template) => {
+		const made = dashboardId();
+		await api(`${base}/${made}`, {
+			method: "PUT",
+			body: { name: t.name, layout: t.layout, position: dashboards.length },
+		});
+		reloadDashboards();
+		go(`#/g/${game.id}/d/${made}`);
+	};
+	const toggle = (which: "share" | "templates") => setPanel(panel === which ? "" : which);
+	const shared = (
+		<>
+			{saved && analyse && (
+				<button type="button" class="btn quiet" aria-expanded={panel === "share"} onClick={() => toggle("share")}>
+					Share link…
+				</button>
+			)}
+			{templating && (
+				<button type="button" class="btn quiet" onClick={saveTemplate}>
+					Save as template
+				</button>
+			)}
+			{analyse && (
+				<button
+					type="button"
+					class="btn quiet"
+					aria-expanded={panel === "templates"}
+					onClick={() => toggle("templates")}
+				>
+					New from template
+				</button>
+			)}
+		</>
+	);
 	const remove = async () => {
 		if (!saved || !confirm(`Delete the dashboard “${saved.name}”?`)) return;
 		await api(`${base}/${saved.id}`, { method: "DELETE" });
@@ -680,15 +860,26 @@ export function DashboardPage({ id }: { id: string }) {
 							<button type="button" class="btn quiet danger" onClick={remove}>
 								Delete
 							</button>
+							{shared}
 						</>
 					) : (
-						<button type="button" class="btn" onClick={duplicate}>
-							<Icon name="copy" />
-							Duplicate to customise
-						</button>
+						<>
+							<button type="button" class="btn" onClick={duplicate}>
+								<Icon name="copy" />
+								Duplicate to customise
+							</button>
+							{shared}
+						</>
 					)}
 				</div>
 			</div>
+			{note && (
+				<p class="note" role="status">
+					{note}
+				</p>
+			)}
+			{panel === "share" && saved && !draft && <SharePanel dashboard={saved} />}
+			{panel === "templates" && !draft && <TemplatePicker onPick={(t) => void fromTemplate(t)} />}
 			<FilterBar />
 			{cur.layout.length ? (
 				<div class={`sheet${draft ? " editing" : ""}`}>
@@ -738,6 +929,102 @@ export async function newDashboard(gameId: string, position: number): Promise<st
 		body: { name: "New dashboard", layout: [], position },
 	});
 	return id;
+}
+
+// --- a share link's view (#/s/<token>): one dashboard, read only, with no sidebar, account or editing
+
+const noop = () => {};
+
+export function SharedView() {
+	// The public demo's /me names no games: a link opened there has nothing to show.
+	const me = useApi<{ games?: string[] }>("/me");
+	const id = me.data?.games?.[0] ?? null;
+	const about = useApi<{ id: string; name: string; meta: { platforms: string[]; money: string[] } }>(
+		id && `/games/${id}`,
+	);
+	const boards = useApi<{ dashboards: Dashboard[] }>(id && `/games/${id}/dashboards`);
+	const [filters, setF] = useState<Filters>({
+		days: 30,
+		platform: "",
+		runtime: "",
+		version: "",
+		country: "",
+		compare: false,
+		segment: "",
+		segments: null,
+	});
+	const board = boards.data?.dashboards[0];
+	useEffect(() => {
+		document.title = about.data ? `${about.data.name} · Shared from Maywind` : "Maywind";
+	}, [about.data?.name]);
+	if (me.error || (me.data && !id) || about.error || boards.error || (boards.data && !board))
+		return (
+			<div class="shared">
+				<div class="panel">
+					<h2>This link no longer works</h2>
+					<p>It was revoked or has expired, or its dashboard was deleted. Ask whoever sent it for a new one.</p>
+				</div>
+			</div>
+		);
+	if (!about.data || !board) return <div class="shared" />;
+	// The link reads the game's name, platforms and currency only; the charts need nothing else of it.
+	const game: Game = {
+		id: about.data.id,
+		name: about.data.name,
+		public_key: null,
+		ingest_url: "",
+		meta: {
+			platforms: about.data.meta.platforms,
+			runtimes: [],
+			countries: [],
+			events: [],
+			stages: [],
+			currencies: [],
+			money: about.data.meta.money,
+			fields: {},
+			versions: [],
+			first_day: null,
+			installs: 0,
+		},
+	};
+	// Read only, like a visitor to the public demo: the filter bar offers the period and the platform.
+	const app: App = {
+		me: null,
+		games: [],
+		reloadGames: noop,
+		game,
+		reloadGame: about.reload,
+		filters,
+		setFilters: (f) => setF((old) => ({ ...old, ...f })),
+		dashboards: [board],
+		reloadDashboards: boards.reload,
+		segments: [],
+		reloadSegments: noop,
+		segmentsLoaded: true,
+		demoId: "",
+		viewer: true,
+		go: noop,
+		theme: document.documentElement.dataset.theme ?? "light",
+		toggleTheme: noop,
+	};
+	return (
+		<AppCtx.Provider value={app}>
+			<div class="shared">
+				<div class="head">
+					<div>
+						<p class="sub">Shared from Maywind · {game.name}</p>
+						<h1>{board.name}</h1>
+					</div>
+				</div>
+				<FilterBar />
+				<div class="sheet">
+					{board.layout.map((spec, i) => (
+						<Widget key={`${i}-${spec.metric}`} spec={spec} />
+					))}
+				</div>
+			</div>
+		</AppCtx.Provider>
+	);
 }
 
 // --- live

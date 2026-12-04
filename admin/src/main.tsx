@@ -18,12 +18,13 @@ import {
 	type GameListItem,
 	type Me,
 	principal,
+	readAsShareLink,
 	type SavedSegment,
 	showDemoData,
 	useApi,
 } from "./lib.ts";
 import { ConfigPage, ExperimentsPage, GamesPage, Login, SetupPage } from "./manage.tsx";
-import { DashboardPage, LivePage, newDashboard, Overview } from "./pages.tsx";
+import { DashboardPage, LivePage, newDashboard, Overview, SharedView } from "./pages.tsx";
 import { PRESETS } from "./presets.ts";
 import { SegmentsPage } from "./segments.tsx";
 import { AuditPage, InvitePage, TeamPage, TokensPage } from "./team.tsx";
@@ -518,6 +519,10 @@ function Root() {
 		addEventListener("mw-signed-out", out);
 		return () => removeEventListener("mw-signed-out", out);
 	}, []);
+	// A share link opened from inside the app: start afresh as that link (see Shared).
+	useEffect(() => {
+		if (SHARE_ADDRESS.test(hash)) location.reload();
+	}, [hash]);
 	const shown = invite ?? finishing;
 	return state === "checking" ? null : shown && state !== "viewing" ? (
 		<InvitePage key={shown} token={shown} onDone={() => accepted(shown)} />
@@ -528,4 +533,19 @@ function Root() {
 	);
 }
 
-render(<Root />, document.getElementById("app")!);
+// A share link (#/s/<token>) opens its dashboard alone, before any sign-in check. The token stays in the hash, which
+// browsers never send to a server, and goes out only in the x-maywind-share header.
+const SHARE_ADDRESS = /^#\/s\/([^/?#]+)$/;
+const shared = location.hash.match(SHARE_ADDRESS)?.[1];
+
+function Shared() {
+	const hash = useHash();
+	// Leaving the link's address starts the app afresh, without the link's token.
+	useEffect(() => {
+		if (!SHARE_ADDRESS.test(hash)) location.reload();
+	}, [hash]);
+	return <SharedView />;
+}
+
+if (shared) readAsShareLink(shared);
+render(shared ? <Shared /> : <Root />, document.getElementById("app")!);

@@ -3,7 +3,7 @@ import { createContext } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { isPlatform, isRuntime, NAME } from "../../sdk/wire.ts";
 import { type Dim, MAX_HOURLY_DAYS, METRIC, type MetricDef, type Unit } from "../../src/catalogue.ts";
-import { can, canAddGames, type Principal } from "../../src/roles.ts";
+import { can, canAddGames, canEditTemplates, type Principal } from "../../src/roles.ts";
 import {
 	checkMatcher,
 	type FunnelDef,
@@ -14,7 +14,7 @@ import {
 } from "../../src/segments.ts";
 import { RETENTION_DEFAULT } from "./presets.ts";
 
-export { can, canAddGames };
+export { can, canAddGames, canEditTemplates };
 
 import { demoApi } from "./demo.ts";
 
@@ -32,13 +32,23 @@ export const showDemoData = () => {
 	demo = true;
 };
 
+// A share link's view (#/s/<token>) asks with the link's token in a header, never in an address, and without the
+// member's cookie: it reads only what the link shows, whoever opened it.
+let shareToken: string | null = null;
+export const readAsShareLink = (token: string) => {
+	shareToken = token;
+};
+
 export async function api<T = unknown>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
 	if (demo && path !== "/me") return demoApi<T>(path, init?.method);
 	const res = await fetch(`/api${path}`, {
 		method: init?.method ?? "GET",
-		headers: init?.body === undefined ? undefined : { "content-type": "application/json" },
+		headers: {
+			...(init?.body === undefined ? {} : { "content-type": "application/json" }),
+			...(shareToken ? { "x-maywind-share": shareToken } : {}),
+		},
 		body: init?.body === undefined ? undefined : JSON.stringify(init.body),
-		credentials: "same-origin",
+		credentials: shareToken ? "omit" : "same-origin",
 	});
 	const data = await res.json().catch(() => ({}));
 	if (!res.ok) {
@@ -314,6 +324,16 @@ export type WidgetSpec = {
 	funnel_deleted?: boolean;
 };
 export type Dashboard = { id: string; name: string; layout: WidgetSpec[]; position?: number };
+/** GET /templates: a layout every game can start a dashboard from. */
+export type Template = { id: string; name: string; layout: WidgetSpec[]; updated_at: number };
+/** GET /games/<id>/shares: a live share link, without the link itself (it is shown once). */
+export type ShareLink = {
+	id: string;
+	dashboard: string;
+	created_by: string;
+	created_at: number;
+	expires_at: number | null;
+};
 
 export type Me = Pick<Principal, "kind" | "name" | "role" | "games"> & {
 	ok: boolean;

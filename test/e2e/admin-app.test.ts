@@ -953,6 +953,106 @@ test("a new dashboard opens empty, ready for its first chart; cancelling an edit
 	await server(`/api/games/demo/dashboards/${id}`, { method: "DELETE" });
 });
 
+type Shares = { shares: { id: string; dashboard: string; expires_at: number | null }[] };
+type Templates = { templates: { id: string; name: string; layout: Dashboard["layout"] }[] };
+
+test("a share link opens its dashboard alone and read-only, and says so once it is revoked", async () => {
+	const layout = [{ metric: "dau", w: 6 }];
+	await server("/api/games/demo/dashboards/for_partners", {
+		method: "PUT",
+		body: { name: "For partners", layout },
+	});
+	const made = await server<{ id: string; link: string }>("/api/games/demo/shares", {
+		method: "POST",
+		body: { dashboard: "for_partners" },
+	});
+	const token = made.link.split("#/s/")[1];
+	await open(`#/s/${token}`, { signedIn: false, shows: ".shared" });
+	await loaded("Daily active installs");
+	assert.match(text($(".shared")), /Shared from Maywind/);
+	assert.match(text($(".shared")), /Paper Kites/, "the game's name");
+	assert.equal(text($(".shared h1")), "For partners");
+	assert.equal($(".side"), null, "no sidebar, no account, no other pages");
+	for (const gone of [
+		"Edit",
+		"Delete",
+		"Duplicate",
+		"Share link…",
+		"Save as template",
+		"New from template",
+		"Sign out",
+	])
+		assert.equal(control(gone), undefined, `no "${gone}"`);
+	await type("Platform", "ios");
+	await until(() => lastRequest("/metrics/dau").includes("platform=ios"), "the chart for iOS");
+	await loaded("Daily active installs");
+	// The token goes in a header only: no address the app asked for carries it.
+	assert.ok(requests.length > 0 && requests.every((r) => !r.includes(token)), requests.join(" | "));
+	assert.ok(
+		requests.every((r) =>
+			/^GET \/api\/(me|games\/demo|games\/demo\/dashboards|games\/demo\/metrics\/dau\?.*)$/.test(r),
+		),
+		requests.join(" | "),
+	);
+
+	await server(`/api/games/demo/shares/${made.id}`, { method: "DELETE" });
+	await open(`#/s/${token}`, { signedIn: false, shows: ".shared" });
+	await until(() => /no longer works/.test(text($(".shared"))), "the link says it stopped working");
+	await server("/api/games/demo/dashboards/for_partners", { method: "DELETE" });
+});
+
+test("a dashboard is shared from its menu: the link shows once, is listed, and is revoked", async () => {
+	await server("/api/games/demo/dashboards/to_share", {
+		method: "PUT",
+		body: { name: "To share", layout: [{ metric: "dau", w: 6 }] },
+	});
+	await open("#/g/demo/d/to_share");
+	await loaded("Daily active installs");
+	await click("Share link…");
+	const panel = await until(() => $(".shares"), "the share links");
+	await until(() => /No links yet/.test(text(panel)), "an empty list");
+	await type("Expires in days (empty for never)", "7", panel);
+	await click("Create link", panel);
+	const link = await until(() => (field("New link", panel) as PageInput | undefined)?.value, "the new link");
+	assert.match(link, /^http:\/\/x\/#\/s\/mws_[0-9a-f]{64}$/);
+	await click("Copy", panel);
+	assert.equal(copied, link);
+	await until(() => $$("li", panel).length === 1, "the link in the list");
+	assert.match(text($("li", panel)), /expires/);
+	const listed = (await server<Shares>("/api/games/demo/shares")).shares.filter((s) => s.dashboard === "to_share");
+	assert.equal(listed.length, 1);
+	assert.ok(listed[0].expires_at && listed[0].expires_at > Date.now() + 6 * 86400000);
+	await click("Revoke", panel);
+	await until(() => $$("li", panel).length === 0, "the link gone from the list");
+	assert.equal(
+		(await server<Shares>("/api/games/demo/shares")).shares.some((s) => s.dashboard === "to_share"),
+		false,
+	);
+	await server("/api/games/demo/dashboards/to_share", { method: "DELETE" });
+});
+
+test("a dashboard saved as a template starts the same dashboard in another game", async () => {
+	const other = await server<Created>("/api/games", { method: "POST", body: { name: "Template target" } });
+	await open("#/g/demo/d/retention");
+	await loaded("Retention by first day");
+	await click("Save as template");
+	await until(() => /Saved as a template/.test(text($(".main"))), "the template saved");
+	const template = (await server<Templates>("/api/templates")).templates.find((t) => t.name === "Retention");
+	assert.ok(template, "the template is listed");
+
+	location.hash = `#/g/${other.id}/d/engagement`;
+	await until(() => text($(".head h1")) === "Engagement", "another game's dashboard");
+	await click("New from template");
+	const list = await until(() => $(".templates"), "the templates");
+	await click("Retention", list);
+	await until(() => new RegExp(`^#/g/${other.id}/d/d[a-z0-9]+$`).test(location.hash), "the new dashboard");
+	await until(() => text($(".head h1")) === "Retention", "named as the template");
+	const made = (await server<Boards>(`/api/games/${other.id}/dashboards`)).dashboards;
+	assert.equal(made.length, 1);
+	assert.deepEqual(made[0].layout, template.layout);
+	await server(`/api/templates/${template.id}`, { method: "DELETE" });
+});
+
 test("the Performance dashboard shows web vitals in milliseconds and seconds, and frame rate", async () => {
 	await open("#/g/demo/d/performance");
 	assert.equal(text($(".side [aria-current=page]")), "Performance");
@@ -1805,6 +1905,8 @@ test("on the public demo's address the app opens without signing in and shows ca
 		await click("Retention", $(".side"));
 		await loaded("Retention by first day");
 		assert.ok(control("Duplicate to customise") === undefined, "a dashboard cannot be copied");
+		for (const gone of ["Share link…", "Save as template", "New from template"])
+			assert.ok(control(gone) === undefined, `no "${gone}"`);
 		await click("Live", $(".side"));
 		await until(() => text($(".head h1")) === "Live", "the Live page");
 		await until(() => /playing|started|finished|completed|level/i.test(text($(".main"))), "players on the Live page");
