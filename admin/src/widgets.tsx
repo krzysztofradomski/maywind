@@ -214,7 +214,7 @@ function asTable(d: SeriesData | CurveData, label: (key: string) => string): Tab
 		],
 		rows: x
 			.map((v, i) => ({
-				x: d.kind === "series" && d.grain === "hour" ? String(v).replace("T", " ") + ":00" : String(v),
+				x: d.kind === "series" && d.grain === "hour" ? `${String(v).replace("T", " ")}:00` : String(v),
 				...Object.fromEntries(d.series.map((s) => [s.key, s.values[i]])),
 			}))
 			.reverse(),
