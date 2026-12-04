@@ -28,7 +28,6 @@ export type MetricDef = {
 	additive?: boolean; // daily values can be summed across days and across breakdown groups
 	// runs only with a saved funnel (funnel=<id>), with a start and a return event (start=<matcher>&back=<matcher>), or
 	// with the name of a numeric event field (field=<name>): it has no meaning without them
-	// a numeric field of the events (field=<name>, see NAME in sdk/wire.ts) joins them
 	needs?: "funnel" | "retention" | "field";
 	// can be charted by the hour (UTC) for ranges of up to 14 days: grain=hour
 	hourly?: true;

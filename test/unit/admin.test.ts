@@ -6,6 +6,7 @@ import {
 	addDays,
 	along,
 	type Bins,
+	binTable,
 	bucketLabel,
 	bucketTitle,
 	dayLabel,
@@ -172,5 +173,46 @@ test("a histogram metric has no breakdown, and the picker leaves out the one tha
 	assert.deepEqual(
 		spread.filter((m) => m.needs === "field").map((m) => m.id),
 		["field_value_dist"],
+	);
+});
+
+test("a histogram's table says the game's currency, shares add up to the bars shown, and the CSV keeps the numbers", () => {
+	const h: Bins = {
+		unit: "money",
+		scale: "linear",
+		median: 5,
+		p90: 9,
+		n: 100,
+		bins: [
+			{ from: 1, to: 5, n: 30 },
+			{ from: 5, to: 9, n: 10 },
+		],
+	};
+	const t = binTable(h, "EUR");
+	assert.equal(t.rows[0].range, "under €5.00");
+	assert.equal(t.rows[1].range, "€5.00 and over");
+	assert.ok(!JSON.stringify(t.rows).includes("$"));
+	assert.deepEqual(
+		t.rows.map((r) => r.share),
+		[75, 25],
+		"of the 40 values the bars hold, not of all 100",
+	);
+	assert.deepEqual(t.csv.rows[0], [1, 5, 30, 75]);
+	assert.deepEqual(t.csv.columns, ["From", "To", "Count", "Share (%)"]);
+	const counts = binTable(
+		{
+			...h,
+			unit: "count",
+			bins: [
+				{ from: 1, to: 2, n: 2 },
+				{ from: 2, to: 3, n: 1 },
+				{ from: 3, to: 4, n: 1 },
+			],
+		},
+		"USD",
+	);
+	assert.deepEqual(
+		counts.rows.map((r) => r.range),
+		["1", "2", "3 and over"],
 	);
 });

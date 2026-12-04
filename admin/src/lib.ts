@@ -385,3 +385,38 @@ export function along(h: Bins, v: number): number {
 	const into = scale === "log" && b.from > 0 && v > 0 ? Math.log(v / b.from) : v - b.from;
 	return (k + Math.max(0, Math.min(1, span > 0 ? into / span : 0.5))) / bins.length;
 }
+
+/** A histogram as a table: a label per bar and its share of the values the bars hold (not of all of them, when the
+ *  Worker only sorted the first ones). The first and last bars also hold what lies outside the 1st and 99th
+ *  percentile, so they read "under" and "and over". `csv` keeps the exact numbers. */
+export function binTable(h: Bins, currency: string) {
+	const shown = h.bins.reduce((n, b) => n + b.n, 0);
+	const last = h.bins.length - 1;
+	const whole = h.unit === "count";
+	const label = (b: Bins["bins"][number], i: number) => {
+		const f = (v: number) => fmt(v, h.unit, currency);
+		if (!last) return whole ? f(b.from) : b.from === b.to ? f(b.from) : `${f(b.from)} to ${f(b.to)}`;
+		if (i === last) return `${f(b.from)} and over`;
+		if (whole) return b.to - b.from === 1 ? f(b.from) : `${f(b.from)} to ${f(b.to - 1)}`;
+		return i === 0 ? `under ${f(b.to)}` : `${f(b.from)} to ${f(b.to)}`;
+	};
+	const share = (b: Bins["bins"][number]) => (shown ? Math.round((b.n / shown) * 1000) / 10 : null);
+	return {
+		columns: [
+			{ key: "range", title: "Range", unit: "text" as const },
+			{ key: "n", title: "Count", unit: "count" as const },
+			{ key: "share", title: "Share", unit: "percent" as const },
+		],
+		rows: h.bins.map(
+			(b, i): Record<string, string | number | null> => ({
+				range: label(b, i),
+				n: b.n,
+				share: share(b),
+			}),
+		),
+		csv: {
+			columns: ["From", "To", "Count", "Share (%)"],
+			rows: h.bins.map((b) => [b.from, b.to, b.n, share(b)]),
+		},
+	};
+}

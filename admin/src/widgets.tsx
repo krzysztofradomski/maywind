@@ -17,6 +17,7 @@ import {
 import {
 	addDays,
 	type Bins,
+	binTable,
 	copy,
 	csv,
 	entityColor,
@@ -136,22 +137,6 @@ type HistogramData = Bins & { kind: "histogram"; note?: string };
 type Data = SeriesData | CurveData | TableData | CohortData | HistogramData;
 
 const eventName = (m: Matcher) => m.name ?? (m.type === "session_start" ? "app launch" : `any ${m.type}`);
-
-// A histogram as a table: one row per bar, with the share of all values that fall in it.
-const binTable = (h: HistogramData) => ({
-	columns: [
-		{ key: "range", title: "Range", unit: "text" as const },
-		{ key: "n", title: "Count", unit: "count" as const },
-		{ key: "share", title: "Share", unit: "percent" as const },
-	],
-	rows: h.bins.map(
-		(b): Record<string, string | number | null> => ({
-			range: `${fmt(b.from, h.unit)} to ${fmt(b.to, h.unit)}`,
-			n: b.n,
-			share: h.n ? Math.round((b.n / h.n) * 1000) / 10 : null,
-		}),
-	),
-});
 
 export const widgetTitle = (spec: WidgetSpec, def: MetricDef) =>
 	spec.title ??
@@ -395,13 +380,8 @@ export function Widget({
 			);
 		}
 	} else if (data.kind === "histogram") {
-		const table = binTable(data);
-		download = () =>
-			csv(
-				table.columns.map((c) => c.title),
-				table.rows.map((row) => table.columns.map((c) => row[c.key])),
-				spec.metric,
-			);
+		const table = binTable(data, currency);
+		download = () => csv(table.csv.columns, table.csv.rows, spec.metric);
 		if (!data.n)
 			body = <div class="empty">Nothing recorded for this period{spec.event ? ` for “${spec.event}”` : ""}.</div>;
 		else if (viz === "table") body = <DataTable columns={table.columns} rows={table.rows} currency={currency} />;

@@ -967,7 +967,15 @@ test("no data gives n 0 and no bins", async () => {
 	])
 		assert.deepEqual(
 			await spread(g, m),
-			{ kind: "histogram", unit: (await spread(g, m)).unit, bins: [], median: null, p90: null, n: 0, scale: "linear" },
+			{
+				kind: "histogram",
+				unit: METRICS.find((d) => d.id === m)?.unit,
+				bins: [],
+				median: null,
+				p90: null,
+				n: 0,
+				scale: "linear",
+			},
 			m,
 		);
 	assert.equal((await spread(g, "field_value_dist", { field: "score" })).n, 0);
@@ -1083,4 +1091,34 @@ test("every value equal gives one bin", async () => {
 	const h = await spread(g, "session_length_dist");
 	assert.deepEqual(h.bins, [{ from: 7, to: 7, n: 3 }]);
 	assert.equal(h.median, 7);
+});
+
+test("counts get whole-number bins: attempts 1..3 give exactly 3 bins labelled 1, 2 and 3", async () => {
+	const g = await newGame("Attempts");
+	const t = now - HOUR;
+	const starts = (k: number) =>
+		Array.from({ length: k }, (_, i) => ({ type: "progress", name: "level-1", status: "start", ts: t + i }));
+	for (const [i, k] of [1, 1, 2, 3].entries()) await play(g.key, `install-w${i}`, starts(k));
+	const h = await spread(g, "attempts_per_stage_dist");
+	assert.deepEqual(h.bins, [
+		{ from: 1, to: 2, n: 2 },
+		{ from: 2, to: 3, n: 1 },
+		{ from: 3, to: 4, n: 1 },
+	]);
+});
+
+test("a count spanning more than 20 whole numbers gets bins a whole number wide", async () => {
+	const g = await newGame("Many attempts");
+	const t = now - HOUR;
+	for (let k = 1; k <= 45; k++)
+		await play(
+			g.key,
+			`install-x${k}`,
+			Array.from({ length: k }, (_, i) => ({ type: "progress", name: "level-1", status: "start", ts: t + i })),
+		);
+	const h = await spread(g, "attempts_per_stage_dist");
+	assert.equal(h.bins.length, 15);
+	assert.ok(h.bins.every((b) => b.to - b.from === 3 && Number.isInteger(b.from)));
+	assert.equal(h.bins[0].from, 1);
+	assert.equal(sum(h), 45);
 });

@@ -746,27 +746,37 @@ export async function histogram(
 				}
 			: {}),
 	};
-	if (hi <= lo) return { ...head, bins: [{ from: edge(lo), to: edge(hi), n: used }], scale: "linear" };
-	const log = lo > 0 && hi / lo > LOG_RATIO;
-	const edges = Array.from({ length: BINS + 1 }, (_, i) =>
-		log ? lo * (hi / lo) ** (i / BINS) : lo + ((hi - lo) * i) / BINS,
+	// Counts are whole numbers, so their bars are whole numbers wide ([1,2) holds the 1s): one per number up to 20 of
+	// them, else the narrowest whole width that fits in 20. Other units: equal widths, or equal ratios on a log scale.
+	const whole = unit === "count";
+	if (!whole && hi <= lo) return { ...head, bins: [{ from: edge(lo), to: edge(hi), n: used }], scale: "linear" };
+	const log = !whole && lo > 0 && hi / lo > LOG_RATIO;
+	const width = whole ? Math.max(1, Math.ceil((Math.floor(hi) - Math.ceil(lo) + 1) / BINS)) : 0;
+	const bars = whole ? Math.ceil((Math.floor(hi) - Math.ceil(lo) + 1) / width) : BINS;
+	const edges = Array.from({ length: bars + 1 }, (_, i) =>
+		whole ? Math.ceil(lo) + i * width : log ? lo * (hi / lo) ** (i / BINS) : lo + ((hi - lo) * i) / BINS,
 	);
-	edges[0] = lo;
-	edges[BINS] = hi;
+	if (!whole) {
+		edges[0] = lo;
+		edges[BINS] = hi;
+	}
 	// A value's bin is found by walking the inner edges, so SQLite needs no ln or floor. The edges are numbers of ours,
 	// bound by name like every other value. GROUP BY 1: the position, as ev has columns of many names.
-	const inner = edges.slice(1, BINS);
+	const inner = edges.slice(1, bars);
+	const shown = (v: number) => (whole ? v : edge(v));
+	if (!inner.length)
+		return { ...head, bins: [{ from: shown(edges[0]), to: shown(edges[1]), n: used }], scale: "linear" };
 	const counts = await q<{ bin: number; n: number }>(
 		c,
-		`${base} SELECT CASE ${inner.map((_, i) => `WHEN v < :hist_e${i} THEN ${i}`).join(" ")} ELSE ${BINS - 1} END AS bin, COUNT(*) AS n
+		`${base} SELECT CASE ${inner.map((_, i) => `WHEN v < :hist_e${i} THEN ${i}`).join(" ")} ELSE ${bars - 1} END AS bin, COUNT(*) AS n
      FROM s GROUP BY 1`,
 		{ ...more, hist_rows: rows, ...Object.fromEntries(inner.map((e, i) => [`hist_e${i}`, e])) },
 	);
-	const n = Array<number>(BINS).fill(0);
+	const n = Array<number>(bars).fill(0);
 	for (const r of counts) n[Number(r.bin)] = Number(r.n);
 	return {
 		...head,
-		bins: n.map((count, i) => ({ from: edge(edges[i]), to: edge(edges[i + 1]), n: count })),
+		bins: n.map((count, i) => ({ from: shown(edges[i]), to: shown(edges[i + 1]), n: count })),
 		scale: log ? "log" : "linear",
 	};
 }

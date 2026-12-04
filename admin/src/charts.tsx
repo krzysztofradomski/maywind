@@ -570,7 +570,8 @@ export function Histogram({
 	const band = iw / Math.max(1, n);
 	const ys = (v: number) => pad.t + ih - (v / top) * ih;
 	const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => t * top);
-	const share = (count: number) => (data.n ? `${Math.round((count / data.n) * 1000) / 10}%` : "0%");
+	const shown = bins.reduce((sum, b) => sum + b.n, 0);
+	const share = (count: number) => (shown ? `${Math.round((count / shown) * 1000) / 10}%` : "0%");
 	const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(iw / 78))));
 	const medianAt = data.median === null || !n ? null : pad.l + along(data, data.median) * iw;
 	const tipRight = hover !== null && pad.l + (hover + 0.5) * band > w * 0.6;
@@ -627,7 +628,11 @@ export function Histogram({
 					{medianAt !== null && (
 						<g class="flag">
 							<line x1={medianAt} x2={medianAt} y1={pad.t - 4} y2={pad.t + ih} />
-							<text x={medianAt + 4} y={pad.t - 6}>
+							<text
+								x={medianAt > pad.l + iw * 0.7 ? medianAt - 4 : medianAt + 4}
+								y={pad.t - 6}
+								text-anchor={medianAt > pad.l + iw * 0.7 ? "end" : "start"}
+							>
 								median {fmt(data.median, unit, currency, true)}
 							</text>
 						</g>
