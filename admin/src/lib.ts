@@ -3,6 +3,7 @@ import { createContext } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import type { Dim, Unit } from "../../src/catalogue.ts";
 import { can, canAddGames, type Principal } from "../../src/roles.ts";
+import type { SegmentDef } from "../../src/segments.ts";
 
 export { can, canAddGames };
 
@@ -77,6 +78,30 @@ export function useApi<T>(path: string | null, refreshMs = 0) {
 		stale: state.loading && data !== null,
 		reload: () => setTick((t) => t + 1),
 	};
+}
+
+// Fetches every path in the list, together, and refetches when the list changes. For a chart that asks the same
+// question several ways (one per compared segment); an empty list fetches nothing.
+export function useApis<T>(paths: string[]) {
+	const key = paths.join("\n");
+	const [state, set] = useState<{ key: string; data: T[] | null; error: string | null }>({
+		key: "",
+		data: null,
+		error: null,
+	});
+	useEffect(() => {
+		if (!paths.length) return;
+		let alive = true;
+		Promise.all(paths.map((p) => api<T>(p))).then(
+			(data) => alive && set({ key, data, error: null }),
+			(e: Error) => alive && set({ key, data: null, error: e.message }),
+		);
+		return () => {
+			alive = false;
+		};
+	}, [key]);
+	const mine = state.key === key && paths.length > 0;
+	return { data: mine ? state.data : null, error: mine ? state.error : null, loading: !mine && paths.length > 0 };
 }
 
 export function useSize<T extends HTMLElement>() {
@@ -234,7 +259,14 @@ export type Filters = {
 	version: string;
 	country: string;
 	compare: boolean;
+	/** A saved segment's id: every chart and headline shows only its installs. "" for all installs. */
+	segment: string;
+	/** The saved segments compared side by side, up to four; null when not comparing. */
+	segments: string[] | null;
 };
+/** The most segments compared side by side: one series each. */
+export const MAX_COMPARED = 4;
+export type SavedSegment = { id: string; name: string; def: SegmentDef; updated_at: number };
 export type WidgetSpec = {
 	metric: string;
 	viz?: string;
@@ -242,6 +274,10 @@ export type WidgetSpec = {
 	dim?: Dim | null;
 	event?: string | null;
 	title?: string;
+	/** A saved segment's id: the widget always shows only those installs. */
+	segment?: string;
+	/** Set by the server when that segment no longer exists: the widget runs unsegmented and says "segment deleted". */
+	segment_deleted?: boolean;
 };
 export type Dashboard = { id: string; name: string; layout: WidgetSpec[]; position?: number };
 
@@ -266,6 +302,8 @@ export type App = {
 	setFilters: (f: Partial<Filters>) => void;
 	dashboards: Dashboard[];
 	reloadDashboards: () => void;
+	segments: SavedSegment[];
+	reloadSegments: () => void;
 	demoId: string;
 	// A visitor on the public demo: the demo game, read only, and nothing that changes it.
 	viewer: boolean;
@@ -284,8 +322,15 @@ export function range(f: Filters): { from: string; to: string } {
 
 export function query(f: Filters, extra: Record<string, string | null | undefined> = {}): string {
 	const p = new URLSearchParams(range(f));
-	const segments = { platform: f.platform, runtime: f.runtime, version: f.version, country: f.country };
-	for (const [k, v] of Object.entries({ ...segments, ...extra })) if (v) p.set(k, v);
+	const picked = {
+		platform: f.platform,
+		runtime: f.runtime,
+		version: f.version,
+		country: f.country,
+		segment: f.segment,
+	};
+	// extra wins, an empty value included: { segment: "" } asks for all installs whatever the filter bar says.
+	for (const [k, v] of Object.entries({ ...picked, ...extra })) if (v) p.set(k, v);
 	return p.toString();
 }
 

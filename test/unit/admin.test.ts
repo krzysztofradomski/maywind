@@ -41,7 +41,16 @@ test("numbers read the way a person would say them", () => {
 });
 
 test("filters become the query the API expects", () => {
-	const f = { days: 7, platform: "ios", runtime: "app", version: "", country: "DE", compare: false };
+	const f = {
+		days: 7,
+		platform: "ios",
+		runtime: "app",
+		version: "",
+		country: "DE",
+		compare: false,
+		segment: "",
+		segments: null,
+	};
 	const r = range(f);
 	assert.equal(r.to, new Date().toISOString().slice(0, 10));
 	assert.equal(r.from, addDays(r.to, -6), "seven days includes today");
@@ -56,6 +65,11 @@ test("filters become the query the API expects", () => {
 		{ from: "2026-01-01", to: "2026-01-31" },
 		"an explicit range wins",
 	);
+	// The filter bar's segment goes along; a widget's own segment replaces it, and "" asks for all installs.
+	const payers = { ...f, segment: "payers" };
+	assert.equal(new URLSearchParams(query(payers)).get("segment"), "payers");
+	assert.equal(new URLSearchParams(query(payers, { segment: "whales" })).get("segment"), "whales");
+	assert.equal(new URLSearchParams(query(payers, { segment: "" })).get("segment"), null);
 });
 
 test("every built-in dashboard widget names a real metric, a breakdown it supports and a width that fits", () => {

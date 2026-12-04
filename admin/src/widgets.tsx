@@ -10,10 +10,12 @@ import {
 	csv,
 	entityColor,
 	fmt,
+	MAX_COMPARED,
 	query,
 	range,
 	seriesName,
 	useApi,
+	useApis,
 	useApp,
 	type WidgetSpec,
 } from "./lib.ts";
@@ -45,6 +47,7 @@ const PATHS: Record<string, string> = {
 	out: "M15 4h4v16h-4M10 8l-4 4 4 4m-4-4h11",
 	edit: "M4 20h4L19 9l-4-4L4 16v4Z",
 	bolt: "M13 3 5 14h6l-1 7 8-11h-6l1-7Z",
+	people: "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-6 9a6 6 0 0 1 12 0m2-9a3 3 0 1 0 0-6m4 15a6 6 0 0 0-4-5.6",
 };
 export function Code({ text, focus = false }: { text: string; focus?: boolean }) {
 	const [done, setDone] = useState(false);
@@ -180,6 +183,14 @@ export function Delta({
 	);
 }
 
+// Several answers to one question, one per compared segment, as one chart: each answer's line, named by its segment.
+function sideBySide(answers: (SeriesData | CurveData)[], names: string[]): SeriesData | CurveData {
+	const series = answers.map((a, i) => ({ key: names[i], values: a.series[0]?.values ?? [] }));
+	const first = answers[0];
+	// A headline belongs to one segment, so the combined chart has none.
+	return first.kind === "series" ? { ...first, series, total: null, note: undefined } : { ...first, series };
+}
+
 function asTable(d: SeriesData | CurveData, name: string): TableData {
 	const x = d.kind === "series" ? d.days : d.x;
 	return {
@@ -208,17 +219,30 @@ export function Widget({
 		drop: (from: number) => void;
 	};
 }) {
-	const { game, filters } = useApp();
+	const { game, filters, segments } = useApp();
 	const def = METRIC[spec.metric];
 	const [about, setAbout] = useState(false);
 	const [asRows, setAsRows] = useState(false);
 	const [over, setOver] = useState(false);
 	const base = game && def ? `/games/${game.id}/metrics/${spec.metric}` : null;
-	const extra = { dim: spec.dim ?? undefined, event: spec.event ?? undefined };
-	const { data, error, stale, loading } = useApi<Data>(base && `${base}?${query(filters, extra)}`);
+	// A widget's own segment wins over the filter bar's. One that was deleted leaves the widget showing all installs.
+	const own = spec.segment ? { segment: spec.segment_deleted ? "" : spec.segment } : {};
+	const extra = { dim: spec.dim ?? undefined, event: spec.event ?? undefined, ...own };
+	// Comparing segments draws a line chart (one series over days, or a curve) once per segment, one line each.
+	const oneLine = def?.kind === "curve" || (def?.kind === "series" && !spec.dim);
+	const compared = !spec.segment && oneLine ? (filters.segments ?? []).slice(0, MAX_COMPARED) : [];
+	const one = useApi<Data>(base && !compared.length ? `${base}?${query(filters, extra)}` : null);
+	const many = useApis<SeriesData | CurveData>(
+		base ? compared.map((id) => `${base}?${query(filters, { ...extra, segment: id })}`) : [],
+	);
+	const nameOf = (id: string) => segments.find((s) => s.id === id)?.name ?? id;
+	const data: Data | null = compared.length ? many.data && sideBySide(many.data, compared.map(nameOf)) : one.data;
+	const error = compared.length ? many.error : one.error;
+	const loading = compared.length ? many.loading : one.loading;
+	const stale = !compared.length && one.stale;
 	const r = range(filters);
 	const span = Math.round((Date.parse(r.to) - Date.parse(r.from)) / 86400000) + 1;
-	const wantCompare = filters.compare && def?.kind === "series" && !spec.dim;
+	const wantCompare = filters.compare && def?.kind === "series" && !spec.dim && !compared.length;
 	const prev = useApi<SeriesData>(
 		base && wantCompare
 			? `${base}?${query({ ...filters, from: addDays(r.from, -span), to: addDays(r.from, -1) }, extra)}`
@@ -233,7 +257,9 @@ export function Widget({
 
 	const title = widgetTitle(spec, def);
 	const currency = game?.meta.money[0] ?? "USD";
-	const viz = asRows ? "table" : (spec.viz ?? defaultViz(def, spec));
+	const chosen = spec.viz ?? defaultViz(def, spec);
+	// Segments side by side are lines: an area under one of them would read as a total, and a big number has one series.
+	const viz = asRows ? "table" : compared.length && (chosen === "area" || chosen === "number") ? "line" : chosen;
 	const colorFor = (key: string) => entityColor(spec.dim, key);
 
 	let body: ComponentChildren = null,
@@ -417,6 +443,13 @@ export function Widget({
 			{data && data.kind === "series" && data.note && (
 				<p class="muted" style={{ fontSize: "12px", marginTop: "6px" }}>
 					{data.note}
+				</p>
+			)}
+			{spec.segment && (
+				<p class="muted" style={{ fontSize: "12px", marginTop: "6px" }}>
+					{spec.segment_deleted
+						? "Segment deleted: this chart shows all installs."
+						: `Only installs in ${nameOf(spec.segment)}.`}
 				</p>
 			)}
 		</section>

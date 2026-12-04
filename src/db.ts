@@ -17,7 +17,8 @@ const SCOPE = [
 	"health AS (SELECT * FROM ingest_health WHERE project_id = ?1)",
 ].join(", ");
 // Every table keyed by project_id. The read guard and eraseProject both come from this list: add a new table here.
-// Deployment-wide tables users, invites, api_tokens and audit are refused by the read guard but not erased with a game.
+// Deployment-wide tables users, invites, api_tokens, audit and dashboard_templates are refused by the read guard but
+// not erased with a game.
 const PROJECT_TABLES = [
 	"events",
 	"install_log",
@@ -26,9 +27,16 @@ const PROJECT_TABLES = [
 	"configs",
 	"dashboards",
 	"ingest_health",
+	"segments",
+	"funnels",
+	"error_groups",
+	"shares",
 ] as const;
+// What a reset keeps: the game's own arrangements (dashboards, saved segments and funnels, the links that share a
+// dashboard). Everything recorded, and everything derived from it (error groups), goes.
+const KEPT_ON_RESET: readonly string[] = ["dashboards", "segments", "funnels", "shares"];
 const FORBIDDEN = new RegExp(
-	`\\b(${PROJECT_TABLES.join("|")}|projects|users|invites|api_tokens|audit|sqlite_\\w*|attach|pragma)\\b|;`,
+	`\\b(${PROJECT_TABLES.join("|")}|projects|users|invites|api_tokens|audit|dashboard_templates|sqlite_\\w*|attach|pragma)\\b|;`,
 	"i",
 );
 
@@ -78,11 +86,11 @@ export const liveConfigKey = (projectId: string) => `cfg:${projectId}`;
 
 // Removes a project and everything stored for it, in D1 and KV. Its key stops working within minutes (the edge caches
 // key lookups), and append writes nothing for it from the moment it is gone.
-// `reset` empties it instead: what was recorded and tuned goes, the game, its key and its dashboards stay.
+// `reset` empties it instead: what was recorded and tuned goes; the game, its key and what KEPT_ON_RESET names stay.
 export async function eraseProject(db: D1Database, keys: KVNamespace, id: string, { reset = false } = {}) {
 	const row = await getProject(db, id);
 	await db.batch([
-		...PROJECT_TABLES.filter((t) => !(reset && t === "dashboards")).map((t) =>
+		...PROJECT_TABLES.filter((t) => !(reset && KEPT_ON_RESET.includes(t))).map((t) =>
 			db.prepare(`DELETE FROM ${t} WHERE project_id = ?`).bind(id),
 		),
 		...(reset ? [] : [db.prepare("DELETE FROM projects WHERE id = ?").bind(id)]),

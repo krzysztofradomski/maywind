@@ -1,0 +1,540 @@
+// The Segments page: a game's saved segments, and a rule builder for one. Each rule is a row of selects and inputs.
+// The count under the rules is the Worker's answer for exactly what is on screen, so a rule it can't use says why.
+// What other tools call behavioural cohorts are segments here: did, did_not, spent and field rules pick installs by
+// what they did, and the cohort heatmap or retention curve narrowed by one (or compared across several) shows them.
+import type { ComponentChildren } from "preact";
+import { useEffect, useState } from "preact/hooks";
+import { STATUS } from "../../sdk/wire.ts";
+import type { Matcher, Rule, SegmentDef } from "../../src/segments.ts";
+import { api, can, fmt, principal, type SavedSegment, useApi, useApp } from "./lib.ts";
+import { Icon } from "./widgets.tsx";
+
+type Kind = Rule["kind"];
+const KINDS: [Kind, string][] = [
+	["attr", "Platform, runtime, version or country"],
+	["first_seen", "First seen"],
+	["did", "Did something"],
+	["did_not", "Never did something"],
+	["spent", "Spent"],
+	["field", "Did something with a field value"],
+];
+const TYPES: [Matcher["type"], string][] = [
+	["progress", "Stage progress"],
+	["design", "Custom event"],
+	["business", "Purchase"],
+	["resource", "Currency earned or spent"],
+	["ad", "Ad"],
+	["error", "Error"],
+];
+// A new rule of each kind, ready to edit.
+const FRESH: { [K in Kind]: Extract<Rule, { kind: K }> } = {
+	attr: { kind: "attr", attr: "platform", op: "is", values: [] },
+	first_seen: { kind: "first_seen", within_days: 7 },
+	did: { kind: "did", event: { type: "progress" } },
+	did_not: { kind: "did_not", event: { type: "error" } },
+	spent: { kind: "spent", op: ">=", amount: 0.01 },
+	field: { kind: "field", event: { type: "design" }, field: "", op: "=", value: "" },
+};
+// The two rules whose meaning is easy to get wrong, in plain words (R3-12).
+const WITHIN = "Days are counted back from the last day of the chart's period.";
+const UNCONVERTED = "Without a currency, amounts in different currencies are added up as they are, without conversion.";
+
+const num = (v: string) => (v.trim() === "" ? undefined : Number(v));
+const slug = (name: string) =>
+	name
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "_")
+		.replace(/^_+|_+$/g, "")
+		.slice(0, 40) || "segment";
+
+type Draft = { id: string | null; name: string; def: SegmentDef; edited: boolean };
+const draftOf = (s: SavedSegment): Draft => ({ id: s.id, name: s.name, def: s.def, edited: false });
+
+function Text({
+	label,
+	value,
+	set,
+	off,
+	type = "text",
+	width = 110,
+	placeholder,
+}: {
+	label: string;
+	value: string | number | undefined;
+	set: (v: string) => void;
+	off: boolean;
+	type?: "text" | "number" | "date";
+	width?: number;
+	placeholder?: string;
+}) {
+	const common = {
+		class: "input",
+		"aria-label": label,
+		title: label,
+		placeholder: placeholder ?? label,
+		style: { width: `${width}px` },
+		value: value === undefined ? "" : String(value),
+		disabled: off,
+		onInput: (e: { currentTarget: HTMLInputElement }) => set(e.currentTarget.value),
+	};
+	// Preact types an input by its type, so each type is written out.
+	return type === "number" ? (
+		<input type="number" {...common} />
+	) : type === "date" ? (
+		<input type="date" {...common} />
+	) : (
+		<input type="text" {...common} />
+	);
+}
+
+function Pick<T extends string>({
+	label,
+	value,
+	options,
+	set,
+	off,
+}: {
+	label: string;
+	value: T;
+	options: [T, string][];
+	set: (v: T) => void;
+	off: boolean;
+}) {
+	return (
+		<select
+			class="select"
+			aria-label={label}
+			title={label}
+			value={value}
+			disabled={off}
+			onChange={(e) => set(e.currentTarget.value as T)}
+		>
+			{options.map(([v, text]) => (
+				<option key={v} value={v}>
+					{text}
+				</option>
+			))}
+		</select>
+	);
+}
+
+function EventPick({ event, set, off }: { event: Matcher; set: (m: Matcher) => void; off: boolean }) {
+	const statuses = (STATUS as Record<string, readonly string[] | undefined>)[event.type];
+	return (
+		<>
+			<Pick label="Event type" value={event.type} options={TYPES} off={off} set={(type) => set({ type })} />
+			<Text
+				label="Event name"
+				width={190}
+				placeholder={
+					event.type === "error" ? "Any message, or a prefix ending in *" : "Any name, or a prefix like level-*"
+				}
+				value={event.name}
+				off={off}
+				set={(name) => set({ ...event, name: name || undefined })}
+			/>
+			{statuses && (
+				<Pick
+					label="Status"
+					value={event.status ?? ""}
+					options={[["", "any status"], ...statuses.map((s): [string, string] => [s, s])]}
+					off={off}
+					set={(status) => set({ ...event, status: status || undefined })}
+				/>
+			)}
+		</>
+	);
+}
+
+function RuleRow({
+	rule,
+	n,
+	set,
+	remove,
+	off,
+}: {
+	rule: Rule;
+	n: number;
+	set: (r: Rule) => void;
+	remove: () => void;
+	off: boolean;
+}) {
+	let fields: ComponentChildren = null,
+		hint = "";
+	switch (rule.kind) {
+		case "attr":
+			fields = (
+				<>
+					<Pick
+						label="Attribute"
+						value={rule.attr}
+						options={[
+							["platform", "platform"],
+							["runtime", "runtime"],
+							["version", "version"],
+							["country", "country"],
+						]}
+						off={off}
+						set={(attr) => set({ ...rule, attr })}
+					/>
+					<Pick
+						label="Operator"
+						value={rule.op}
+						options={[
+							["is", "is"],
+							["is_not", "is not"],
+						]}
+						off={off}
+						set={(op) => set({ ...rule, op })}
+					/>
+					<Text
+						label="Values"
+						width={200}
+						placeholder="windows, linux"
+						value={rule.values.join(", ")}
+						off={off}
+						set={(v) =>
+							set({
+								...rule,
+								values: v
+									.split(",")
+									.map((x) => x.trim())
+									.filter(Boolean),
+							})
+						}
+					/>
+				</>
+			);
+			break;
+		case "first_seen":
+			hint = WITHIN;
+			fields = (
+				<>
+					<Text
+						label="Within days"
+						type="number"
+						width={90}
+						value={rule.within_days}
+						off={off}
+						set={(v) => set({ ...rule, within_days: num(v) })}
+					/>
+					<Text
+						label="First seen from"
+						type="date"
+						width={150}
+						value={rule.from}
+						off={off}
+						set={(v) => set({ ...rule, from: v || undefined })}
+					/>
+					<Text
+						label="First seen to"
+						type="date"
+						width={150}
+						value={rule.to}
+						off={off}
+						set={(v) => set({ ...rule, to: v || undefined })}
+					/>
+				</>
+			);
+			break;
+		case "did":
+			hint = WITHIN;
+			fields = (
+				<>
+					<EventPick event={rule.event} off={off} set={(event) => set({ ...rule, event })} />
+					<Text
+						label="At least"
+						type="number"
+						width={80}
+						value={rule.min}
+						off={off}
+						set={(v) => set({ ...rule, min: num(v) })}
+					/>
+					<Text
+						label="At most"
+						type="number"
+						width={80}
+						value={rule.max}
+						off={off}
+						set={(v) => set({ ...rule, max: num(v) })}
+					/>
+					<Text
+						label="Within days"
+						type="number"
+						width={90}
+						value={rule.within_days}
+						off={off}
+						set={(v) => set({ ...rule, within_days: num(v) })}
+					/>
+				</>
+			);
+			break;
+		case "did_not":
+			hint = WITHIN;
+			fields = (
+				<>
+					<EventPick event={rule.event} off={off} set={(event) => set({ ...rule, event })} />
+					<Text
+						label="Within days"
+						type="number"
+						width={90}
+						value={rule.within_days}
+						off={off}
+						set={(v) => set({ ...rule, within_days: num(v) })}
+					/>
+				</>
+			);
+			break;
+		case "spent":
+			hint = UNCONVERTED;
+			fields = (
+				<>
+					<Pick
+						label="Comparison"
+						value={rule.op}
+						options={[
+							[">=", "at least"],
+							["<", "less than"],
+						]}
+						off={off}
+						set={(op) => set({ ...rule, op })}
+					/>
+					<Text
+						label="Amount"
+						type="number"
+						width={90}
+						value={rule.amount}
+						off={off}
+						set={(v) => set({ ...rule, amount: Number(v) })}
+					/>
+					<Text
+						label="Currency"
+						width={90}
+						placeholder="any currency"
+						value={rule.currency}
+						off={off}
+						set={(v) => set({ ...rule, currency: v.trim().toUpperCase() || undefined })}
+					/>
+				</>
+			);
+			break;
+		case "field":
+			hint = "A value of digits is compared as a number; > and < match only fields that hold numbers.";
+			fields = (
+				<>
+					<EventPick event={rule.event} off={off} set={(event) => set({ ...rule, event })} />
+					<Text label="Field" width={120} value={rule.field} off={off} set={(field) => set({ ...rule, field })} />
+					<Pick
+						label="Comparison"
+						value={rule.op}
+						options={[
+							["=", "="],
+							["!=", "≠"],
+							[">", ">"],
+							["<", "<"],
+						]}
+						off={off}
+						set={(op) => set({ ...rule, op })}
+					/>
+					<Text
+						label="Value"
+						width={120}
+						value={rule.value}
+						off={off}
+						set={(v) => set({ ...rule, value: /^-?\d+(\.\d+)?$/.test(v.trim()) ? Number(v) : v })}
+					/>
+				</>
+			);
+	}
+	return (
+		<fieldset class="rule" aria-label={`Rule ${n}`}>
+			<Pick label="Kind" value={rule.kind} options={KINDS} off={off} set={(kind) => set(FRESH[kind])} />
+			{fields}
+			{!off && (
+				<button type="button" class="tool" title="Remove rule" onClick={remove}>
+					<Icon name="x" />
+				</button>
+			)}
+			{hint && <small class="muted">{hint}</small>}
+		</fieldset>
+	);
+}
+
+// The Worker's count for the rules on screen: a saved segment by id until it is edited, then the rules themselves.
+function Count({ gameId, draft }: { gameId: string; draft: Draft }) {
+	const path =
+		draft.id && !draft.edited
+			? `/games/${gameId}/segment-count?segment=${encodeURIComponent(draft.id)}`
+			: `/games/${gameId}/segment-count?seg=${encodeURIComponent(JSON.stringify(draft.def))}`;
+	// Typing changes the rules at every key: ask once it pauses.
+	const [asked, setAsked] = useState(path);
+	useEffect(() => {
+		const t = setTimeout(() => setAsked(path), 250);
+		return () => clearTimeout(t);
+	}, [path]);
+	const { data, error, stale } = useApi<{ installs: number }>(asked);
+	return (
+		<p class={`segcount${stale ? " stale" : ""}`} aria-live="polite">
+			{error
+				? `Can't count these rules: ${error}`
+				: data
+					? `${fmt(data.installs, "count")} installs played in the last 30 days and match.`
+					: "Counting…"}
+		</p>
+	);
+}
+
+export function SegmentsPage() {
+	const { game, me, viewer, segments, reloadSegments, reloadDashboards } = useApp();
+	const edit = !viewer && !!me && can(principal(me), "analyse", game?.id);
+	const [draft, setDraft] = useState<Draft | null>(null);
+	const [gone, setGone] = useState<string | null>(null);
+	const [problem, setProblem] = useState("");
+	const [busy, setBusy] = useState(false);
+	// Shows the first saved segment until another is picked or a new one started.
+	useEffect(() => {
+		if (draft) return;
+		const first = segments.find((s) => s.id !== gone);
+		if (first) setDraft(draftOf(first));
+	}, [segments, draft, gone]);
+	if (!game) return null;
+
+	const change = (d: Partial<Draft>) => draft && setDraft({ ...draft, ...d, edited: true });
+	const setRules = (rules: Rule[]) => draft && change({ def: { ...draft.def, rules } });
+	const save = async () => {
+		if (!draft) return;
+		let id = draft.id ?? slug(draft.name);
+		for (let k = 2; !draft.id && segments.some((s) => s.id === id); k++) id = `${slug(draft.name).slice(0, 36)}_${k}`;
+		setBusy(true);
+		setProblem("");
+		try {
+			await api(`/games/${game.id}/segments/${id}`, { method: "PUT", body: { name: draft.name, def: draft.def } });
+			setDraft({ ...draft, id, edited: false });
+			reloadSegments();
+		} catch (e) {
+			setProblem((e as Error).message);
+		} finally {
+			setBusy(false);
+		}
+	};
+	const remove = async () => {
+		if (!draft?.id || !confirm(`Delete the segment “${draft.name}”? Charts that use it will show all installs.`))
+			return;
+		await api(`/games/${game.id}/segments/${draft.id}`, { method: "DELETE" });
+		setGone(draft.id);
+		setDraft(null);
+		reloadSegments();
+		reloadDashboards(); // their widgets learn the segment is gone
+	};
+
+	return (
+		<>
+			<div class="head">
+				<div>
+					<h1>Segments</h1>
+					<p class="sub">
+						A segment picks installs by rules. Pick one in the filter bar to narrow every chart to it, or compare up to
+						four side by side.
+					</p>
+				</div>
+				<div class="actions">
+					{edit && (
+						<button
+							type="button"
+							class="btn"
+							onClick={() => {
+								setProblem("");
+								setDraft({ id: null, name: "", def: { match: "all", rules: [FRESH.attr] }, edited: true });
+							}}
+						>
+							<Icon name="plus" />
+							New segment
+						</button>
+					)}
+				</div>
+			</div>
+			{!draft ? (
+				<div class="panel">
+					<h2>No saved segments yet</h2>
+					<p>
+						Payers on Windows, installs that finished the tutorial this week, players who never saw an ad: a segment
+						narrows every chart to the installs its rules pick.
+					</p>
+				</div>
+			) : (
+				<div class="segpage">
+					<nav class="seglist" aria-label="Saved segments">
+						{segments
+							.filter((s) => s.id !== gone)
+							.map((s) => (
+								<button
+									type="button"
+									key={s.id}
+									class="nav"
+									aria-current={draft.id === s.id ? "page" : undefined}
+									onClick={() => setDraft(draftOf(s))}
+								>
+									<Icon name="people" />
+									{s.name}
+								</button>
+							))}
+					</nav>
+					<div class="panel">
+						<label class="field">
+							<span>Name</span>
+							<input
+								class="input"
+								aria-label="Segment name"
+								value={draft.name}
+								disabled={!edit}
+								onInput={(e) => change({ name: e.currentTarget.value })}
+							/>
+						</label>
+						<div class="rules">
+							<Pick
+								label="Match"
+								value={draft.def.match}
+								options={[
+									["all", "Installs that match every rule"],
+									["any", "Installs that match any rule"],
+								]}
+								off={!edit}
+								set={(match) => change({ def: { ...draft.def, match } })}
+							/>
+							{draft.def.rules.map((r, i) => (
+								<RuleRow
+									key={i} // rules have no id: a row is its place in the list
+									rule={r}
+									n={i + 1}
+									off={!edit}
+									set={(next) => setRules(draft.def.rules.map((x, k) => (k === i ? next : x)))}
+									remove={() => setRules(draft.def.rules.filter((_, k) => k !== i))}
+								/>
+							))}
+							{edit && draft.def.rules.length < 10 && (
+								<button type="button" class="btn quiet" onClick={() => setRules([...draft.def.rules, FRESH.attr])}>
+									<Icon name="plus" />
+									Add a rule
+								</button>
+							)}
+						</div>
+						<Count gameId={game.id} draft={draft} />
+						{problem && <p class="err">{problem}</p>}
+						{edit && (
+							<div class="row">
+								<button type="button" class="btn primary" disabled={busy || !draft.name.trim()} onClick={save}>
+									Save segment
+								</button>
+								{draft.id && (
+									<button type="button" class="btn quiet danger" onClick={remove}>
+										Delete
+									</button>
+								)}
+							</div>
+						)}
+					</div>
+				</div>
+			)}
+		</>
+	);
+}

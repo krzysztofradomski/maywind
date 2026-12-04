@@ -1,4 +1,5 @@
 // One table names every API route and the action needed before its handler runs.
+import { NAME } from "../sdk/wire.ts";
 import * as api from "./api.ts";
 import { audit, listAudit } from "./audit.ts";
 import { type Action, authenticate, can, type Principal, seesGame } from "./auth.ts";
@@ -31,6 +32,10 @@ export type Route = RouteInfo &
 		| { need: Action; handler: (c: RouteCtx) => Promise<Response> }
 	);
 
+const segmentQuery = {
+	segment: "Narrow to the installs a saved segment matches: its id. An id this game has no segment for answers 404.",
+	seg: 'Narrow to the installs a segment definition matches, sent as JSON of at most 2 KB, like {"match":"all","rules":[...]}. Not with segment.',
+};
 const metricQuery = {
 	from: "First day, YYYY-MM-DD; defaults to 29 days before to.",
 	to: "Last day, YYYY-MM-DD; defaults to today. The range is at most a year.",
@@ -40,6 +45,7 @@ const metricQuery = {
 	country: "Filter by two-letter country code.",
 	dim: "Breakdown: platform, runtime, version, country, name, status or item, where the metric supports it.",
 	event: "Event name, exact or a prefix ending in *; up to 200 characters.",
+	...segmentQuery,
 };
 
 export const ROUTES: Route[] = [
@@ -246,6 +252,41 @@ export const ROUTES: Route[] = [
 		handler: (c) => api.deleteDashboard(c),
 	},
 	{
+		method: "GET",
+		path: "/games/:game/segments",
+		need: "read",
+		summary: "List saved segments.",
+		handler: (c) => api.segments(c),
+	},
+	{
+		method: "PUT",
+		path: "/games/:game/segments/:segment",
+		body: {
+			name: "Segment name, up to 80 characters.",
+			def: 'Definition: { "match": "all" or "any", "rules": [...] } with 1 to 10 rules of kind attr, first_seen, did, did_not, spent or field.',
+		},
+		need: "analyse",
+		summary: "Save a segment.",
+		audit: "segment.save",
+		handler: (c) => api.saveSegment(c),
+	},
+	{
+		method: "DELETE",
+		path: "/games/:game/segments/:segment",
+		need: "analyse",
+		summary: "Delete a saved segment. Dashboard widgets that use it show all installs.",
+		audit: "segment.delete",
+		handler: (c) => api.deleteSegment(c),
+	},
+	{
+		method: "GET",
+		path: "/games/:game/segment-count",
+		query: segmentQuery,
+		need: "read",
+		summary: "Count the installs a segment matches among those that played in the last 30 days.",
+		handler: (c) => api.segmentCount(c),
+	},
+	{
 		method: "PUT",
 		path: "/games/:game/config",
 		body: {
@@ -341,13 +382,14 @@ function match(pattern: string, path: string): Record<string, string> | null {
 			continue;
 		}
 		const key = segment.slice(1);
-		// Experiment ids historically allow slashes; metric suffixes also reach the metric engine unchanged.
-		const tail = i === template.length - 1 && (key === "experiment" || key === "metric");
+		// Experiment and segment ids allow slashes (they are NAMEs); metric suffixes also reach the metric engine unchanged.
+		const tail = i === template.length - 1 && (key === "experiment" || key === "metric" || key === "segment");
 		const value = tail ? parts.slice(i).join("/") : parts[i];
 		if (!value) return null;
 		if (key === "game" && !/^[A-Za-z0-9_-]{1,64}$/.test(value)) return null;
 		if (key === "dashboard" && !/^[A-Za-z0-9_-]{1,40}$/.test(value)) return null;
 		if (key === "experiment" && !/^[A-Za-z0-9_.:/-]{1,64}$/.test(value)) return null;
+		if (key === "segment" && !NAME.test(value)) return null;
 		params[key] = value;
 		if (tail) return params;
 	}
@@ -400,7 +442,7 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 			if (typeof published.version === "number") detail.version = published.version;
 		}
 		let game = params.game ?? null;
-		let target = params.user ?? params.token ?? params.dashboard ?? params.experiment ?? null;
+		let target = params.user ?? params.token ?? params.dashboard ?? params.experiment ?? params.segment ?? null;
 		// A creation has no id in its address: read it from the reply. The token or link itself is never stored.
 		if (CREATIONS.has(route.audit)) {
 			const made: { id?: unknown } = await response

@@ -66,7 +66,9 @@ test("every operation describes its access, parameters and response", () => {
 					name,
 					in: "path",
 					required: true,
-					...(name === "metric" || name === "experiment" ? { description: `The ${name} id; it may contain "/".` } : {}),
+					...(name === "metric" || name === "experiment" || name === "segment"
+						? { description: `The ${name} id; it may contain "/".` }
+						: {}),
 					schema: { type: "string" },
 				},
 			);

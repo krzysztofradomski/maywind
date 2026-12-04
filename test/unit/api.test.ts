@@ -445,3 +445,131 @@ test("wrong password and unknown email answer the same", async () => {
 	assert.deepEqual(unknown.body, wrong.body);
 	assert.equal(unknown.headers.get("set-cookie"), null);
 });
+
+// --- saved segments
+
+type Saved = { id: string; name: string; def: unknown; updated_at: number };
+const LINUX = { match: "all", rules: [{ kind: "attr", attr: "platform", op: "is", values: ["linux"] }] };
+const day = () => new Date().toISOString().slice(0, 10);
+const dauToday = (game: string, extra = "") =>
+	api<{ total: number | null } & Refusal>(`/games/${game}/metrics/dau?from=${day()}&to=${day()}${extra}`);
+
+test("a saved segment narrows the metric route", async () => {
+	// Game A has the seeded Windows install; one more plays on Linux today.
+	assert.equal((await post(batch({ install: "install-linux", platform: "linux" }))).status, 204);
+	const put = await api<{ segment: Saved }>("/games/A/segments/linux_players", {
+		method: "PUT",
+		body: { name: "Linux players", def: LINUX },
+	});
+	assert.equal(put.status, 200);
+	assert.equal(put.body.segment.name, "Linux players");
+	const list = (await api<{ segments: Saved[] }>("/games/A/segments")).body.segments;
+	assert.deepEqual(
+		list.map((s) => [s.id, s.name, s.def]),
+		[["linux_players", "Linux players", LINUX]],
+	);
+	const all = (await dauToday("A")).body.total ?? 0;
+	assert.ok(all >= 2, `everyone today: ${all}`);
+	assert.equal((await dauToday("A", "&segment=linux_players")).body.total, 1);
+	// The same definition sent inline narrows the same way.
+	assert.equal((await dauToday("A", `&seg=${encodeURIComponent(JSON.stringify(LINUX))}`)).body.total, 1);
+	const summary = await api<{ current: { active_installs: number } }>(
+		`/games/A/summary?from=${day()}&to=${day()}&segment=linux_players`,
+	);
+	assert.equal(summary.body.current.active_installs, 1);
+	// The Segments page's live count: matching installs over the last 30 days.
+	assert.deepEqual((await api("/games/A/segment-count?segment=linux_players")).body, {
+		installs: 1,
+		from: new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10),
+		to: day(),
+	});
+	assert.equal(
+		(await api<{ installs: number }>(`/games/A/segment-count?seg=${encodeURIComponent(JSON.stringify(LINUX))}`)).body
+			.installs,
+		1,
+	);
+
+	// A definition from outside is checked: its fix is the answer, and nothing is saved.
+	const bad = await api<Refusal>("/games/A/segments/bad", {
+		method: "PUT",
+		body: { name: "Bad", def: { match: "all", rules: [{ kind: "sql", q: "1" }] } },
+	});
+	assert.equal(bad.status, 400);
+	assert.match(bad.body.error, /^Rule 1: kind must be one of/);
+	assert.equal((await api("/games/A/segments/x", { method: "PUT", body: { name: "", def: LINUX } })).status, 400);
+	assert.equal(
+		(await api("/games/A/segments/no spaces", { method: "PUT", body: { name: "N", def: LINUX } })).status,
+		404,
+	);
+	assert.equal((await api<{ segments: Saved[] }>("/games/A/segments")).body.segments.length, 1, "only the good one");
+	for (const [extra, why] of [
+		[`&seg=${encodeURIComponent(JSON.stringify({ match: "all", rules: [] }))}`, /Add at least one rule/],
+		["&seg=%7Bnot%20json", /seg must be a segment definition as JSON/],
+		[`&seg=${encodeURIComponent(JSON.stringify({ ...LINUX, pad: "x".repeat(2100) }))}`, /at most 2 KB/],
+		[
+			`&segment=linux_players&seg=${encodeURIComponent(JSON.stringify(LINUX))}`,
+			/Send either segment .* or seg .*, not both/,
+		],
+	] as const) {
+		const refused = await dauToday("A", extra);
+		assert.equal(refused.status, 400, extra);
+		assert.match(refused.body.error, why);
+	}
+
+	// A segment belongs to its game: B can't list it, use it, count it or delete it.
+	assert.deepEqual((await api<{ segments: Saved[] }>("/games/B/segments")).body.segments, []);
+	assert.equal((await dauToday("B", "&segment=linux_players")).status, 404);
+	assert.equal((await api("/games/B/segment-count?segment=linux_players")).status, 404);
+	await api("/games/B/segments/linux_players", { method: "DELETE" });
+	assert.equal((await dauToday("A", "&segment=linux_players")).body.total, 1, "A's segment is still there");
+
+	assert.equal((await api("/games/A/segments/linux_players", { method: "DELETE" })).status, 200);
+	assert.deepEqual((await api<{ segments: Saved[] }>("/games/A/segments")).body.segments, []);
+});
+
+test("an unknown segment id answers 404 with how to list segments", async () => {
+	for (const path of [
+		"/games/A/metrics/dau?segment=nope",
+		"/games/A/summary?segment=nope",
+		"/games/A/segment-count?segment=nope",
+	]) {
+		const res = await api<Refusal>(path);
+		assert.equal(res.status, 404, path);
+		assert.equal(res.body.error, 'No segment "nope" in this game. GET /api/games/A/segments lists them.');
+	}
+	assert.equal((await api<Refusal>("/games/A/segment-count")).status, 400, "the count needs a segment");
+});
+
+test("a deleted segment used in a dashboard widget falls back to unsegmented with a note", async () => {
+	await api("/games/A/segments/short_lived", { method: "PUT", body: { name: "Short-lived", def: LINUX } });
+	const layout = [
+		{ metric: "dau", segment: "short_lived" },
+		{ metric: "dau", segment: "never_was" },
+		{ metric: "dau" },
+	];
+	assert.equal((await api("/games/A/dashboards/seg", { method: "PUT", body: { name: "Seg", layout } })).status, 200);
+	const widgets = async () => (await dashboards("A")).find((d) => d.id === "seg")?.layout ?? [];
+	assert.deepEqual(
+		(await widgets()).map((w) => [w.segment ?? null, w.segment_deleted ?? false]),
+		[
+			["short_lived", false],
+			["never_was", true],
+			[null, false],
+		],
+	);
+	await api("/games/A/segments/short_lived", { method: "DELETE" });
+	const [gone] = await widgets();
+	// The widget keeps its segment's id (saving the segment again brings it back) and is told the segment is gone, so
+	// the admin draws it unsegmented under the note "segment deleted". Only an explicit segment= request is a 404.
+	assert.deepEqual([gone.segment, gone.segment_deleted], ["short_lived", true]);
+	assert.equal((await dauToday("A", "&segment=short_lived")).status, 404);
+	assert.equal((await dauToday("A")).status, 200);
+	// A widget's segment must be a segment id.
+	const bad = await api<Refusal>("/games/A/dashboards/seg", {
+		method: "PUT",
+		body: { name: "Seg", layout: [{ metric: "dau", segment: "no spaces" }] },
+	});
+	assert.equal(bad.status, 400);
+	assert.match(bad.body.error, /segment/);
+	await api("/games/A/dashboards/seg", { method: "DELETE" });
+});

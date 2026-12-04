@@ -8,6 +8,7 @@ import {
 	type Dashboard,
 	fmt,
 	focusNow,
+	MAX_COMPARED,
 	platformColor,
 	query,
 	useApi,
@@ -19,15 +20,20 @@ import { Delta, defaultViz, Icon, Sheet, VIZ_OPTIONS, Widget, widgetTitle } from
 import { wind } from "./wind.ts";
 
 function FilterBar() {
-	const { filters, setFilters, game, viewer } = useApp();
+	const { filters, setFilters, game, viewer, segments } = useApp();
 	const custom = !!(filters.from && filters.to);
+	// The demo has answers for a platform or a segment, not both at once: picking one clears the other.
+	const pick = (key: "platform" | "runtime" | "version" | "country", value: string) =>
+		setFilters(
+			viewer && key === "platform" && value ? { platform: value, segment: "", segments: null } : { [key]: value },
+		);
 	const select = (key: "platform" | "runtime" | "version" | "country", label: string, options: string[]) =>
 		options.length > 1 && (
 			<select
 				class={`select${filters[key] ? " on" : ""}`}
 				aria-label={label}
 				value={filters[key]}
-				onChange={(e) => setFilters({ [key]: e.currentTarget.value })}
+				onChange={(e) => pick(key, e.currentTarget.value)}
 			>
 				<option value="">{label}: all</option>
 				{options.map((o) => (
@@ -90,6 +96,63 @@ function FilterBar() {
 				/>{" "}
 				Compare with the period before
 			</label>
+			{segments.length > 0 && (
+				<select
+					class={`select${filters.segment ? " on" : ""}`}
+					aria-label="Segment"
+					value={filters.segment}
+					onChange={(e) =>
+						setFilters({ segment: e.currentTarget.value, ...(viewer && e.currentTarget.value ? { platform: "" } : {}) })
+					}
+				>
+					<option value="">Segment: all installs</option>
+					{segments.map((s) => (
+						<option key={s.id} value={s.id}>
+							{s.name}
+						</option>
+					))}
+				</select>
+			)}
+			{segments.length > 1 && (
+				<label class="switch">
+					<input
+						type="checkbox"
+						checked={!!filters.segments}
+						onChange={(e) =>
+							setFilters({
+								segments: e.currentTarget.checked ? [] : null,
+								...(viewer && e.currentTarget.checked ? { platform: "" } : {}),
+							})
+						}
+					/>{" "}
+					Compare segments
+				</label>
+			)}
+			{filters.segments && (
+				// biome-ignore lint/a11y/useSemanticElements: a fieldset brings a border and legend this one-line control does not want
+				<div class="seg" role="group" aria-label={`Segments to compare, up to ${MAX_COMPARED}`}>
+					{segments.map((s) => {
+						const on = filters.segments?.includes(s.id) ?? false;
+						return (
+							<label key={s.id} class="switch">
+								<input
+									type="checkbox"
+									checked={on}
+									disabled={!on && (filters.segments?.length ?? 0) >= MAX_COMPARED}
+									onChange={(e) =>
+										setFilters({
+											segments: e.currentTarget.checked
+												? [...(filters.segments ?? []), s.id]
+												: (filters.segments ?? []).filter((id) => id !== s.id),
+										})
+									}
+								/>{" "}
+								{s.name}
+							</label>
+						);
+					})}
+				</div>
+			)}
 		</div>
 	);
 }
@@ -192,7 +255,7 @@ export function Overview() {
 // --- dashboards
 
 function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose: () => void }) {
-	const { game } = useApp();
+	const { game, segments } = useApp();
 	const [search, setSearch] = useState("");
 	const [spec, setSpec] = useState<WidgetSpec | null>(null);
 	const def = spec ? METRIC[spec.metric] : null;
@@ -294,6 +357,26 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 								{def.dims.map((d) => (
 									<option key={d} value={d}>
 										{DIM_LABEL[d]}
+									</option>
+								))}
+							</select>
+						</label>
+					)}
+					{segments.length > 0 && (
+						<label class="field">
+							<span>Only installs in</span>
+							<select
+								class="select"
+								value={spec.segment ?? ""}
+								onChange={(e) => {
+									const { segment: _, ...rest } = spec;
+									setSpec(e.currentTarget.value ? { ...rest, segment: e.currentTarget.value } : rest);
+								}}
+							>
+								<option value="">The filter bar's segment, or all installs</option>
+								{segments.map((s) => (
+									<option key={s.id} value={s.id}>
+										{s.name}
 									</option>
 								))}
 							</select>
@@ -497,7 +580,7 @@ export function DashboardPage({ id }: { id: string }) {
 				<div class={`sheet${draft ? " editing" : ""}`}>
 					{cur.layout.map((spec, i) => (
 						<Widget
-							key={`${i}-${spec.metric}-${spec.dim ?? ""}-${spec.viz ?? ""}-${spec.event ?? ""}`}
+							key={`${i}-${spec.metric}-${spec.dim ?? ""}-${spec.viz ?? ""}-${spec.event ?? ""}-${spec.segment ?? ""}`}
 							spec={spec}
 							index={i}
 							edit={edit(i)}
@@ -595,7 +678,7 @@ export function LivePage() {
 	const [busy, setBusy] = useState(false);
 	const funnel = useApi<{ rows: { stage: string }[] }>(
 		game &&
-			`/games/${game.id}/metrics/funnel?${query({ days: 30, platform: "", runtime: "", version: "", country: "", compare: false })}`,
+			`/games/${game.id}/metrics/funnel?${query({ days: 30, platform: "", runtime: "", version: "", country: "", compare: false, segment: "", segments: null })}`,
 	);
 	const stages = useMemo(() => (funnel.data?.rows.map((r) => r.stage) ?? []).slice(0, 14), [funnel.data]);
 	const lanes = useRef<string[]>([]);

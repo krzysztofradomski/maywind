@@ -366,6 +366,8 @@ const periodInstalls = async (c: Ctx, where: string) =>
 			)
 		)[0]?.n ?? 0,
 	);
+/** Different installs that played in the period: the Overview's "Active installs", and the Segments page's count. */
+export const periodActive = (c: Ctx) => periodInstalls(c, ACTIVE);
 
 async function segments(c: Ctx, dim: (typeof SEGMENTS)[number]): Promise<TableResult> {
 	const cur = await mainCurrency(c);

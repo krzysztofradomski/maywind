@@ -1369,6 +1369,164 @@ test("the sidebar switches games and marks the current page; the theme toggle is
 	await server(`/api/games/${id}`, { method: "DELETE", body: { confirm: "Second Game" } });
 });
 
+// --- segments
+
+type SavedSegment = { id: string; name: string; def: unknown };
+const platformSegment = (id: string, name: string, op: "is" | "is_not") =>
+	server(`/api/games/demo/segments/${id}`, {
+		method: "PUT",
+		body: { name, def: { match: "all", rules: [{ kind: "attr", attr: "platform", op, values: ["windows"] }] } },
+	});
+const savedSegments = async () => (await server<{ segments: SavedSegment[] }>("/api/games/demo/segments")).segments;
+const queryOf = (request: string) => new URLSearchParams(request.split("?")[1]);
+
+test("compare two segments on day-1 retention shows two named series", async (t) => {
+	await platformSegment("on_windows", "On Windows", "is");
+	await platformSegment("elsewhere", "Elsewhere", "is_not");
+	t.after(async () => {
+		for (const id of ["on_windows", "elsewhere"]) await server(`/api/games/demo/segments/${id}`, { method: "DELETE" });
+	});
+	await open("#/g/demo/d/retention");
+	await loaded("Day 1 retention");
+	await check("Compare segments", true);
+	await check("On Windows", true);
+	await check("Elsewhere", true);
+	const d1 = await until(() => {
+		const w = widget("Day 1 retention");
+		return w && $$(".legend span", w).length === 2 ? w : null;
+	}, "two series on day-1 retention");
+	assert.deepEqual($$(".legend span", d1).map(text).sort(), ["Elsewhere", "On Windows"], "each named by its segment");
+	assert.equal($$(".wbody svg path[opacity]", d1).length, 0, "lines side by side, with no area under one of them");
+	const asked = requests.filter((r) => r.includes("/metrics/d1?")).map((r) => queryOf(r).get("segment"));
+	assert.ok(asked.includes("on_windows") && asked.includes("elsewhere"), asked.join());
+
+	// Each series is that segment's own answer from the API.
+	await click("Show as a table", d1);
+	await until(() => $("table.data", d1), "the table");
+	assert.deepEqual($$("th", d1).map(text), ["Day", "On Windows", "Elsewhere"]);
+	const { from, to } = Object.fromEntries(queryOf(lastRequest("/metrics/d1?")));
+	const onWindows = await server<SeriesResult>(`/api/games/demo/metrics/d1?from=${from}&to=${to}&segment=on_windows`);
+	const latest = onWindows.series[0].values.at(-1) ?? null;
+	assert.equal(text($$("tbody tr", d1)[0].children[1]), fmt(latest, "percent"));
+
+	// A third segment can't be added past four; turning comparing off goes back to one series.
+	await check("Compare segments", false);
+	await until(() => $$(".legend span", widget("Day 1 retention")).length === 0, "one series again");
+	assert.equal(field("On Windows"), undefined, "the segments to compare are hidden");
+
+	// The picker narrows every chart and the headlines to one segment.
+	location.hash = "#/g/demo/overview";
+	await loaded("Daily active installs");
+	await type("Segment", "on_windows");
+	await until(() => queryOf(lastRequest("/summary")).get("segment") === "on_windows", "the overview narrowed");
+	await until(() => queryOf(lastRequest("/metrics/dau?")).get("segment") === "on_windows", "the charts narrowed");
+});
+
+test("the Segments page builds a segment rule by rule, counts its installs live, and saves it", async () => {
+	await open("#/g/demo/segments");
+	await until(() => text($(".head h1")) === "Segments", "the Segments page");
+	await click("New segment");
+	await type("Segment name", "Kite fliers");
+	const rule = (n: number) => until(() => $(`[aria-label="Rule ${n}"]`), `rule ${n}`);
+	await type("Values", "windows, linux", await rule(1));
+	await click("Add a rule");
+	await type("Kind", "first_seen", await rule(2));
+	await type("Within days", "60", await rule(2));
+	await click("Add a rule");
+	await type("Kind", "did", await rule(3));
+	await type("Event type", "progress", await rule(3));
+	await type("Event name", "level-*", await rule(3));
+	await type("Status", "complete", await rule(3));
+	await type("At least", "2", await rule(3));
+	await type("Within days", "30", await rule(3));
+	await click("Add a rule");
+	await type("Kind", "did_not", await rule(4));
+	await type("Event type", "error", await rule(4));
+	await click("Add a rule");
+	await type("Kind", "spent", await rule(5));
+	assert.match(
+		text(await rule(5)),
+		/added up as they are, without conversion/,
+		"R3-12: no currency means no conversion",
+	);
+	await type("Comparison", "<", await rule(5));
+	await type("Amount", "5", await rule(5));
+	await type("Currency", "USD", await rule(5));
+	await click("Add a rule");
+	await type("Kind", "field", await rule(6));
+	await type("Event type", "design", await rule(6));
+	await type("Event name", "shop:open", await rule(6));
+	await type("Field", "tab", await rule(6));
+	await type("Value", "coins", await rule(6));
+	await click("Add a rule");
+	await click("Remove rule", await rule(7));
+	await until(() => !$('[aria-label="Rule 7"]'), "the seventh rule gone");
+	await type("Match", "any");
+	assert.match(text($(".rules")), /counted back from the last day of the chart's period/i, "R3-12: within days");
+
+	const def = {
+		match: "any",
+		rules: [
+			{ kind: "attr", attr: "platform", op: "is", values: ["windows", "linux"] },
+			{ kind: "first_seen", within_days: 60 },
+			{ kind: "did", event: { type: "progress", name: "level-*", status: "complete" }, min: 2, within_days: 30 },
+			{ kind: "did_not", event: { type: "error" } },
+			{ kind: "spent", op: "<", amount: 5, currency: "USD" },
+			{ kind: "field", event: { type: "design", name: "shop:open" }, field: "tab", op: "=", value: "coins" },
+		],
+	};
+	// The count asks the Worker about the rules on screen, and shows its answer.
+	const asked = await until(() => {
+		const seg = queryOf(lastRequest("/segment-count?")).get("seg");
+		// until() treats a failed assertion as "not yet".
+		assert.deepEqual(JSON.parse(seg ?? "null"), def);
+		return seg;
+	}, "a count for every rule");
+	const { installs } = await server<{ installs: number }>(
+		`/api/games/demo/segment-count?seg=${encodeURIComponent(asked)}`,
+	);
+	await until(() => text($(".segcount")).startsWith(`${fmt(installs, "count")} installs`), "the live count");
+
+	// A rule the Worker can't use says why instead of counting.
+	await type("Field", "no spaces", await rule(6));
+	await until(() => /field must be a field name/.test(text($(".segcount"))), "the reason");
+	await type("Field", "tab", await rule(6));
+
+	await click("Save segment");
+	await until(() => lastRequest("PUT /api/games/demo/segments/kite_fliers"), "the save");
+	await until(() => !(control("Save segment") as PageButton | undefined)?.disabled, "the save to finish");
+	const saved = (await savedSegments()).find((s) => s.id === "kite_fliers");
+	assert.deepEqual(saved?.def, def);
+	assert.equal(saved?.name, "Kite fliers");
+
+	await click("Delete");
+	await until(() => /No saved segments yet/.test(text($(".main"))), "an empty list");
+	assert.ok(!(await savedSegments()).some((s) => s.id === "kite_fliers"));
+});
+
+test("a widget whose segment was deleted says so and shows all installs", async (t) => {
+	await platformSegment("short_lived", "Short-lived", "is");
+	await server("/api/games/demo/dashboards/segmented", {
+		method: "PUT",
+		body: { name: "Segmented", layout: [{ metric: "dau", segment: "short_lived" }] },
+	});
+	t.after(async () => {
+		await server("/api/games/demo/dashboards/segmented", { method: "DELETE" });
+	});
+	await open("#/g/demo/d/segmented");
+	const w = await loaded("Daily active installs");
+	await until(() => queryOf(lastRequest("/metrics/dau?")).get("segment") === "short_lived", "the widget's segment");
+	assert.match(text(w), /Only installs in Short-lived/);
+
+	await server("/api/games/demo/segments/short_lived", { method: "DELETE" });
+	await open("#/g/demo/d/segmented");
+	const gone = await loaded("Daily active installs");
+	await until(() => /segment deleted/i.test(text(gone)), "the note");
+	assert.equal(queryOf(lastRequest("/metrics/dau?")).get("segment"), null, "it runs unsegmented");
+	const all = await server<SeriesResult>(`/api/games/demo/metrics/dau?${lastRequest("/metrics/dau?").split("?")[1]}`);
+	assert.equal(text($(".big", gone)), `${fmt(all.total, "count")}avg per day`);
+});
+
 // --- the public demo
 
 test("on the public demo's address the app opens without signing in and shows canned data, asking the Worker for nothing else", async () => {
@@ -1456,6 +1614,45 @@ test("on the public demo's address the app opens without signing in and shows ca
 
 		assert.deepEqual([...new Set(requests)], ["GET /api/me"], "the Worker is asked one thing: is this the demo?");
 		assert.ok(files.includes("/demo-data/index.json") && files.includes("/demo-data/30-all.json"));
+	} finally {
+		env = usual;
+	}
+});
+
+test("on the public demo the segment picker, comparing segments and the Segments page answer from canned files", async () => {
+	const usual = env;
+	const untouchable = {
+		prepare() {
+			throw new Error("the demo reached the database");
+		},
+	};
+	env = { ...env, DEMO_HOST: "x", DB: untouchable as unknown as D1Database };
+	try {
+		await open("#/", { signedIn: false, shows: ".shell" });
+		await until(() => location.hash === "#/g/demo/overview", "the demo game's overview");
+		await loaded("Daily active installs");
+		await type("Platform", "ios");
+		await type("Segment", "payers");
+		await until(() => files.includes("/demo-data/30-segment-payers.json"), "the payers' answers");
+		assert.equal(field("Platform")?.value, "", "the demo has answers for a segment or a platform, one at a time");
+		await loaded("Daily active installs");
+		await check("Compare segments", true);
+		await check("Payers", true);
+		await check("Beat level 6", true);
+		await until(() => {
+			const w = widget("Daily active installs");
+			return w && $$(".legend span", w).length === 2 ? w : null;
+		}, "a series for each segment");
+		await until(() => files.includes("/demo-data/30-segment-beat_level_6.json"), "the other segment's answers");
+		assert.ok(!/no data for this view/.test(text($(".main"))), "every chart on the page has an answer");
+
+		await click("Segments", $(".side"));
+		await until(() => text($(".head h1")) === "Segments", "the Segments page");
+		await until(() => /^[\d,]+ installs/.test(text($(".segcount"))), "the canned count");
+		assert.equal(control("New segment"), undefined, "nothing can be added");
+		assert.equal(control("Save segment"), undefined, "or saved");
+		assert.ok(field("Segment name")?.disabled, "the rules are shown, not edited");
+		assert.deepEqual([...new Set(requests)], ["GET /api/me"], "the Worker is asked nothing else");
 	} finally {
 		env = usual;
 	}
@@ -1700,10 +1897,21 @@ test("a widget for an unknown metric, a failed request and an empty period each 
 			},
 		},
 		reloadGame: nothing,
-		filters: { days: 7, platform: "", runtime: "", version: "", country: "", compare: false },
+		filters: {
+			days: 7,
+			platform: "",
+			runtime: "",
+			version: "",
+			country: "",
+			compare: false,
+			segment: "",
+			segments: null,
+		},
 		setFilters: nothing,
 		dashboards: [],
 		reloadDashboards: nothing,
+		segments: [],
+		reloadSegments: nothing,
 		demoId: "demo",
 		viewer: false,
 		go: nothing,

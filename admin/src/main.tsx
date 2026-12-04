@@ -15,12 +15,14 @@ import {
 	type GameListItem,
 	type Me,
 	principal,
+	type SavedSegment,
 	showDemoData,
 	useApi,
 } from "./lib.ts";
 import { ConfigPage, ExperimentsPage, GamesPage, Login, SetupPage } from "./manage.tsx";
 import { DashboardPage, LivePage, newDashboard, Overview } from "./pages.tsx";
 import { PRESETS } from "./presets.ts";
+import { SegmentsPage } from "./segments.tsx";
 import { AuditPage, InvitePage, TeamPage, TokensPage } from "./team.tsx";
 import { Icon } from "./widgets.tsx";
 
@@ -121,6 +123,7 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 	const games = useApi<{ games: GameListItem[] }>("/games");
 	const gameApi = useApi<Game>(gameId ? `/games/${gameId}` : null);
 	const dash = useApi<{ dashboards: Dashboard[] }>(gameId ? `/games/${gameId}/dashboards` : null);
+	const segs = useApi<{ segments: SavedSegment[] }>(gameId ? `/games/${gameId}/segments` : null);
 	const [filters, setF] = useState<Filters>({
 		days: 30,
 		platform: "",
@@ -128,6 +131,8 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 		version: "",
 		country: "",
 		compare: false,
+		segment: "",
+		segments: null,
 	});
 	const [theme, setTheme] = useState(document.documentElement.dataset.theme ?? "light");
 	const [palette, setPalette] = useState(false);
@@ -155,7 +160,7 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 	}, []);
 	// Filters belong to a game: a version or country from one game means nothing in another.
 	useEffect(() => {
-		setF((f) => ({ ...f, platform: "", runtime: "", version: "", country: "" }));
+		setF((f) => ({ ...f, platform: "", runtime: "", version: "", country: "", segment: "", segments: null }));
 		setPicking(false);
 	}, [gameId]);
 	useEffect(() => {
@@ -184,6 +189,8 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 		setFilters: (f) => setF((old) => ({ ...old, ...f })),
 		dashboards: dash.data?.dashboards ?? [],
 		reloadDashboards: dash.reload,
+		segments: segs.data?.segments ?? [],
+		reloadSegments: segs.reload,
 		demoId,
 		viewer,
 		go,
@@ -209,6 +216,7 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 						{ label: "Live", hint: "Page", run: () => go(g("live")) },
 						...PRESETS.map((p) => ({ label: p.name, hint: "Dashboard", run: () => go(g(`d/${p.id}`)) })),
 						...app.dashboards.map((d) => ({ label: d.name, hint: "Your dashboard", run: () => go(g(`d/${d.id}`)) })),
+						{ label: "Segments", hint: "Page", run: () => go(g("segments")) },
 						...(!tune
 							? []
 							: [
@@ -285,6 +293,8 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 			<LivePage />
 		) : page === "d" && sub ? (
 			<DashboardPage id={sub} />
+		) : page === "segments" ? (
+			<SegmentsPage />
 		) : page === "config" && tune ? (
 			<ConfigPage />
 		) : page === "tests" && tune ? (
@@ -358,14 +368,17 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 										{d.name}
 									</Nav>
 								))}
+								{analyse && (
+									<button type="button" class="nav" onClick={addDashboard}>
+										<Icon name="plus" />
+										New dashboard
+									</button>
+								)}
+								<Nav to="segments" icon="people">
+									Segments
+								</Nav>
 								{!viewer && (
 									<>
-										{analyse && (
-											<button type="button" class="nav" onClick={addDashboard}>
-												<Icon name="plus" />
-												New dashboard
-											</button>
-										)}
 										{tune && (
 											<>
 												<div class="navgroup">Tune</div>

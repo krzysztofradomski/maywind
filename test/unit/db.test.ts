@@ -31,7 +31,7 @@ test("projectQuery only sees the given project's rows", async () => {
 	assert.equal(p.id, "A");
 });
 
-for (const table of ["users", "audit"]) {
+for (const table of ["users", "audit", "dashboard_templates"]) {
 	test(`projectQuery refuses the deployment-wide ${table} table`, async () => {
 		await assert.rejects(projectQuery(env.DB, "A", `SELECT * FROM ${table}`), /views, not tables/);
 	});
@@ -46,6 +46,10 @@ test("projectQuery refuses to name real tables", async () => {
 		"SELECT * FROM projects",
 		"SELECT * FROM configs",
 		"SELECT * FROM ingest_health",
+		"SELECT * FROM segments",
+		"SELECT * FROM funnels",
+		"SELECT * FROM error_groups",
+		"SELECT * FROM shares",
 		"SELECT * FROM sqlite_master",
 		"SELECT 1; DELETE FROM ev",
 		"PRAGMA table_info(ev)",
@@ -178,6 +182,14 @@ test("deleting a game erases it from every table and key that holds its data", a
 	await post(batch({ key, install: "install-doomed", ab: { any_test: "a" } }));
 	await api(`/games/${id}/dashboards/d1`, { method: "PUT", body: { name: "D", layout: [{ metric: "dau" }] } });
 	await api(`/games/${id}/config`, { method: "PUT", body: { values: { x: 1 } } });
+	const def = { match: "all", rules: [{ kind: "first_seen", within_days: 7 }] };
+	await api(`/games/${id}/segments/new`, { method: "PUT", body: { name: "New", def } });
+	// Funnels, error groups and share links get their routes in later tasks; until then a row is put in directly.
+	await env.DB.batch([
+		env.DB.prepare("INSERT INTO funnels VALUES (?, 'f', 'F', '{}', 0)").bind(id),
+		env.DB.prepare("INSERT INTO error_groups (project_id, fp) VALUES (?, 'fp')").bind(id),
+		env.DB.prepare("INSERT INTO shares VALUES (?, 's', ?, 'd1', 'u', 0, NULL, NULL)").bind(id, `hash-${id}`),
+	]);
 	await api(`/games/${id}/experiments`, {
 		method: "PUT",
 		body: {

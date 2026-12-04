@@ -40,6 +40,16 @@ function database(db: DatabaseSync) {
 	};
 }
 
+// The demo game's saved segments: the segment picker, comparing segments and the Segments page show these.
+const DEMO_SEGMENTS = [
+	{ id: "payers", name: "Payers", def: { match: "all", rules: [{ kind: "spent", op: ">=", amount: 0.01 }] } },
+	{
+		id: "beat_level_6",
+		name: "Beat level 6",
+		def: { match: "all", rules: [{ kind: "did", event: { type: "progress", name: "level-06", status: "complete" } }] },
+	},
+];
+
 export async function buildDemoData(out: string) {
 	const sqlite = new DatabaseSync(":memory:");
 	for (const f of readdirSync("migrations").sort()) sqlite.exec(readFileSync(`migrations/${f}`, "utf8"));
@@ -63,12 +73,13 @@ export async function buildDemoData(out: string) {
 
 	for (let part = 0; part < DEMO_PARTS; part++) await seedDemo(env, part);
 
-	const ask = async (path: string) => {
+	const ask = async (path: string, init: { method: string; body: unknown } = { method: "GET", body: undefined }) => {
 		const res = await worker.fetch(
-			new Request(`http://build/api${path}`, { headers: { authorization: "Bearer build" } }) as Request<
-				unknown,
-				IncomingRequestCfProperties
-			>,
+			new Request(`http://build/api${path}`, {
+				method: init.method,
+				body: init.body === undefined ? undefined : JSON.stringify(init.body),
+				headers: { authorization: "Bearer build" },
+			}) as Request<unknown, IncomingRequestCfProperties>,
 			env,
 		);
 		if (!res.ok) throw new Error(`demo data: ${path} answered ${res.status}: ${await res.text()}`);
@@ -83,6 +94,8 @@ export async function buildDemoData(out: string) {
 		).values(),
 	];
 	const game = `/games/${DEMO_ID}`;
+	for (const { id, name, def } of DEMO_SEGMENTS)
+		await ask(`${game}/segments/${id}`, { method: "PUT", body: { name, def } });
 	// The platforms the demo game has players on: its filter bar offers these and nothing else.
 	const { platforms } = ((await ask(game)) as { meta: { platforms: string[] } }).meta;
 	rmSync(out, { recursive: true, force: true }); // files for platforms the demo no longer has go too
@@ -94,8 +107,13 @@ export async function buildDemoData(out: string) {
 		writeFileSync(`${out}/${name}.json`, text);
 	};
 
+	// One file per period for each platform (all of them first), and one for each saved segment on every platform.
+	const views = [
+		...["", ...platforms].map((platform) => ({ platform, segment: "" })),
+		...DEMO_SEGMENTS.map(({ id }) => ({ platform: "", segment: id })),
+	];
 	for (const days of DEMO_PERIODS) {
-		for (const platform of ["", ...platforms]) {
+		for (const { platform, segment } of views) {
 			const answers: Record<string, unknown> = {};
 			const keep = async (path: string) => {
 				const at = demoKey(path, today);
@@ -111,6 +129,8 @@ export async function buildDemoData(out: string) {
 				version: "",
 				country: "",
 				compare: false,
+				segment,
+				segments: null,
 			};
 			// The period before, which a chart asks for when "compare" is on.
 			const before: Filters = { ...now, from: addDays(today, -(2 * days - 1)), to: addDays(today, -days) };
@@ -121,7 +141,7 @@ export async function buildDemoData(out: string) {
 				if (METRIC[w.metric]?.kind === "series" && !w.dim)
 					await keep(`${game}/metrics/${w.metric}?${query(before, extra)}`);
 			}
-			save(`${days}-${platform || "all"}`, answers);
+			save(segment ? `${days}-segment-${segment}` : `${days}-${platform || "all"}`, answers);
 		}
 	}
 
@@ -148,6 +168,12 @@ export async function buildDemoData(out: string) {
 		games: await ask("/games"),
 		game: (await ask(game)) as { id: string },
 		health: await ask(`${game}/health`),
+		segments: (await ask(`${game}/segments`)) as DemoIndex["segments"],
+		segment_counts: Object.fromEntries(
+			await Promise.all(
+				DEMO_SEGMENTS.map(async ({ id }) => [id, await ask(`${game}/segment-count?segment=${id}`)] as const),
+			),
+		),
 	};
 	const start = Date.now();
 	await simulateLive(env, start);
@@ -157,7 +183,7 @@ export async function buildDemoData(out: string) {
 		)
 		.all(start, DEMO_ID) as unknown as ReelEvent[];
 	save("index", { ...index, reelMs: 90000, reel } satisfies DemoIndex);
-	return { files: DEMO_PERIODS.length * (platforms.length + 1) + 1, bytes };
+	return { files: DEMO_PERIODS.length * views.length + 1, bytes };
 }
 
 if (import.meta.main) {

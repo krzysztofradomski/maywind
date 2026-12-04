@@ -17,6 +17,8 @@ const index = read<DemoIndex>("index");
 const today = () => new Date().toISOString().slice(0, 10);
 // The platforms the demo game has players on, as GET /games/<id> lists them.
 const PLATFORMS = (index.game as { id: string; meta: { platforms: string[] } }).meta.platforms;
+// The demo game's saved segments, as GET /games/<id>/segments lists them.
+const SEGMENTS = index.segments.segments.map((s) => s.id);
 
 // The app's fetch, pointed at the files on disk; every address asked for is written down.
 const asked: string[] = [];
@@ -35,15 +37,26 @@ afterEach(() => {
 	Object.assign(globalThis, { fetch: realFetch });
 });
 
-test("the build makes an answer for every chart on every dashboard, for each period and platform", () => {
+test("the build makes an answer for every chart on every dashboard, for each period, platform and segment", () => {
+	assert.deepEqual(SEGMENTS, ["beat_level_6", "payers"], "the segments the demo shows, by name");
 	assert.deepEqual(
 		readdirSync(DIR).sort(),
-		["index.json", ...DEMO_PERIODS.flatMap((d) => ["all", ...PLATFORMS].map((p) => `${d}-${p}.json`))].sort(),
+		[
+			"index.json",
+			...DEMO_PERIODS.flatMap((d) => [
+				...["all", ...PLATFORMS].map((p) => `${d}-${p}.json`),
+				...SEGMENTS.map((s) => `${d}-segment-${s}.json`),
+			]),
+		].sort(),
 	);
 	const day = today();
 	let answers = 0;
+	const views = [
+		...["", ...PLATFORMS].map((platform) => ({ platform, segment: "" })),
+		...SEGMENTS.map((segment) => ({ platform: "", segment })),
+	];
 	for (const days of DEMO_PERIODS) {
-		for (const platform of ["", ...PLATFORMS]) {
+		for (const { platform, segment } of views) {
 			const now: Filters = {
 				days,
 				from: addDays(day, -(days - 1)),
@@ -53,19 +66,22 @@ test("the build makes an answer for every chart on every dashboard, for each per
 				version: "",
 				country: "",
 				compare: false,
+				segment,
+				segments: null,
 			};
 			const before: Filters = { ...now, from: addDays(day, -(2 * days - 1)), to: addDays(day, -days) };
-			const file = read<Record<string, unknown>>(`${days}-${platform || "all"}`);
+			const name = segment ? `${days}-segment-${segment}` : `${days}-${platform || "all"}`;
+			const file = read<Record<string, unknown>>(name);
 			const has = (path: string) => {
 				const at = demoKey(path, day);
-				assert.ok(at && at.file === `${days}-${platform || "all"}`, path);
+				assert.ok(at && at.file === name, path);
 				assert.ok(at.key in file, `no answer for ${path}`);
 				answers++;
 				return file[at.key];
 			};
 			// Asked exactly as the screens ask: the Overview's headline numbers, then every widget.
 			const summary = has(`/games/demo/summary?${query(now)}`) as Summary;
-			assert.ok(summary.current.events > 0, `${days} days on ${platform || "all platforms"} has players`);
+			assert.ok(summary.current.events > 0, `${days} days on ${segment || platform || "all platforms"} has players`);
 			for (const w of [...OVERVIEW, ...PRESETS.flatMap((p) => p.layout)]) {
 				const extra = { dim: w.dim ?? undefined, event: w.event ?? undefined };
 				const data = has(`/games/demo/metrics/${w.metric}?${query(now, extra)}`) as { kind: string };
@@ -77,7 +93,7 @@ test("the build makes an answer for every chart on every dashboard, for each per
 			}
 		}
 	}
-	assert.ok(answers > 1500, `${answers} answers`);
+	assert.ok(answers > 2000, `${answers} answers`);
 	for (const f of readdirSync(DIR))
 		assert.ok(statSync(`${DIR}/${f}`).size < 300_000, `${f} stays small enough to load at once`);
 	assert.equal(index.game.id, "demo");
@@ -102,8 +118,15 @@ test("a request the demo has no answer for is recognised as such", () => {
 		["from=2026-11-01&to=2026-11-20", "a hand-picked range"],
 		["from=2026-11-03&to=2026-12-02", "a period that does not end today"],
 		["", "no dates"],
+		["from=2026-11-04&to=2026-12-03&segment=payers&platform=ios", "a segment with a platform"],
+		["from=2026-11-04&to=2026-12-03&segment=../index", "a segment id that is not a plain file name"],
+		["from=2026-11-04&to=2026-12-03&seg=%7B%7D", "a segment sent as rules"],
 	])
 		assert.equal(at(qs), null, why);
+	assert.deepEqual(at("from=2026-11-04&to=2026-12-03&segment=payers&dim=version"), {
+		file: "30-segment-payers",
+		key: "/games/demo/metrics/dau?dim=version",
+	});
 });
 
 test("the mock adapter answers like the API, from files only, and keeps the demo ending today", async (t) => {
@@ -114,6 +137,14 @@ test("the mock adapter answers like the API, from files only, and keeps the demo
 		[["demo", "Paper Kites (demo)"]],
 	);
 	assert.deepEqual(await demoApi("/games/demo/dashboards"), { dashboards: [] });
+	const { segments } = await demoApi<DemoIndex["segments"]>("/games/demo/segments");
+	assert.deepEqual(
+		segments.map((s) => s.name),
+		["Beat level 6", "Payers"],
+	);
+	const counted = await demoApi<{ installs: number; to: string }>("/games/demo/segment-count?segment=payers");
+	assert.ok(counted.installs > 0 && counted.to === today(), "the Segments page's count, ending today");
+	await assert.rejects(demoApi("/games/demo/segment-count?segment=nobody"), /no data for this view/);
 	const month = `from=${addDays(today(), -29)}&to=${today()}`;
 	const dau = await demoApi<SeriesResult>(`/games/demo/metrics/dau?${month}`);
 	assert.equal(dau.days.length, 30);

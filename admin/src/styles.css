@@ -1032,6 +1032,53 @@ table.data tr:hover td {
 	flex: 1;
 	min-width: 0;
 }
+/* The Segments page: the saved list beside the rule builder. */
+.segpage {
+	display: grid;
+	grid-template-columns: minmax(160px, 220px) 1fr;
+	gap: 16px;
+	align-items: start;
+}
+.segpage > .panel {
+	display: grid;
+	gap: 14px;
+}
+.seglist {
+	display: grid;
+	gap: 2px;
+}
+.rules {
+	display: grid;
+	gap: 8px;
+	justify-items: start;
+}
+.rule {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	min-width: 0;
+	margin: 0;
+	padding: 10px;
+	border: 1px solid var(--line);
+	border-radius: 10px;
+}
+.rule small {
+	flex-basis: 100%;
+	font-size: 12px;
+}
+.segcount {
+	font-weight: 560;
+}
+.segcount.stale {
+	opacity: 0.5;
+}
+@media (max-width: 720px) {
+	.segpage {
+		grid-template-columns: 1fr;
+	}
+}
 .panel {
 	background: var(--surface);
 	border: 1px solid var(--line);

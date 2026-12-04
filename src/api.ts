@@ -1,6 +1,6 @@
 // Admin JSON API handlers and sign-in, used by the admin app.
 
-import { isPlatform, isRuntime, PLATFORMS, RUNTIMES } from "../sdk/wire.ts";
+import { isPlatform, isRuntime, NAME, PLATFORMS, RUNTIMES } from "../sdk/wire.ts";
 import { COOKIE, same, seesGame, sessionResponse, sessionValue, signIn } from "./auth.ts";
 import { type Dim, METRIC } from "./catalogue.ts";
 import { ConfigError, deleteExperiment, getConfig, listExperiments, publishConfig, saveExperiment } from "./config.ts";
@@ -18,12 +18,15 @@ import {
 	live,
 	MetricError,
 	meta,
+	periodActive,
 	runMetric,
 	summary,
 	today,
 } from "./metrics.ts";
 import { can, canAddGames } from "./roles.ts";
 import { dispatch, type PublicCtx, type RouteCtx } from "./routes.ts";
+import { deleteSaved, getSaved, listSaved, putSaved, SavedError } from "./saved.ts";
+import { checkSegment, type SegmentDef, SegmentError } from "./segments.ts";
 import { asText } from "./validate.ts";
 
 export const json = (data: unknown, init?: { status?: number; headers?: Record<string, string> }) =>
@@ -65,6 +68,9 @@ function checkLayout(layout: unknown): string {
 		) {
 			throw new HttpError(400, "Each widget needs a known metric.");
 		}
+		const segment = (w as { segment?: unknown }).segment;
+		if (segment !== undefined && (typeof segment !== "string" || !NAME.test(segment)))
+			throw new HttpError(400, "A widget's segment must be a saved segment's id.");
 	}
 	const text = JSON.stringify(layout);
 	if (text.length > 32000) throw new HttpError(400, "Dashboard is too large.");
@@ -74,14 +80,44 @@ function checkLayout(layout: unknown): string {
 // The public demo never looks at a token or a database: visitors read canned static files.
 export const isDemoHost = (env: Env, url: URL) => !!env.DEMO_HOST && url.hostname === env.DEMO_HOST;
 
-function metricCtx(c: RouteCtx): Ctx {
+// A segment definition sent inline (seg=) is at most this many bytes of JSON; a bigger one is saved and named instead.
+const MAX_INLINE_SEGMENT = 2048;
+
+// The segment a request narrows to: a saved one by id (segment=), or a definition sent along (seg=). Either comes
+// from outside, so a saved id is looked up in this game only and an inline definition is checked like a saved one.
+async function requestSegment(c: RouteCtx): Promise<SegmentDef | null> {
+	const p = c.url.searchParams;
+	const id = p.get("segment") || null;
+	const inline = p.get("seg") || null;
+	if (id && inline)
+		throw new HttpError(400, "Send either segment (a saved segment's id) or seg (a definition), not both.");
+	if (id) {
+		if (!NAME.test(id)) throw new HttpError(400, "segment must be a saved segment's id.");
+		const saved = await getSaved(c.env.DB, "segment", c.params.game, id);
+		if (!saved)
+			throw new HttpError(404, `No segment "${id}" in this game. GET /api/games/${c.params.game}/segments lists them.`);
+		return saved.def;
+	}
+	if (!inline) return null;
+	if (new TextEncoder().encode(inline).length > MAX_INLINE_SEGMENT)
+		throw new HttpError(400, "seg is at most 2 KB of JSON. Save the segment and send segment=<id> instead.");
+	let def: unknown;
+	try {
+		def = JSON.parse(inline);
+	} catch {
+		throw new HttpError(400, 'seg must be a segment definition as JSON, like {"match":"all","rules":[...]}.');
+	}
+	return checkSegment(def);
+}
+
+async function metricCtx(c: RouteCtx): Promise<Ctx> {
 	const { env } = c;
 	const id = c.params.game;
 	const p = c.url.searchParams;
 	const dim = (p.get("dim") || null) as Dim | null;
 	const event = p.get("event") || null;
 	if (event && event.length > 200) throw new HttpError(400, "event is too long.");
-	return { db: env.DB, id, f: filters(p), dim, event };
+	return { db: env.DB, id, f: filters(p), dim, event, segment: await requestSegment(c) };
 }
 
 export async function login(c: PublicCtx): Promise<Response> {
@@ -193,7 +229,7 @@ export async function deleteGame(c: RouteCtx): Promise<Response> {
 }
 
 export async function gameSummary(c: RouteCtx): Promise<Response> {
-	const ctx = metricCtx(c);
+	const ctx = await metricCtx(c);
 	const s = await summary(ctx);
 	return json({ ...s, insights: await insights(ctx, s) });
 }
@@ -216,7 +252,40 @@ export async function dashboards(c: RouteCtx): Promise<Response> {
 	)
 		.bind(id)
 		.all<{ id: string; name: string; layout: string; position: number; updated_at: number }>();
-	return json({ dashboards: results.map((d) => ({ ...d, layout: JSON.parse(d.layout) })) });
+	// A widget whose saved segment is gone is told so: the admin then draws it unsegmented under "segment deleted".
+	// Only an explicit segment= request answers 404; a dashboard keeps working.
+	const saved = new Set((await listSaved(env.DB, "segment", id)).map((s) => s.id));
+	const widgets = (layout: string) =>
+		(JSON.parse(layout) as Record<string, unknown>[]).map(({ segment_deleted: _, ...w }) =>
+			typeof w.segment === "string" && !saved.has(w.segment) ? { ...w, segment_deleted: true } : w,
+		);
+	return json({ dashboards: results.map((d) => ({ ...d, layout: widgets(d.layout) })) });
+}
+
+// --- saved segments
+
+export async function segments(c: RouteCtx): Promise<Response> {
+	return json({ segments: await listSaved(c.env.DB, "segment", c.params.game) });
+}
+
+export async function saveSegment(c: RouteCtx): Promise<Response> {
+	const b = await body(c.req);
+	return json({ segment: await putSaved(c.env.DB, "segment", c.params.game, c.params.segment, b.name, b.def) });
+}
+
+export async function deleteSegment(c: RouteCtx): Promise<Response> {
+	await deleteSaved(c.env.DB, "segment", c.params.game, c.params.segment);
+	return json({ ok: true });
+}
+
+/** How many installs a segment matches among those that played in the last 30 days (the Segments page's live count). */
+export async function segmentCount(c: RouteCtx): Promise<Response> {
+	const segment = await requestSegment(c);
+	if (!segment) throw new HttpError(400, "Send segment=<a saved segment's id> or seg=<a definition as JSON>.");
+	const to = today();
+	const from = addDays(to, -29);
+	const installs = await periodActive({ db: c.env.DB, id: c.params.game, f: { from, to }, segment });
+	return json({ installs, from, to });
 }
 
 export async function saveDashboard(c: RouteCtx): Promise<Response> {
@@ -284,7 +353,7 @@ export async function readGame(c: RouteCtx): Promise<Response> {
 }
 
 export async function metric(c: RouteCtx): Promise<Response> {
-	return json(await runMetric(metricCtx(c), c.params.metric));
+	return json(await runMetric(await metricCtx(c), c.params.metric));
 }
 
 export async function gameLive(c: RouteCtx): Promise<Response> {
@@ -314,7 +383,8 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
 		return await dispatch(req, env, url);
 	} catch (e) {
 		if (e instanceof HttpError) return json({ error: e.message }, { status: e.status });
-		if (e instanceof MetricError || e instanceof ConfigError) return json({ error: e.message }, { status: 400 });
+		if (e instanceof MetricError || e instanceof ConfigError || e instanceof SegmentError || e instanceof SavedError)
+			return json({ error: e.message }, { status: 400 });
 		console.error(JSON.stringify({ message: "api error", path: url.pathname, error: String(e) }));
 		return json({ error: "Something went wrong on the server. The Worker log has the details." }, { status: 500 });
 	}

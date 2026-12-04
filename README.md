@@ -303,6 +303,7 @@ Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm r
 | `db.test.ts`                                    | The game store: one game's rows only, appending, erasing                                                                          |
 | `metrics.test.ts`                               | Every metric with every breakdown, and exact headline numbers                                                                     |
 | `segments.test.ts`                              | Segment rules: refused definitions, SQL with no value text, every metric narrowed, a segment matching nobody                      |
+| `saved.test.ts`                                 | Saved segments: stored checked, per game only, refused with a fix                                                                 |
 | `config.test.ts`                                | Remote config and A/B tests                                                                                                       |
 | `api.test.ts`, `mcp.test.ts`                    | The admin API and sign-in; the MCP server                                                                                         |
 | `auth.test.ts`                                  | Passwords, sessions and API token authentication, including changes to member access                                              |

@@ -27,25 +27,30 @@ export type DemoIndex = {
 	games: unknown; // GET /games
 	game: { id: string }; // GET /games/<id>
 	health: unknown; // GET /games/<id>/health
+	segments: { segments: { id: string; name: string }[] }; // GET /games/<id>/segments
+	segment_counts: Record<string, unknown>; // GET /games/<id>/segment-count?segment=<id>, by segment
 	reelMs: number; // how long the recording of live players runs before it repeats
 	reel: ReelEvent[];
 };
 
 // Which file holds a request's answer, and under which key. null when the demo has no answer for it, such as a
-// filter by country or a hand-picked date range.
+// filter by country, a hand-picked date range, or a saved segment together with a platform.
 export function demoKey(path: string, today: string): { file: string; key: string } | null {
 	const url = new URL(path, "http://demo");
 	const p = url.searchParams;
 	const from = p.get("from");
 	const to = p.get("to");
-	if (!from || !to || p.get("runtime") || p.get("version") || p.get("country")) return null;
+	const segment = p.get("segment");
+	if (!from || !to || p.get("runtime") || p.get("version") || p.get("country") || p.get("seg")) return null;
+	// A segment's answers are a file of their own, for all platforms; its id names the file, so it must be a plain one.
+	if (segment && (p.get("platform") || !/^[a-z0-9_]{1,40}$/.test(segment))) return null;
 	const span = Math.round((Date.parse(to) - Date.parse(from)) / DAY) + 1;
 	const back = Math.round((Date.parse(today) - Date.parse(to)) / DAY);
 	// Either the period ending today, or the one just before it (what "compare" asks for).
 	if (!DEMO_PERIODS.includes(span) || (back !== 0 && back !== span)) return null;
 	const rest = ["dim", "event"].flatMap((k) => (p.get(k) ? [`${k}=${p.get(k)}`] : [])).join("&");
 	return {
-		file: `${span}-${p.get("platform") || "all"}`,
+		file: segment ? `${span}-segment-${segment}` : `${span}-${p.get("platform") || "all"}`,
 		key: `${url.pathname}${back ? "~before" : ""}${rest ? `?${rest}` : ""}`,
 	};
 }
@@ -125,6 +130,10 @@ export async function demoApi<T>(path: string, method = "GET"): Promise<T> {
 	if (route === game) return moved(index.game, shift) as T;
 	if (route === `${game}/health`) return moved(index.health, shift) as T;
 	if (route === `${game}/dashboards`) return { dashboards: [] } as T;
+	if (route === `${game}/segments`) return moved(index.segments, shift) as T;
+	const count =
+		route === `${game}/segment-count` && index.segment_counts[new URLSearchParams(search).get("segment") ?? ""];
+	if (count) return moved(count, shift) as T;
 	if (route === `${game}/live`) return demoLive(index, Number(new URLSearchParams(search).get("since")) || 0) as T;
 	const at = demoKey(path, today);
 	const answer = at ? (await file(at.file))[at.key] : undefined;
