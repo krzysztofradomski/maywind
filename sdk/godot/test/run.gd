@@ -398,11 +398,11 @@ func _detail() -> void:
 		SDK.clean_detail("https://game.test/?" + "a".repeat(8000) + " tail") == "",
 		"detail input is cut before redaction"
 	)
-	check(SDK.clean_message("https://game.test/?" + "a".repeat(600) + " tail") == "", "partial message token dropped")
+	check(SDK.clean_message("https://game.test/?" + "a".repeat(600) + " tail") == "Message too long to keep", "partial message token dropped")
 	var letters := "a".repeat(4000000)
 	var start := Time.get_ticks_usec()
 	check(SDK.clean_detail(letters) == "", "long detail token is dropped")
-	check(SDK.clean_message(letters) == "", "long message token is dropped")
+	check(SDK.clean_message(letters) == "Message too long to keep", "long message token becomes a stand-in")
 	check(Time.get_ticks_usec() - start < 50000, "long error cleaning takes under 50 ms")
 	check(SDK.clean_detail("😀" + "á".repeat(3000)).length() == int(_contract.maxDetail), "scalar limit")
 	var sdk: Node = SDK.new()

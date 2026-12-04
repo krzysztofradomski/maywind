@@ -493,12 +493,12 @@ func kinds(_ core: Core) -> [String] { core.locked { $0.queue.map(\.e.type) } }
 }
 
 @Test func errorRedactionCutsInputBeforeScanning() throws {
-	#expect(cleanMessage("https://game.test/?" + String(repeating: "a", count: 600) + " tail") == "")
+	#expect(cleanMessage("https://game.test/?" + String(repeating: "a", count: 600) + " tail") == "Message too long to keep")
 	#expect(cleanDetail("https://game.test/?" + String(repeating: "a", count: 8000) + " tail") == "")
 	let letters = String(repeating: "a", count: 4_000_000)
 	let start = ContinuousClock.now
 	#expect(cleanDetail(letters) == "")
-	#expect(cleanMessage(letters) == "")
+	#expect(cleanMessage(letters) == "Message too long to keep")
 	#expect(ContinuousClock.now - start < .milliseconds(50))
 }
 
@@ -507,8 +507,6 @@ func kinds(_ core: Core) -> [String] { core.locked { $0.queue.map(\.e.type) } }
 	// Stay below the input bound so dropping a partial token cannot mask URL scanning cost.
 	let start = ContinuousClock.now
 	#expect(cleanDetail(url) == String(url.prefix(Contract.maxDetail)))
-	let elapsed = ContinuousClock.now - start
-	print("URL redaction elapsed: \(elapsed)")
-	#expect(elapsed < .milliseconds(50))
+	#expect(ContinuousClock.now - start < .milliseconds(50))
 }
 

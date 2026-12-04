@@ -26,6 +26,7 @@ export const FLUSH_INTERVAL_MS = 10_000;
 export const NEW_SESSION_AFTER_MS = 5 * 60 * 1000;
 /** Error messages are cut to this many characters. */
 export const MAX_MESSAGE = 300;
+export const MESSAGE_TOO_LONG = "Message too long to keep";
 /** Error detail keeps stack lines and is cut to this many characters. */
 export const MAX_DETAIL = 4000;
 /** What an SDK keeps between launches, under these names: localStorage keys on the web, file names elsewhere. */
@@ -76,8 +77,11 @@ const redactErrorText = (s: string): string =>
 		.replace(/\/(?:Users|home)\/[^/\s]+\//g, "~/");
 
 /** Error messages share detail's privacy rules but keep only one printable, short line. */
-export const cleanMessage = (s: string): string =>
-	redactErrorText(boundErrorText(s, MAX_MESSAGE).replace(CONTROL, " ")).trim().slice(0, MAX_MESSAGE);
+export const cleanMessage = (s: string): string => {
+	const cleaned = redactErrorText(boundErrorText(s, MAX_MESSAGE).replace(CONTROL, " ")).trim().slice(0, MAX_MESSAGE);
+	// Cleaning dropped a real message (one long token): keep the event, with a stand-in the fingerprint can group.
+	return cleaned === "" && s.replace(CONTROL, " ").trim() !== "" ? MESSAGE_TOO_LONG : cleaned;
+};
 
 /** Preserve stack lines and tabs, normalize line endings, and remove other controls before cutting. */
 export const cleanDetail = (s: string): string =>

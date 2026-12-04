@@ -34,6 +34,7 @@ const CONFIG_PATH := "/v1/c"
 const MAX_EVENTS := 100
 const MAX_QUEUE := 500
 const MAX_MESSAGE := 300
+const MESSAGE_TOO_LONG := "Message too long to keep"
 const MAX_DETAIL := 4000
 const MAX_FIELDS := 16
 const MAX_FIELD_TEXT := 100
@@ -340,7 +341,11 @@ static func clean_message(text: String) -> String:
 	var cleaned := RegEx.create_from_string(r"[\x00-\x1f\x7f-\x9f\x{2028}\x{2029}]+").sub(
 		_bound_error_text(text, MAX_MESSAGE), " ", true
 	)
-	return _error_pattern(r"^[\s]+|[\s]+$").sub(_redact_error_text(cleaned), "", true).substr(0, MAX_MESSAGE)
+	var result := _error_pattern(r"^[\s]+|[\s]+$").sub(_redact_error_text(cleaned), "", true).substr(0, MAX_MESSAGE)
+	# Cleaning dropped a real message (one long token): keep the event, with the stand-in sdk/wire.ts uses.
+	if result.is_empty() and _error_pattern(r"[^\s\x00-\x1f\x7f-\x9f]").search(text) != null:
+		return MESSAGE_TOO_LONG
+	return result
 
 
 ## Keep stack lines and tabs; Godot strings are indexed by Unicode scalar.

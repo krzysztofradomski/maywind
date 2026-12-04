@@ -376,8 +376,10 @@ private func redactURLs(_ text: String) -> String {
 	var last = 0
 	for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
 		let url = ns.substring(with: m.range)
-		let cut = url.firstIndex { $0 == "?" || $0 == "#" } ?? url.endIndex
-		out += ns.substring(with: NSRange(location: last, length: m.range.location - last)) + url[..<cut]
+		// Search scalars: a combining mark after `?` must not hide it inside one grapheme.
+		let scalars = url.unicodeScalars
+		let cut = scalars.firstIndex { $0 == "?" || $0 == "#" } ?? scalars.endIndex
+		out += ns.substring(with: NSRange(location: last, length: m.range.location - last)) + String(scalars[..<cut])
 		last = m.range.location + m.range.length
 	}
 	return out + ns.substring(from: last)
@@ -426,8 +428,16 @@ func cleanMessage(_ text: String) -> String {
 	let bounded = boundErrorText(text, Contract.maxMessage)
 	let cleaned = bounded.replacingOccurrences(of: #"[\u0000-\u001f\u007f-\u009f\u2028\u2029]+"#, with: " ", options: .regularExpression)
 	let redacted = redactErrorText(cleaned).trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
-	return String(String.UnicodeScalarView(redacted.unicodeScalars.prefix(Contract.maxMessage)))
+	let result = String(String.UnicodeScalarView(redacted.unicodeScalars.prefix(Contract.maxMessage)))
+	let raw = text.replacingOccurrences(of: #"[\u0000-\u001f\u007f-\u009f\u2028\u2029]+"#, with: " ", options: .regularExpression)
+	if result.isEmpty, !raw.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}"))).isEmpty {
+		return messageTooLong
+	}
+	return result
 }
+
+/// Stand-in for a message that cleaning dropped whole (one long token); same text as sdk/wire.ts.
+let messageTooLong = "Message too long to keep"
 
 /// Why the server would refuse this event, or nil when it is fine: `problem()` in sdk/wire.ts. The server refuses a
 /// whole batch for one bad event, so the SDK drops such an event before queueing it.

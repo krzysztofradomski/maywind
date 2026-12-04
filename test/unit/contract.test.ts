@@ -11,6 +11,7 @@ import {
 	leadingRun,
 	MAX_DETAIL,
 	MAX_MESSAGE,
+	MESSAGE_TOO_LONG,
 	PLATFORMS,
 	problem,
 	RUNTIMES,
@@ -121,7 +122,7 @@ test("error cleaning bounds work before redaction", () => {
 		clean(hostile);
 		assert.ok(performance.now() - start < 50);
 	}
-	assert.equal(cleanMessage(" ".repeat(2 * MAX_MESSAGE) + "late"), "");
+	assert.equal(cleanMessage(" ".repeat(2 * MAX_MESSAGE) + "late"), MESSAGE_TOO_LONG);
 	assert.equal(cleanDetail("\r".repeat(2 * MAX_DETAIL) + "late"), "\n".repeat(MAX_DETAIL));
 });
 
@@ -141,7 +142,7 @@ test("a bounded error text drops its trailing partial private token", () => {
 		const input = prefix + "/Users/alice/game.ts more";
 		assert.equal(clean(input), clean(prefix));
 		assert.ok(!clean(input).includes("alice"));
-		assert.equal(clean("x".repeat(2 * limit + 1)), "");
+		assert.equal(clean("x".repeat(2 * limit + 1)), limit === MAX_MESSAGE ? MESSAGE_TOO_LONG : "");
 		assert.equal(clean("x".repeat(2 * limit)), "x".repeat(limit));
 		const cases = contract()[limit === MAX_DETAIL ? "cleanDetail" : "cleanMessage"];
 		assert.ok(cases.some((c) => c.input === input && c.expect === clean(prefix)));

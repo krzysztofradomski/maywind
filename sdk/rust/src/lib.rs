@@ -626,12 +626,19 @@ fn clean_message(s: &str) -> String {
 			keep.then_some(if control { ' ' } else { c })
 		})
 		.collect();
-	redact_error_text(&text)
+	let cleaned: String = redact_error_text(&text)
 		.trim_matches(js_space)
 		.chars()
 		.take(MAX_MESSAGE)
-		.collect()
+		.collect();
+	// Cleaning dropped a real message (one long token): keep the event, with the stand-in sdk/wire.ts uses.
+	if cleaned.is_empty() && s.chars().any(|c| !is_control(c) && !js_space(c)) {
+		return MESSAGE_TOO_LONG.to_owned();
+	}
+	cleaned
 }
+
+const MESSAGE_TOO_LONG: &str = "Message too long to keep";
 
 /// Flatten qualified symbols, preferring the trait path in `<Type as Trait>::method`.
 fn normalise_symbol(symbol: &str) -> String {

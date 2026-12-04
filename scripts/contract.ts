@@ -327,6 +327,10 @@ export function contract() {
 		cleanMessage: [
 			"/Users/bob/ ".repeat(Math.floor((2 * MAX_MESSAGE - 12) / 12)).padEnd(2 * MAX_MESSAGE - 12, " ") +
 				"/Users/alice/game.ts more",
+			`https://game.test/${"a".repeat(612)}`,
+			"see https://x.test/a?\u0301token=secret end",
+			"see https://x.test/a#\u0301frag end",
+			"see https://x.test/a?\u200d\u2026 end",
 		].map((input) => ({ input, expect: cleanMessage(input) })),
 		cleanDetail: [
 			"Error\r\n\tat spawn (game.js:1:2)\u0000\rnext\u2028last\u2029end",
@@ -346,6 +350,9 @@ export function contract() {
 			"at spawn (https://game.test/index.js?key=private#frag)\n/home/alice/game.ts",
 			"/Users/bob/ ".repeat(Math.floor((2 * MAX_DETAIL - 12) / 12)).padEnd(2 * MAX_DETAIL - 12, " ") +
 				"/Users/alice/game.ts more",
+			"see https://x.test/a?\u0301token=secret end",
+			"see https://x.test/a#\u0301frag end",
+			"see https://x.test/a?\u200d\u2026 end",
 		].map((input) => ({ input, expect: cleanDetail(input) })),
 		flushIntervalMs: FLUSH_INTERVAL_MS,
 		newSessionAfterMs: NEW_SESSION_AFTER_MS,

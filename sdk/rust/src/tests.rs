@@ -637,7 +637,7 @@ fn qualified_panic_frames_are_runtime() {
 }
 #[test]
 fn redaction_is_bounded_and_sequential() {
-	assert_eq!(clean_message(&(" ".repeat(MAX_MESSAGE * 2) + "late")), "");
+	assert_eq!(clean_message(&(" ".repeat(MAX_MESSAGE * 2) + "late")), "Message too long to keep");
 	assert_eq!(
 		clean_detail(&("\r".repeat(MAX_DETAIL * 2) + "late")),
 		"\n".repeat(MAX_DETAIL)
@@ -675,7 +675,7 @@ fn bounded_error_text_drops_partial_private_tokens() {
 		};
 		assert_eq!(clean(&input), clean(&prefix));
 		assert!(!clean(&input).contains("alice"));
-		assert_eq!(clean(&"x".repeat(2 * limit + 1)), "");
+		assert_eq!(clean(&"x".repeat(2 * limit + 1)) == "", limit == MAX_DETAIL);
 		assert_eq!(clean(&"x".repeat(2 * limit)), "x".repeat(limit));
 	}
 }
