@@ -1569,3 +1569,40 @@ table.data tr:hover td {
 .health .pill {
 	margin-left: 8px;
 }
+/* The Errors page: a group's name reads as a link, and its stacks as quiet blocks of text. */
+.linklike {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+	overflow-wrap: anywhere;
+}
+.linklike:hover {
+	text-decoration: underline;
+}
+table.data tr[aria-current="true"] td {
+	background: var(--sunk);
+}
+.errdetail {
+	display: grid;
+	gap: 12px;
+}
+.errdetail .stack {
+	display: grid;
+	gap: 4px;
+}
+.errdetail pre {
+	margin: 0;
+	padding: 8px 10px;
+	max-height: 200px;
+	overflow: auto;
+	background: var(--sunk);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	font: 12px / 1.45 var(--mono, ui-monospace, monospace);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}

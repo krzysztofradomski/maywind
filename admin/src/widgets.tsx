@@ -65,6 +65,7 @@ const PATHS: Record<string, string> = {
 	edit: "M4 20h4L19 9l-4-4L4 16v4Z",
 	bolt: "M13 3 5 14h6l-1 7 8-11h-6l1-7Z",
 	funnel: "M3 5h18l-7 8v6l-4 2v-8L3 5Z",
+	alert: "M12 3 2 20h20L12 3Zm0 7v5m0 3h.01",
 	people: "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-6 9a6 6 0 0 1 12 0m2-9a3 3 0 1 0 0-6m4 15a6 6 0 0 0-4-5.6",
 };
 export function Code({ text, focus = false }: { text: string; focus?: boolean }) {

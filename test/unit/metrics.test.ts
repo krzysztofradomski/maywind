@@ -4,10 +4,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HealthReport as AdminHealth, Game } from "../../admin/src/lib.ts";
 import { type Dim, METRICS } from "../../src/catalogue.ts";
+import { append } from "../../src/db.ts";
 import { DEMO_PARTS } from "../../src/demo.ts";
+import { ERROR_ID } from "../../src/fingerprint.ts";
 import {
 	addDays,
 	customFunnel,
+	errorGroup,
+	errorGroups,
 	FIELD_KEYS_SAMPLE,
 	type Filters,
 	featureMatrix,
@@ -1481,4 +1485,68 @@ test("the field keys come from the newest events only", async () => {
 	assert.deepEqual(await fieldKeys(env.DB, g.id), { tick: ["fresh", "old"] });
 	assert.deepEqual(await fieldKeys(env.DB, g.id, 5), { tick: ["fresh"] }, "five events read, the newest");
 	assert.equal(typeof FIELD_KEYS_SAMPLE, "number");
+});
+
+// --- error groups
+
+const failure = (name: string, ts: number, detail: string | null = "at spawn (game.js:1:2)") => ({
+	type: "error",
+	name,
+	status: "error",
+	detail,
+	ts,
+});
+
+test("two messages with one fingerprint are one group", async () => {
+	const g = await newGame("Grouped errors");
+	const t = now - HOUR;
+	await play(g.key, "install-1", [failure("Boss 12 crashed", t), failure("Boss 99 crashed", t + 1000)]);
+	await play(g.key, "install-2", [failure("Boss 7 crashed", t + 2000)]);
+	await play(g.key, "install-2", [failure("Menu failed", t, "at menu (menu.js:3:4)")]);
+	const groups = await errorGroups({ db: env.DB, id: g.id, f: month });
+	assert.equal(groups.length, 2);
+	const boss = groups[0];
+	assert.equal(boss.events, 3);
+	assert.equal(boss.installs, 2);
+	assert.match(boss.id, ERROR_ID);
+	assert.equal(boss.message, "Boss 7 crashed", "the newest message stands for the group");
+	assert.equal(boss.spark.length, 14);
+	assert.equal(boss.spark.at(-1), 3);
+	const detail = await errorGroup({ db: env.DB, id: g.id, f: month }, boss.id);
+	assert.equal(detail?.stacks.length, 3);
+	assert.equal(detail?.stacks[0].detail, "at spawn (game.js:1:2)");
+});
+
+test("an error from before fingerprints groups by name under an id a route can carry", async () => {
+	const g = await newGame("Old errors");
+	const row = (version: string) => ({
+		install_id: "install-1",
+		session_id: "session-1",
+		platform: "windows",
+		runtime: "browser",
+		version,
+		type: "error",
+		name: "Legacy <b>boom</b>",
+		status: "error",
+		value: null,
+		item: null,
+		currency: null,
+		fields: null,
+		detail: null,
+		fp: null,
+		country: null,
+		ts: now - HOUR,
+		day: today,
+	});
+	await append(env.DB, g.id, [row("1.0.0"), row("1.0.1")]);
+	const c = { db: env.DB, id: g.id, f: month };
+	const [group] = await errorGroups(c);
+	assert.match(group.id, /^n_[0-9a-f]{16}$/);
+	assert.equal(group.message, "Legacy <b>boom</b>");
+	assert.equal(group.events, 2);
+	assert.equal((await errorGroup(c, group.id))?.message, group.message);
+	assert.equal(await errorGroup(c, "n_0000000000000000"), null);
+	assert.equal(await errorGroup(c, "0123456789abcdef"), null);
+	for (const bad of ["", "placeholder", "' OR 1=1 --", "n_", "0123456789ABCDEF", "constructor", "__proto__"])
+		assert.equal(await errorGroup(c, bad), null, bad);
 });

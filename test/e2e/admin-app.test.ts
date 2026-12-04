@@ -1114,6 +1114,49 @@ test("the live page shows who is playing and describes each event as it arrives"
 	assert.match(text(control("Players arriving…") ?? win.document.body), /Players arriving/);
 });
 
+// --- the Errors page
+
+test("the Errors page lists groups as text, resolves one with a note, and lists a regression first", async () => {
+	const { id, key } = await server<Created>("/api/games", { method: "POST", body: { name: "Errors One" } });
+	const hostile = "<img src=x onerror=alert(1)>";
+	await ingest(key, "install-err1", [
+		{ type: "error", name: hostile, detail: "<i>stack</i>\n    at spawn (game.js:1:2)" },
+		{ type: "error", name: "Quiet failure", detail: "at quiet (quiet.js:3:4)" },
+	]);
+	await open(`#/g/${id}/errors`);
+	await until(
+		() => /Errors/.test(text($(".head h1"))) && $$("table[aria-label='Error groups'] tbody tr").length === 2,
+		"two groups",
+	);
+	const row = $$("table[aria-label='Error groups'] tbody tr").find((r) => text(r).includes(hostile));
+	assert.ok(row, "the message is on screen as text");
+	assert.equal($("img", $(".main")), null, "no markup from the game became an element");
+	(await until(() => $("button.linklike", row), "the group's name")).click();
+	await until(() => $(".errdetail pre") && /<i>stack<\/i>/.test(text($(".errdetail pre"))), "its stack as text");
+	assert.equal($("i", $(".errdetail")), null);
+	await type("Note", "Fixed in the next build");
+	await click("Resolve");
+	await until(() => lastRequest("PATCH /api/games/"), "the status change");
+	assert.match(lastRequest("PATCH"), /\/errors\/[0-9a-f]{16}$/);
+	await until(() => /resolved/.test(text($(".errdetail h2"))), "the new status");
+	const saved = await server<{ groups: { status: string; note: string | null; id: string }[] }>(
+		`/api/games/${id}/errors`,
+	);
+	const resolved = saved.groups.find((g) => g.status === "resolved");
+	assert.equal(resolved?.note, "Fixed in the next build");
+	assert.equal(saved.groups.filter((g) => g.status === "open").length, 1);
+
+	// Seen in a version it was not resolved in: regressed, and the filter finds it.
+	await env.DB.prepare("UPDATE error_groups SET resolved_at = 1, resolved_versions = '[]' WHERE project_id = ?")
+		.bind(id)
+		.run();
+	await type("Show", "regressed");
+	await until(() => /Regressed/.test(text($("table[aria-label='Error groups'] tbody"))), "the regressed group");
+	assert.equal($$("table[aria-label='Error groups'] tbody tr").length, 1);
+	await until(() => /has happened again/.test(text($(".errdetail"))), "the regression said in its detail");
+	assert.match(lastRequest("/errors?"), /regressed=1/);
+});
+
 // --- integration health on the setup page
 
 const GENERIC_FIX = "Update the SDK and compare the sample with what the SDK sends.";

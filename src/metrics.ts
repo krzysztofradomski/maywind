@@ -3,6 +3,8 @@
 import { EVENT_TYPES, NAME, TS_SDK_VERSION } from "../sdk/wire.ts";
 import { DIM_LABEL, type Dim, MAX_HOURLY_DAYS, METRIC, SEGMENTS, type Unit } from "./catalogue.ts";
 import { projectQuery, today } from "./db.ts";
+import type { ErrorGroup, ErrorGroupDetail, ErrorStack, ErrorVersion } from "./error-types.ts";
+import { ERROR_ID, legacyErrorId } from "./fingerprint.ts";
 import {
 	compileSegment,
 	type FunnelDef,
@@ -1182,6 +1184,148 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
 	versions: (c) => segments(c, "version"),
 	countries: (c) => segments(c, "country"),
 };
+
+// --- error groups
+// An error group is the events of type error that share a fingerprint. Events from before fingerprints (fp is null) group
+// by their message instead, under the id "n_" and the message's hash (legacyErrorId), which a route can carry safely.
+// Every read is bounded by the period, and a group's own by its index (events_by_fp).
+
+/** The most groups one list holds, the most versions kept for one group, and the most stacks a detail shows. */
+const MAX_ERROR_GROUPS = 100;
+const MAX_ERROR_VERSIONS = 20;
+const MAX_ERROR_STACKS = 5;
+const SPARK_DAYS = 14;
+// The most distinct fingerprint-less messages looked through to find the one an "n_" id stands for.
+const LEGACY_NAMES = 2000;
+// A group's key: its fingerprint, or "n:" and its message. No fingerprint starts with "n:".
+const ERROR_KEY = "CASE WHEN fp IS NULL THEN 'n:' || COALESCE(name, '') ELSE fp END";
+const SEVERITY = ["critical", "error", "warning"] as const;
+
+export type { ErrorGroup, ErrorGroupDetail } from "./error-types.ts";
+
+type Only = { sql: string; values: Record<string, unknown> };
+
+async function errorRows(c: Ctx, only: Only | null): Promise<ErrorGroup[]> {
+	const sparkFrom = addDays(c.f.to, -(SPARK_DAYS - 1));
+	// c.event is a text to find in the message (search_errors); it narrows the events, so the counts are of matching ones.
+	const base = `, eg AS (SELECT ${ERROR_KEY} AS k, name, status, version, platform, install_id, session_id, ts, day FROM f
+      WHERE type = 'error' AND day BETWEEN :from AND :to AND (:text IS NULL OR instr(lower(name), lower(:text)) > 0)${only?.sql ?? ""}),
+    pick AS (SELECT k FROM eg GROUP BY 1 ORDER BY COUNT(*) DESC, 1 LIMIT ${MAX_ERROR_GROUPS})`;
+	const values = { text: c.event ?? null, spark_from: sparkFrom, ...only?.values };
+	const [heads, versions, sparks, messages] = await Promise.all([
+		q<{
+			k: string;
+			hits: number;
+			installs: number;
+			sessions: number;
+			first_ts: number;
+			last_ts: number;
+			sev: number;
+			platforms: string | null;
+		}>(
+			c,
+			`${base} SELECT k, COUNT(*) AS hits, COUNT(DISTINCT install_id) AS installs, COUNT(DISTINCT session_id) AS sessions,
+          MIN(ts) AS first_ts, MAX(ts) AS last_ts,
+          MIN(CASE status WHEN 'critical' THEN 0 WHEN 'error' THEN 1 WHEN 'warning' THEN 2 ELSE 3 END) AS sev,
+          GROUP_CONCAT(DISTINCT platform) AS platforms
+        FROM eg WHERE k IN (SELECT k FROM pick) GROUP BY 1 ORDER BY hits DESC, 1`,
+			values,
+		),
+		q<{ k: string; version: string; hits: number; first_ts: number; last_ts: number }>(
+			c,
+			`${base} SELECT k, version, hits, first_ts, last_ts FROM (
+          SELECT k, version, COUNT(*) AS hits, MIN(ts) AS first_ts, MAX(ts) AS last_ts,
+            ROW_NUMBER() OVER (PARTITION BY k ORDER BY MAX(ts) DESC, version) AS r
+          FROM eg WHERE k IN (SELECT k FROM pick) GROUP BY 1, 2) WHERE r <= ${MAX_ERROR_VERSIONS} ORDER BY k, r`,
+			values,
+		),
+		q<{ k: string; day: string; hits: number }>(
+			c,
+			`${base} SELECT k, day, COUNT(*) AS hits FROM eg WHERE k IN (SELECT k FROM pick) AND day >= :spark_from GROUP BY 1, 2`,
+			values,
+		),
+		q<{ k: string; name: string }>(
+			c,
+			`${base} SELECT k, name FROM (SELECT k, name, ROW_NUMBER() OVER (PARTITION BY k ORDER BY ts DESC) AS r
+          FROM eg WHERE k IN (SELECT k FROM pick)) WHERE r = 1`,
+			values,
+		),
+	]);
+	// Keys are game text: Maps, never a plain object.
+	const byKey = <T extends { k: string }>(rows: T[]) => {
+		const m = new Map<string, T[]>();
+		for (const r of rows) m.set(r.k, [...(m.get(r.k) ?? []), r]);
+		return m;
+	};
+	const vers = byKey(versions);
+	const days = byKey(sparks);
+	const named = new Map(messages.map((m) => [m.k, m.name]));
+	const sparkDays = dayList(sparkFrom, c.f.to);
+	return Promise.all(
+		heads.map(async (h) => {
+			const vs = (vers.get(h.k) ?? []).map(
+				(v): ErrorVersion => ({
+					version: v.version,
+					events: Number(v.hits),
+					first_ts: Number(v.first_ts),
+					last_ts: Number(v.last_ts),
+				}),
+			);
+			const perDay = new Map((days.get(h.k) ?? []).map((d) => [d.day, Number(d.hits)]));
+			const message = named.get(h.k) ?? "";
+			return {
+				id: h.k.startsWith("n:") ? await legacyErrorId(h.k.slice(2)) : h.k,
+				message: h.k.startsWith("n:") ? h.k.slice(2) : message,
+				severity: SEVERITY[Number(h.sev)] ?? null,
+				events: Number(h.hits),
+				installs: Number(h.installs),
+				sessions: Number(h.sessions),
+				first_ts: Number(h.first_ts),
+				last_ts: Number(h.last_ts),
+				first_version:
+					vs.reduce<ErrorVersion | null>((a, v) => (!a || v.first_ts < a.first_ts ? v : a), null)?.version ?? null,
+				last_version: vs[0]?.version ?? null,
+				platforms: (h.platforms ?? "").split(",").filter(Boolean).sort(),
+				versions: vs,
+				spark: sparkDays.map((d) => perDay.get(d) ?? 0),
+			};
+		}),
+	);
+}
+
+/** The period's error groups, the most frequent first (at most MAX_ERROR_GROUPS). c.event narrows to messages containing it. */
+export const errorGroups = (c: Ctx): Promise<ErrorGroup[]> => errorRows(c, null);
+
+/** One group of the period with its last stacks, or null when the id is not an error group id or has no events in it. */
+export async function errorGroup(c: Ctx, id: string): Promise<ErrorGroupDetail | null> {
+	if (!ERROR_ID.test(id)) return null;
+	let only: Only = { sql: " AND fp = :only", values: { only: id } };
+	if (id.startsWith("n_")) {
+		const names = await q<{ name: string }>(
+			c,
+			`SELECT DISTINCT name FROM f WHERE type = 'error' AND fp IS NULL AND name IS NOT NULL AND day BETWEEN :from AND :to LIMIT ${LEGACY_NAMES}`,
+		);
+		let found: string | null = null;
+		for (const { name } of names) {
+			if ((await legacyErrorId(name)) === id) {
+				found = name;
+				break;
+			}
+		}
+		if (found === null) return null;
+		only = { sql: " AND fp IS NULL AND name = :only", values: { only: found } };
+	}
+	const [group] = await errorRows({ ...c, event: null }, only);
+	if (!group) return null;
+	const stacks = await q<ErrorStack>(
+		c,
+		`SELECT ts, version, platform, name AS message, detail, fields FROM f
+      WHERE type = 'error' AND day BETWEEN :from AND :to${only.sql} AND (detail IS NOT NULL OR fields IS NOT NULL)
+      ORDER BY ts DESC LIMIT ${MAX_ERROR_STACKS}`,
+		only.values,
+	);
+	return { ...group, stacks: stacks.map((s) => ({ ...s, ts: Number(s.ts) })) };
+}
 
 export async function runMetric(c: Ctx, metric: string): Promise<Result> {
 	const def = METRIC[metric];

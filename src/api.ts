@@ -6,6 +6,7 @@ import { type Dim, METRIC } from "./catalogue.ts";
 import { ConfigError, deleteExperiment, getConfig, listExperiments, publishConfig, saveExperiment } from "./config.ts";
 import { eraseProject, listProjects, projectQuery, randomHex, renameProject, setUpGame } from "./db.ts";
 import { DEMO_ID, DEMO_PARTS, seedDemo, simulateLive } from "./demo.ts";
+import { changeStatus, type ErrorStatus, errorDetail, isStatus, listErrors, readChange, STATUSES } from "./errors.ts";
 import { HttpError, SIGN_IN_OFF } from "./http.ts";
 import { allowed, clientAddress, SIGN_IN } from "./limit.ts";
 import {
@@ -521,6 +522,35 @@ export async function metric(c: RouteCtx): Promise<Response> {
 
 export async function gameLive(c: RouteCtx): Promise<Response> {
 	return json(await live(c.env.DB, c.params.game, Number(c.url.searchParams.get("since")) || 0));
+}
+
+// --- error groups
+
+export async function errorList(c: RouteCtx): Promise<Response> {
+	const p = c.url.searchParams;
+	const status = p.get("status") || null;
+	if (status && !isStatus(status)) throw new HttpError(400, `status must be one of ${STATUSES.join(", ")}.`);
+	const text = p.get("text") || null;
+	if (text && text.length > 200) throw new HttpError(400, "text is too long.");
+	const ctx = await metricCtx(c);
+	const groups = await listErrors(
+		{ ...ctx, event: text },
+		{ status: status as ErrorStatus | null, regressed: ["1", "true"].includes(p.get("regressed") ?? "") },
+	);
+	return json({ groups });
+}
+
+export async function errorOne(c: RouteCtx): Promise<Response> {
+	const found = await errorDetail(await metricCtx(c), c.params.fp);
+	if (!found) throw new HttpError(404, "No such error group in this period.");
+	const { stacks, ...group } = found;
+	return json({ group, stacks });
+}
+
+export async function errorChange(c: RouteCtx): Promise<Response> {
+	const change = readChange(await body(c.req));
+	const ctx = { db: c.env.DB, id: c.params.game, f: filters(new URLSearchParams()) };
+	return json({ group: await changeStatus(ctx, c.params.fp, change) });
 }
 
 export async function gameHealth(c: RouteCtx): Promise<Response> {

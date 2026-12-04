@@ -4,6 +4,7 @@ import * as api from "./api.ts";
 import { audit, listAudit } from "./audit.ts";
 import { type Action, authenticate, can, type Principal, seesGame } from "./auth.ts";
 import { getProject, type Project } from "./db.ts";
+import { ERROR_ID } from "./fingerprint.ts";
 import { HttpError } from "./http.ts";
 import { openapi } from "./openapi.ts";
 import * as team from "./team.ts";
@@ -380,6 +381,42 @@ export const ROUTES: Route[] = [
 	},
 	{
 		method: "GET",
+		path: "/games/:game/errors",
+		query: {
+			...metricQuery,
+			status: "Only groups with this status: open, resolved or ignored.",
+			regressed: "1 for only the resolved groups that came back in a version they were not resolved in.",
+			text: "Only errors whose message contains this text (up to 200 characters, case-insensitive).",
+		},
+		need: "read",
+		summary:
+			"List error groups (errors with one fingerprint, or one message when sent without) with counts, versions, platforms and status; regressed groups first.",
+		handler: (c) => api.errorList(c),
+	},
+	{
+		method: "GET",
+		path: "/games/:game/errors/:fp",
+		query: metricQuery,
+		need: "read",
+		summary:
+			"Read one error group: its last 5 stacks, versions and status. The id is a 16-digit fingerprint, or n_ and 16 digits for errors sent without one.",
+		handler: (c) => api.errorOne(c),
+	},
+	{
+		method: "PATCH",
+		path: "/games/:game/errors/:fp",
+		body: {
+			status:
+				"open, resolved or ignored; reopen is open again. Resolving records when, and the versions the group has been seen in; an event after that from another version makes it regressed.",
+			note: "Optional note, trimmed and cut to 500 characters; omitted keeps the current note, an empty one clears it.",
+		},
+		need: "analyse",
+		summary: "Set an error group's status and note.",
+		audit: "error.status",
+		handler: (c) => api.errorChange(c),
+	},
+	{
+		method: "GET",
 		path: "/games/:game/health",
 		need: "read",
 		summary: "Read integration health: batches by reason, the SDKs seen, the last events.",
@@ -431,6 +468,8 @@ function match(pattern: string, path: string): Record<string, string> | null {
 		if (key === "dashboard" && !/^[A-Za-z0-9_-]{1,40}$/.test(value)) return null;
 		if (key === "experiment" && !/^[A-Za-z0-9_.:/-]{1,64}$/.test(value)) return null;
 		if ((key === "segment" || key === "funnel") && !NAME.test(value)) return null;
+		// An error group's id is a fingerprint (or n_ and a hash): anything else is not a route.
+		if (key === "fp" && !ERROR_ID.test(value)) return null;
 		params[key] = value;
 		if (tail) return params;
 	}
@@ -484,7 +523,14 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 		}
 		let game = params.game ?? null;
 		let target =
-			params.user ?? params.token ?? params.dashboard ?? params.experiment ?? params.segment ?? params.funnel ?? null;
+			params.user ??
+			params.token ??
+			params.dashboard ??
+			params.experiment ??
+			params.segment ??
+			params.funnel ??
+			params.fp ??
+			null;
 		// A creation has no id in its address: read it from the reply. The token or link itself is never stored.
 		if (CREATIONS.has(route.audit)) {
 			const made: { id?: unknown } = await response

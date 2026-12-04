@@ -3,6 +3,7 @@ import { render } from "preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import "./styles.css";
 import { METRICS } from "../../src/catalogue.ts";
+import { ErrorsPage } from "./errors.tsx";
 import { ExplorePage } from "./explore.tsx";
 import { FunnelsPage } from "./funnels.tsx";
 import {
@@ -224,6 +225,7 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 						{ label: "Explore", hint: "Page", run: () => go(g("explore")) },
 						{ label: "Segments", hint: "Page", run: () => go(g("segments")) },
 						{ label: "Funnels", hint: "Page", run: () => go(g("funnels")) },
+						{ label: "Errors", hint: "Page", run: () => go(g("errors")) },
 						...(!tune
 							? []
 							: [
@@ -313,6 +315,8 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 			<SegmentsPage />
 		) : page === "funnels" ? (
 			<FunnelsPage />
+		) : page === "errors" ? (
+			<ErrorsPage />
 		) : page === "config" && tune ? (
 			<ConfigPage />
 		) : page === "tests" && tune ? (
@@ -400,6 +404,9 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 								</Nav>
 								<Nav to="funnels" icon="funnel">
 									Funnels
+								</Nav>
+								<Nav to="errors" icon="alert">
+									Errors
 								</Nav>
 								{!viewer && (
 									<>

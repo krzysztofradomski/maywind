@@ -5,6 +5,8 @@
 // This module finds the canned answer for a request, moves its dates so the demo always ends today, and plays
 // a short recording of made-up players on a loop for the Live page.
 
+import type { StatusGroup } from "../../src/error-types.ts";
+
 const DAY = 86400000;
 const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
@@ -30,6 +32,8 @@ export type DemoIndex = {
 	segments: { segments: { id: string; name: string }[] }; // GET /games/<id>/segments
 	segment_counts: Record<string, unknown>; // GET /games/<id>/segment-count?segment=<id>, by segment
 	funnels: { funnels: { id: string; name: string }[] }; // GET /games/<id>/funnels
+	errors: { groups: StatusGroup[] }; // GET /games/<id>/errors for the last 90 days; the status and version filters are applied here
+	error_details: Record<string, { group: StatusGroup; stacks: unknown[] }>; // GET /games/<id>/errors/<id>, by group id
 	reelMs: number; // how long the recording of live players runs before it repeats
 	reel: ReelEvent[];
 };
@@ -109,6 +113,21 @@ export function demoLive(index: DemoIndex, since: number, now = Date.now()) {
 	};
 }
 
+// The Errors page's list: the canned groups, narrowed by what the page asks for (status, regressed, platform, version).
+// The period is not applied: the demo's errors are the last 90 days, the longest the filter bar offers.
+function demoErrorGroups(index: DemoIndex, p: URLSearchParams): StatusGroup[] {
+	const status = p.get("status");
+	const platform = p.get("platform");
+	const version = p.get("version");
+	return index.errors.groups.filter(
+		(g) =>
+			(!status || g.status === status) &&
+			(p.get("regressed") !== "1" || g.regressed) &&
+			(!platform || g.platforms.includes(platform)) &&
+			(!version || g.versions.some((v) => v.version === version)),
+	);
+}
+
 const files = new Map<string, Promise<Record<string, unknown>>>();
 function file(name: string): Promise<Record<string, unknown>> {
 	let loading = files.get(name);
@@ -140,6 +159,11 @@ export async function demoApi<T>(path: string, method = "GET"): Promise<T> {
 	const counted = new URLSearchParams(search).get("segment") ?? "";
 	if (route === `${game}/segment-count` && Object.hasOwn(index.segment_counts, counted))
 		return moved(index.segment_counts[counted], shift) as T;
+	if (route === `${game}/errors`)
+		return moved({ groups: demoErrorGroups(index, new URLSearchParams(search)) }, shift) as T;
+	// The id comes from the address: an own key only ("constructor" is not an error group).
+	const group = route.startsWith(`${game}/errors/`) ? route.slice(`${game}/errors/`.length) : null;
+	if (group !== null && Object.hasOwn(index.error_details, group)) return moved(index.error_details[group], shift) as T;
 	if (route === `${game}/live`) return demoLive(index, Number(new URLSearchParams(search).get("since")) || 0) as T;
 	const at = demoKey(path, today);
 	const answer = at ? (await file(at.file))[at.key] : undefined;

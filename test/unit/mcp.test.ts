@@ -174,6 +174,55 @@ test("mcp errors tell the agent what to do next", async () => {
 	assert.equal(missing.body.error?.code, -32602);
 });
 
+test("mcp search_errors reads status, regressions and one group by fingerprint, for its own game only", async () => {
+	type Found = {
+		errors: { fingerprint: string; status: string; regressed: boolean; note: string | null; versions: string[] }[];
+		group: { status: string; message: string } | null;
+		stacks: { detail: string }[];
+		note?: string;
+	};
+	const crash = (key: string, version: string, detail: string) =>
+		post(
+			batch(
+				{ key, install: "install-mcp", session: "session-mcp", version },
+				{ type: "error", name: "Mcp stack broke", status: undefined, detail, ts: Date.now() },
+			),
+		);
+	const nap = () => new Promise((r) => setTimeout(r, 15));
+	await crash("pk_a", "1.0.0", "at deep (mcp.js:1:1)");
+	const before = (await call<Found>("search_errors", { game: "A", text: "Mcp stack" })).structuredContent;
+	assert.equal(before.errors.length, 1);
+	const { fingerprint } = before.errors[0];
+	assert.equal(before.errors[0].status, "open");
+	await nap();
+	await api(`/games/A/errors/${fingerprint}`, { method: "PATCH", body: { status: "resolved", note: "patched" } });
+	await nap();
+	await crash("pk_a", "1.0.1", "at deep (mcp.js:1:1)");
+	const back = (await call<Found>("search_errors", { game: "A", regressed: true })).structuredContent;
+	assert.deepEqual(
+		back.errors.map((e) => [e.fingerprint, e.status, e.regressed, e.note]),
+		[[fingerprint, "resolved", true, "patched"]],
+	);
+	assert.equal((await call<Found>("search_errors", { game: "A", status: "open" })).structuredContent.errors.length, 0);
+	const one = (await call<Found>("search_errors", { game: "A", fingerprint })).structuredContent;
+	assert.equal(one.group?.status, "resolved");
+	assert.equal(one.stacks[0].detail, "at deep (mcp.js:1:1)");
+	// game B has no such group, and says so rather than failing
+	const other = (await call<Found>("search_errors", { game: "B", fingerprint })).structuredContent;
+	assert.equal(other.group, null);
+	assert.match(other.note ?? "", /No error group/);
+	assert.equal((await call<Found>("search_errors", { game: "B", regressed: true })).structuredContent.errors.length, 0);
+	for (const [bad, why] of [
+		[{ status: "fixed" }, /"status" must be one of open, resolved, ignored/],
+		[{ fingerprint: "'; DROP TABLE x" }, /"fingerprint" must be a group's id/],
+		[{ regressed: "yes" }, /"regressed" must be true or false/],
+	] as const) {
+		const refused = await call("search_errors", { game: "A", ...bad });
+		assert.equal(refused.isError, true, JSON.stringify(bad));
+		assert.match(refused.content[0].text, why);
+	}
+});
+
 test("mcp search_errors and get_metric filter by text and prefix", async () => {
 	type Errors = { errors: { message: string }[]; untrusted_text: string };
 	const errs = (await call<Errors>("search_errors", { game: "B", text: "ONLY" })).structuredContent;

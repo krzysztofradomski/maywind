@@ -8,6 +8,7 @@ import { DEMO_PERIODS, type DemoIndex, demoApi, demoKey, demoLive } from "../../
 import { addDays, type Filters, query } from "../../admin/src/lib.ts";
 import { DEMO_RETENTION, demoCharts, OVERVIEW, PRESETS } from "../../admin/src/presets.ts";
 import { SEGMENTS as BREAKDOWNS, METRIC } from "../../src/catalogue.ts";
+import type { StatusGroup } from "../../src/error-types.ts";
 import type { HealthReport, SeriesResult, Summary, TableResult } from "../../src/metrics.ts";
 
 // `pnpm test` builds first; these are the build's files, as the Worker serves them.
@@ -247,4 +248,39 @@ test("the demo answers the Setup page's health request from its canned files, wi
 		h.counts.some((c) => c.reason !== "ok" && c.sample),
 		"a refusal with its sample, for the card to show",
 	);
+});
+
+test("the demo answers the Errors page: groups with stacks, a regression first, and the page's filters", async () => {
+	serveFiles();
+	const list = (qs = "") => demoApi<{ groups: StatusGroup[] }>(`/games/demo/errors?${qs}`).then((r) => r.groups);
+	const all = await list();
+	assert.equal(all.length, 3);
+	assert.equal(all[0].regressed, true, "the regressed group first");
+	assert.match(all[0].message, /TypeError/);
+	assert.deepEqual(all.map((g) => g.status).sort(), ["open", "resolved", "resolved"]);
+	assert.ok(all.every((g) => g.spark.length === 14 && g.versions.length > 0 && g.last_ts <= Date.now()));
+	assert.deepEqual(
+		(await list("regressed=1")).map((g) => g.message),
+		[all[0].message],
+	);
+	assert.equal((await list("status=open")).length, 1);
+	assert.equal((await list("version=nope")).length, 0);
+	for (const g of all) {
+		const one = await demoApi<{ group: StatusGroup; stacks: { detail: string }[] }>(`/games/demo/errors/${g.id}`);
+		assert.equal(one.group.id, g.id);
+		assert.ok(one.stacks.length > 0 && one.stacks[0].detail.includes("\n    at "), "a stack");
+	}
+	for (const odd of ["constructor", "__proto__", "toString", "nope"])
+		await assert.rejects(demoApi(`/games/demo/errors/${odd}`), /no data for this view/, odd);
+	await assert.rejects(
+		demoApi(`/games/demo/errors/${all[0].id}`, "PATCH"),
+		/nothing here can be changed/,
+		"a visitor changes nothing",
+	);
+	assert.ok(
+		asked.every((url) => url.startsWith("/demo-data/")),
+		asked.join(" "),
+	);
+	for (const f of readdirSync(DIR))
+		assert.ok(statSync(`${DIR}/${f}`).size < 300_000, `${f} stays small enough to load at once`);
 });

@@ -54,7 +54,7 @@ function callRoute(
 	body?: Record<string, unknown>,
 ) {
 	const path = route.path.replace(/:([a-z_]+)/gi, (_, key: string) =>
-		key === "game" ? game : key === "metric" ? "dau" : "placeholder",
+		key === "game" ? game : key === "metric" ? "dau" : key === "fp" ? "0123456789abcdef" : "placeholder",
 	);
 	return api<{ error?: string }>(path, {
 		method: route.method,
@@ -98,14 +98,23 @@ for (const route of ROUTES) {
 						? canAddGames(principal)
 						: can(principal, need, route.path === "/demo" ? DEMO_ID : "A");
 			// Team handlers resolve these placeholder ids after the dispatcher grants access.
-			const missingTeamTarget = ["/users/:user", "/users/:user/reset", "/tokens/:token"].includes(route.path);
+			// An error group with no events also answers 404, once the dispatcher has let the caller in.
+			const missingTeamTarget = [
+				"/users/:user",
+				"/users/:user/reset",
+				"/tokens/:token",
+				"/games/:game/errors/:fp",
+			].includes(route.path);
 			assert.ok(
 				allowed ? !(missingTeamTarget ? [401, 403] : [401, 403, 404]).includes(onA.status) : onA.status === 403,
 				`${onA.status}`,
 			);
 			assert.ok(onA.status < 500, `${route.path} returned ${onA.status}`);
 			if (role === "owner" && route.path.includes(":game")) {
-				assert.ok(![401, 403, 404].includes(onB.status), `owner on B: ${onB.status}`);
+				assert.ok(
+					!(missingTeamTarget ? [401, 403] : [401, 403, 404]).includes(onB.status),
+					`owner on B: ${onB.status}`,
+				);
 				assert.ok(onB.status < 500, `owner on B: ${onB.status}`);
 			}
 		});

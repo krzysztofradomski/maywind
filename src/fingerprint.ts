@@ -99,6 +99,18 @@ export async function fingerprint(message: string, detail: string | null): Promi
 		/https?:\/\/[^\s'"`<>]+|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|\b(?:0x)?[a-f0-9]{6,}\b|\d+(?:\.\d+)?/gi,
 		"#",
 	);
-	const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${stable}\n${firstFrame(detail)}`));
+	return digest(`${stable}\n${firstFrame(detail)}`);
+}
+
+async function digest(text: string): Promise<string> {
+	const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
 	return Array.from(new Uint8Array(hash).slice(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** What an error group's id looks like: a fingerprint, or "n_" and 16 hex digits for errors sent before fingerprints. */
+export const ERROR_ID = /^(?:n_)?[0-9a-f]{16}$/;
+
+/** The id of the group of errors that have no fingerprint and one message: "n_" and the message's hash. */
+export async function legacyErrorId(message: string): Promise<string> {
+	return `n_${await digest(message)}`;
 }
