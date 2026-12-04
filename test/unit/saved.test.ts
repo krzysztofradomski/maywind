@@ -32,6 +32,14 @@ test("a segment is stored as its checked copy, listed by name, and found only in
 	await deleteSaved(env.DB, "segment", "B", "win");
 	assert.ok(await getSaved(env.DB, "segment", "A", "win"), "deleting in B leaves A's");
 
+	// B saving the same id makes B's own segment; A's stays as it was.
+	const other = { match: "all", rules: [{ kind: "first_seen", within_days: 3 }] };
+	await putSaved(env.DB, "segment", "B", "win", "B's own", other);
+	assert.deepEqual((await getSaved(env.DB, "segment", "A", "win"))?.name, "Windows players");
+	assert.deepEqual((await getSaved(env.DB, "segment", "A", "win"))?.def, WINDOWS);
+	assert.deepEqual((await getSaved(env.DB, "segment", "B", "win"))?.def, other);
+	await deleteSaved(env.DB, "segment", "B", "win");
+
 	// Saving again replaces it.
 	await putSaved(env.DB, "segment", "A", "win", "Windows", WINDOWS);
 	assert.equal((await getSaved(env.DB, "segment", "A", "win"))?.name, "Windows");

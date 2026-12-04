@@ -1396,7 +1396,20 @@ test("compare two segments on day-1 retention shows two named series", async (t)
 		return w && $$(".legend span", w).length === 2 ? w : null;
 	}, "two series on day-1 retention");
 	assert.deepEqual($$(".legend span", d1).map(text).sort(), ["Elsewhere", "On Windows"], "each named by its segment");
-	assert.equal($$(".wbody svg path[opacity]", d1).length, 0, "lines side by side, with no area under one of them");
+	const drawn = await until(() => $(".wbody svg", d1), "the chart drawn");
+	assert.equal($$('path:not([fill="none"])', drawn).length, 0, "lines side by side, with no area under one of them");
+	assert.equal($$('path[fill="none"]', drawn).length, 2, "one line per segment");
+	// A chart with a breakdown has a line per platform already: comparing leaves it as it is.
+	const byPlatform = await loaded("Retention curve by platform");
+	await until(() => $$(".legend span", byPlatform).length > 2, "the platform lines");
+	const platforms = $$(".legend span", byPlatform).map(text);
+	assert.ok(platforms.includes("windows") && !platforms.includes("On Windows"), platforms.join());
+	assert.ok(
+		requests
+			.filter((r) => r.includes("/metrics/retention_curve?") && r.includes("dim=platform"))
+			.every((r) => !queryOf(r).get("segment")),
+		"it is not asked once per segment",
+	);
 	const asked = requests.filter((r) => r.includes("/metrics/d1?")).map((r) => queryOf(r).get("segment"));
 	assert.ok(asked.includes("on_windows") && asked.includes("elsewhere"), asked.join());
 
@@ -1409,7 +1422,7 @@ test("compare two segments on day-1 retention shows two named series", async (t)
 	const latest = onWindows.series[0].values.at(-1) ?? null;
 	assert.equal(text($$("tbody tr", d1)[0].children[1]), fmt(latest, "percent"));
 
-	// A third segment can't be added past four; turning comparing off goes back to one series.
+	// Turning comparing off goes back to one series.
 	await check("Compare segments", false);
 	await until(() => $$(".legend span", widget("Day 1 retention")).length === 0, "one series again");
 	assert.equal(field("On Windows"), undefined, "the segments to compare are hidden");
@@ -1420,6 +1433,47 @@ test("compare two segments on day-1 retention shows two named series", async (t)
 	await type("Segment", "on_windows");
 	await until(() => queryOf(lastRequest("/summary")).get("segment") === "on_windows", "the overview narrowed");
 	await until(() => queryOf(lastRequest("/metrics/dau?")).get("segment") === "on_windows", "the charts narrowed");
+});
+
+test("comparing takes at most four segments, and two with the same name stay two series", async (t) => {
+	await platformSegment("twin_a", "Twin", "is");
+	await platformSegment("twin_b", "Twin", "is_not");
+	for (const n of [3, 4, 5]) await platformSegment(`zeta_${n}`, `Zeta ${n}`, "is");
+	t.after(async () => {
+		for (const id of ["twin_a", "twin_b", "zeta_3", "zeta_4", "zeta_5"])
+			await server(`/api/games/demo/segments/${id}`, { method: "DELETE" });
+	});
+	await open("#/g/demo/d/retention");
+	await loaded("Day 1 retention");
+	await check("Compare segments", true);
+	const boxes = () => $$('[aria-label^="Segments to compare"] input') as PageInput[];
+	await until(() => boxes().length === 5, "a checkbox per segment");
+	const toggle = async (box: PageInput, on: boolean) => {
+		box.checked = on;
+		box.dispatchEvent(new win.Event("change", { bubbles: true }));
+		await tick();
+	};
+	for (const box of boxes().slice(0, 4)) await toggle(box, true);
+	assert.deepEqual(
+		boxes().map((b) => b.disabled),
+		[false, false, false, false, true],
+		"a fifth can't be added while four are compared",
+	);
+	await until(() => $$(".legend span", widget("Day 1 retention")).length === 4, "four series");
+	for (const box of boxes().slice(2, 4)) await toggle(box, false);
+	assert.equal(boxes()[4].disabled, false, "and can again once one is taken out");
+
+	// The two Twins (Windows, and everyone else) keep their own numbers, though they share a name.
+	const d1 = await until(() => {
+		const w = widget("Day 1 retention");
+		return w && $$(".legend span", w).length === 2 ? w : null;
+	}, "the two Twins");
+	assert.deepEqual($$(".legend span", d1).map(text), ["Twin", "Twin"]);
+	await click("Show as a table", d1);
+	await until(() => $("table.data", d1), "the table");
+	assert.deepEqual($$("th", d1).map(text), ["Day", "Twin", "Twin"]);
+	const column = (k: number) => $$("tbody tr", d1).map((r) => text(r.children[k]));
+	assert.notDeepEqual(column(1), column(2), "each column is its own segment's");
 });
 
 test("the Segments page builds a segment rule by rule, counts its installs live, and saves it", async () => {

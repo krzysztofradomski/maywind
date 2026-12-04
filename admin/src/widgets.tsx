@@ -183,21 +183,22 @@ export function Delta({
 	);
 }
 
-// Several answers to one question, one per compared segment, as one chart: each answer's line, named by its segment.
-function sideBySide(answers: (SeriesData | CurveData)[], names: string[]): SeriesData | CurveData {
-	const series = answers.map((a, i) => ({ key: names[i], values: a.series[0]?.values ?? [] }));
+// Several answers to one question, one per compared segment, as one chart: each answer's line, keyed by its segment's
+// id (two segments may share a name).
+function sideBySide(answers: (SeriesData | CurveData)[], ids: string[]): SeriesData | CurveData {
+	const series = answers.map((a, i) => ({ key: ids[i], values: a.series[0]?.values ?? [] }));
 	const first = answers[0];
 	// A headline belongs to one segment, so the combined chart has none.
 	return first.kind === "series" ? { ...first, series, total: null, note: undefined } : { ...first, series };
 }
 
-function asTable(d: SeriesData | CurveData, name: string): TableData {
+function asTable(d: SeriesData | CurveData, label: (key: string) => string): TableData {
 	const x = d.kind === "series" ? d.days : d.x;
 	return {
 		kind: "table",
 		columns: [
 			{ key: "x", title: d.kind === "series" ? "Day" : "Days since first day", unit: "text" },
-			...d.series.map((s) => ({ key: s.key, title: seriesName(s.key, name), unit: d.unit })),
+			...d.series.map((s) => ({ key: s.key, title: label(s.key), unit: d.unit })),
 		],
 		rows: x
 			.map((v, i) => ({ x: String(v), ...Object.fromEntries(d.series.map((s) => [s.key, s.values[i]])) }))
@@ -228,15 +229,16 @@ export function Widget({
 	// A widget's own segment wins over the filter bar's. One that was deleted leaves the widget showing all installs.
 	const own = spec.segment ? { segment: spec.segment_deleted ? "" : spec.segment } : {};
 	const extra = { dim: spec.dim ?? undefined, event: spec.event ?? undefined, ...own };
-	// Comparing segments draws a line chart (one series over days, or a curve) once per segment, one line each.
-	const oneLine = def?.kind === "curve" || (def?.kind === "series" && !spec.dim);
+	// Comparing segments draws a one-line chart (a series or a curve, with no breakdown) once per segment, one line
+	// each. A chart with a breakdown already has a line per group, so it keeps the filter bar's segment instead.
+	const oneLine = !spec.dim && (def?.kind === "curve" || def?.kind === "series");
 	const compared = !spec.segment && oneLine ? (filters.segments ?? []).slice(0, MAX_COMPARED) : [];
 	const one = useApi<Data>(base && !compared.length ? `${base}?${query(filters, extra)}` : null);
 	const many = useApis<SeriesData | CurveData>(
 		base ? compared.map((id) => `${base}?${query(filters, { ...extra, segment: id })}`) : [],
 	);
 	const nameOf = (id: string) => segments.find((s) => s.id === id)?.name ?? id;
-	const data: Data | null = compared.length ? many.data && sideBySide(many.data, compared.map(nameOf)) : one.data;
+	const data: Data | null = compared.length ? many.data && sideBySide(many.data, compared) : one.data;
 	const error = compared.length ? many.error : one.error;
 	const loading = compared.length ? many.loading : one.loading;
 	const stale = !compared.length && one.stale;
@@ -261,6 +263,7 @@ export function Widget({
 	// Segments side by side are lines: an area under one of them would read as a total, and a big number has one series.
 	const viz = asRows ? "table" : compared.length && (chosen === "area" || chosen === "number") ? "line" : chosen;
 	const colorFor = (key: string) => entityColor(spec.dim, key);
+	const label = (key: string) => (compared.length ? nameOf(key) : seriesName(key, def.title));
 
 	let body: ComponentChildren = null,
 		big: ComponentChildren = null,
@@ -268,7 +271,7 @@ export function Widget({
 	if (error && !data) body = <div class="empty err">{error}</div>;
 	else if (!data) body = <div class="empty">{loading ? "" : "No data"}</div>;
 	else if (data.kind === "series" || data.kind === "curve") {
-		const table = asTable(data, def.title);
+		const table = asTable(data, label);
 		download = () =>
 			csv(
 				table.columns.map((c) => c.title),
@@ -276,7 +279,8 @@ export function Widget({
 				spec.metric,
 			);
 		const lines: Line[] = data.series.map((s) => ({
-			key: seriesName(s.key, def.title),
+			key: s.key,
+			label: label(s.key),
 			values: s.values,
 			color: colorFor(s.key),
 		}));

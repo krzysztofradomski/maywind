@@ -520,8 +520,18 @@ test("a saved segment narrows the metric route", async () => {
 	assert.deepEqual((await api<{ segments: Saved[] }>("/games/B/segments")).body.segments, []);
 	assert.equal((await dauToday("B", "&segment=linux_players")).status, 404);
 	assert.equal((await api("/games/B/segment-count?segment=linux_players")).status, 404);
-	await api("/games/B/segments/linux_players", { method: "DELETE" });
+	assert.equal((await api("/games/B/segments/linux_players", { method: "DELETE" })).status, 200);
 	assert.equal((await dauToday("A", "&segment=linux_players")).body.total, 1, "A's segment is still there");
+	// B saving the same id makes B's own segment and leaves A's unchanged.
+	const everyone = { match: "all", rules: [{ kind: "spent", op: ">=", amount: 0 }] };
+	const putB = await api("/games/B/segments/linux_players", { method: "PUT", body: { name: "B's", def: everyone } });
+	assert.equal(putB.status, 200);
+	assert.deepEqual(
+		(await api<{ segments: Saved[] }>("/games/A/segments")).body.segments.map((s) => [s.name, s.def]),
+		[["Linux players", LINUX]],
+	);
+	assert.equal((await dauToday("A", "&segment=linux_players")).body.total, 1, "A's still narrows to Linux");
+	await api("/games/B/segments/linux_players", { method: "DELETE" });
 
 	assert.equal((await api("/games/A/segments/linux_players", { method: "DELETE" })).status, 200);
 	assert.deepEqual((await api<{ segments: Saved[] }>("/games/A/segments")).body.segments, []);
@@ -564,6 +574,12 @@ test("a deleted segment used in a dashboard widget falls back to unsegmented wit
 	assert.deepEqual([gone.segment, gone.segment_deleted], ["short_lived", true]);
 	assert.equal((await dauToday("A", "&segment=short_lived")).status, 404);
 	assert.equal((await dauToday("A")).status, 200);
+	// The admin saves back the layout it read, flag included: the flag is the server's to work out, so it isn't stored.
+	await api("/games/A/dashboards/seg", { method: "PUT", body: { name: "Seg", layout: await widgets() } });
+	const stored = await env.DB.prepare("SELECT layout FROM dashboards WHERE project_id = 'A' AND id = 'seg'").first<{
+		layout: string;
+	}>();
+	assert.deepEqual(JSON.parse(stored?.layout ?? "null"), layout);
 	// A widget's segment must be a segment id.
 	const bad = await api<Refusal>("/games/A/dashboards/seg", {
 		method: "PUT",

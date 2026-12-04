@@ -3,7 +3,8 @@ import { useMemo, useState } from "preact/hooks";
 import type { Unit } from "../../src/catalogue.ts";
 import { dayLabel, fmt, SERIES, useSize } from "./lib.ts";
 
-export type Line = { key: string; values: (number | null)[]; color?: string; quiet?: boolean };
+/** key identifies a line (unique in its chart); label is what the legend and tooltip show, the key when absent. */
+export type Line = { key: string; label?: string; values: (number | null)[]; color?: string; quiet?: boolean };
 export type Flag = { i: number; label: string };
 
 function niceMax(max: number, unit: Unit) {
@@ -20,13 +21,13 @@ const topRounded = (x: number, y: number, w: number, h: number, r: number) => {
 	return `M${x},${y + h}V${y + q}Q${x},${y} ${x + q},${y}H${x + w - q}Q${x + w},${y} ${x + w},${y + q}V${y + h}Z`;
 };
 
-function Legend({ items, box }: { items: { key: string; color: string }[]; box?: boolean }) {
+function Legend({ items, box }: { items: { key: string; label?: string; color: string }[]; box?: boolean }) {
 	return (
 		<div class="legend">
 			{items.map((s) => (
 				<span key={s.key}>
 					<i class={box ? "key box" : "key"} style={{ background: s.color }} />
-					{s.key}
+					{s.label ?? s.key}
 				</span>
 			))}
 		</div>
@@ -227,7 +228,7 @@ export function TimeChart({
 					{lines.map((s) => (
 						<div key={s.key}>
 							<i class="key" style={{ background: s.color }} />
-							<em>{s.key}</em>
+							<em>{s.label ?? s.key}</em>
 							<b>{fmt(s.values[hover], unit, currency)}</b>
 						</div>
 					))}

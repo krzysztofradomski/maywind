@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { append, projectQuery, setUpGame } from "../../src/db.ts";
+import { append, eraseProject, projectQuery, setUpGame } from "../../src/db.ts";
 import { api, batch, type Created, count, env, now, oneRow, post, today, useWorker } from "../worker.ts";
 
 useWorker({ seed: true });
@@ -177,9 +177,11 @@ test("append writes nothing for a game that does not exist, so late events canno
 	}
 });
 
-test("deleting a game erases it from every table and key that holds its data", async () => {
-	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Doomed" } })).body;
-	await post(batch({ key, install: "install-doomed", ab: { any_test: "a" } }));
+// A new game with a row in every table that holds a game's data. The tables are found from the schema, so a table
+// added later fails here until the test puts a row in it, and so until erasing and resetting decide about it.
+async function gameInEveryTable(name: string) {
+	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name } })).body;
+	await post(batch({ key, install: `install-${id}`, ab: { any_test: "a" } }));
 	await api(`/games/${id}/dashboards/d1`, { method: "PUT", body: { name: "D", layout: [{ metric: "dau" }] } });
 	await api(`/games/${id}/config`, { method: "PUT", body: { values: { x: 1 } } });
 	const def = { match: "all", rules: [{ kind: "first_seen", within_days: 7 }] };
@@ -202,7 +204,6 @@ test("deleting a game erases it from every table and key that holds its data", a
 		},
 	});
 
-	// Found from the schema, so a table added later fails here until deleting a game covers it.
 	const tables = (
 		await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE '%project_id%'").all<{
 			name: string;
@@ -212,12 +213,29 @@ test("deleting a game erases it from every table and key that holds its data", a
 		(await oneRow<{ n: number }>(`SELECT COUNT(*) AS n FROM ${t} WHERE project_id = ?`, id)).n;
 	assert.ok(tables.length >= 6, tables.join());
 	for (const t of tables) assert.ok((await rows(t)) > 0, `the test puts a row in ${t}`);
+	return { id, key, tables, rows };
+}
+
+test("deleting a game erases it from every table and key that holds its data", async () => {
+	const { id, key, tables, rows } = await gameInEveryTable("Doomed");
 	assert.ok(await env.KEYS.get(`cfg:${id}`));
 
 	assert.equal((await api(`/games/${id}`, { method: "DELETE", body: { confirm: "Doomed" } })).status, 200);
 	for (const t of tables) assert.equal(await rows(t), 0, `${t} is empty`);
 	assert.equal((await oneRow("SELECT COUNT(*) AS n FROM projects WHERE id = ?", id)).n, 0);
 	assert.equal(await env.KEYS.get(key), null);
+	assert.equal(await env.KEYS.get(`cfg:${id}`), null);
+});
+
+test("resetting a game empties what was recorded and keeps its dashboards, segments, funnels and share links", async () => {
+	const { id, key, tables, rows } = await gameInEveryTable("Reset");
+	await eraseProject(env.DB, env.KEYS, id, { reset: true });
+	const kept = ["dashboards", "segments", "funnels", "shares"];
+	for (const t of tables)
+		if (kept.includes(t)) assert.ok((await rows(t)) > 0, `${t} is kept`);
+		else assert.equal(await rows(t), 0, `${t} is emptied`);
+	assert.equal((await oneRow<{ n: number }>("SELECT COUNT(*) AS n FROM projects WHERE id = ?", id)).n, 1);
+	assert.equal(await env.KEYS.get(key), id, "the game's key still works");
 	assert.equal(await env.KEYS.get(`cfg:${id}`), null);
 });
 

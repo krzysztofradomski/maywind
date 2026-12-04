@@ -72,7 +72,8 @@ function checkLayout(layout: unknown): string {
 		if (segment !== undefined && (typeof segment !== "string" || !NAME.test(segment)))
 			throw new HttpError(400, "A widget's segment must be a saved segment's id.");
 	}
-	const text = JSON.stringify(layout);
+	// segment_deleted is worked out on every read (see dashboards), so a layout sent back with it doesn't store it.
+	const text = JSON.stringify(layout, (key, value: unknown) => (key === "segment_deleted" ? undefined : value));
 	if (text.length > 32000) throw new HttpError(400, "Dashboard is too large.");
 	return text;
 }
