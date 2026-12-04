@@ -536,6 +536,11 @@ test("get_metric by the hour, and refusals that read as MCP's, not the HTTP rout
 		assert.match(r.content[0].text, why);
 		assert.doesNotMatch(r.content[0].text, /can be broken down by|grain=/, "only a breakdown error lists breakdowns");
 	}
+	for (const metric of ["constructor", "__proto__", "toString"]) {
+		const r = await call("get_metric", { game: "A", metric });
+		assert.equal(r.isError, true, metric);
+		assert.match(r.content[0].text, /Unknown metric/);
+	}
 	const breakdown = await call("get_metric", { game: "A", metric: "dau", breakdown: "name" });
 	assert.match(breakdown.content[0].text, /can't be broken down by name.*can be broken down by: platform/);
 });

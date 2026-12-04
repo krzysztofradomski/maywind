@@ -1354,6 +1354,32 @@ test("meta lists the field keys seen per event name in the last 30 days, at most
 	assert.equal(Object.values(after).flat().length, 50);
 });
 
+test("events named like an object's own keys (constructor, __proto__, toString) list their field keys too", async () => {
+	const g = await newGame("Odd names");
+	const t = now - HOUR;
+	await play(g.key, "install-odd", [
+		{ type: "design", name: "constructor", ts: t, fields: { hero: "ada" } },
+		{ type: "design", name: "__proto__", ts: t, fields: { lane: 2 } },
+		{ type: "design", name: "toString", ts: t, fields: { sku: "x" } },
+	]);
+	const res = await api<Game>(`/games/${g.id}`);
+	assert.equal(res.status, 200);
+	const fields = res.body.meta.fields;
+	assert.ok(Object.hasOwn(fields, "__proto__"), "an own key, not the object's prototype");
+	assert.deepEqual(
+		["constructor", "__proto__", "toString"].map((name) => Reflect.get(fields, name)),
+		[["hero"], ["lane"], ["sku"]],
+	);
+});
+
+test("a metric id that is one of an object's own keys is unknown", async () => {
+	for (const id of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+		const res = await api<{ error: string }>(`/games/A/metrics/${id}`);
+		assert.equal(res.status, 400, id);
+		assert.match(res.body.error, /Unknown metric/);
+	}
+});
+
 test("a field with 500 distinct values returns at most days x 8 rows, and the totals still add up", async () => {
 	const g = await newGame("Player ids");
 	for (let b = 0; b < 5; b++)

@@ -70,8 +70,9 @@ const isId = (v: unknown): v is string => typeof v === "string" && NAME.test(v);
 
 // A widget holds what a metric request would send (see Widget in the admin), so each part is checked as the request's
 // own parameter is, and a saved widget always runs. Ids are checked for shape only: a deleted segment or funnel is
-// the read's to report (see dashboards).
-function checkWidget(w: Record<string, unknown>) {
+// the read's to report (see dashboards). Returns the widget as it is stored: its events as checkMatcher gives them back
+// (type, name and status only), and without what the read works out.
+function checkWidget(w: Record<string, unknown>): Record<string, unknown> {
 	const def = typeof w.metric === "string" ? METRIC[w.metric] : undefined;
 	if (!def) throw new HttpError(400, "Each widget needs a known metric.");
 	if (w.segment !== undefined && !isId(w.segment))
@@ -90,6 +91,14 @@ function checkWidget(w: Record<string, unknown>) {
 			400,
 			`A widget's segments must be a list of up to ${MAX_COMPARED} saved segments' ids, each once.`,
 		);
+	// Comparing draws one line per segment, so only a one-line chart (a series or curve with no breakdown) can.
+	if (segments !== undefined && (w.dim || (def.kind !== "series" && def.kind !== "curve")))
+		throw new HttpError(
+			400,
+			"A widget compares segments (segments) only on a chart of one line: a series or curve with no dim.",
+		);
+	if (segments !== undefined && w.segment !== undefined)
+		throw new HttpError(400, "A widget takes segment or segments, not both: one segment narrows, several compare.");
 	if (w.grain !== undefined && w.grain !== "day" && w.grain !== "hour")
 		throw new HttpError(400, "A widget's grain must be day or hour.");
 	if (w.funnel !== undefined && w.funnel !== null && !isId(w.funnel))
@@ -105,6 +114,7 @@ function checkWidget(w: Record<string, unknown>) {
 	if (def.needs === "retention" && !(w.start && w.back))
 		throw new HttpError(400, `A ${def.title} widget needs start and back: the events counted from and back to.`);
 	// A retention chart's events are checked as a request's start and back are, so a saved one always runs.
+	const out = Object.fromEntries(Object.entries(w).filter(([k]) => !WORKED_OUT.has(k)));
 	for (const k of ["start", "back"] as const) {
 		const m = w[k];
 		if (m === undefined) continue;
@@ -114,23 +124,24 @@ function checkWidget(w: Record<string, unknown>) {
 				`A widget's ${k} is at most 1 KB of JSON: an event type with an optional name and status.`,
 			);
 		try {
-			checkMatcher(m);
+			out[k] = checkMatcher(m);
 		} catch (e) {
 			throw e instanceof SegmentError ? new HttpError(400, `A widget's ${k}: ${e.message}`) : e;
 		}
 	}
+	return out;
 }
 
 // What the read works out about a widget (see dashboards); a layout sent back with it doesn't store it.
-const WORKED_OUT = new Set(["segment_deleted", "segments_deleted"]);
+const WORKED_OUT = new Set(["segment_deleted", "segments_deleted", "funnel_deleted"]);
 
 function checkLayout(layout: unknown): string {
 	if (!Array.isArray(layout) || layout.length > 40) throw new HttpError(400, "A dashboard holds up to 40 widgets.");
-	for (const w of layout) {
+	const checked = layout.map((w: unknown) => {
 		if (!w || typeof w !== "object" || Array.isArray(w)) throw new HttpError(400, "Each widget needs a known metric.");
-		checkWidget(w as Record<string, unknown>);
-	}
-	const text = JSON.stringify(layout, (key, value: unknown) => (WORKED_OUT.has(key) ? undefined : value));
+		return checkWidget(w as Record<string, unknown>);
+	});
+	const text = JSON.stringify(checked);
 	if (text.length > 32000) throw new HttpError(400, "Dashboard is too large.");
 	return text;
 }
@@ -361,15 +372,19 @@ export async function dashboards(c: RouteCtx): Promise<Response> {
 	// A widget whose saved segment is gone is told so: the admin then draws it unsegmented under "segment deleted".
 	// Only an explicit segment= request answers 404; a dashboard keeps working.
 	const saved = new Set((await listSaved(env.DB, "segment", id)).map((s) => s.id));
+	// A funnel chart can't run without its funnel, so one that is gone is told so and asks for nothing.
+	const funnels = new Set((await listSaved(env.DB, "funnel", id)).map((f) => f.id));
 	// A comparison leaves out (and names) the segments that are gone, and keeps drawing the others.
 	const widgets = (layout: string) =>
-		(JSON.parse(layout) as Record<string, unknown>[]).map(({ segment_deleted: _, segments_deleted: __, ...w }) => {
+		(JSON.parse(layout) as Record<string, unknown>[]).map((stored) => {
+			const w = Object.fromEntries(Object.entries(stored).filter(([k]) => !WORKED_OUT.has(k)));
 			const ids: unknown[] = Array.isArray(w.segments) ? w.segments : [];
 			const gone = ids.filter((id) => typeof id === "string" && !saved.has(id));
 			return {
 				...w,
 				...(typeof w.segment === "string" && !saved.has(w.segment) ? { segment_deleted: true } : {}),
 				...(gone.length ? { segments_deleted: gone } : {}),
+				...(typeof w.funnel === "string" && !funnels.has(w.funnel) ? { funnel_deleted: true } : {}),
 			};
 		});
 	return json({ dashboards: results.map((d) => ({ ...d, layout: widgets(d.layout) })) });

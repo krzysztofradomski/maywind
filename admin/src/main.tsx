@@ -195,6 +195,7 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 		reloadDashboards: dash.reload,
 		segments: segs.data?.segments ?? [],
 		reloadSegments: segs.reload,
+		segmentsLoaded: !!segs.data,
 		demoId,
 		viewer,
 		go,

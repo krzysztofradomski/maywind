@@ -1405,13 +1405,14 @@ export async function fieldKeys(
      GROUP BY r.name, j.key ORDER BY COUNT(*) DESC, r.name, j.key LIMIT ${FIELD_KEYS_MAX}`,
 		{ since: Date.parse(`${addDays(today(), -FIELD_KEYS_DAYS)}T00:00:00Z`), sample },
 	);
-	const out: Record<string, string[]> = {};
+	// Event names are the game's own text: "constructor" or "__proto__" must be keys like any other, so a Map first.
+	const out = new Map<string, string[]>();
 	for (const r of rows) {
 		if (!NAME.test(r.key)) continue;
-		out[r.name] = [...(out[r.name] ?? []), r.key];
+		out.set(r.name, [...(out.get(r.name) ?? []), r.key]);
 	}
-	for (const keys of Object.values(out)) keys.sort();
-	return out;
+	for (const keys of out.values()) keys.sort();
+	return Object.fromEntries(out);
 }
 
 export async function meta(db: D1Database, id: string) {

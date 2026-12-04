@@ -843,3 +843,54 @@ test("a widget comparing segments is told which of them were deleted, and saving
 	await api("/games/A/segments/cmp_one", { method: "DELETE" });
 	await api("/games/A/dashboards/cmp", { method: "DELETE" });
 });
+
+test("a custom funnel widget whose funnel was deleted is told so, and saving it back keeps the funnel's id", async () => {
+	await api("/games/A/funnels/fn_kept", { method: "PUT", body: { name: "Kept", def: OPEN_BUY } });
+	const layout = [
+		{ metric: "custom_funnel", funnel: "fn_kept" },
+		{ metric: "custom_funnel", funnel: "fn_gone" },
+	];
+	await api("/games/A/dashboards/fns", { method: "PUT", body: { name: "Fns", layout } });
+	const read = (await dashboards("A")).find((d) => d.id === "fns")?.layout ?? [];
+	assert.deepEqual(
+		read.map((w) => w.funnel_deleted ?? false),
+		[false, true],
+	);
+	await api("/games/A/dashboards/fns", { method: "PUT", body: { name: "Fns", layout: read } });
+	const stored = await env.DB.prepare("SELECT layout FROM dashboards WHERE project_id = 'A' AND id = 'fns'").first<{
+		layout: string;
+	}>();
+	assert.deepEqual(JSON.parse(stored?.layout ?? "null"), layout, "the flag is worked out on every read, not stored");
+	await api("/games/A/funnels/fn_kept", { method: "DELETE" });
+	await api("/games/A/dashboards/fns", { method: "DELETE" });
+});
+
+test("a widget stores only what it can use: clean events, a known metric, and compared segments only on one line", async () => {
+	const save = (layout: unknown[]) =>
+		api<Refusal>("/games/A/dashboards/clean", { method: "PUT", body: { name: "Clean", layout } });
+	const w = {
+		metric: "event_retention",
+		start: { type: "design", name: "rt:start", note: "x".repeat(500) },
+		back: { type: "session_start", extra: true },
+	};
+	assert.equal((await save([w])).status, 200);
+	const stored = await env.DB.prepare("SELECT layout FROM dashboards WHERE project_id = 'A' AND id = 'clean'").first<{
+		layout: string;
+	}>();
+	assert.deepEqual(JSON.parse(stored?.layout ?? "null"), [
+		{ metric: "event_retention", start: { type: "design", name: "rt:start" }, back: { type: "session_start" } },
+	]);
+	const refused: [unknown, RegExp][] = [
+		[{ metric: "constructor" }, /known metric/],
+		[{ metric: "__proto__" }, /known metric/],
+		[{ metric: "d1", dim: "platform", segments: ["a", "b"] }, /segments.*one line/],
+		[{ metric: "top_events", segments: ["a", "b"] }, /segments.*one line/],
+		[{ metric: "d1", segment: "a", segments: ["b", "c"] }, /segment or segments/],
+	];
+	for (const [bad, why] of refused) {
+		const res = await save([bad]);
+		assert.equal(res.status, 400, JSON.stringify(bad));
+		assert.match(res.body.error, why);
+	}
+	await api("/games/A/dashboards/clean", { method: "DELETE" });
+});

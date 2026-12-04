@@ -171,6 +171,8 @@ test("the mock adapter answers like the API, from files only, and keeps the demo
 	const counted = await demoApi<{ installs: number; to: string }>("/games/demo/segment-count?segment=payers");
 	assert.ok(counted.installs > 0 && counted.to === today(), "the Segments page's count, ending today");
 	await assert.rejects(demoApi("/games/demo/segment-count?segment=nobody"), /no data for this view/);
+	for (const odd of ["constructor", "__proto__", "toString"])
+		await assert.rejects(demoApi(`/games/demo/segment-count?segment=${odd}`), /no data for this view/, odd);
 	const month = `from=${addDays(today(), -29)}&to=${today()}`;
 	const dau = await demoApi<SeriesResult>(`/games/demo/metrics/dau?${month}`);
 	assert.equal(dau.days.length, 30);

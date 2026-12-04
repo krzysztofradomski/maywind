@@ -273,7 +273,7 @@ export function ConfigPage() {
 	const live = data.values;
 	const changed = (e: Entry) => {
 		try {
-			return !(e.key in live) || JSON.stringify(fromEntry(e)) !== JSON.stringify(live[e.key]);
+			return !Object.hasOwn(live, e.key) || JSON.stringify(fromEntry(e)) !== JSON.stringify(live[e.key]);
 		} catch {
 			return true;
 		}

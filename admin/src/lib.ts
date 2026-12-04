@@ -308,6 +308,8 @@ export type WidgetSpec = {
 	grain?: "day" | "hour";
 	/** For the custom funnel: the saved funnel's id. */
 	funnel?: string;
+	/** Set by the server when that funnel no longer exists: the widget asks for nothing and says "funnel deleted". */
+	funnel_deleted?: boolean;
 };
 export type Dashboard = { id: string; name: string; layout: WidgetSpec[]; position?: number };
 
@@ -334,6 +336,8 @@ export type App = {
 	reloadDashboards: () => void;
 	segments: SavedSegment[];
 	reloadSegments: () => void;
+	/** Whether segments holds the game's list yet (it is empty while it loads, too). */
+	segmentsLoaded: boolean;
 	demoId: string;
 	// A visitor on the public demo: the demo game, read only, and nothing that changes it.
 	viewer: boolean;

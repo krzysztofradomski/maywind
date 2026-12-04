@@ -287,11 +287,15 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 	// The keys the chosen event carried lately (any event's, until one is named, or for a prefix).
 	const known = game?.meta.fields ?? {};
 	const fieldKeys = [
-		...new Set(spec?.event && spec.event in known ? known[spec.event] : Object.values(known).flat()),
+		...new Set(spec?.event && Object.hasOwn(known, spec.event) ? known[spec.event] : Object.values(known).flat()),
 	].sort();
 	// A widget holds whatever a metric needs: a saved funnel's id, a start and a return event, or a field's name.
 	const found = METRICS.filter((m) => `${m.title} ${m.group} ${m.about}`.toLowerCase().includes(search.toLowerCase()));
 	const missing = spec && def && widgetMissing(spec, def);
+	// A funnel chart is titled by the funnel's name, not its id (a title typed below still wins).
+	const funnelName = funnels.find((f) => f.id === spec?.funnel)?.name;
+	const named = (s: WidgetSpec): WidgetSpec =>
+		funnelName && def && !s.title ? { ...s, title: widgetTitle({ ...s, funnel: funnelName }, def) } : s;
 	return (
 		<div class="drawer" role="dialog" aria-label="Add a chart">
 			<header>
@@ -509,12 +513,14 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 						<input
 							class="input"
 							value={spec.title ?? ""}
-							placeholder={widgetTitle({ ...spec, title: undefined }, def)}
+							placeholder={
+								named({ ...spec, title: undefined }).title ?? widgetTitle({ ...spec, title: undefined }, def)
+							}
 							onInput={(e) => setSpec({ ...spec, title: e.currentTarget.value || undefined })}
 						/>
 					</label>
 					<div class="sheet">
-						<Widget spec={{ ...spec, w: 12 }} />
+						<Widget spec={named({ ...spec, w: 12 })} />
 					</div>
 					<button
 						type="button"
@@ -522,7 +528,7 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 						disabled={!!missing}
 						title={missing || undefined}
 						onClick={() => {
-							onAdd(spec);
+							onAdd(named(spec));
 							setSpec(null);
 						}}
 					>

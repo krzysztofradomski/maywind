@@ -2127,6 +2127,7 @@ test("a widget for an unknown metric, a failed request and an empty period each 
 		reloadDashboards: nothing,
 		segments: [],
 		reloadSegments: nothing,
+		segmentsLoaded: true,
 		demoId: "demo",
 		viewer: false,
 		go: nothing,
@@ -2387,6 +2388,78 @@ test("Explore's address falls back to defaults for what it can't use, and asks f
 	assert.equal(field("Split by")?.value, "country");
 });
 
+test("an event named like an object's own key (constructor, __proto__) never breaks Explore or the chart picker", async () => {
+	// The game has no such events, so the chart says so (loaded() waits for a drawn chart).
+	const nothing = (title: string) =>
+		until(() => /Nothing recorded/.test(text($(".wbody", widget(title)))), `"${title}" answered`);
+	await open("#/g/demo/explore?m=event_count&event=constructor");
+	await nothing("Event count: constructor");
+	assert.equal(field("Event name or prefix")?.value, "constructor");
+	assert.equal(
+		requests.filter((r) => r.startsWith("GET /api/games/demo/segments")).length,
+		1,
+		"Explore uses the segments the app already has",
+	);
+	for (const odd of ["__proto__", "toString"]) {
+		location.hash = `#/g/demo/explore?m=event_count&event=${odd}`;
+		await nothing(`Event count: ${odd}`);
+	}
+	location.hash = "#/g/demo/overview";
+	await loaded("Daily active installs");
+	await click("New dashboard");
+	const drawer = await until(() => $(".drawer"), "the chart picker");
+	await click("Event count", drawer);
+	await type("Which event?", "__proto__", drawer);
+	await until(() => text($("section.cell h3", drawer)) === "Event count: __proto__", "the preview for __proto__");
+	assert.ok(field("Split by", drawer), "the picker is still there");
+	await server(`/api/games/demo/dashboards/${location.hash.split("/").at(-1)}`, { method: "DELETE" });
+});
+
+test("a dashboard chart whose funnel or compared segments were deleted says so, and the picker names a funnel", async (t) => {
+	await platformSegment("ex_kept", "Kept", "is");
+	await server("/api/games/demo/funnels/ex_named", {
+		method: "PUT",
+		body: {
+			name: "Shop visits",
+			def: { steps: [{ type: "design", name: "shop:open" }, { type: "business" }], window_hours: 24 },
+		},
+	});
+	await server("/api/games/demo/dashboards/gone", {
+		method: "PUT",
+		body: {
+			name: "Gone",
+			layout: [
+				{ metric: "custom_funnel", funnel: "never_was", w: 12 },
+				{ metric: "d1", segments: ["ex_kept", "gone_a", "gone_b"], title: "Some left" },
+				{ metric: "d7", segments: ["gone_c"], title: "None left" },
+			],
+		},
+	});
+	t.after(async () => {
+		await server("/api/games/demo/dashboards/gone", { method: "DELETE" });
+		await server("/api/games/demo/funnels/ex_named", { method: "DELETE" });
+		await server("/api/games/demo/segments/ex_kept", { method: "DELETE" });
+	});
+	await open("#/g/demo/d/gone");
+	const funnel = await until(() => widget("Custom funnel: never_was"), "the funnel chart");
+	await until(() => /Funnel deleted/.test(text(funnel)), "the note");
+	assert.doesNotMatch(text(funnel), /GET |\/api\//, "no HTTP route on screen");
+	assert.equal(lastRequest("/metrics/custom_funnel?"), "", "nothing asked for a funnel that is gone");
+	const some = await loaded("Some left");
+	await until(() => /Segments deleted: gone_a, gone_b\. This chart leaves them out\./.test(text(some)), "plural note");
+	const none = await loaded("None left");
+	await until(() => /Segment deleted: gone_c\. This chart shows all installs\./.test(text(none)), "all gone note");
+
+	// The chart picker titles a funnel chart by the funnel's name.
+	await click("Edit");
+	await click("Add a chart");
+	const drawer = await until(() => $(".drawer"), "the chart picker");
+	await type("Search metrics, e.g. retention, revenue, level", "custom funnel", drawer);
+	await click("Custom funnel", drawer);
+	await type("Funnel", "ex_named", drawer);
+	await until(() => text($("section.cell h3", drawer)) === "Custom funnel: Shop visits", "the funnel's name");
+});
+
 test("on the public demo Explore offers only the charts it has canned answers for", async () => {
 	const usual = env;
 	const untouchable = {
@@ -2424,6 +2497,14 @@ test("on the public demo Explore offers only the charts it has canned answers fo
 			const w = $("section.cell");
 			return w && /tutorial:complete/.test(text($("h3", w))) && $(".wbody svg", w);
 		}, "retention from the tutorial");
+		// A link with events the demo has no answers for shows the first pair it has.
+		const shop = encodeURIComponent('{"type":"design","name":"shop:open"}');
+		location.hash = `#/g/demo/explore?m=event_retention&start=${shop}&back=${encodeURIComponent('{"type":"session_start"}')}`;
+		await until(() => {
+			const w = $("section.cell");
+			return w && /app launch to app launch/.test(text($("h3", w))) && $(".wbody svg", w);
+		}, "retention from a launch");
+		assert.equal(field("Retention events")?.value, "0");
 		await type("Search metrics", "funnel");
 		await click("Custom funnel", $(".seglist"));
 		await until(() => $$(".fbars li").length >= 2, "the canned funnel");

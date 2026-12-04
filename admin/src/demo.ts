@@ -136,9 +136,10 @@ export async function demoApi<T>(path: string, method = "GET"): Promise<T> {
 	if (route === `${game}/dashboards`) return { dashboards: [] } as T;
 	if (route === `${game}/segments`) return moved(index.segments, shift) as T;
 	if (route === `${game}/funnels`) return moved(index.funnels, shift) as T;
-	const count =
-		route === `${game}/segment-count` && index.segment_counts[new URLSearchParams(search).get("segment") ?? ""];
-	if (count) return moved(count, shift) as T;
+	// The id comes from the address: an own key only ("constructor" is not a segment).
+	const counted = new URLSearchParams(search).get("segment") ?? "";
+	if (route === `${game}/segment-count` && Object.hasOwn(index.segment_counts, counted))
+		return moved(index.segment_counts[counted], shift) as T;
 	if (route === `${game}/live`) return demoLive(index, Number(new URLSearchParams(search).get("since")) || 0) as T;
 	const at = demoKey(path, today);
 	const answer = at ? (await file(at.file))[at.key] : undefined;

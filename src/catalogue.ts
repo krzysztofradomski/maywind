@@ -732,7 +732,12 @@ export const METRICS: MetricDef[] = [
 	},
 ];
 
-export const METRIC = Object.fromEntries(METRICS.map((m) => [m.id, m])) as Record<string, MetricDef>;
+/** Each metric by id. Ids arrive from URLs, links and agents, so the lookup has no prototype: METRIC.constructor is
+ *  undefined, like any other unknown id. */
+export const METRIC: Record<string, MetricDef> = Object.assign(
+	Object.create(null) as Record<string, MetricDef>,
+	Object.fromEntries(METRICS.map((m) => [m.id, m])),
+);
 export const GROUPS = [...new Set(METRICS.map((m) => m.group))];
 export const DIM_LABEL: Record<Dim, string> = {
 	platform: "Platform",

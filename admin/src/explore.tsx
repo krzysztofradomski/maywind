@@ -6,6 +6,7 @@
 // On the public demo only the charts its canned answers cover are offered (demoCharts), and nothing is saved.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { DIM_LABEL, type Dim, GROUPS, METRIC, METRICS, type MetricDef } from "../../src/catalogue.ts";
+import type { Matcher } from "../../src/segments.ts";
 import { DEMO_PERIODS } from "./demo.ts";
 import {
 	api,
@@ -19,7 +20,6 @@ import {
 	principal,
 	readExplore,
 	type SavedFunnel,
-	type SavedSegment,
 	useApi,
 	useApp,
 	type WidgetSpec,
@@ -31,6 +31,10 @@ import { defaultViz, Icon, VIZ_OPTIONS, Widget, widgetMissing, widgetTitle } fro
 
 const DEMO = demoCharts();
 
+// Whether a question counts retention from and back to the same events as a pair.
+const sameEvents = (pair: { start: Matcher; back: Matcher }, spec: WidgetSpec) =>
+	JSON.stringify(pair) === JSON.stringify({ start: spec.start, back: spec.back });
+
 // A question the page can show: a breakdown the metric has (on the demo, one it has answers for), and a way of drawing
 // it that fits the metric. The demo has no event names or fields to narrow by.
 function fit(spec: WidgetSpec, viewer: boolean): WidgetSpec {
@@ -38,8 +42,12 @@ function fit(spec: WidgetSpec, viewer: boolean): WidgetSpec {
 	const { viz, dim, event, field, ...rest } = spec;
 	const dims = viewer ? (DEMO.get(def.id) ?? [null]) : null;
 	const keptDim = dims ? (dims.includes(dim ?? null) ? dim : dims[0]) : dim;
+	// The demo has retention answers for its own pairs of events only; any other pair becomes the first of them.
+	const canned =
+		viewer && def.needs === "retention" && !DEMO_RETENTION.some((r) => sameEvents(r, spec)) ? DEMO_RETENTION[0] : {};
 	return {
 		...rest,
+		...canned,
 		...(keptDim ? { dim: keptDim } : {}),
 		...(!viewer && event ? { event } : {}),
 		...(!viewer && field ? { field } : {}),
@@ -133,14 +141,12 @@ function Settings({
 	const shown = comparing && (chosen === "area" || chosen === "number") ? "line" : chosen;
 	const known = game.meta.fields;
 	const fieldKeys = [
-		...new Set(spec.event && spec.event in known ? known[spec.event] : Object.values(known).flat()),
+		...new Set(spec.event && Object.hasOwn(known, spec.event) ? known[spec.event] : Object.values(known).flat()),
 	].sort();
 	const dims: (Dim | null)[] = viewer
 		? (DEMO.get(def.id) ?? [null])
 		: [null, ...(def.dims ?? []).filter((d) => d !== "field" || fieldKeys.length > 0 || spec.dim === "field")];
-	const retention = DEMO_RETENTION.findIndex(
-		(r) => JSON.stringify(r) === JSON.stringify({ start: spec.start, back: spec.back }),
-	);
+	const retention = DEMO_RETENTION.findIndex((r) => sameEvents(r, spec));
 	return (
 		<div class="row" style={{ flexWrap: "wrap" }}>
 			{dims.length > 1 && (
@@ -325,7 +331,7 @@ function AddToDashboard({ widget, def }: { widget: WidgetSpec; def: MetricDef })
 }
 
 export function ExplorePage() {
-	const { game, filters, setFilters, viewer, me } = useApp();
+	const { game, filters, setFilters, viewer, me, segments, segmentsLoaded } = useApp();
 	const allow = (m: MetricDef) => !viewer || DEMO.has(m.id);
 	const here = `#/g/${game?.id}/explore`;
 	const read = () => readExplore(location.hash.split("?")[1] ?? "", allow);
@@ -333,7 +339,6 @@ export function ExplorePage() {
 	const [done, setDone] = useState(false);
 	const set = (s: WidgetSpec) => setSpec(fit(s, viewer));
 	const def = METRIC[spec.metric];
-	const saved = useApi<{ segments: SavedSegment[] }>(game && `/games/${game.id}/segments`);
 	const funnels = useApi<{ funnels: SavedFunnel[] }>(
 		game && def.needs === "funnel" ? `/games/${game.id}/funnels` : null,
 	);
@@ -371,15 +376,15 @@ export function ExplorePage() {
 	}, [spec, filters]);
 	// Segments the game doesn't have (deleted, or from a link to another game) are dropped from the filters.
 	useEffect(() => {
-		const ids = saved.data?.segments.map((s) => s.id);
-		if (!ids) return;
+		if (!segmentsLoaded) return;
+		const ids = segments.map((s) => s.id);
 		const has = (id: string) => ids.includes(id);
 		if ((filters.segment && !has(filters.segment)) || filters.segments?.some((id) => !has(id)))
 			setFilters({
 				segment: has(filters.segment) ? filters.segment : "",
 				segments: filters.segments?.filter(has) ?? null,
 			});
-	}, [saved.data, filters.segment, filters.segments]);
+	}, [segmentsLoaded, segments, filters.segment, filters.segments]);
 	// A funnel the game doesn't have gives way to its first saved one.
 	const list = funnels.data?.funnels;
 	useEffect(() => {

@@ -281,9 +281,16 @@ export function Widget({
 	const [about, setAbout] = useState(false);
 	const [asRows, setAsRows] = useState(false);
 	const [over, setOver] = useState(false);
-	const base = game && def ? `/games/${game.id}/metrics/${spec.metric}` : null;
+	// A funnel chart whose funnel was deleted has nothing to ask for: it says so instead.
+	const base = game && def && !spec.funnel_deleted ? `/games/${game.id}/metrics/${spec.metric}` : null;
 	// A widget's own segment wins over the filter bar's. One that was deleted leaves the widget showing all installs.
-	const own = spec.segment ? { segment: spec.segment_deleted ? "" : spec.segment } : {};
+	// So does a comparison whose segments were all deleted.
+	const left = spec.segments?.filter((id) => !spec.segments_deleted?.includes(id));
+	const own = spec.segment
+		? { segment: spec.segment_deleted ? "" : spec.segment }
+		: left && !left.length
+			? { segment: "" }
+			: {};
 	const events = spec.start && spec.back ? { start: JSON.stringify(spec.start), back: JSON.stringify(spec.back) } : {};
 	const extra = {
 		dim: spec.dim ?? undefined,
@@ -299,7 +306,7 @@ export function Widget({
 	// each. A chart with a breakdown already has a line per group, so it keeps the filter bar's segment instead.
 	// A widget that compares segments of its own (saved from Explore) compares those, less any that were deleted.
 	const oneLine = !spec.dim && (def?.kind === "curve" || def?.kind === "series");
-	const mine = spec.segments?.filter((id) => !spec.segments_deleted?.includes(id));
+	const mine = left;
 	const compared = !oneLine ? [] : (mine ?? (spec.segment ? [] : (filters.segments ?? []))).slice(0, MAX_COMPARED);
 	const one = useApi<Data>(base && !compared.length ? `${base}?${query(filters, extra)}` : null);
 	const many = useApis<SeriesData | CurveData>(
@@ -336,7 +343,8 @@ export function Widget({
 	let body: ComponentChildren = null,
 		big: ComponentChildren = null,
 		download: (() => void) | null = null;
-	if (error && !data) body = <div class="empty err">{error}</div>;
+	if (spec.funnel_deleted) body = <div class="empty">Funnel deleted: pick another funnel or remove this chart.</div>;
+	else if (error && !data) body = <div class="empty err">{error}</div>;
 	else if (!data) body = <div class="empty">{loading ? "" : "No data"}</div>;
 	else if (data.kind === "series" || data.kind === "curve") {
 		const table = asTable(data, label);
@@ -551,7 +559,12 @@ export function Widget({
 			)}
 			{!!spec.segments_deleted?.length && (
 				<p class="muted" style={{ fontSize: "12px", marginTop: "6px" }}>
-					Segment deleted: {spec.segments_deleted.join(", ")}. This chart leaves it out.
+					{spec.segments_deleted.length > 1 ? "Segments" : "Segment"} deleted: {spec.segments_deleted.join(", ")}.{" "}
+					{!mine?.length
+						? "This chart shows all installs."
+						: spec.segments_deleted.length > 1
+							? "This chart leaves them out."
+							: "This chart leaves it out."}
 				</p>
 			)}
 			{spec.segment && (
