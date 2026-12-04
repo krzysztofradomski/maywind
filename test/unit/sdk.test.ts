@@ -423,6 +423,56 @@ test("opting out drops the queue, sends nothing and is remembered; opting back i
 	);
 });
 
+// --- event numbers
+
+const queuedNs = () => (JSON.parse(page.storage.get("mw_q") ?? "[]") as { n: number }[]).map((e) => e.n);
+
+test("sdk: n counts up by one per event and keeps counting across reloads", async () => {
+	const game = await newGame();
+	net.mode = "offline";
+	const before = Date.now();
+	const sdk = await start(game);
+	sdk.design("a");
+	sdk.design("b");
+	const [first] = queuedNs();
+	assert.ok(first >= before, "a new install starts at the time in ms");
+	assert.deepEqual(queuedNs(), [first, first + 1, first + 2]);
+	assert.equal(page.storage.get("mw_n"), String(first + 2));
+	const again = await start(game); // a reload: the queue and the counter are kept
+	again.design("c");
+	assert.deepEqual(queuedNs(), [first, first + 1, first + 2, first + 3, first + 4]);
+});
+
+test("sdk: with the counter deleted but the install kept, the next n is at least the time in ms", async () => {
+	const game = await newGame();
+	net.mode = "offline";
+	await start(game);
+	page.storage.delete("mw_n");
+	const before = Date.now();
+	await start(game);
+	assert.ok(queuedNs().at(-1)! >= before);
+	page.storage.set("mw_n", "garbage");
+	const again = Date.now();
+	await start(game);
+	assert.ok(queuedNs().at(-1)! >= again, "a damaged counter is a missing one");
+});
+
+test("sdk: a retried batch carries the same n and is stored once", async () => {
+	const game = await newGame();
+	const sdk = await start(game);
+	net.mode = 503;
+	sdk.design("once");
+	await sdk.flush();
+	net.mode = "online";
+	await sdk.flush();
+	const nums = net.posts.flatMap((p) => p.body.events.map((e) => (e as { n?: number }).n));
+	assert.ok(nums.every((n) => typeof n === "number"));
+	assert.deepEqual(
+		(await stored(game.id)).map((r) => r.name ?? r.type),
+		["session_start", "once"],
+	);
+});
+
 // --- robustness
 
 test("damaged saved state does not stop the game from starting", async () => {

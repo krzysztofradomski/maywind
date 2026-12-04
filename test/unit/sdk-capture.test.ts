@@ -75,7 +75,7 @@ test("sdk: uncaught errors carry cleaned stacks and share a rolling 10-per-minut
 		status: "error",
 		detail: "Error\n\tat spawn (game.js:1:2) ",
 		ts: 100_000,
-		...Object.fromEntries(Object.entries(page.events()[0]).filter(([k]) => k === "s" || k === "v")),
+		...Object.fromEntries(Object.entries(page.events()[0]).filter(([k]) => k === "s" || k === "v" || k === "n")),
 	});
 	t.mock.method(Date, "now", () => 159_999);
 	page.emit("error", { message: "still capped" });

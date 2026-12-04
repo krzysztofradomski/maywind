@@ -277,6 +277,9 @@ public enum Contract {
 	static let optOutFile = "mw_off"
 	static let configFile = "mw_cfg"
 	static let abFile = "mw_ab"
+	static let seqFile = "mw_n"
+	/// The most an event number may be: JavaScript's largest safe integer, which the server also accepts.
+	static let maxSeq: Int64 = 9_007_199_254_740_991
 
 	/// The OS this runs on, as the contract names it: where it runs, not what it was built for.
 	static var platform: String {
@@ -335,6 +338,8 @@ struct Event: Codable, Equatable, Sendable {
 	var currency: String?
 	var fields: [String: MaywindField]?
 	var detail: String?
+	// The install's event counter, set when the event is queued and kept when it is saved and resent.
+	var n: Int64?
 	var ts: Int64 = 0
 	// The session and version it happened in: kept in the queue, left out of what is sent.
 	var s: String?
@@ -444,6 +449,7 @@ let messageTooLong = "Message too long to keep"
 func problem(_ e: Event) -> String? {
 	let type = e.type
 	if !Contract.eventTypes.contains(type) { return "bad event type" }
+	if let n = e.n, n < 0 || n > Contract.maxSeq { return "bad n" }
 	if let v = e.value, !v.isFinite { return "bad value" }
 	if let item = e.item, !isName(item) { return "bad item" }
 	if Contract.named.contains(type), !(e.name.map(isName) ?? false) { return "bad name" }
@@ -579,6 +585,8 @@ struct Frames {
 struct State {
 	var queue: [(id: Int, e: Event)] = []
 	var nextId = 0
+	/// The last event number handed out (see `Core.init`).
+	var seq: Int64 = 0
 	var session = ""
 	var sessionStart: Int64 = 0
 	var pausedAt: Int64?
@@ -650,6 +658,12 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 		let saved = Core.read(dir, Contract.installFile)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 		install = saved.isEmpty ? randomId() : saved
 		if saved.isEmpty { Core.write(dir, Contract.installFile, install) }
+		// The event counter continues from the saved number. With none saved (a new install, or storage partly lost) it
+		// starts at the current time in ms, so a lost counter can never repeat a number the server has stored.
+		let savedSeq = Core.read(dir, Contract.seqFile).flatMap {
+			Int64($0.trimmingCharacters(in: .whitespacesAndNewlines))
+		}
+		state.seq = savedSeq.flatMap { (0...Contract.maxSeq).contains($0) ? $0 : nil } ?? nowMs()
 		// A damaged queue is dropped: starting empty beats not starting.
 		let queued =
 			Core.read(dir, Contract.queueFile).flatMap { try? JSONDecoder().decode([Event].self, from: Data($0.utf8)) }
@@ -739,6 +753,10 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 				return value
 			}
 		}
+		guard st.seq < Contract.maxSeq else { return }
+		st.seq += 1
+		e.n = st.seq
+		Core.write(dir, Contract.seqFile, String(st.seq))
 		e.ts = nowMs()
 		e.s = st.session
 		e.v = version

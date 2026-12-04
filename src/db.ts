@@ -99,6 +99,8 @@ export type EventRow = {
 	fields: string | null;
 	detail: string | null;
 	fp: string | null;
+	/** The install's event counter: a row with one is stored once per install, however often it is sent. */
+	n?: number | null;
 	country: string | null;
 	ts: number;
 	day: string;
@@ -152,12 +154,13 @@ export async function append(
 		const f = firsts.get(e.install_id);
 		if (!f || e.ts < f.ts) firsts.set(e.install_id, e);
 	}
-	// ponytail: no event ids, so a retried batch whose response was lost is stored twice. Add an id + unique index if that skews numbers.
+	// A retried batch repeats its events' (project, install, n): the partial unique index skips them. Events without n
+	// (older SDKs) are always new. install_log and assignments are idempotent already.
 	await db.batch([
 		...inserts(
 			db,
-			"events (project_id, install_id, session_id, platform, runtime, version, type, name, status, value, item, currency, fields, detail, fp, country, ts, day)",
-			"",
+			"events (project_id, install_id, session_id, platform, runtime, version, type, name, status, value, item, currency, fields, detail, fp, n, country, ts, day)",
+			"ON CONFLICT DO NOTHING",
 			events.map((e) => [
 				projectId,
 				e.install_id,
@@ -174,6 +177,7 @@ export async function append(
 				e.fields,
 				e.detail,
 				e.fp,
+				e.n ?? null,
 				e.country,
 				e.ts,
 				e.day,

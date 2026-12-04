@@ -57,6 +57,8 @@ func _run() -> void:
 	_batches()
 	_test("every kind of event is sent in one batch with where it ran")
 	await _sends()
+	_test("every event carries the install's counter, which continues after a restart")
+	await _counter()
 	_test("an event the server would refuse is dropped before it is queued")
 	await _drops()
 	_test("offline or busy keeps the queue for the next launch, and a refusal drops it")
@@ -123,6 +125,7 @@ func _constants() -> void:
 	check(c.eventTypes == SDK.EVENT_TYPES and c.named == SDK.NAMED, "event types")
 	check(c.status == SDK.STATUS, "statuses")
 	check(c.storage == SDK.STORAGE, "storage names")
+	check(c.seqStart == "time in ms when missing", "the counter starts at the time in ms")
 	check(c.platforms.has(SDK.detect_platform()), "the platform is one of the contract's")
 	check(c.runtimes.has("app") and c.runtimes.has("browser"), "runtimes")
 
@@ -182,6 +185,46 @@ func _sends() -> void:
 	check(sdk._queue.is_empty(), "nothing left")
 	check(FileAccess.get_file_as_string(dir.path_join("mw_q")) == "[]", "the saved queue is empty")
 	sdk.queue_free()
+	fake.queue_free()
+
+
+func _ns(sdk: Node) -> Array:
+	return sdk._queue.map(func(e): return int(e.n))
+
+
+func _counter() -> void:
+	var fake := _fake()
+	fake.status = 503
+	var dir := _dir()
+	var before := int(Time.get_unix_time_from_system() * 1000)
+	var sdk := await _open(fake, dir)
+	sdk.design("a")
+	sdk.design("b")
+	var first: int = _ns(sdk)[0]
+	check(first >= before, "a new install starts at the time in ms")
+	check(_ns(sdk) == [first, first + 1, first + 2], "n grows by 1: %s" % [_ns(sdk)])
+	await sdk.flush()
+	sdk._save()
+	sdk.queue_free()
+	var again := await _open(fake, dir)  # a restart: the queue and the counter are kept
+	again.design("c")
+	check(_ns(again).slice(0, 3) == [first, first + 1, first + 2], "the queue keeps its numbers")
+	check(_ns(again).slice(3) == [first + 3, first + 4], "the counter continues: %s" % [_ns(again)])
+	for body in fake.bodies:
+		check(RegEx.create_from_string('"n":\\d+[,}]').search(body) != null, "whole n on the wire: " + body)
+	again.queue_free()
+	# The counter deleted, the install kept (and a damaged one): the next number is at least the time in ms.
+	for damage in [null, "garbage", "-4"]:
+		if damage == null:
+			DirAccess.remove_absolute(dir.path_join("mw_n"))
+		else:
+			var f := FileAccess.open(dir.path_join("mw_n"), FileAccess.WRITE)
+			f.store_string(damage)
+			f.close()
+		var floor_ms := int(Time.get_unix_time_from_system() * 1000)
+		var lost := await _open(fake, dir)
+		check(_ns(lost).back() >= floor_ms, "after losing the counter (%s): %s" % [damage, _ns(lost).back()])
+		lost.queue_free()
 	fake.queue_free()
 
 

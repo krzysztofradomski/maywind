@@ -28,6 +28,7 @@ import {
 	PLATFORMS,
 	problem,
 	RUNTIMES,
+	SEQ_START,
 	STATUS,
 	STORAGE,
 	variantFor,
@@ -42,6 +43,7 @@ type Event = {
 	currency?: string;
 	fields?: unknown;
 	detail?: unknown;
+	n?: unknown;
 };
 
 // One event per branch of problem(), and the edges of each rule. (NaN and infinity can't be written in JSON: each
@@ -67,6 +69,14 @@ const EVENTS: Event[] = [
 	{ type: "error", name: "boom", fields: { hero: "mage" } },
 	{ type: "design", name: "x", fields: {} },
 	{ type: "session_start" },
+	{ type: "design", name: "x", n: 0 },
+	{ type: "design", name: "x", n: 7 },
+	{ type: "design", name: "x", n: 9007199254740991 },
+	{ type: "design", name: "x", n: 9007199254740992 },
+	{ type: "design", name: "x", n: -1 },
+	{ type: "design", name: "x", n: 1.5 },
+	{ type: "design", name: "x", n: "1" },
+	{ type: "design", name: "x", n: null },
 	{ type: "session_end", value: 1200 },
 	{ type: "teleport" },
 	{ type: "" },
@@ -357,6 +367,7 @@ export function contract() {
 		flushIntervalMs: FLUSH_INTERVAL_MS,
 		newSessionAfterMs: NEW_SESSION_AFTER_MS,
 		storage: STORAGE,
+		seqStart: SEQ_START,
 		problem: EVENTS.map((event) => ({ event, expect: problem(event) })),
 		assign: INSTALLS.flatMap((install) =>
 			EXPERIMENTS.map((experiment) => ({ install, experiment, expect: variantFor(install, experiment) })),

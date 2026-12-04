@@ -45,7 +45,7 @@ import {
 	type WireEvent,
 } from "./wire.ts";
 
-const { queue: Q, install: ID, optOut: OFF, config: CFG, ab: AB } = STORAGE;
+const { queue: Q, install: ID, optOut: OFF, config: CFG, ab: AB, seq: SEQ } = STORAGE;
 
 export type Options = {
 	key: string;
@@ -63,6 +63,7 @@ type Remote = { v: number; values: Record<string, unknown>; experiments: { id: s
 let opts: Required<Options> | null = null;
 let where: { platform: Platform; runtime: Runtime } = { platform: "other", runtime: "browser" };
 let queue: Event[] = [];
+let seq = 0; // the last event number handed out in this launch
 let session = "";
 let sessionStart = 0;
 let hiddenAt = 0;
@@ -155,7 +156,18 @@ function detect(): { platform: Platform; runtime: Runtime } {
 	return { platform: osOf(nav), runtime: app ? "app" : "browser" };
 }
 
-function push(e: Omit<Event, "ts" | "s" | "v">) {
+// The next event number: the saved counter plus one, or the time in ms when none is saved (see SEQ_START). It is kept
+// in memory too, so storage that refuses to save still never repeats a number within a launch.
+function nextSeq() {
+	const text = store.get(SEQ);
+	const saved = text === null ? NaN : Number(text);
+	const last = Number.isSafeInteger(saved) && saved >= 0 ? saved : Date.now();
+	seq = Math.max(seq, last) + 1;
+	store.set(SEQ, String(seq));
+	return seq;
+}
+
+function push(e: Omit<Event, "ts" | "s" | "v" | "n">) {
 	if (!opts || optedOut()) return;
 	// The server refuses a whole batch for one bad event, so an event it would refuse is dropped here, by the same rule.
 	const why = problem(e);
@@ -167,7 +179,7 @@ function push(e: Omit<Event, "ts" | "s" | "v">) {
 			if (typeof value === "string") fields[key] = value.replace(CONTROL, " ").slice(0, MAX_FIELD_TEXT);
 		}
 	}
-	queue.push({ ...e, fields, ts: Date.now(), s: session, v: opts.version });
+	queue.push({ ...e, fields, n: nextSeq(), ts: Date.now(), s: session, v: opts.version });
 	if (queue.length > MAX_QUEUE) queue = queue.slice(-MAX_QUEUE);
 	save();
 }

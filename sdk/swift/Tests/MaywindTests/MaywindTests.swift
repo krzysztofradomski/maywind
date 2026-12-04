@@ -46,8 +46,12 @@ func event(_ json: [String: Any]) -> Event {
 	#expect(contract["status"] as? [String: [String]] == Contract.status)
 	let storage = contract["storage"] as! [String: String]
 	#expect(
-		[storage["queue"], storage["install"], storage["optOut"], storage["config"], storage["ab"]]
-			== [Contract.queueFile, Contract.installFile, Contract.optOutFile, Contract.configFile, Contract.abFile])
+		[storage["queue"], storage["install"], storage["optOut"], storage["config"], storage["ab"], storage["seq"]]
+			== [
+				Contract.queueFile, Contract.installFile, Contract.optOutFile, Contract.configFile, Contract.abFile,
+				Contract.seqFile,
+			])
+	#expect(contract["seqStart"] as? String == "time in ms when missing")
 	#expect((contract["platforms"] as! [String]).contains(Contract.platform))
 	#expect((contract["runtimes"] as! [String]).contains(Contract.runtime))
 }
@@ -59,7 +63,15 @@ func event(_ json: [String: Any]) -> Event {
 		let raw = c["event"] as! [String: Any]
 		var e = event(raw)
 		var got: String?
-		if let detail = raw["detail"], !(detail is String) {
+		if let n = raw["n"] {
+			// A number that is not a whole, non-negative one (-1, 1.5, "1", null) has no place in the typed event.
+			if let number = n as? NSNumber, number.int64Value >= 0, Double(number.int64Value) == number.doubleValue {
+				e.n = number.int64Value
+				got = problem(e)
+			} else {
+				got = "bad n"
+			}
+		} else if let detail = raw["detail"], !(detail is String) {
 			// The typed event decoder must refuse non-string detail.
 			let data = try! JSONSerialization.data(withJSONObject: raw)
 			// Optional decoding treats null as absent; reject explicit null at the raw wire boundary.
@@ -200,6 +212,7 @@ func open(_ fake: Fake, _ dir: URL, callbacks: DispatchQueue = DispatchQueue(lab
 }
 
 func kinds(_ core: Core) -> [String] { core.locked { $0.queue.map(\.e.type) } }
+func queuedNs(_ core: Core) -> [Int64] { core.locked { $0.queue.map { $0.e.n! } } }
 
 // MARK: - Behaviour
 
@@ -224,6 +237,43 @@ func kinds(_ core: Core) -> [String] { core.locked { $0.queue.map(\.e.type) } }
 	#expect((e["ts"] as! NSNumber).int64Value > 1_700_000_000_000)
 	#expect(kinds(core).isEmpty)
 	#expect(Core.read(dir, Contract.queueFile) == "[]")
+}
+
+@Test func everyEventCarriesTheInstallsCounterWhichGrowsByOneAndContinuesAfterARestart() throws {
+	let fake = Fake()
+	fake.status = 503
+	let dir = tempDir()
+	let before = nowMs()
+	let core = try open(fake, dir)
+	core.push(Event("design", name: "a"))
+	core.push(Event("design", name: "b"))
+	let first = queuedNs(core)[0]
+	#expect(first >= before, "a new install starts at the time in ms")
+	#expect(queuedNs(core) == [first, first + 1, first + 2])
+	core.send(wait: 5)
+	core.save()
+	let again = try open(fake, dir)  // a restart: the queue and the counter are kept
+	again.push(Event("design", name: "c"))
+	#expect(queuedNs(again) == [first, first + 1, first + 2, first + 3, first + 4])
+	again.send(wait: 5)
+	let sent = fake.posts.flatMap { $0["events"] as! [[String: Any]] }.map { ($0["n"] as! NSNumber).int64Value }
+	#expect(Array(sent.prefix(3)) == [first, first + 1, first + 2], "a resent batch carries the same numbers")
+}
+
+@Test func withTheCounterDeletedButTheInstallKeptTheNextNumberIsAtLeastTheTimeInMs() throws {
+	let fake = Fake()
+	let dir = tempDir()
+	_ = try open(fake, dir)
+	for damage in [nil, "garbage", "-4"] as [String?] {
+		if let damage {
+			Core.write(dir, Contract.seqFile, damage)
+		} else {
+			try? FileManager.default.removeItem(at: dir.appendingPathComponent(Contract.seqFile))
+		}
+		let before = nowMs()
+		let core = try open(fake, dir)
+		#expect(queuedNs(core).last! >= before, "\(String(describing: damage))")
+	}
 }
 
 @Test func anEventTheServerWouldRefuseIsDroppedBeforeItIsQueued() throws {

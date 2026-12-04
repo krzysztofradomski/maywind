@@ -81,6 +81,13 @@ test("validate rejects bad payloads", () => {
 	for (const b of bad) assert.equal(typeof validate(b, now), "string", JSON.stringify(b));
 });
 
+test("validate keeps n only as a non-negative safe integer", () => {
+	assert.equal(accepted(batch({}, { n: 42 })).rows[0].n, 42);
+	assert.equal(accepted(batch({}, {})).rows[0].n, null);
+	for (const n of [-1, 1.5, "1", null, Number.MAX_SAFE_INTEGER + 1])
+		assert.equal(validate(batch({}, { n })), "bad n", String(n));
+});
+
 test("validate keeps only known fields and strips control characters from error text", () => {
 	const b = accepted(batch({ ip: "1.2.3.4" }, { type: "design", name: "shop:buy", value: 5, userAgent: "x" }));
 	assert.deepEqual(Object.keys(b.rows[0]).sort(), [
@@ -90,6 +97,7 @@ test("validate keeps only known fields and strips control characters from error 
 		"fields",
 		"install_id",
 		"item",
+		"n",
 		"name",
 		"platform",
 		"runtime",

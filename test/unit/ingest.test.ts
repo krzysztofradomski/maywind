@@ -270,3 +270,41 @@ test("errors store cleaned detail and a server fingerprint, other events store n
 		fp: null,
 	});
 });
+
+test("posting the same batch twice stores its events once, and the install and assignments are unchanged", async () => {
+	const before = await count("A");
+	const b = batch({ install: "install-retry", session: "session-retry", ab: { retry_test: "fast" } }, { n: 1 });
+	assert.equal((await post(b)).status, 204);
+	const install = await oneRow("SELECT * FROM install_log WHERE install_id = 'install-retry'");
+	const assignment = await oneRow("SELECT * FROM assignments WHERE install_id = 'install-retry'");
+	assert.equal((await post(b)).status, 204);
+	assert.equal(await count("A"), before + 1);
+	assert.deepEqual(await oneRow("SELECT * FROM install_log WHERE install_id = 'install-retry'"), install);
+	assert.deepEqual(await oneRow("SELECT * FROM assignments WHERE install_id = 'install-retry'"), assignment);
+	assert.equal((await oneRow<{ n: number }>("SELECT n FROM events WHERE install_id = 'install-retry'")).n, 1);
+});
+
+test("a batch with a repeated event and a new one stores only the new one; another install may reuse a number", async () => {
+	const before = await count("A");
+	const at = { install: "install-part", session: "session-part" };
+	await post(batch(at, { n: 1 }));
+	await post({ ...batch(at), events: [...batch(at, { n: 1 }).events, ...batch(at, { n: 2 }).events] });
+	assert.equal(await count("A"), before + 2);
+	await post(batch({ install: "install-other", session: "session-other" }, { n: 1 }));
+	assert.equal(await count("A"), before + 3);
+});
+
+test("events without n are never deduplicated", async () => {
+	const before = await count("A");
+	const b = batch({ install: "install-old", session: "session-old" });
+	await post(b);
+	await post(b);
+	assert.equal(await count("A"), before + 2);
+});
+
+test("n must be a non-negative safe integer", async () => {
+	for (const n of [-1, 1.5, "1", null, Number.MAX_SAFE_INTEGER + 1, true])
+		assert.equal((await post(batch({}, { n }))).status, 400, `n = ${String(n)}`);
+	assert.equal((await post(batch({ install: "install-n-zero" }, { n: 0 }))).status, 204);
+	assert.equal((await post(batch({ install: "install-n-max" }, { n: Number.MAX_SAFE_INTEGER }))).status, 204);
+});

@@ -49,10 +49,12 @@ fn the_constants_are_the_contracts() {
 			&storage["install"],
 			&storage["optOut"],
 			&storage["config"],
-			&storage["ab"]
+			&storage["ab"],
+			&storage["seq"]
 		],
-		[QUEUE_FILE, INSTALL_FILE, OPT_OUT_FILE, CONFIG_FILE, AB_FILE]
+		[QUEUE_FILE, INSTALL_FILE, OPT_OUT_FILE, CONFIG_FILE, AB_FILE, SEQ_FILE]
 	);
+	assert_eq!(c["seqStart"], "time in ms when missing");
 	assert!(strings(&c["platforms"]).contains(&PLATFORM), "{PLATFORM} is a platform");
 	assert!(strings(&c["runtimes"]).contains(&RUNTIME));
 }
@@ -88,21 +90,29 @@ fn it_judges_every_event_as_the_ts_sdk_does() {
 		let mut raw = case["event"].clone();
 		let fields = raw.as_object_mut().unwrap().remove("fields");
 		let detail = raw.as_object_mut().unwrap().remove("detail");
+		// A number that is not a whole, non-negative one (-1, 1.5, "1", null) has no place in the typed event.
+		let n = raw.as_object_mut().unwrap().remove("n");
+		let bad_n = n.as_ref().is_some_and(|n| n.as_u64().is_none());
 		let mut e: Event = serde_json::from_value(raw).expect("an event");
-		let got = match detail.map(serde_json::from_value::<String>).transpose() {
-			Err(_) => Some(if e.kind == "error" {
-				"bad detail"
-			} else {
-				"detail is only for errors"
-			}),
-			Ok(detail) => {
-				e.detail = detail;
-				match fields.map(serde_json::from_value::<Fields>).transpose() {
-					Ok(fields) => {
-						e.fields = fields;
-						problem(&e)
+		e.n = n.and_then(|n| n.as_u64());
+		let got = if bad_n {
+			Some("bad n")
+		} else {
+			match detail.map(serde_json::from_value::<String>).transpose() {
+				Err(_) => Some(if e.kind == "error" {
+					"bad detail"
+				} else {
+					"detail is only for errors"
+				}),
+				Ok(detail) => {
+					e.detail = detail;
+					match fields.map(serde_json::from_value::<Fields>).transpose() {
+						Ok(fields) => {
+							e.fields = fields;
+							problem(&e)
+						}
+						Err(_) => Some("bad field value"),
 					}
-					Err(_) => Some("bad field value"),
 				}
 			}
 		};
@@ -323,6 +333,63 @@ fn every_kind_of_event_is_sent_in_one_batch_with_where_it_ran() {
 	assert!(e["ts"].as_u64().unwrap() > 1_700_000_000_000);
 	assert!(lock(&core.state).queue.is_empty());
 	assert_eq!(read_file(&dir.join(QUEUE_FILE)).as_deref(), Some("[]"));
+}
+
+fn queued_ns(core: &Core) -> Vec<u64> {
+	lock(&core.state)
+		.queue
+		.iter()
+		.map(|q| q.e.n.expect("a number"))
+		.collect()
+}
+
+#[test]
+fn every_event_carries_the_installs_counter_which_grows_by_one_and_continues_after_a_restart() {
+	let fake = Fake::new();
+	*lock(&fake.status) = 503;
+	let dir = temp_dir();
+	let before = now_ms();
+	let core = open(&fake, &dir);
+	core.push(Event::new("design").name("a"));
+	core.push(Event::new("design").name("b"));
+	let first = queued_ns(&core)[0];
+	assert!(first >= before, "a new install starts at the time in ms");
+	assert_eq!(queued_ns(&core), [first, first + 1, first + 2]);
+	core.flush(REQUEST_WAIT);
+	core.save();
+	drop(core);
+	let again = open(&fake, &dir); // a restart: the queue and the counter are kept
+	again.push(Event::new("design").name("c"));
+	assert_eq!(queued_ns(&again), [first, first + 1, first + 2, first + 3, first + 4]);
+	again.flush(REQUEST_WAIT);
+	let ns: Vec<u64> = fake
+		.posts()
+		.iter()
+		.flat_map(|b| b["events"].as_array().cloned().unwrap_or_default())
+		.map(|e| e["n"].as_u64().expect("n is sent"))
+		.collect();
+	assert!(
+		ns.starts_with(&[first, first + 1, first + 2]),
+		"a resent batch carries the same numbers"
+	);
+}
+
+#[test]
+fn with_the_counter_deleted_but_the_install_kept_the_next_number_is_at_least_the_time_in_ms() {
+	let fake = Fake::new();
+	let dir = temp_dir();
+	drop(open(&fake, &dir));
+	for damage in [None, Some("garbage"), Some("-4")] {
+		match damage {
+			None => {
+				let _ = fs::remove_file(dir.join(SEQ_FILE));
+			}
+			Some(text) => write_file(&dir.join(SEQ_FILE), text),
+		}
+		let before = now_ms();
+		let core = open(&fake, &dir);
+		assert!(*queued_ns(&core).last().unwrap() >= before, "{damage:?}");
+	}
 }
 
 #[test]
@@ -637,7 +704,10 @@ fn qualified_panic_frames_are_runtime() {
 }
 #[test]
 fn redaction_is_bounded_and_sequential() {
-	assert_eq!(clean_message(&(" ".repeat(MAX_MESSAGE * 2) + "late")), "Message too long to keep");
+	assert_eq!(
+		clean_message(&(" ".repeat(MAX_MESSAGE * 2) + "late")),
+		"Message too long to keep"
+	);
 	assert_eq!(
 		clean_detail(&("\r".repeat(MAX_DETAIL * 2) + "late")),
 		"\n".repeat(MAX_DETAIL)

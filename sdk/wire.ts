@@ -30,7 +30,19 @@ export const MESSAGE_TOO_LONG = "Message too long to keep";
 /** Error detail keeps stack lines and is cut to this many characters. */
 export const MAX_DETAIL = 4000;
 /** What an SDK keeps between launches, under these names: localStorage keys on the web, file names elsewhere. */
-export const STORAGE = { queue: "mw_q", install: "mw_id", optOut: "mw_off", config: "mw_cfg", ab: "mw_ab" } as const;
+export const STORAGE = {
+	queue: "mw_q",
+	install: "mw_id",
+	optOut: "mw_off",
+	config: "mw_cfg",
+	ab: "mw_ab",
+	seq: "mw_n",
+} as const;
+/** The event counter: each install numbers its events with the last number it used plus one, saved with the queue and
+ *  sent as `n`, so the Worker stores a retried batch once. When none is saved (a new install, or storage partly lost)
+ *  it starts at the current time in milliseconds, never 0: a lost counter must not repeat a number the Worker has
+ *  already stored, which would silently drop real events. */
+export const SEQ_START = "time in ms when missing";
 
 /** Names of events, stages, items and experiments: letters, digits and _ . : / - up to 64 characters. */
 export const NAME = /^[A-Za-z0-9_.:/-]{1,64}$/;
@@ -117,9 +129,11 @@ export const problem = (e: {
 	currency?: unknown;
 	fields?: unknown;
 	detail?: unknown;
+	n?: unknown;
 }): string | null => {
-	const { type, name, status, value, item, currency, fields, detail } = e;
+	const { type, name, status, value, item, currency, fields, detail, n } = e;
 	if (typeof type !== "string" || !EVENT_TYPES.includes(type)) return "bad event type";
+	if (n !== undefined && (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0)) return "bad n";
 	if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value))) return "bad value";
 	if (item !== undefined && (typeof item !== "string" || !NAME.test(item))) return "bad item";
 	if (NAMED.includes(type) && (typeof name !== "string" || !NAME.test(name))) return "bad name";
@@ -172,6 +186,8 @@ export type WireEvent = {
 	currency?: string;
 	fields?: Fields;
 	detail?: string;
+	/** The install's event counter (see SEQ_START). Events without one are never deduplicated. */
+	n?: number;
 	ts: number;
 };
 export type WireBatch = {

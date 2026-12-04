@@ -63,7 +63,7 @@ export function validate(body: unknown, now = Date.now()): Batch | string {
 	const rows: Row[] = [];
 	for (const e of b.events as unknown[]) {
 		if (!e || typeof e !== "object") return "bad event";
-		const { type, name, status, value, item, currency, fields, detail, ts } = e as Record<string, unknown>;
+		const { type, name, status, value, item, currency, fields, detail, ts, n: seq } = e as Record<string, unknown>;
 		const why = problem(e as Record<string, unknown>);
 		// The order below matches what games have always been told: type, then time, then the rest.
 		if (why === "bad event type") return why;
@@ -99,6 +99,7 @@ export function validate(body: unknown, now = Date.now()): Batch | string {
 							),
 						)
 					: null,
+			n: typeof seq === "number" ? seq : null,
 			ts,
 			day: new Date(ts).toISOString().slice(0, 10),
 		});

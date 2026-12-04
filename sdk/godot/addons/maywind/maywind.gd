@@ -50,7 +50,9 @@ const STATUS := {
 	"ad": ["show", "click", "reward", "fail"],
 	"error": ["info", "warning", "error", "critical"],
 }
-const STORAGE := {"queue": "mw_q", "install": "mw_id", "optOut": "mw_off", "config": "mw_cfg", "ab": "mw_ab"}
+const STORAGE := {"queue": "mw_q", "install": "mw_id", "optOut": "mw_off", "config": "mw_cfg", "ab": "mw_ab", "seq": "mw_n"}
+## The most an event number may be: JavaScript's largest safe integer, which the server also accepts.
+const MAX_SEQ := 9007199254740991
 
 ## Whether the first remote config download has finished or failed.
 var config_loaded := false
@@ -65,6 +67,7 @@ var _platform := ""
 var _runtime := ""
 var _performance := true
 var _queue: Array = []
+var _seq := 0  # the last event number handed out
 var _session := ""
 var _session_start := 0
 var _paused_at := -1
@@ -111,6 +114,10 @@ func start(options: Dictionary) -> bool:
 	if _install.is_empty():
 		_install = Crypto.new().generate_random_bytes(16).hex_encode()
 		_write(STORAGE.install, _install)
+	# The event counter continues from the saved number. With none saved (a new install, or storage partly lost) it
+	# starts at the current time in ms, so a lost counter can never repeat a number the server has stored.
+	var saved_seq := _read(STORAGE.seq).strip_edges()
+	_seq = int(saved_seq) if saved_seq.is_valid_int() and int(saved_seq) >= 0 and int(saved_seq) <= MAX_SEQ else _now()
 	var saved = _parse(_read(STORAGE.queue))
 	if saved is Array:  # a damaged queue is dropped: starting empty beats not starting
 		for e in saved:
@@ -267,6 +274,12 @@ func problem(e: Dictionary) -> String:
 	var number := typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT
 	if not EVENT_TYPES.has(type):
 		return "bad event type"
+	if e.has("n"):
+		var n = e.n
+		# Read back from disk, a whole number is a float.
+		var whole: bool = (typeof(n) == TYPE_INT) or (typeof(n) == TYPE_FLOAT and is_finite(n) and n == floor(n))
+		if not whole or n < 0 or n > MAX_SEQ:
+			return "bad n"
 	if value != null and (not number or not is_finite(value)):
 		return "bad value"
 	if item != null and not _is_name(item):
@@ -492,6 +505,11 @@ func _push(e: Dictionary) -> void:
 			for key in e.fields:
 				if typeof(e.fields[key]) in [TYPE_STRING, TYPE_STRING_NAME]:
 					e.fields[key] = _control_rule.sub(String(e.fields[key]), " ", true).substr(0, MAX_FIELD_TEXT)
+	if _seq >= MAX_SEQ:
+		return
+	_seq += 1
+	e.n = _seq
+	_write(STORAGE.seq, str(_seq))
 	e.ts = _now()
 	e.s = _session
 	e.v = _version
@@ -550,6 +568,8 @@ func _next_batch() -> Dictionary:
 		var w: Dictionary = e.duplicate()
 		w.erase("s")
 		w.erase("v")
+		if w.has("n"):
+			w.n = int(w.n)
 		w.ts = int(w.ts)  # read back from disk, JSON numbers are floats; the server wants whole milliseconds
 		wire.append(w)
 	var ab := JSON.stringify(_assigned, "", true)

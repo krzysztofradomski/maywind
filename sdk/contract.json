@@ -131,8 +131,10 @@
 		"install": "mw_id",
 		"optOut": "mw_off",
 		"config": "mw_cfg",
-		"ab": "mw_ab"
+		"ab": "mw_ab",
+		"seq": "mw_n"
 	},
+	"seqStart": "time in ms when missing",
 	"problem": [
 		{
 			"event": {
@@ -310,6 +312,70 @@
 				"type": "session_start"
 			},
 			"expect": null
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "x",
+				"n": 0
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "x",
+				"n": 7
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "x",
+				"n": 9007199254740991
+			},
+			"expect": null
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "x",
+				"n": 9007199254740992
+			},
+			"expect": "bad n"
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "x",
+				"n": -1
+			},
+			"expect": "bad n"
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "x",
+				"n": 1.5
+			},
+			"expect": "bad n"
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "x",
+				"n": "1"
+			},
+			"expect": "bad n"
+		},
+		{
+			"event": {
+				"type": "design",
+				"name": "x",
+				"n": null
+			},
+			"expect": "bad n"
 		},
 		{
 			"event": {

@@ -72,6 +72,9 @@ int main() {
 	assert(queue.find("\"fields\":{}") == std::string::npos);
 	assert(queue.find("\"fields\":null") == std::string::npos);
 	assert(queue.find("refused") == std::string::npos);
+	// Every event carries the install's counter (the Rust SDK numbers them), and the counter is saved beside the queue.
+	assert(queue.find("\"n\":") != std::string::npos);
+	assert(std::filesystem::exists(dir / "mw_n"));
 
 	// Typed config: nothing has arrived, so every fallback comes back as it went in.
 	assert(maywind::config("missing", 2.5) == 2.5);
