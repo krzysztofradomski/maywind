@@ -1351,3 +1351,40 @@ test("meta lists the field keys seen per event name in the last 30 days, at most
 	const after = (await api<Game>(`/games/${g.id}`)).body.meta.fields;
 	assert.equal(Object.values(after).flat().length, 50);
 });
+
+test("a field with 500 distinct values returns at most days x 8 rows, and the totals still add up", async () => {
+	const g = await newGame("Player ids");
+	for (let b = 0; b < 5; b++)
+		await play(
+			g.key,
+			`install-ids${b}`,
+			Array.from({ length: 100 }, (_, i) => ({
+				type: "design",
+				name: "tick",
+				ts: now - (i % 3) * 24 * HOUR - HOUR,
+				fields: { player: `p${b * 100 + i}` },
+			})),
+		);
+	// A D1 that records how many rows each statement returns.
+	const returned: number[] = [];
+	const db = {
+		prepare: (sql: string) => ({
+			bind: (...args: unknown[]) => ({
+				all: async () => {
+					const r = await env.DB.prepare(sql)
+						.bind(...args)
+						.all();
+					returned.push(r.results.length);
+					return r;
+				},
+			}),
+		}),
+	} as unknown as D1Database;
+	const run = (dim: Dim | null) =>
+		runMetric({ db, id: g.id, f: month, dim, field: "player", event: "tick" }, "event_count") as Promise<SeriesResult>;
+	const split = await run("field");
+	assert.ok(Math.max(...returned) <= 3 * 8, `${Math.max(...returned)} rows came back`);
+	assert.equal(split.series.length, 8);
+	assert.ok(split.series.some((s) => s.key === "Other"));
+	assert.equal(split.total, (await run(null)).total, "the groups add up to the unsplit metric");
+});

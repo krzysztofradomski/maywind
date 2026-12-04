@@ -185,12 +185,26 @@ function nameFilter(c: Ctx): { sql: string; values: Record<string, unknown> } {
 	};
 }
 
-async function evDaily(c: Ctx, agg: string, where: string, byName = false): Promise<Grid> {
+// The group a row falls in. A field's values are unbounded (a player id, a timestamp), so the 7 values with the most
+// matching rows in the period (rank: a WHERE, the same for the two halves of a ratio so they fold alike) keep their own
+// group and the rest become "Other" here in SQL, which keeps a result to days x 8 rows. `cte` goes before the SELECT.
+const MAX_FIELD_GROUPS = 7;
+function groupSql(c: Ctx, rank: string, nf = "") {
+	if (c.dim !== "field") return { cte: "", k: dimSql(c) };
+	const v = DIM_SQL.field;
+	return {
+		cte: `, top AS (SELECT ${v} AS k FROM f WHERE day BETWEEN :from AND :to AND (${rank})${nf} GROUP BY 1 ORDER BY COUNT(*) DESC, 1 LIMIT ${MAX_FIELD_GROUPS})`,
+		k: `CASE WHEN ${v} IN (SELECT k FROM top) THEN ${v} ELSE 'Other' END`,
+	};
+}
+
+async function evDaily(c: Ctx, agg: string, where: string, byName = false, rank = where): Promise<Grid> {
 	const nf = byName ? nameFilter(c) : { sql: "", values: {} };
+	const g = groupSql(c, rank, nf.sql);
 	return grid(
 		await q<Row3>(
 			c,
-			`SELECT ${bucket(c)} AS day, ${dimSql(c)} AS k, ${agg} AS v FROM f WHERE day BETWEEN :from AND :to AND (${where})${nf.sql} GROUP BY 1, 2`,
+			`${g.cte} SELECT ${bucket(c)} AS day, ${g.k} AS k, ${agg} AS v FROM f WHERE day BETWEEN :from AND :to AND (${where})${nf.sql} GROUP BY 1, 2`,
 			nf.values,
 		),
 	);
@@ -446,10 +460,11 @@ async function mainCurrency(c: Ctx): Promise<string> {
 
 const revenue = async (c: Ctx) => {
 	const cur = await mainCurrency(c);
+	const g = groupSql(c, "type = 'business' AND currency = :cur");
 	return grid(
 		await q<Row3>(
 			c,
-			`SELECT ${bucket(c)} AS day, ${dimSql(c)} AS k, SUM(value) AS v FROM f WHERE day BETWEEN :from AND :to AND type = 'business' AND currency = :cur GROUP BY 1, 2`,
+			`${g.cte} SELECT ${bucket(c)} AS day, ${g.k} AS k, SUM(value) AS v FROM f WHERE day BETWEEN :from AND :to AND type = 'business' AND currency = :cur GROUP BY 1, 2`,
 			{ cur },
 		),
 	);
@@ -983,7 +998,13 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
 		ratio(
 			c,
 			"percent",
-			await evDaily(c, "COUNT(*)", "type = 'progress' AND status = 'complete'"),
+			await evDaily(
+				c,
+				"COUNT(*)",
+				"type = 'progress' AND status = 'complete'",
+				false,
+				"type = 'progress' AND status IN ('complete', 'fail')",
+			),
 			await evDaily(c, "COUNT(*)", "type = 'progress' AND status IN ('complete', 'fail')"),
 			100,
 		),
@@ -1097,6 +1118,7 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
 			"number",
 			await evDaily(c, "SUM(value)", "type = 'design' AND value IS NOT NULL", true),
 			await evDaily(c, "COUNT(*)", "type = 'design' AND value IS NOT NULL", true),
+			// both halves rank on the same rows, so they fold the same values into Other
 		),
 	top_events: async (c) => ({
 		kind: "table",
