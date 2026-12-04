@@ -27,6 +27,12 @@ import {
 import { demoCharts, OVERVIEW, PRESETS, RETENTION_DEFAULT } from "../../admin/src/presets.ts";
 import { METRIC } from "../../src/catalogue.ts";
 
+test("the Performance dashboard shows boot time, memory and frame rate by platform", () => {
+	const perf = PRESETS.find((p) => p.id === "performance");
+	const has = (metric: string, dim?: string) => perf?.layout.some((w) => w.metric === metric && w.dim === dim);
+	assert.ok(has("boot_time") && has("memory") && has("fps", "platform"));
+});
+
 test("numbers read the way a person would say them", () => {
 	const cases = [
 		[null, "count", "–"],
@@ -48,6 +54,8 @@ test("numbers read the way a person would say them", () => {
 		[1000, "ms", "1 s"],
 		[2540, "ms", "2.5 s"],
 		[0, "ms", "0 ms"],
+		[412.4, "mb", "412 MB"],
+		[1536, "mb", "1.5 GB"],
 		[1.5, "money", "$1.50"],
 		[654.44, "money", "$654"],
 		[25000, "money", "$25K"],

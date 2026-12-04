@@ -1,6 +1,7 @@
 // A believable sample game, generated inside the Worker so a fresh deployment has something to explore.
 // The story it tells: version 1.1.0 (20 days ago) made level 6 easier and brought a launch spike, but shipped an iOS
 // crash that 1.1.1 fixed; an A/B test on level 6 difficulty has been running for two weeks.
+import { PERF_BOOT, PERF_MEMORY } from "../sdk/wire.ts";
 import { publishConfig, saveExperiment } from "./config.ts";
 import { type Assignment, append, type EventRow, eraseProject, projectQuery, setUpGame } from "./db.ts";
 
@@ -208,6 +209,9 @@ function session(
 			["cls", Math.round(m() * m() * 0.22 * 1000) / 1000],
 			["fps", Math.round(fps * 10) / 10],
 			["slow_frames", Math.round(Math.max(0, (60 - fps) / 60) * 40 * 10) / 10],
+			// Drawn last so the values above stay what they were.
+			[PERF_BOOT, 1800 + m() * m() * 5500 * slow],
+			[PERF_MEMORY, 180 + m() * m() * 520 * slow * (janky ? 1.4 : 1)],
 		];
 		for (const [name, value] of perf)
 			out.push({

@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HealthReport as AdminHealth, Game } from "../../admin/src/lib.ts";
+import { PERF_BOOT, PERF_MEMORY } from "../../sdk/wire.ts";
 import { type Dim, METRICS } from "../../src/catalogue.ts";
 import { append } from "../../src/db.ts";
 import { DEMO_PARTS } from "../../src/demo.ts";
@@ -321,6 +322,37 @@ test("web vitals are the 75th percentile, per day and over the period; frame rat
 		false,
 	);
 	assert.equal(feed.active_installs, 4);
+});
+
+test("boot_time and memory are the 75th percentile of what the SDK measured", async () => {
+	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Boot" } })).body;
+	const yesterday = now - 86400000;
+	const perf = (install: string, platform: string, ts: number, values: Record<string, number>) =>
+		post(
+			batch({
+				key,
+				install,
+				session: `session-${install}`,
+				platform,
+				events: Object.entries(values).map(([name, value]) => ({ type: "perf", name, value, ts })),
+			}),
+		);
+	await perf("install-b1", "windows", now, { [PERF_BOOT]: 1000, [PERF_MEMORY]: 100 });
+	await perf("install-b2", "windows", now, { [PERF_BOOT]: 2000, [PERF_MEMORY]: 200 });
+	await perf("install-b3", "ios", now, { [PERF_BOOT]: 3000, [PERF_MEMORY]: 300 });
+	await perf("install-b4", "ios", now, { [PERF_BOOT]: 4000, [PERF_MEMORY]: 400 });
+	await perf("install-b5", "windows", yesterday, { [PERF_BOOT]: 9000, [PERF_MEMORY]: 900 });
+	const m = async (metric: string, query = "") =>
+		(await api<SeriesResult>(`/games/${id}/metrics/${metric}${query}`)).body;
+
+	const boot = await m("boot_time");
+	assert.deepEqual([boot.unit, boot.series[0].values.slice(-2), boot.total], ["ms", [9000, 3000], 4000]);
+	const memory = await m("memory");
+	assert.deepEqual([memory.unit, memory.series[0].values.slice(-2), memory.total], ["mb", [900, 300], 400]);
+	const byPlatform = Object.fromEntries(
+		(await m("boot_time", "?dim=platform")).series.map((s) => [s.key, s.values.at(-1)]),
+	);
+	assert.deepEqual(byPlatform, { windows: 2000, ios: 4000 });
 });
 
 test("health lists the last events newest first, with fields, plus the week's counts and the SDKs seen", async () => {

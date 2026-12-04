@@ -1,6 +1,6 @@
 // Runs the metrics in catalogue.ts. Every read goes through projectQuery, so it is scoped to one project.
 
-import { EVENT_TYPES, NAME, TS_SDK_VERSION } from "../sdk/wire.ts";
+import { EVENT_TYPES, NAME, PERF_BOOT, PERF_MEMORY, TS_SDK_VERSION } from "../sdk/wire.ts";
 import { DIM_LABEL, type Dim, MAX_HOURLY_DAYS, METRIC, SEGMENTS, type Unit } from "./catalogue.ts";
 import { projectQuery, today } from "./db.ts";
 import type { ErrorGroup, ErrorGroupDetail, ErrorStack, ErrorVersion } from "./error-types.ts";
@@ -1072,6 +1072,8 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
 	fcp: (c) => p75(c, "fcp", "ms"),
 	ttfb: (c) => p75(c, "ttfb", "ms"),
 	load_time: (c) => p75(c, "load", "ms"),
+	boot_time: (c) => p75(c, PERF_BOOT, "ms"),
+	memory: (c) => p75(c, PERF_MEMORY, "mb"),
 	fps: (c) => perfAverage(c, "fps", "number"),
 	slow_frames: (c) => perfAverage(c, "slow_frames", "percent"),
 

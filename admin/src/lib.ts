@@ -151,6 +151,8 @@ export function fmt(
 		}
 		case "ms":
 			return v >= 1000 ? `${plain.format(Math.round(v / 100) / 10)} s` : `${Math.round(v)} ms`;
+		case "mb":
+			return v >= 1024 ? `${plain.format(Math.round(v / 102.4) / 10)} GB` : `${Math.round(v)} MB`;
 		case "money":
 			try {
 				return new Intl.NumberFormat("en-US", {

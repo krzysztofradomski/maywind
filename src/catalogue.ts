@@ -1,7 +1,7 @@
 // The KPI catalogue: every metric Maywind can chart, with its plain-language definition.
 // Pure data, imported by both the Worker (to run metrics) and the admin app (to describe and pick them).
 
-export type Unit = "count" | "percent" | "seconds" | "ms" | "money" | "number";
+export type Unit = "count" | "percent" | "seconds" | "ms" | "mb" | "money" | "number";
 export type Dim = "platform" | "runtime" | "version" | "country" | "name" | "status" | "item" | "field";
 type Kind = "series" | "table" | "cohort" | "curve" | "funnel" | "histogram" | "scatter";
 type Group =
@@ -682,6 +682,28 @@ export const METRICS: MetricDef[] = [
 		dims: SEG,
 		good: "down",
 		about: "How long until the page and everything it loads at start had finished loading, 75th percentile.",
+	},
+	{
+		id: "boot_time",
+		title: "Boot time",
+		group: "Performance",
+		unit: "ms",
+		kind: "series",
+		dims: SEG,
+		good: "down",
+		about:
+			"How long the game took from starting to ready to play, as it reports it, 75th percentile. Unlike page load time, this covers native and engine games too.",
+	},
+	{
+		id: "memory",
+		title: "Memory use",
+		group: "Performance",
+		unit: "mb",
+		kind: "series",
+		dims: SEG,
+		good: "down",
+		about:
+			"Memory the game was using when it measured itself, in megabytes, 75th percentile. A climb from one version to the next usually means a leak or heavier assets.",
 	},
 	{
 		id: "fps",
