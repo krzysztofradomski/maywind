@@ -66,9 +66,14 @@ export const MAX_FIELDS = 16;
 export const MAX_FIELD_TEXT = 100;
 /** The most bytes the event endpoint reads from one request whose URL carries the key (`/v1/e?k=<key>`). */
 export const MAX_BODY_BYTES = 4_194_304;
-/** The cap for a request without `?k=` (older builds): the key is only known after the body is read, so it stays small.
- *  Fits any batch of printable ASCII without quotes or backslashes; JSON escaping can make a batch larger. */
-export const LEGACY_BODY_BYTES = 1_048_576;
+/** The cap for a request without `?k=` (builds from before it): the key is only known after the body is read, so it
+ *  stays at the limit those builds were made for. Every SDK now sends `?k=`. */
+export const LEGACY_BODY_BYTES = 65_536;
+/** The most bytes of encoded JSON (UTF-8) one batch may take. A browser refuses a keepalive request (sendBeacon, or
+ *  fetch with keepalive) over 64 KiB, so every batch stays under that with room to spare. */
+export const MAX_BATCH_BYTES = 60_000;
+/** The most bytes of encoded JSON (UTF-8) the saved queue may take, as well as MAX_QUEUE events; the oldest go first. */
+export const MAX_QUEUE_BYTES = 1_000_000;
 
 // Every byte but A-Z a-z 0-9 - _ . ~ becomes %XX (upper-case hex), so each port's own encoder gives the same bytes.
 const enc = (s: string): string =>
@@ -101,31 +106,44 @@ export type Severity = (typeof STATUS.error)[number];
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what this finds
 export const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
 // A truncated token may be a private path without its closing separator. Drop it before redaction.
-const boundErrorText = (s: string, limit: number): string => {
+export const boundErrorText = (s: string, limit: number): string => {
 	const cut = s.slice(0, 2 * limit);
 	let end = cut.length;
 	if (s.length > 2 * limit) while (end > 0 && !/\s/.test(cut[end - 1])) end--;
 	return cut.slice(0, end);
 };
 
-// Bound work before cleaning and redaction, then cut to the wire limit.
-const redactErrorText = (s: string): string =>
+// A home folder followed by a path separator: its name is up to 64 characters, spaces allowed, but never a line
+// break, a separator, a colon, a double quote or a parenthesis, so it can't run on into the next path or out of the
+// quotes and brackets around it. Followed by a quote, `)`, whitespace or the end instead, it is the folder itself, and
+// its name has no spaces. Every quantifier is bounded and nothing repeats a repeat, so the work stays linear.
+const FOLDER = String.raw`[^\\/\n:"()]{1,64}`;
+const AT_END = String.raw`[^\\/\s'")]{1,64}(?=['")\s]|$)`;
+const WINDOWS = String.raw`[a-z]:[\\/]Users[\\/](?:(${FOLDER})[\\/]|${AT_END})`;
+const FILE_HOME = new RegExp(`file:///${WINDOWS}`, "gi");
+const WINDOWS_HOME = new RegExp(WINDOWS, "gi");
+const UNIX_HOME = new RegExp(`/(?:Users|home)/(?:${FOLDER}(?=/)|${AT_END})`, "g");
+
+// Query strings, fragments and credentials leave URLs; home folders become `~`. Run on bounded text only.
+export const redact = (s: string): string =>
 	s
-		.replace(/[a-z][a-z0-9+.-]{0,31}:\/\/[^\s)]*/gi, (url) => url.split(/[?#]/, 1)[0])
-		.replace(/file:\/\/\/[a-z]:[\\/]Users[\\/][^\\/\s]+[\\/]/gi, "file://~/")
-		.replace(/[a-z]:[\\/]Users[\\/][^\\/\s]+[\\/]/gi, "~\\")
-		.replace(/\/(?:Users|home)\/[^/\s]+\//g, "~/");
+		.replace(/[a-z][a-z0-9+.-]{0,31}:\/\/[^\s)]*/gi, (url) =>
+			url.split(/[?#]/, 1)[0].replace(/^([a-z][a-z0-9+.-]{0,31}:\/\/)[^/]*@/i, "$1"),
+		)
+		.replace(FILE_HOME, (_, folder?: string) => (folder ? "file://~/" : "file://~"))
+		.replace(WINDOWS_HOME, (_, folder?: string) => (folder ? "~\\" : "~"))
+		.replace(UNIX_HOME, "~");
 
 /** Error messages share detail's privacy rules but keep only one printable, short line. */
 export const cleanMessage = (s: string): string => {
-	const cleaned = redactErrorText(boundErrorText(s, MAX_MESSAGE).replace(CONTROL, " ")).trim().slice(0, MAX_MESSAGE);
+	const cleaned = redact(boundErrorText(s, MAX_MESSAGE).replace(CONTROL, " ")).trim().slice(0, MAX_MESSAGE);
 	// Cleaning dropped a real message (one long token): keep the event, with a stand-in the fingerprint can group.
 	return cleaned === "" && s.replace(CONTROL, " ").trim() !== "" ? MESSAGE_TOO_LONG : cleaned;
 };
 
 /** Preserve stack lines and tabs, normalize line endings, and remove other controls before cutting. */
 export const cleanDetail = (s: string): string =>
-	redactErrorText(
+	redact(
 		boundErrorText(s, MAX_DETAIL)
 			.replace(/\r\n?|[\u2028\u2029]/g, "\n")
 			// biome-ignore lint/suspicious/noControlCharactersInRegex: strip controls while preserving stack lines and tabs
@@ -232,11 +250,28 @@ export type WireBatch = {
 };
 
 /** How many events from the front of the queue go in the next batch: the leading run that shares a session and a
- *  version (the Worker takes one of each per batch), at most MAX_EVENTS. */
-export const leadingRun = (queue: { s: string; v: string }[]): number => {
+ *  version (the Worker takes one of each per batch), at most MAX_EVENTS, and no more than fit in MAX_BATCH_BYTES.
+ *  `bytes` is an event's encoded JSON as sent and `overhead` the batch's with no events, so k events take overhead,
+ *  their bytes and k - 1 commas. The first event always goes: one over the budget goes alone. */
+export const leadingRun = (queue: { s: string; v: string; bytes: number }[], overhead: number): number => {
 	let n = 0;
-	while (n < queue.length && n < MAX_EVENTS && queue[n].s === queue[0].s && queue[n].v === queue[0].v) n++;
+	let size = overhead - 1;
+	while (n < queue.length && n < MAX_EVENTS && queue[n].s === queue[0].s && queue[n].v === queue[0].v) {
+		size += queue[n].bytes + 1;
+		if (n > 0 && size > MAX_BATCH_BYTES) break;
+		n++;
+	}
 	return n;
+};
+
+/** How many of the oldest events to drop so the saved queue keeps within MAX_QUEUE events and MAX_QUEUE_BYTES of
+ *  encoded JSON: `[`, the events joined by commas, `]`. `bytes` is each event's JSON as saved, oldest first. */
+export const queueOverflow = (bytes: number[]): number => {
+	let drop = Math.max(0, bytes.length - MAX_QUEUE);
+	let size = 1;
+	for (let i = drop; i < bytes.length; i++) size += bytes[i] + 1;
+	while (size > MAX_QUEUE_BYTES) size -= bytes[drop++] + 1;
+	return drop;
 };
 
 // FNV-1a: a stable hash, so an install always lands in the same variant without the server knowing who it is.

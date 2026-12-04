@@ -1,6 +1,6 @@
 // Games, remote config, experiments, setup and sign-in.
 import { useEffect, useRef, useState } from "preact/hooks";
-import { MAX_EVENTS, MAX_EXPERIMENTS } from "../../sdk/wire.ts";
+import { MAX_EVENTS, MAX_EXPERIMENTS, STATUS } from "../../sdk/wire.ts";
 import { EVENTS_RATE, MAX_AGE_MS, MAX_SKEW_MS, NAME_MAX } from "../../src/refusals.ts";
 import { Spark } from "./charts.tsx";
 import {
@@ -782,6 +782,10 @@ const HEALTH_REFRESH_MS = 5000;
 
 // One line of advice for each reason the Worker counts a refusal under (what `problem()` and `validate` say).
 const NAME_RULE = `Names use letters, digits and _ . : / - only, up to ${NAME_MAX} characters: no spaces.`;
+// Every status each type takes, from the contract: "progress start, complete or fail; ...".
+const STATUSES = Object.entries(STATUS)
+	.map(([type, all]) => `${type} ${all.slice(0, -1).join(", ")} or ${all.at(-1)}`)
+	.join("; ");
 const DAYS = MAX_AGE_MS / 86400000;
 const HOURS = MAX_SKEW_MS / 3600000;
 const FIXES: Record<string, string> = {
@@ -790,8 +794,7 @@ const FIXES: Record<string, string> = {
 	"bad name": NAME_RULE,
 	"bad item": NAME_RULE,
 	"bad field name": NAME_RULE,
-	"bad status":
-		"Use the status the call documents: progress start, complete or fail; resource source or sink; ad show, click or reward.",
+	"bad status": `Use the status the call documents: ${STATUSES}.`,
 	"bad value": "A value must be a finite number: check for NaN or Infinity.",
 	"bad n": "Event numbers come from the SDK: update it instead of numbering events yourself.",
 	"bad error message": "Pass a message to error(): it can't be empty.",

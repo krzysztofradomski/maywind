@@ -54,6 +54,10 @@ const RUNTIME: &str = "app";
 const SDK_ID: &str = concat!("rust/", env!("CARGO_PKG_VERSION"));
 const MAX_EVENTS: usize = 100;
 const MAX_QUEUE: usize = 500;
+/// The most bytes of encoded JSON one batch may take (a browser's keepalive limit; every SDK keeps to it).
+const MAX_BATCH_BYTES: usize = 60_000;
+/// The most bytes of encoded JSON the saved queue may take, as well as MAX_QUEUE events.
+const MAX_QUEUE_BYTES: usize = 1_000_000;
 const MAX_MESSAGE: usize = 300;
 const MAX_DETAIL: usize = 4000;
 const MAX_FIELDS: usize = 16;
@@ -603,6 +607,45 @@ fn js_space(c: char) -> bool {
 	matches!(c, '\u{9}'..='\u{d}' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
 }
 
+/// What follows a home folder's prefix (`/Users/`, `C:\Users\`), as sdk/wire.ts reads it: the bytes of the folder's
+/// name and whether a separator follows it. Before a separator a name is 1 to 64 UTF-16 units of anything but a line
+/// break, a separator, a colon, a double quote or a parenthesis; at the end of a path it is 1 to 64 units without
+/// whitespace, a separator, a quote or `)`, and a quote, `)`, whitespace or the end of the text follows.
+fn home_name(rest: &str, windows: bool) -> Option<(usize, bool)> {
+	let sep = |c: char| c == '/' || (windows && c == '\\');
+	let run = |excluded: &dyn Fn(char) -> bool| {
+		let (mut units, mut bytes) = (0, 0);
+		for c in rest.chars() {
+			if excluded(c) || units + c.len_utf16() > 64 {
+				break;
+			}
+			units += c.len_utf16();
+			bytes += c.len_utf8();
+		}
+		bytes
+	};
+	let folder = run(&|c| matches!(c, '\\' | '/' | '\n' | ':' | '"' | '(' | ')'));
+	if folder > 0 && rest[folder..].chars().next().is_some_and(sep) {
+		return Some((folder, true));
+	}
+	let quote = |c: char| matches!(c, '\'' | '"' | ')');
+	let end = run(&|c| matches!(c, '\\' | '/') || quote(c) || js_space(c));
+	let next = rest[end..].chars().next();
+	(end > 0 && next.is_none_or(|c| quote(c) || js_space(c))).then_some((end, false))
+}
+
+/// `C:\Users\` or `c:/users/`, as sdk/wire.ts matches it.
+fn windows_home(s: &str) -> bool {
+	let b = s.as_bytes();
+	let slash = |c: u8| c == b'/' || c == b'\\';
+	b.len() >= 9
+		&& b[0].is_ascii_alphabetic()
+		&& b[1] == b':'
+		&& slash(b[2])
+		&& b[3..8].eq_ignore_ascii_case(b"Users")
+		&& slash(b[8])
+}
+
 /// The same bounded scheme and sequential path replacements as sdk/wire.ts.
 fn redact_error_text(s: &str) -> String {
 	let mut urls = String::new();
@@ -617,7 +660,12 @@ fn redact_error_text(s: &str) -> String {
 				.count();
 			if rest[scheme..].starts_with("://") {
 				let end = rest.find(|c: char| js_space(c) || c == ')').unwrap_or(rest.len());
-				urls.push_str(rest[..end].split(['?', '#']).next().unwrap());
+				let url = rest[..end].split(['?', '#']).next().unwrap();
+				// Credentials: everything up to the last @ before the path.
+				let after = &url[scheme + 3..];
+				let host = &after[..after.find('/').unwrap_or(after.len())];
+				urls.push_str(&url[..scheme + 3]);
+				urls.push_str(host.rfind('@').map_or(after, |at| &after[at + 1..]));
 				rest = &rest[end..];
 				continue;
 			}
@@ -625,48 +673,31 @@ fn redact_error_text(s: &str) -> String {
 		urls.push(c);
 		rest = &rest[c.len_utf8()..];
 	}
-	// Each pass sees the previous pass's output, including its replacement separators.
+	// Each pass sees the previous pass's output, including its replacement separators: file:///C:/Users/, then
+	// C:\Users\, then /Users/ and /home/.
 	for pass in 0..3 {
 		let mut out = String::new();
 		let mut rest = urls.as_str();
 		while !rest.is_empty() {
-			let file_drive = pass == 0 && rest.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("file:///"));
-			let path = if file_drive { &rest[8..] } else { rest };
-			let b = path.as_bytes();
-			let slash = |c: u8| c == b'/' || c == b'\\';
-			let windows = (pass == 1 || file_drive)
-				&& b.len() >= 9
-				&& b[0].is_ascii_alphabetic()
-				&& b[1] == b':'
-				&& slash(b[2])
-				&& b[3..8].eq_ignore_ascii_case(b"Users")
-				&& slash(b[8]);
-			let prefix = if windows {
-				9
-			} else if pass == 2 && rest.starts_with("/Users/") {
-				7
-			} else if pass == 2 && rest.starts_with("/home/") {
-				6
-			} else {
-				0
+			let prefix = match pass {
+				0 => (rest.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("file:///")) && windows_home(&rest[8..]))
+					.then_some(17),
+				1 => windows_home(rest).then_some(9),
+				_ => ["/Users/", "/home/"]
+					.into_iter()
+					.find(|p| rest.starts_with(p))
+					.map(str::len),
 			};
-			if prefix > 0 {
-				let name = &path[prefix..];
-				let end = name.find(|c: char| js_space(c) || c == '/' || (windows && c == '\\'));
-				if let Some(end) = end.filter(|end| *end > 0) {
-					let sep = name.as_bytes()[end];
-					if sep == b'/' || (windows && sep == b'\\') {
-						out.push_str(if file_drive {
-							"file://~/"
-						} else if windows {
-							"~\\"
-						} else {
-							"~/"
-						});
-						rest = &path[prefix + end + 1..];
-						continue;
-					}
-				}
+			if let Some((name, folder)) = prefix.and_then(|p| home_name(&rest[p..], pass < 2)) {
+				out.push_str(match (pass, folder) {
+					(0, true) => "file://~/",
+					(0, false) => "file://~",
+					(1, true) => "~\\",
+					_ => "~",
+				});
+				// A Windows folder's separator goes with it; a Unix one stays, as the start of what follows.
+				rest = &rest[prefix.unwrap() + name + usize::from(pass < 2 && folder)..];
+				continue;
 			}
 			let c = rest.chars().next().unwrap();
 			out.push(c);
@@ -854,10 +885,41 @@ fn problem(e: &Event) -> Option<&'static str> {
 }
 
 /// How many events from the front of the queue go in the next batch: the leading run with one session and one
-/// version (the server takes one of each per batch), at most 100.
-fn leading_run(queue: &[(&str, &str)]) -> usize {
-	let Some(first) = queue.first() else { return 0 };
-	queue.iter().take(MAX_EVENTS).take_while(|e| *e == first).count()
+/// version (the server takes one of each per batch), at most 100, within MAX_BATCH_BYTES. Each item is (session,
+/// version, the event's encoded JSON in bytes); `overhead` is the batch's JSON with no events, so k events take
+/// overhead, their bytes and k - 1 commas. The first event always goes: one over the budget goes alone.
+fn leading_run(queue: &[(&str, &str, usize)], overhead: usize) -> usize {
+	let Some(&(s, v, _)) = queue.first() else { return 0 };
+	let mut size = overhead;
+	let mut n = 0;
+	for &(es, ev, bytes) in queue.iter().take(MAX_EVENTS) {
+		if (es, ev) != (s, v) {
+			break;
+		}
+		size += bytes + usize::from(n > 0);
+		if n > 0 && size > MAX_BATCH_BYTES {
+			break;
+		}
+		n += 1;
+	}
+	n
+}
+
+/// How many of the oldest events to drop so the saved queue keeps within MAX_QUEUE events and MAX_QUEUE_BYTES of
+/// encoded JSON (`[`, the events joined by commas, `]`). `bytes` is each event's JSON as saved, oldest first.
+fn queue_overflow(bytes: &[usize]) -> usize {
+	let mut drop = bytes.len().saturating_sub(MAX_QUEUE);
+	let mut size = 1 + bytes[drop..].iter().map(|b| b + 1).sum::<usize>();
+	while size > MAX_QUEUE_BYTES {
+		size -= bytes[drop] + 1;
+		drop += 1;
+	}
+	drop
+}
+
+/// An event's encoded JSON in bytes.
+fn json_bytes(e: &Event) -> usize {
+	serde_json::to_string(e).map_or(0, |s| s.len())
 }
 
 // --- remote config and A/B variants
@@ -934,6 +996,8 @@ impl Frames {
 struct Queued {
 	id: u64,
 	e: Event,
+	/// Its encoded JSON as saved, in bytes.
+	bytes: usize,
 }
 
 #[derive(Debug, Default)]
@@ -1169,7 +1233,11 @@ impl Core {
 				queue: saved
 					.into_iter()
 					.enumerate()
-					.map(|(i, e)| Queued { id: i as u64, e })
+					.map(|(i, e)| Queued {
+						id: i as u64,
+						bytes: json_bytes(&e),
+						e,
+					})
 					.collect(),
 				..State::default()
 			}),
@@ -1220,7 +1288,9 @@ impl Core {
 		};
 		st.boot_sent = true;
 		let ms = now.saturating_duration_since(start).as_secs_f64() * 1000.0;
-		let e = Event::new("perf").name(PERF_BOOT).value(Some((ms * 1000.0).round() / 1000.0));
+		let e = Event::new("perf")
+			.name(PERF_BOOT)
+			.value(Some((ms * 1000.0).round() / 1000.0));
 		self.push_locked(&mut st, e);
 	}
 
@@ -1265,12 +1335,16 @@ impl Core {
 		e.ts = now_ms();
 		e.s = st.session.clone();
 		e.v = self.version.clone();
-		st.queue.push(Queued { id: st.next_id, e });
+		let bytes = json_bytes(&e);
+		st.queue.push(Queued {
+			id: st.next_id,
+			e,
+			bytes,
+		});
 		st.next_id += 1;
-		if st.queue.len() > MAX_QUEUE {
-			let over = st.queue.len() - MAX_QUEUE;
-			st.queue.drain(..over);
-		}
+		// The newest events within MAX_QUEUE and MAX_QUEUE_BYTES: the oldest matter least.
+		let sizes: Vec<usize> = st.queue.iter().map(|q| q.bytes).collect();
+		st.queue.drain(..queue_overflow(&sizes));
 		st.dirty = true;
 	}
 
@@ -1355,8 +1429,15 @@ impl Core {
 				if st.opted_out || st.queue.is_empty() {
 					return;
 				}
-				let keys: Vec<(&str, &str)> = st.queue.iter().map(|q| (q.e.s.as_str(), q.e.v.as_str())).collect();
-				let n = leading_run(&keys);
+				let head = &st.queue[..st.queue.len().min(MAX_EVENTS)];
+				let mut events: Vec<Event> = head
+					.iter()
+					.map(|q| Event {
+						s: String::new(),
+						v: String::new(),
+						..q.e.clone()
+					})
+					.collect();
 				let first = &st.queue[0].e;
 				let ab = serde_json::to_string(&st.assigned).unwrap_or_default();
 				let report_ab = ab != "{}" && read_file(&self.dir.join(AB_FILE)).as_deref() != Some(ab.as_str());
@@ -1367,17 +1448,19 @@ impl Core {
 					platform: PLATFORM,
 					runtime: RUNTIME,
 					version: &first.v,
-					events: st.queue[..n]
-						.iter()
-						.map(|q| Event {
-							s: String::new(),
-							v: String::new(),
-							..q.e.clone()
-						})
-						.collect(),
+					events: Vec::new(),
 					sdk: sdk_id(),
 					ab: report_ab.then_some(&st.assigned),
 				};
+				let overhead = serde_json::to_string(&batch).map_or(0, |s| s.len());
+				let keys: Vec<(&str, &str, usize)> = head
+					.iter()
+					.zip(&events)
+					.map(|(q, e)| (q.e.s.as_str(), q.e.v.as_str(), json_bytes(e)))
+					.collect();
+				let n = leading_run(&keys, overhead);
+				events.truncate(n);
+				let batch = Batch { events, ..batch };
 				let ids: Vec<u64> = st.queue[..n].iter().map(|q| q.id).collect();
 				(
 					ids,

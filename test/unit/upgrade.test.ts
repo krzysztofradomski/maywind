@@ -117,3 +117,73 @@ test("the game and its events read back after the upgrade", async () => {
 	const none = await env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<{ n: number }>();
 	assert.equal(none?.n, 0, "no members until someone is invited");
 });
+
+// Games already shipped send the old batch (no ?k=, n, fields or sdk); games with the new SDK send the new one. After
+// 0004 and 0005 both must be stored, counted on the game's health, and the new one stored once however often it comes.
+test("old and new SDK batches are both stored after the upgrade, and the new one only once", async () => {
+	const before = await env.DB.prepare("SELECT COUNT(*) AS n FROM events WHERE project_id = 'A'").first<{ n: number }>();
+	const old = {
+		key: "pk_a",
+		install: "install-0002",
+		session: "session-old-01",
+		platform: "android",
+		runtime: "app",
+		version: "1.0.0",
+		events: [{ type: "progress", name: "level-2", status: "start", value: 3, ts: now }],
+	};
+	const fresh = {
+		...old,
+		install: "install-0003",
+		session: "session-new-01",
+		sdk: "ts/1.0.0",
+		events: [
+			{ type: "design", name: "shop:open", fields: { hero: "mage" }, n: 0, ts: now },
+			{ type: "error", name: "boom", detail: "at /Users/ana/x.js", n: 1, ts: now },
+		],
+	};
+	const postEvents = (path: string, body: unknown) =>
+		handle(new Request(`http://x${path}`, { method: "POST", body: JSON.stringify(body) }), env);
+	assert.equal((await postEvents("/v1/e", old)).status, 204, "the old format, without ?k=");
+	assert.equal((await postEvents("/v1/e?k=pk_a", fresh)).status, 204, "the new format");
+
+	const count = async () =>
+		(await env.DB.prepare("SELECT COUNT(*) AS n FROM events WHERE project_id = 'A'").first<{ n: number }>())?.n;
+	assert.equal(await count(), (before?.n ?? 0) + 3);
+	const row = await env.DB.prepare("SELECT * FROM events WHERE session_id = 'session-old-01'").first();
+	assert.deepEqual(row, {
+		project_id: "A",
+		install_id: "install-0002",
+		session_id: "session-old-01",
+		platform: "android",
+		runtime: "app",
+		version: "1.0.0",
+		type: "progress",
+		name: "level-2",
+		status: "start",
+		value: 3,
+		ts: now,
+		day: today,
+		country: null,
+		item: null,
+		currency: null,
+		fields: null,
+		detail: null,
+		fp: null,
+		n: null,
+	});
+	const ok = await env.DB.prepare(
+		"SELECT n, sample FROM ingest_health WHERE project_id = 'A' AND day = ? AND reason = 'ok'",
+	)
+		.bind(today)
+		.first();
+	assert.deepEqual(ok, { n: 2, sample: null });
+
+	assert.equal((await postEvents("/v1/e?k=pk_a", fresh)).status, 204, "a retried batch");
+	assert.equal(await count(), (before?.n ?? 0) + 3, "is stored once");
+});
+
+test("remote config answers with the default after the upgrade", async () => {
+	const res = await get("/v1/c?k=pk_a", {});
+	assert.equal(res.status, 200);
+	assert.deepEqual(await res.json(), { v: 0, values: {}, experiments: [] });
+});

@@ -33,11 +33,19 @@ signal config_changed
 const DEFAULT_ENDPOINT := "https://in.maywind.app"
 const EVENTS_PATH := "/v1/e"
 const CONFIG_PATH := "/v1/c"
+# JavaScript \s includes the byte order mark; PCRE's default \s differs from it.
+const ERROR_WHITESPACE := (
+	r"\x09-\x0d\x20\x{00a0}\x{1680}\x{2000}-\x{200a}" + r"\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}"
+)
 ## This addon's own version, sent as "godot/<SDK_VERSION>" on every batch. Keep it equal to plugin.cfg's version: the
 ## tests fail when they differ.
 const SDK_VERSION := "0.1.0"
 const MAX_EVENTS := 100
 const MAX_QUEUE := 500
+## The most bytes of encoded JSON one batch may take (a browser's keepalive limit; every SDK keeps to it).
+const MAX_BATCH_BYTES := 60000
+## The most bytes of encoded JSON the saved queue may take, as well as MAX_QUEUE events.
+const MAX_QUEUE_BYTES := 1000000
 const MAX_MESSAGE := 300
 const MESSAGE_TOO_LONG := "Message too long to keep"
 const MAX_DETAIL := 4000
@@ -80,6 +88,7 @@ var _boot_start := 0  # Time.get_ticks_msec() when this session started
 var _boot_sent := false
 var _last_memory := -1
 var _queue: Array = []
+var _sizes: Array = []  # each queued event's JSON as saved, in bytes; worked out again when it falls out of step
 var _seq := 0  # the next event number in this session
 var _session := ""
 var _session_start := 0
@@ -205,8 +214,9 @@ func ad(
 ## An error, cut to 300 characters: severity "info", "warning", "error" or "critical". Written to disk at once.
 func error(message: String, severity: String = "error", fields: Dictionary = {}, detail: String = "") -> void:
 	var e := {type = "error", name = clean_message(message), status = severity, fields = fields}
-	if not detail.is_empty():
-		e.detail = clean_detail(detail)
+	var cleaned := clean_detail(detail)
+	if not cleaned.is_empty():  # detail that cleaning empties is left out, as the other SDKs leave it out
+		e.detail = cleaned
 	_push(e)
 	_save()
 
@@ -336,10 +346,6 @@ func problem(e: Dictionary) -> String:
 	return _fields_problem(e.fields) if e.has("fields") else ""
 
 
-# JavaScript \s includes the byte order mark; PCRE's default \s differs from it.
-const ERROR_WHITESPACE := r"\x09-\x0d\x20\x{00a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}"
-
-
 static func _error_pattern(pattern: String) -> RegEx:
 	return RegEx.create_from_string(pattern.replace(r"\s", ERROR_WHITESPACE))
 
@@ -355,12 +361,113 @@ static func _redact_error_text(text: String) -> String:
 			var at := url.find(mark)
 			if at >= 0:
 				cut = mini(cut, at)
-		cleaned += text.substr(last, m.get_start() - last) + url.substr(0, cut)
+		url = url.substr(0, cut)
+		# Credentials: everything up to the last @ before the path.
+		var host := url.find("://") + 3
+		var path := url.find("/", host)
+		var at := url.rfind("@", (path if path >= 0 else url.length()) - 1)
+		if at >= host:
+			url = url.substr(0, host) + url.substr(at + 1)
+		cleaned += text.substr(last, m.get_start() - last) + url
 		last = m.get_end()
 	cleaned += text.substr(last)
-	cleaned = _error_pattern(r"(?i)file:///[a-z]:[\\/]Users[\\/][^\\/\s]+[\\/]").sub(cleaned, "file://~/", true)
-	cleaned = _error_pattern(r"(?i)[a-z]:[\\/]Users[\\/][^\\/\s]+[\\/]").sub(cleaned, "~\\", true)
-	return _error_pattern(r"/(?:Users|home)/[^/\s]+/").sub(cleaned, "~/", true)
+	return _redact_homes(cleaned)
+
+
+## Home folders become ~, in three passes as sdk/wire.ts runs them, each over the last one's output: file:///C:/Users/,
+## then C:\Users\, then /Users/ and /home/. A Windows folder's separator goes with it; a Unix one stays, as the start of
+## what follows.
+static func _redact_homes(text: String) -> String:
+	for pass_no in 3:
+		var out := ""
+		var last := 0
+		var i := 0
+		while i < text.length():
+			var prefix := 0
+			var c := text.unicode_at(i)
+			if pass_no == 0 and (c == 0x66 or c == 0x46) and text.substr(i, 8).to_lower() == "file:///":
+				prefix = 17 if _windows_home(text, i + 8) else 0
+			elif pass_no == 1 and _windows_home(text, i):
+				prefix = 9
+			elif pass_no == 2 and c == 0x2F:
+				prefix = 7 if text.substr(i, 7) == "/Users/" else 6 if text.substr(i, 6) == "/home/" else 0
+			var found := _home_name(text, i + prefix, pass_no < 2) if prefix > 0 else []
+			if found.is_empty():
+				i += 1
+				continue
+			var folder: bool = found[1]
+			var by := "~"
+			if pass_no == 0:
+				by = "file://~/" if folder else "file://~"
+			elif pass_no == 1 and folder:
+				by = "~\\"
+			out += text.substr(last, i - last) + by
+			i += prefix + int(found[0]) + (1 if pass_no < 2 and folder else 0)
+			last = i
+		text = out + text.substr(last)
+	return text
+
+
+## C:\Users\ or c:/users/ at `i`, as sdk/wire.ts matches it.
+static func _windows_home(text: String, i: int) -> bool:
+	if i + 9 > text.length():
+		return false
+	var drive := text.unicode_at(i) | 0x20  # lower case for ASCII letters
+	var slash := func(at: int) -> bool: return text[at] == "/" or text[at] == "\\"
+	return (
+		drive >= 0x61
+		and drive <= 0x7A
+		and text.unicode_at(i) < 0x80
+		and text[i + 1] == ":"
+		and slash.call(i + 2)
+		and text.substr(i + 3, 5).to_lower() == "users"
+		and slash.call(i + 8)
+	)
+
+
+## What follows a home folder's prefix at `start`, as sdk/wire.ts reads it, counting UTF-16 units as JavaScript does:
+## [the name's length, whether a separator follows], or [] when it is no home folder. Before a separator a name is 1 to
+## 64 units of anything but a line break, a separator, a colon, a double quote or a parenthesis; at the end of a path
+## it is 1 to 64 units without whitespace, a separator, a quote or ")", followed by a quote, ")", whitespace or the end.
+static func _home_name(text: String, start: int, windows: bool) -> Array:
+	var folder := _name_run(text, start, true)
+	var after := start + folder
+	if folder > 0 and after < text.length() and (text[after] == "/" or (windows and text[after] == "\\")):
+		return [folder, true]
+	var end := _name_run(text, start, false)
+	after = start + end
+	if end > 0 and (after == text.length() or _ends_name(text.unicode_at(after))):
+		return [end, false]
+	return []
+
+
+## The characters from `start` that a name can hold, up to 64 UTF-16 units: a folder's before a separator, or one at the
+## end of a path.
+static func _name_run(text: String, start: int, before_separator: bool) -> int:
+	var i := start
+	var units := 0
+	while i < text.length():
+		var c := text.unicode_at(i)
+		var width := 2 if c > 0xFFFF else 1
+		var excluded := (
+			c in [0x5C, 0x2F, 0x0A, 0x3A, 0x22, 0x28, 0x29]
+			if before_separator
+			else c == 0x5C or c == 0x2F or _ends_name(c)
+		)
+		if excluded or units + width > 64:
+			break
+		units += width
+		i += 1
+	return i - start
+
+
+## A quote, ")" or JavaScript whitespace: what ends a home folder at the end of a path.
+static func _ends_name(c: int) -> bool:
+	return (
+		c in [0x27, 0x22, 0x29, 0x20, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF]
+		or (c >= 9 and c <= 13)
+		or (c >= 0x2000 and c <= 0x200A)
+	)
 
 
 ## Cut to twice the limit; when that cut a longer text, drop the trailing partial token before it can dodge redaction.
@@ -440,12 +547,36 @@ func _blank(s: String) -> bool:
 
 
 ## How many events from the front of the queue go in the next batch: the leading run with one session and one version
-## (the server takes one of each per batch), at most 100. Each item has "s" and "v".
-static func leading_run(queue: Array) -> int:
+## (the server takes one of each per batch), at most 100, within MAX_BATCH_BYTES. Each item has "s", "v" and "bytes"
+## (the event's encoded JSON); `overhead` is the batch's JSON with no events, so k events take overhead, their bytes and
+## k - 1 commas. The first event always goes: one over the budget goes alone.
+static func leading_run(queue: Array, overhead: int) -> int:
 	var n := 0
+	var size := overhead - 1
 	while n < queue.size() and n < MAX_EVENTS and queue[n].s == queue[0].s and queue[n].v == queue[0].v:
+		size += int(queue[n].bytes) + 1
+		if n > 0 and size > MAX_BATCH_BYTES:
+			break
 		n += 1
 	return n
+
+
+## How many of the oldest events to drop so the saved queue keeps within MAX_QUEUE events and MAX_QUEUE_BYTES of encoded
+## JSON ("[", the events joined by commas, "]"). `bytes` is each event's JSON as saved, oldest first.
+static func queue_overflow(bytes: Array) -> int:
+	var drop := maxi(0, bytes.size() - MAX_QUEUE)
+	var size := 1
+	for i in range(drop, bytes.size()):
+		size += int(bytes[i]) + 1
+	while size > MAX_QUEUE_BYTES:
+		size -= int(bytes[drop]) + 1
+		drop += 1
+	return drop
+
+
+## Encoded JSON in bytes, as the batch and queue budgets count it.
+static func _json_bytes(value: Variant) -> int:
+	return JSON.stringify(value).to_utf8_buffer().size()
 
 
 ## FNV-1a: a stable hash, so an install always lands in the same variant without the server knowing who it is. Over
@@ -550,9 +681,15 @@ func _push(e: Dictionary) -> void:
 	e.ts = _now()
 	e.s = _session
 	e.v = _version
+	if _sizes.size() != _queue.size():  # the queue changed elsewhere (sent, cleared, loaded)
+		_sizes = _queue.map(_json_bytes)
 	_queue.append(e)
-	if _queue.size() > MAX_QUEUE:
-		_queue = _queue.slice(_queue.size() - MAX_QUEUE)
+	_sizes.append(_json_bytes(e))
+	# The newest events within MAX_QUEUE and MAX_QUEUE_BYTES: the oldest matter least.
+	var drop := queue_overflow(_sizes)
+	if drop > 0:
+		_queue = _queue.slice(drop)
+		_sizes = _sizes.slice(drop)
 	_dirty = true
 
 
@@ -620,13 +757,12 @@ func _tick() -> void:
 	_save()
 
 
-## The next batch: its events (the queue's own), the body to send, and the variants to remember once it's sent.
-func _next_batch() -> Dictionary:
-	var keys := _queue.map(func(e): return {s = e.get("s", ""), v = e.get("v", "")})
-	var n := leading_run(keys)
-	var events := _queue.slice(0, n)
+## The next batch from the queue's event `from` on: its events (the queue's own), the body to send, and the variants to
+## remember once it's sent.
+func _next_batch(from: int = 0) -> Dictionary:
+	var head := _queue.slice(from, from + MAX_EVENTS)
 	var wire := []
-	for e in events:
+	for e in head:
 		var w: Dictionary = e.duplicate()
 		w.erase("s")
 		w.erase("v")
@@ -639,16 +775,21 @@ func _next_batch() -> Dictionary:
 	var batch := {
 		key = _key,
 		install = _install,
-		session = events[0].get("s", ""),
+		session = head[0].get("s", ""),
 		platform = _platform,
 		runtime = _runtime,
-		version = events[0].get("v", ""),
-		events = wire,
+		version = head[0].get("v", ""),
+		events = [],
 		sdk = "godot/" + SDK_VERSION,
 	}
 	if report:
 		batch.ab = _assigned
-	return {events = events, body = JSON.stringify(batch), ab = ab if report else ""}
+	var keys := []
+	for i in head.size():
+		keys.append({s = head[i].get("s", ""), v = head[i].get("v", ""), bytes = _json_bytes(wire[i])})
+	var n := leading_run(keys, _json_bytes(batch))
+	batch.events = wire.slice(0, n)
+	return {events = head.slice(0, n), body = JSON.stringify(batch), ab = ab if report else ""}
 
 
 # --- remote config
@@ -740,14 +881,19 @@ func _shown() -> void:
 		_start_session()
 
 
-## On a web export the page may be going away: hand what is queued to the browser, which sends it even then.
+## On a web export the page may be going away: hand what is queued to the browser, which sends it even then. A beacon
+## gives no reply, so the events stay queued and saved until a normal flush has them confirmed; the Worker stores a
+## resent event once (by its session and n).
 func _beacon() -> void:
 	if _sending:
 		return  # the send under way stays queued; it goes again next time
-	while not _queue.is_empty() and not _opted_out:
-		var next := _next_batch()
+	var from := 0
+	while from < _queue.size() and not _opted_out:
+		var next := _next_batch(from)
 		var js := "navigator.sendBeacon(%s, new Blob([%s], {type: 'text/plain'}))"
-		JavaScriptBridge.eval(js % [JSON.stringify("%s%s?%s" % [_endpoint, EVENTS_PATH, event_query(_key)]), JSON.stringify(next.body)])
-		_queue = _queue.slice(next.events.size())
+		JavaScriptBridge.eval(
+			js % [JSON.stringify("%s%s?%s" % [_endpoint, EVENTS_PATH, event_query(_key)]), JSON.stringify(next.body)]
+		)
+		from += next.events.size()
 	_dirty = true
 	_save()

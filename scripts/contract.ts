@@ -17,6 +17,7 @@ import {
 	FLUSH_INTERVAL_MS,
 	LEGACY_BODY_BYTES,
 	leadingRun,
+	MAX_BATCH_BYTES,
 	MAX_BODY_BYTES,
 	MAX_DETAIL,
 	MAX_EVENTS,
@@ -25,6 +26,7 @@ import {
 	MAX_FIELDS,
 	MAX_MESSAGE,
 	MAX_QUEUE,
+	MAX_QUEUE_BYTES,
 	NAME,
 	NAMED,
 	NEW_SESSION_AFTER_MS,
@@ -33,6 +35,7 @@ import {
 	PERF_MEMORY,
 	PLATFORMS,
 	problem,
+	queueOverflow,
 	RUNTIMES,
 	SDK_ID,
 	SEQ_RULE,
@@ -170,36 +173,83 @@ const EXPERIMENTS: Experiment[] = [
 	},
 ];
 
-// Queues as runs of [session, version, how many events]; expected: the sizes of the batches they are sent in.
-const QUEUES: [string, string, number][][] = [
-	[["s1", "1.0.0", 3]],
-	[["s1", "1.0.0", MAX_EVENTS]],
-	[["s1", "1.0.0", 250]],
-	[
-		["s1", "1.0.0", 2],
-		["s2", "1.0.0", 3],
-	],
-	[
-		["s1", "1.0.0", 2],
-		["s1", "1.0.1", 1],
-	],
-	[
-		["s1", "1.0.0", 1],
-		["s2", "1.0.0", 1],
-		["s1", "1.0.0", 1],
-	],
+// Queues as runs of [session, version, how many events, each event's bytes], with the batch's own bytes (its JSON with
+// no events); expected: the sizes of the batches they are sent in.
+const QUEUES: { overhead: number; queue: [string, string, number, number][] }[] = [
+	{ overhead: 200, queue: [["s1", "1.0.0", 3, 100]] },
+	{ overhead: 200, queue: [["s1", "1.0.0", MAX_EVENTS, 100]] },
+	{ overhead: 200, queue: [["s1", "1.0.0", 250, 100]] },
+	{
+		overhead: 200,
+		queue: [
+			["s1", "1.0.0", 2, 100],
+			["s2", "1.0.0", 3, 100],
+		],
+	},
+	{
+		overhead: 200,
+		queue: [
+			["s1", "1.0.0", 2, 100],
+			["s1", "1.0.1", 1, 100],
+		],
+	},
+	{
+		overhead: 200,
+		queue: [
+			["s1", "1.0.0", 1, 100],
+			["s2", "1.0.0", 1, 100],
+			["s1", "1.0.0", 1, 100],
+		],
+	},
+	// Bytes: 59 events of 1,000 fit with 200 of overhead; exactly the budget fits, one byte more doesn't; an event over
+	// the budget goes alone, before or after others.
+	{ overhead: 200, queue: [["s1", "1.0.0", 100, 1000]] },
+	{ overhead: 1, queue: [["s1", "1.0.0", 20, 5999]] },
+	{ overhead: 2, queue: [["s1", "1.0.0", 20, 5999]] },
+	{
+		overhead: 200,
+		queue: [
+			["s1", "1.0.0", 1, 70_000],
+			["s1", "1.0.0", 3, 100],
+		],
+	},
+	{
+		overhead: 200,
+		queue: [
+			["s1", "1.0.0", 2, 100],
+			["s1", "1.0.0", 1, 70_000],
+		],
+	},
 ];
 
-const batchSizes = (runs: [string, string, number][]) => {
-	let queue = runs.flatMap(([s, v, n]) => Array.from({ length: n }, () => ({ s, v })));
+const batchSizes = ({ overhead, queue: runs }: (typeof QUEUES)[number]) => {
+	let queue = runs.flatMap(([s, v, n, bytes]) => Array.from({ length: n }, () => ({ s, v, bytes })));
 	const sizes: number[] = [];
 	while (queue.length) {
-		const n = leadingRun(queue);
+		const n = leadingRun(queue, overhead);
 		sizes.push(n);
 		queue = queue.slice(n);
 	}
 	return sizes;
 };
+
+// Saved queues as runs of [how many events, each event's bytes], oldest first; expected: how many of the oldest go.
+const SAVED: [number, number][][] = [
+	[[3, 100]],
+	[[MAX_QUEUE + 1, 10]],
+	[[MAX_QUEUE + 20, 3000]],
+	[
+		[1, 499_998],
+		[1, 499_999],
+	],
+	[[2, 499_999]],
+	[[3, 400_000]],
+	[
+		[1, 900_000],
+		[200, 1000],
+	],
+	[[1, MAX_QUEUE_BYTES]],
+];
 
 // Ids an SDK's own must match, and ids it must not: the Worker ignores a bad one, so only the ports' own are checked.
 const SDK_IDS = ["ts/1.0.0", "rust/0.3.1", "swift/1.0.0", "godot/1.2.3-rc.1+b5", "cpp/1.0.0", `cpp/${"1".repeat(20)}`];
@@ -387,6 +437,9 @@ export function contract() {
 			"see https://x.test/a?\u0301token=secret end",
 			"see https://x.test/a#\u0301frag end",
 			"see https://x.test/a?\u200d\u2026 end",
+			"open /Users/ana",
+			"\u200bboom\u200b",
+			"\u00a0 boom \ufeff",
 		].map((input) => ({ input, expect: cleanMessage(input) })),
 		cleanDetail: [
 			"Error\r\n\tat spawn (game.js:1:2)\u0000\rnext\u2028last\u2029end",
@@ -409,6 +462,20 @@ export function contract() {
 			"see https://x.test/a?\u0301token=secret end",
 			"see https://x.test/a#\u0301frag end",
 			"see https://x.test/a?\u200d\u2026 end",
+			"C:\\Users\\John Smith\\AppData\\x",
+			"open /Users/ana",
+			"'/home/ana'",
+			'"/Users/ana" (C:\\Users\\ana) /home/ana\tnext',
+			"https://user:pass@x.test/a",
+			"https://user:p@ss@x.test/a?k=1 ftp://anon@host/b",
+			"https://x.test/a@b",
+			"file:///C:/Users/John Smith/game.ts",
+			"file:///C:/Users/ana",
+			"/Users/ana and /Users/bob/x",
+			"C:\\Users\\ana and C:\\Users\\bob\\x",
+			`/home/${"a".repeat(64)}/x /home/${"b".repeat(65)}/x`,
+			"/Users/ana\nb/x",
+			"a\r\n\u0301b\r\ud83c\udffbc",
 		].map((input) => ({ input, expect: cleanDetail(input) })),
 		flushIntervalMs: FLUSH_INTERVAL_MS,
 		newSessionAfterMs: NEW_SESSION_AFTER_MS,
@@ -423,7 +490,13 @@ export function contract() {
 		assign: INSTALLS.flatMap((install) =>
 			EXPERIMENTS.map((experiment) => ({ install, experiment, expect: variantFor(install, experiment) })),
 		),
-		batches: QUEUES.map((queue) => ({ queue, expect: batchSizes(queue) })),
+		maxBatchBytes: MAX_BATCH_BYTES,
+		maxQueueBytes: MAX_QUEUE_BYTES,
+		batches: QUEUES.map((q) => ({ ...q, expect: batchSizes(q) })),
+		queueOverflow: SAVED.map((queue) => ({
+			queue,
+			expect: queueOverflow(queue.flatMap(([n, bytes]) => Array<number>(n).fill(bytes))),
+		})),
 		api: API,
 	};
 }

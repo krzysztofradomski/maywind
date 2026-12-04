@@ -47,7 +47,7 @@ maywind.optOut(true); // stops sending and deletes queued events; remembered
 
 **Fields.** `progress`, `design`, `purchase`, `earn`, `spend`, `ad` and `error` take an optional last argument of named values: `maywind.design("shop:open", undefined, { hero: "mage", stage: 3, boss: false })`. An event carries up to 16; a value is text, a finite number or true/false. The SDK drops an event whose fields break the rules, and cuts text to 100 characters.
 
-**Errors are caught for you.** In a browser, `init` reports uncaught errors and unhandled promise rejections, with their stack, at most 10 a minute. It leaves the browser's own handling alone and respects `optOut`. The opaque cross-origin "Script error.", which says nothing, is ignored. Turn this off with `init({ ..., errors: false })`; `error(...)` calls always work. Errors with the same message and the same first line of your own code share a fingerprint, so one bug counts once however many players hit it.
+**Errors are caught for you.** In a browser, `init` reports uncaught errors and unhandled promise rejections, with their stack, at most 10 a minute. It leaves the browser's own handling alone and respects `optOut`. The opaque cross-origin "Script error.", which says nothing, is ignored. Turn this off with `init({ ..., errors: false })`; `error(...)` calls always work. Errors with the same message and the same first line of your own code share a fingerprint, so one bug counts once however many players hit it. A minified web bundle groups less well across builds: its function names change from one build to the next, so the same bug in two builds can count as two.
 
 **Where it runs is detected.** The platform is the OS (`ios`, `android`, `windows`, `macos`, `linux`, `tvos`, `visionos` or `other`) and the runtime is `browser` or `app` (Electron, Capacitor and Tauri builds are apps). An iPad's Safari counts as `ios`. Only the one word is sent; the Worker never sees the user agent.
 
@@ -308,7 +308,7 @@ Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm r
 | `permissions.test.ts`                           | Every admin route's access rules and token limits                                                                                 |
 | `team.test.ts`                                  | Members, invites, reset links, API tokens and invalidation                                                                        |
 | `audit.test.ts`                                 | Audit coverage of every route, recording changes, removing secrets, limiting detail and filtering access                          |
-| `upgrade.test.ts`                               | A deployment from before accounts keeps working after the newer migrations                                                        |
+| `upgrade.test.ts`                               | A deployment from before accounts keeps working after the newer migrations, for old and new SDK batches                           |
 | `openapi.test.ts`                               | The OpenAPI reference matches the routes, parameters and authentication                                                           |
 | `sdk.test.ts`                                   | The built SDK in a pretend browser                                                                                                |
 | `sdk-capture.test.ts`                           | The SDK's automatic error capture: uncaught errors, rejections, the rate limit, `errors: false` and opt-out                       |
@@ -398,15 +398,17 @@ Installed with pnpm, with these rules in `pnpm-workspace.yaml`: a release is not
 
 `platform` is the OS (`ios`, `android`, `windows`, `macos`, `linux`, `tvos`, `visionos` or `other`) and `runtime` is `browser` or `app`; the SDKs detect both.
 
-Types: `session_start`, `session_end`, `progress`, `design`, `business`, `resource`, `ad`, `error`, `perf` (a measurement: `name` such as `lcp` or `fps`, and a `value`). Up to 100 events per batch; timestamps up to 30 days old are accepted. Any invalid event rejects the whole batch with `400`, so the SDK checks names before queueing. Each event may carry:
+Types: `session_start`, `session_end`, `progress`, `design`, `business`, `resource`, `ad`, `error`, `perf` (a measurement: `name` such as `lcp` or `fps`, and a `value`). Up to 100 events per batch, and the SDKs keep a batch to 60,000 bytes of JSON (a browser refuses a keepalive request over 64 KiB); timestamps up to 30 days old are accepted. Any invalid event rejects the whole batch with `400`, so the SDK checks names before queueing. Each event may carry:
 
 - `n`, its number within its session: 0 for the first event of a session, then up by 1 for each event (a non-negative safe integer). The Worker stores an event with the same install, session and `n` once, so a batch resent after a lost response adds nothing. Every process, tab and window has its own session, so two of them never collide. Events without `n` are always stored.
 - `fields`, up to 16 named values (names follow the event-name rule; a value is text, a finite number or true/false). Text is cut to 100 characters.
 - `detail`, on an `error` only: a stack trace as text, up to 4000 characters. The Worker groups errors by a fingerprint of the message and the first frame of the game's own code.
 
-A batch may carry `sdk`, which SDK and version sent it, such as `ts/1.0.0`, `rust/1.0.0`, `swift/1.0.0`, `godot/0.1.0` or `cpp/1.0.0`. A malformed value is ignored.
+A batch may carry `sdk`, which SDK and version sent it, such as `ts/1.0.0`, `rust/0.3.0`, `swift/1.0.0`, `godot/0.1.0` or `cpp/0.3.0`. A malformed value is ignored.
 
-**The key goes in the address too.** `POST /v1/e?k=<key>` looks the key up and rate-limits it before the body is read. A request with `?k=` may be up to 4 MiB (4,194,304 bytes); one without it (older builds) may be up to 1 MiB (1,048,576 bytes), because its key is only known after the body is read. If both are sent, they must match. The remote config request is `GET /v1/c?k=<key>&i=<install>&p=<platform>&r=<runtime>&v=<version>`: the key, the install id, the platform, the runtime and the game's version, URL-encoded, in this order.
+**The key goes in the address too.** `POST /v1/e?k=<key>` looks the key up and rate-limits it before the body is read. A request with `?k=` may be up to 4 MiB (4,194,304 bytes); one without it (builds from before `?k=`) may be up to 64 KiB (65,536 bytes), the limit those builds were made for, because its key is only known after the body is read. Every SDK now sends `?k=`. If both are sent, they must match.
+
+**Upgrade the Worker first.** Deploy this version of the Worker (`pnpm run deploy` applies its migrations) before you ship a game built with the new SDKs. An older Worker doesn't know their event numbers, fields, error detail or SDK id. The remote config request is `GET /v1/c?k=<key>&i=<install>&p=<platform>&r=<runtime>&v=<version>`: the key, the install id, the platform, the runtime and the game's version, URL-encoded, in this order.
 
 ### Integration health
 
@@ -418,6 +420,8 @@ The Setup page has a Health card for each game, closed until you open it. While 
 - **Event inspector.** The last events as they arrived: time, type, name, status, value, fields, detail, platform and version.
 
 The counts are kept per day and per reason. The public demo game is left as it was loaded.
+
+**What it costs in writes.** Each accepted batch upserts two health rows (`ok`, and its SDK id). Each event writes two index entries beyond those it had before: the unique index on install, session and event number that stores a resent event once, and the index on type and time, which the checklist reads to find when each type last arrived without scanning the game's events.
 
 ### Known limits
 

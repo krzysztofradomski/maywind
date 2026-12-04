@@ -286,6 +286,10 @@ public enum Contract {
 	static let sdkId = "swift/" + sdkVersion
 	static let maxEvents = 100
 	static let maxQueue = 500
+	/// The most bytes of encoded JSON one batch may take (a browser's keepalive limit; every SDK keeps to it).
+	static let maxBatchBytes = 60_000
+	/// The most bytes of encoded JSON the saved queue may take, as well as `maxQueue` events.
+	static let maxQueueBytes = 1_000_000
 	static let maxMessage = 300
 	static let maxDetail = 4000
 	static let maxFields = 16
@@ -415,9 +419,16 @@ private func redactURLs(_ text: String) -> String {
 	for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
 		let url = ns.substring(with: m.range)
 		// Search scalars: a combining mark after `?` must not hide it inside one grapheme.
-		let scalars = url.unicodeScalars
-		let cut = scalars.firstIndex { $0 == "?" || $0 == "#" } ?? scalars.endIndex
-		out += ns.substring(with: NSRange(location: last, length: m.range.location - last)) + String(scalars[..<cut])
+		var scalars = Array(url.unicodeScalars)
+		scalars.removeSubrange((scalars.firstIndex { $0 == "?" || $0 == "#" } ?? scalars.endIndex)...)
+		// Credentials: everything up to the last @ before the path. The scheme has no colon, so the first ends it.
+		if let colon = scalars.firstIndex(of: ":") {
+			let host = colon + 3
+			let path = scalars[host...].firstIndex(of: "/") ?? scalars.endIndex
+			if let at = scalars[host..<path].lastIndex(of: "@") { scalars.removeSubrange(host...at) }
+		}
+		out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+			+ String(String.UnicodeScalarView(scalars))
 		last = m.range.location + m.range.length
 	}
 	return out + ns.substring(from: last)
@@ -434,26 +445,97 @@ func boundErrorText(_ text: String, _ limit: Int) -> String {
 	return String(String.UnicodeScalarView(scalars))
 }
 
-private func isJSSpace(_ c: Unicode.Scalar) -> Bool {
-	switch c.value {
+private func isJSSpace(_ c: Unicode.Scalar) -> Bool { isJSSpace(c.value) }
+
+private func isJSSpace(_ c: UInt32) -> Bool {
+	switch c {
 	case 0x9...0xD, 0x20, 0xA0, 0x1680, 0x2000...0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF: return true
 	default: return false
 	}
 }
 
+/// JavaScript's whitespace, which its `trim` removes (and Foundation's sets differ from: U+200B, U+0085).
+let jsWhitespace = CharacterSet(
+	charactersIn: "\u{9}\u{A}\u{B}\u{C}\u{D} \u{A0}\u{1680}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}"
+).union(CharacterSet(charactersIn: "\u{2000}"..."\u{200A}"))
+
+/// What follows a home folder's prefix (`/Users/`, `C:\Users\`) at `start`, as sdk/wire.ts reads it, in UTF-16 units
+/// as JavaScript counts them: the length of the folder's name and whether a separator follows it. Before a separator a
+/// name is 1 to 64 units of anything but a line break, a separator, a colon, a double quote or a parenthesis; at the end
+/// of a path it is 1 to 64 units without whitespace, a separator, a quote or `)`, followed by a quote, `)`, whitespace
+/// or the end of the text.
+private func homeName(_ u: [UInt16], _ start: Int, windows: Bool) -> (length: Int, folder: Bool)? {
+	func run(_ excluded: (UInt16) -> Bool) -> Int {
+		var i = start
+		while i < u.count, i - start < 64, !excluded(u[i]) { i += 1 }
+		return i - start
+	}
+	let separator = { (c: UInt16) in c == 0x2F || (windows && c == 0x5C) }
+	let folder = run { [0x5C, 0x2F, 0x0A, 0x3A, 0x22, 0x28, 0x29].contains($0) }
+	if folder > 0, start + folder < u.count, separator(u[start + folder]) { return (folder, true) }
+	let quote = { (c: UInt16) in c == 0x27 || c == 0x22 || c == 0x29 }
+	let end = run { $0 == 0x5C || $0 == 0x2F || quote($0) || isJSSpace(UInt32($0)) }
+	guard end > 0 else { return nil }
+	let next = start + end
+	return next == u.count || quote(u[next]) || isJSSpace(UInt32(u[next])) ? (end, false) : nil
+}
+
+/// `C:\Users\` or `c:/users/` at `i`, as sdk/wire.ts matches it.
+private func windowsHome(_ u: [UInt16], _ i: Int) -> Bool {
+	let slash = { (c: UInt16) in c == 0x2F || c == 0x5C }
+	let letter = { (c: UInt16) in (0x41...0x5A).contains(c) || (0x61...0x7A).contains(c) }
+	return i + 9 <= u.count && letter(u[i]) && u[i + 1] == 0x3A && slash(u[i + 2])
+		&& String(decoding: u[(i + 3)..<(i + 8)], as: UTF16.self).lowercased() == "users" && slash(u[i + 8])
+}
+
+private func starts(_ u: [UInt16], _ i: Int, _ prefix: String, caseless: Bool = false) -> Bool {
+	let p = Array(prefix.utf16)
+	guard i + p.count <= u.count else { return false }
+	let found = String(decoding: u[i..<(i + p.count)], as: UTF16.self)
+	return caseless ? found.lowercased() == prefix : found == prefix
+}
+
+/// Home folders become `~`, in three passes as sdk/wire.ts runs them, each over the last one's output:
+/// `file:///C:/Users/`, then `C:\Users\`, then `/Users/` and `/home/`. A Windows folder's separator goes with it; a
+/// Unix one stays, as the start of what follows.
+private func redactHomes(_ text: String) -> String {
+	var u = Array(text.utf16)
+	for pass in 0..<3 {
+		var out: [UInt16] = []
+		out.reserveCapacity(u.count)
+		var i = 0
+		while i < u.count {
+			let prefix: Int? =
+				switch pass {
+				case 0: starts(u, i, "file:///", caseless: true) && windowsHome(u, i + 8) ? 17 : nil
+				case 1: windowsHome(u, i) ? 9 : nil
+				default: starts(u, i, "/Users/") ? 7 : starts(u, i, "/home/") ? 6 : nil
+				}
+			if let prefix, let (length, folder) = homeName(u, i + prefix, windows: pass < 2) {
+				let by = pass == 0 ? (folder ? "file://~/" : "file://~") : pass == 1 && folder ? "~\\" : "~"
+				out += Array(by.utf16)
+				i += prefix + length + (pass < 2 && folder ? 1 : 0)
+				continue
+			}
+			out.append(u[i])
+			i += 1
+		}
+		u = out
+	}
+	return String(decoding: u, as: UTF16.self)
+}
+
 /// Match the reference SDK's privacy rules before truncating either messages or stacks.
 func redactErrorText(_ text: String) -> String {
-	redactURLs(text)
-		.replacingOccurrences(of: #"(?i)file:///[a-z]:[\\/]Users[\\/][^\\/\s\uFEFF]+[\\/]"#, with: "file://~/", options: .regularExpression)
-		.replacingOccurrences(of: #"(?i)[a-z]:[\\/]Users[\\/][^\\/\s\uFEFF]+[\\/]"#, with: #"~\\"#, options: .regularExpression)
-		.replacingOccurrences(of: #"/(?:Users|home)/[^/\s\uFEFF]+/"#, with: "~/", options: .regularExpression)
+	redactHomes(redactURLs(text))
 }
 
 /// Keep stack lines and tabs, normalize line endings, then bound Unicode scalars.
 func cleanDetail(_ text: String) -> String {
 	let bounded = boundErrorText(text, Contract.maxDetail)
-	let normalized = bounded.replacingOccurrences(of: "\r\n", with: "\n")
-		.replacingOccurrences(of: "\r", with: "\n")
+	// Literal: compared as Characters, CR LF followed by a combining mark, or CR before an emoji modifier, never match.
+	let normalized = bounded.replacingOccurrences(of: "\r\n", with: "\n", options: .literal)
+		.replacingOccurrences(of: "\r", with: "\n", options: .literal)
 	let scalars = normalized.unicodeScalars.map { c -> Unicode.Scalar in
 		if c.value == 0x2028 || c.value == 0x2029 { return "\n" }
 		return isControl(c) && c != "\n" && c != "\t" ? " " : c
@@ -465,10 +547,10 @@ func cleanDetail(_ text: String) -> String {
 func cleanMessage(_ text: String) -> String {
 	let bounded = boundErrorText(text, Contract.maxMessage)
 	let cleaned = bounded.replacingOccurrences(of: #"[\u0000-\u001f\u007f-\u009f\u2028\u2029]+"#, with: " ", options: .regularExpression)
-	let redacted = redactErrorText(cleaned).trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
+	let redacted = redactErrorText(cleaned).trimmingCharacters(in: jsWhitespace)
 	let result = String(String.UnicodeScalarView(redacted.unicodeScalars.prefix(Contract.maxMessage)))
 	let raw = text.replacingOccurrences(of: #"[\u0000-\u001f\u007f-\u009f\u2028\u2029]+"#, with: " ", options: .regularExpression)
-	if result.isEmpty, !raw.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}"))).isEmpty {
+	if result.isEmpty, !raw.trimmingCharacters(in: jsWhitespace).isEmpty {
 		return messageTooLong
 	}
 	return result
@@ -515,10 +597,32 @@ func problem(_ e: Event) -> String? {
 }
 
 /// How many events from the front of the queue go in the next batch: the leading run with one session and one version
-/// (the server takes one of each per batch), at most 100.
-func leadingRun(_ queue: [(String, String)]) -> Int {
-	guard let first = queue.first else { return 0 }
-	return queue.prefix(Contract.maxEvents).prefix { $0 == first }.count
+/// (the server takes one of each per batch), at most 100, within `maxBatchBytes`. Each item is (session, version, the
+/// event's encoded JSON in bytes); `overhead` is the batch's JSON with no events, so k events take overhead, their
+/// bytes and k - 1 commas. The first event always goes: one over the budget goes alone.
+func leadingRun(_ queue: [(String, String, Int)], overhead: Int) -> Int {
+	guard let (s, v, _) = queue.first else { return 0 }
+	var size = overhead - 1
+	var n = 0
+	for (es, ev, bytes) in queue.prefix(Contract.maxEvents) {
+		guard es == s, ev == v else { break }
+		size += bytes + 1
+		if n > 0, size > Contract.maxBatchBytes { break }
+		n += 1
+	}
+	return n
+}
+
+/// How many of the oldest events to drop so the saved queue keeps within `maxQueue` events and `maxQueueBytes` of
+/// encoded JSON (`[`, the events joined by commas, `]`). `bytes` is each event's JSON as saved, oldest first.
+func queueOverflow(_ bytes: [Int]) -> Int {
+	var drop = max(0, bytes.count - Contract.maxQueue)
+	var size = 1 + bytes[drop...].reduce(0) { $0 + $1 + 1 }
+	while size > Contract.maxQueueBytes {
+		size -= bytes[drop] + 1
+		drop += 1
+	}
+	return drop
 }
 
 // MARK: - Remote config and A/B variants
@@ -616,7 +720,8 @@ struct Frames {
 }
 
 struct State {
-	var queue: [(id: Int, e: Event)] = []
+	/// Each queued event with its id and its encoded JSON as saved, in bytes.
+	var queue: [(id: Int, e: Event, bytes: Int)] = []
 	var nextId = 0
 	/// The next event number in this session: 0 at its start, then up by 1 per queued event.
 	var seq: Int64 = 0
@@ -637,6 +742,9 @@ struct State {
 	var waiters: [CheckedContinuation<Void, Never>] = []
 	var listeners: [(Int, @Sendable () -> Void)] = []
 }
+
+/// An event's encoded JSON as the queue file saves it, in bytes.
+func savedBytes(_ e: Event) -> Int { (try? JSONEncoder().encode(e).count) ?? 0 }
 
 func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
@@ -725,7 +833,7 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 		let queued =
 			Core.read(dir, Contract.queueFile).flatMap { try? JSONDecoder().decode([Event].self, from: Data($0.utf8)) }
 			?? []
-		state.queue = queued.enumerated().map { (id: $0.offset, e: $0.element) }
+		state.queue = queued.enumerated().map { (id: $0.offset, e: $0.element, bytes: savedBytes($0.element)) }
 		state.nextId = queued.count
 		state.optedOut = Core.read(dir, Contract.optOutFile) == "1"
 		if let cached = Core.read(dir, Contract.configFile),
@@ -816,9 +924,10 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 		e.ts = nowMs()
 		e.s = st.session
 		e.v = version
-		st.queue.append((id: st.nextId, e: e))
+		st.queue.append((id: st.nextId, e: e, bytes: savedBytes(e)))
 		st.nextId += 1
-		if st.queue.count > Contract.maxQueue { st.queue.removeFirst(st.queue.count - Contract.maxQueue) }
+		// The newest events within maxQueue and maxQueueBytes: the oldest matter least.
+		st.queue.removeFirst(queueOverflow(st.queue.map(\.bytes)))
 		st.dirty = true
 	}
 
@@ -976,19 +1085,24 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 		while true {
 			let next: (ids: [Int], body: Data, ab: String?)? = locked { st in
 				guard !st.optedOut, let first = st.queue.first?.e else { return nil }
-				let n = leadingRun(st.queue.map { ($0.e.s ?? "", $0.e.v ?? "") })
 				let ab = (try? encoder.encode(st.assigned)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
 				let report = ab != "{}" && Core.read(dir, Contract.abFile) != ab
-				let events = st.queue.prefix(n).map {
+				let head = st.queue.prefix(Contract.maxEvents)
+				let events = head.map {
 					var e = $0.e
 					e.s = nil
 					e.v = nil
 					return e
 				}
-				let batch = Batch(
+				var batch = Batch(
 					key: key, install: install, session: first.s ?? "", platform: Contract.platform,
-					runtime: Contract.runtime, version: first.v ?? "", events: events, sdk: Contract.sdkId,
+					runtime: Contract.runtime, version: first.v ?? "", events: [], sdk: Contract.sdkId,
 					ab: report ? st.assigned : nil)
+				let overhead = (try? encoder.encode(batch).count) ?? 0
+				let n = leadingRun(
+					zip(head, events).map { ($0.e.s ?? "", $0.e.v ?? "", (try? encoder.encode($1).count) ?? 0) },
+					overhead: overhead)
+				batch.events = Array(events.prefix(n))
 				guard let body = try? encoder.encode(batch) else { return nil }
 				return (st.queue.prefix(n).map(\.id), body, report ? ab : nil)
 			}

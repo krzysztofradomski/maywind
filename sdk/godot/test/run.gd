@@ -55,6 +55,8 @@ func _run() -> void:
 	_assign()
 	_test("it splits a queue into the batches the TS SDK sends")
 	_batches()
+	_test("it trims the saved queue as the TS SDK does")
+	_overflow()
 	_test("it builds the config and event queries the TS SDK builds")
 	_queries()
 	_test("the config request says who is asking and events carry the key in the URL")
@@ -69,6 +71,10 @@ func _run() -> void:
 	await _retries()
 	_test("the queue keeps the newest 500 and sends 100 at a time")
 	await _limits()
+	_test("a heavy queue goes in batches within the byte budget, and the saved queue keeps within its own")
+	await _byte_limits()
+	_test("a beacon leaves its events queued until a normal send confirms them")
+	await _beacon_keeps()
 	_test("opting out stops everything and is remembered")
 	await _opt_out()
 	_test("remote config values, variants and signals")
@@ -122,6 +128,7 @@ func _constants() -> void:
 	check(c.defaultEndpoint == SDK.DEFAULT_ENDPOINT, "default endpoint")
 	check(c.paths.events == SDK.EVENTS_PATH and c.paths.config == SDK.CONFIG_PATH, "paths")
 	check(c.maxEvents == SDK.MAX_EVENTS and c.maxQueue == SDK.MAX_QUEUE, "limits")
+	check(c.maxBatchBytes == SDK.MAX_BATCH_BYTES and c.maxQueueBytes == SDK.MAX_QUEUE_BYTES, "byte budgets")
 	check(c.maxMessage == SDK.MAX_MESSAGE, "message length")
 	check(c.maxDetail == SDK.MAX_DETAIL, "detail length")
 	check(c.maxFields == SDK.MAX_FIELDS, "field limit")
@@ -175,17 +182,27 @@ func _batches() -> void:
 		var queue := []
 		for run in c.queue:
 			for i in int(run[2]):
-				queue.append({s = run[0], v = run[1]})
+				queue.append({s = run[0], v = run[1], bytes = int(run[3])})
 		var sizes := []
 		while not queue.is_empty():
-			var n := SDK.leading_run(queue)
+			var n := SDK.leading_run(queue, int(c.overhead))
 			sizes.append(n)
 			queue = queue.slice(n)
 		check(sizes == c.expect.map(func(x): return int(x)), "%s: %s" % [c.queue, sizes])
 
 
+func _overflow() -> void:
+	check(_contract.queueOverflow.size() >= 5, "cases")
+	for c in _contract.queueOverflow:
+		var bytes := []
+		for run in c.queue:
+			for i in int(run[0]):
+				bytes.append(int(run[1]))
+		check(SDK.queue_overflow(bytes) == int(c.expect), "%s" % [c.queue])
+
+
 func _queries() -> void:
-	check(int(_contract.legacyBodyBytes) == 1048576, "legacy body cap")
+	check(int(_contract.legacyBodyBytes) == 65536, "legacy body cap")
 	check(not _contract.configQuery.is_empty(), "config query cases")
 	for c in _contract.configQuery:
 		var got := SDK.config_query(c.key, c.install, c.platform, c.runtime, c.version)
@@ -320,6 +337,46 @@ func _limits() -> void:
 	fake.queue_free()
 
 
+func _byte_limits() -> void:
+	var fake := _fake()
+	var sdk := await _open(fake, _dir())
+	for i in 100:
+		sdk.error("boom %d" % i, "error", {}, "d".repeat(4000))
+	var before: int = fake.bodies.size()
+	await sdk.flush()
+	var bodies: Array = fake.bodies.slice(before)
+	check(bodies.size() > 2, "%d batches" % bodies.size())
+	var sent := 0
+	for body in bodies:
+		check(body.to_utf8_buffer().size() <= SDK.MAX_BATCH_BYTES, "a batch within the budget")
+		sent += JSON.parse_string(body).events.size()
+	check(sent == 100 and sdk._queue.is_empty(), "all sent: %d" % sent)
+	fake.status = 503
+	for i in 300:
+		sdk.error("boom %d" % i, "error", {}, "d".repeat(4000))
+	sdk._save()
+	var text := FileAccess.get_file_as_string(sdk._dir.path_join("mw_q"))
+	check(text.to_utf8_buffer().size() <= SDK.MAX_QUEUE_BYTES, "saved within the budget")
+	check(sdk._queue.size() < 300 and sdk._queue.size() > 200, "%d kept" % sdk._queue.size())
+	check(sdk._queue[-1].name == "boom 299", "the newest stay")
+	sdk.queue_free()
+	fake.queue_free()
+
+
+func _beacon_keeps() -> void:
+	var fake := _fake()
+	var sdk := await _open(fake, _dir())
+	sdk.design("last-words")
+	sdk._beacon()  # off the web the browser call does nothing: like a beacon the browser refused
+	check(sdk._queue.any(func(e): return e.get("name") == "last-words"), "still queued")
+	var saved: Array = JSON.parse_string(FileAccess.get_file_as_string(sdk._dir.path_join("mw_q")))
+	check(saved.any(func(e): return e.get("name") == "last-words"), "still saved")
+	await sdk.flush()
+	check(sdk._queue.is_empty() and "design:last-words" in fake.sent, "sent by the next flush")
+	sdk.queue_free()
+	fake.queue_free()
+
+
 func _opt_out() -> void:
 	var fake := _fake()
 	var dir := _dir()
@@ -446,7 +503,9 @@ func _boot_and_memory() -> void:
 	check(fresh._memory, "automatic sampling is on by default")
 	var off: Node = SDK.new()
 	root.add_child(off)
-	off.start({key = "pk_off", version = "1", endpoint = fake.endpoint, dir = _dir(), flush_interval = 3600, memory = false})
+	off.start(
+		{key = "pk_off", version = "1", endpoint = fake.endpoint, dir = _dir(), flush_interval = 3600, memory = false}
+	)
 	check(not off._memory, "memory = false turns automatic sampling off")
 	off._sample_memory(off._boot_start + 600000, 100 * 1048576)
 	check(_perf(off, "memory_mb").is_empty(), "off: nothing is queued")
@@ -519,7 +578,14 @@ func _detail() -> void:
 			SDK.clean_detail(c.input) == c.expect,
 			"contract cleaning: %s => %s, expected %s" % [c.input, SDK.clean_detail(c.input), c.expect]
 		)
-		if c.input.length() < 300 and (c.input.contains("://") or c.input.contains("Users") or c.input.contains("/home/")):
+		# A message turns line breaks and tabs into spaces before redaction, where a name may hold spaces: those
+		# cases differ from detail by design, and the message cases above cover them.
+		var control := RegEx.create_from_string("[\\x00-\\x1f]").search(c.input) != null
+		if (
+			c.input.length() < 300
+			and not control
+			and (c.input.contains("://") or c.input.contains("Users") or c.input.contains("/home/"))
+		):
 			var message_sdk: Node = SDK.new()
 			message_sdk._started = true
 			message_sdk._dir = _dir()
@@ -533,7 +599,10 @@ func _detail() -> void:
 		SDK.clean_detail("https://game.test/?" + "a".repeat(8000) + " tail") == "",
 		"detail input is cut before redaction"
 	)
-	check(SDK.clean_message("https://game.test/?" + "a".repeat(600) + " tail") == "Message too long to keep", "partial message token dropped")
+	check(
+		SDK.clean_message("https://game.test/?" + "a".repeat(600) + " tail") == "Message too long to keep",
+		"partial message token dropped"
+	)
 	var letters := "a".repeat(4000000)
 	var start := Time.get_ticks_usec()
 	check(SDK.clean_detail(letters) == "", "long detail token is dropped")
@@ -547,9 +616,11 @@ func _detail() -> void:
 	sdk.error("crash", "critical", {hero = "mage"}, "one\r\n\tstack\u0001\u0002")
 	sdk.error("empty", "error", {}, "")
 	sdk.error("absent")
+	sdk.error("cleaned away", "error", {}, "x".repeat(2 * int(_contract.maxDetail) + 1))
 	var saved: Array = JSON.parse_string(FileAccess.get_file_as_string(sdk._dir.path_join("mw_q")))
 	check(saved[0].detail == "one\n\tstack  " and saved[0].fields.hero == "mage", "saved clean detail and fields")
 	check(not saved[1].has("detail") and not saved[2].has("detail"), "omit empty and absent")
+	check(not saved[3].has("detail"), "omit detail that cleaning empties")
 	var batch: Dictionary = JSON.parse_string(sdk._next_batch().body)
 	check(batch.events[0].detail == saved[0].detail, "detail on wire")
 	sdk.free()

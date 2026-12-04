@@ -35,6 +35,8 @@ func event(_ json: [String: Any]) -> Event {
 	#expect(paths["config"] == Contract.configPath)
 	#expect(contract["maxEvents"] as? Int == Contract.maxEvents)
 	#expect(contract["maxQueue"] as? Int == Contract.maxQueue)
+	#expect(contract["maxBatchBytes"] as? Int == Contract.maxBatchBytes)
+	#expect(contract["maxQueueBytes"] as? Int == Contract.maxQueueBytes)
 	#expect(contract["maxMessage"] as? Int == Contract.maxMessage)
 	#expect(contract["maxDetail"] as? Int == Contract.maxDetail)
 	#expect(contract["maxFields"] as? Int == Contract.maxFields)
@@ -125,17 +127,26 @@ func isSdkId(_ id: String) -> Bool {
 
 @Test func itSplitsAQueueIntoTheBatchesTheTSSDKSends() {
 	for c in contract["batches"] as! [[String: Any]] {
-		var queue: [(String, String)] = []
+		var queue: [(String, String, Int)] = []
 		for run in c["queue"] as! [[Any]] {
-			queue += Array(repeating: (run[0] as! String, run[1] as! String), count: run[2] as! Int)
+			queue += Array(repeating: (run[0] as! String, run[1] as! String, run[3] as! Int), count: run[2] as! Int)
 		}
 		var sizes: [Int] = []
 		while !queue.isEmpty {
-			let n = leadingRun(queue)
+			let n = leadingRun(queue, overhead: c["overhead"] as! Int)
 			sizes.append(n)
 			queue.removeFirst(n)
 		}
 		#expect(sizes == c["expect"] as! [Int], "\(c["queue"]!)")
+	}
+}
+
+@Test func itTrimsTheSavedQueueAsTheTSSDKDoes() {
+	let cases = contract["queueOverflow"] as! [[String: Any]]
+	#expect(cases.count >= 5)
+	for c in cases {
+		let bytes = (c["queue"] as! [[Int]]).flatMap { Array(repeating: $0[1], count: $0[0]) }
+		#expect(queueOverflow(bytes) == c["expect"] as! Int, "\(c["queue"]!)")
 	}
 }
 
@@ -262,7 +273,7 @@ func queuedNs(_ core: Core) -> [Int64] { core.locked { $0.queue.map { $0.e.n! } 
 }
 
 @Test func queriesAgreeWithTheContract() {
-	#expect(contract["legacyBodyBytes"] as? Int == 1_048_576)
+	#expect(contract["legacyBodyBytes"] as? Int == 65_536)
 	let configCases = contract["configQuery"] as! [[String: String]]
 	#expect(!configCases.isEmpty)
 	for c in configCases {
@@ -354,6 +365,30 @@ func queuedNs(_ core: Core) -> [Int64] { core.locked { $0.queue.map { $0.e.n! } 
 	#expect(core.locked { $0.queue[0].e.name } == "e10", "the oldest went first")
 	core.send(wait: 5)
 	#expect(fake.posts.map { ($0["events"] as! [Any]).count } == [100, 100, 100, 100, 100])
+}
+
+@Test func aHeavyQueueGoesInBatchesWithinTheByteBudget() throws {
+	let fake = Fake()
+	let core = try open(fake, tempDir())
+	for i in 0..<100 { core.push(Event("error", name: "boom \(i)", detail: String(repeating: "d", count: 4000))) }
+	core.send(wait: 5)
+	#expect(fake.posts.count > 2)
+	for body in fake.posts {
+		#expect(try JSONSerialization.data(withJSONObject: body).count <= Contract.maxBatchBytes)
+	}
+	#expect(fake.posts.map { ($0["events"] as! [Any]).count }.reduce(0, +) == 101)
+	#expect(core.locked { $0.queue.isEmpty })
+}
+
+@Test func theSavedQueueKeepsTheNewestEventsWithinTheByteBudget() throws {
+	let core = try open(Fake(), tempDir())
+	for i in 0..<300 { core.push(Event("error", name: "boom \(i)", detail: String(repeating: "d", count: 4000))) }
+	core.save()
+	let text = Core.read(core.dir, Contract.queueFile)!
+	#expect(text.utf8.count <= Contract.maxQueueBytes)
+	let kept = core.locked { $0.queue.count }
+	#expect(kept < 300 && kept > 200)
+	#expect(core.locked { $0.queue.last?.e.name } == "boom 299", "the newest stay")
 }
 
 @Test func optingOutStopsEverythingAndIsRemembered() throws {

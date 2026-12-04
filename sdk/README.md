@@ -25,7 +25,9 @@ do (web vitals), but never adds an event type, field or rule of its own. The des
 What every SDK does the same way:
 
 - **Events** are queued, kept on disk, and sent in batches every 10 seconds and when the game goes to the background.
-  Up to 500 wait while offline (the oldest go first) and are retried at the next send or launch.
+  Up to 500, and at most 1,000,000 bytes of JSON, wait while offline (the oldest go first) and are retried at the
+  next send or launch. A batch carries at most 100 events and 60,000 bytes of JSON, under a browser's 64 KiB limit
+  for a request that outlives the page.
 - **An event the server would refuse** (a name with spaces, a zero `earn`, a currency that isn't three capital
   letters, an empty error message) is dropped with a warning before it is queued, so it can't take its batch with it.
   If the server refuses a batch anyway (a wrong key, a version with spaces), the SDK says why once.
@@ -34,8 +36,8 @@ What every SDK does the same way:
   that is sent again after a lost reply carries the same numbers, and the Worker stores it once. Nothing is
   written to disk for the counter, and no two processes or windows share a session.
 - **Fields and error detail.** Any event can carry up to 16 named values, and an error can carry a stack trace of
-  up to 4000 characters. The Worker cleans error text before storing it: query strings and fragments of URLs and
-  home-folder names are removed.
+  up to 4000 characters. The Worker cleans error text before storing it: query strings, fragments and credentials of
+  URLs and home-folder names are removed.
 - **SDK id.** Each batch says which SDK and version sent it (`sdk`), so the Setup page's Health card can show them.
 - **Remote config** is downloaded at start and cached, so the last values work offline. An A/B variant is picked on
   the device from the install id, so an install keeps its variant without the server knowing who it is.
@@ -129,7 +131,8 @@ maywind.isOptedOut();
 ### What it does by itself
 
 - **Lifecycle.** Events are sent every 10 seconds, and with `navigator.sendBeacon` when the page is hidden or
-  closed. A session ends when the page is hidden; one hidden more than 5 minutes starts a new session when it shows.
+  closed. A beacon gets no reply, so its events stay queued until the next send has them confirmed; the Worker stores
+  an event it receives twice once. A session ends when the page is hidden; one hidden more than 5 minutes starts a new session when it shows.
 - **Storage.** The queue, the install id, the cached config and the opt-out are kept in `localStorage` (`mw_q`,
   `mw_id`, `mw_cfg`, `mw_off`, `mw_ab`). Private browsing may lose them between visits.
 - **Performance.** Time to first byte, first and largest contentful paint, page load, interaction delay, layout
@@ -162,5 +165,7 @@ error handling in place and respects `optOut`. The cross-origin "Script error." 
 won't describe carries nothing to act on, so it is ignored.
 
 Errors with the same message and the same first frame of your own code get the same fingerprint, so the admin counts
-one bug once. Before storing, the Worker (and each SDK before queueing) cuts URL query strings and fragments and
-replaces home-folder names with `~` in the message and detail.
+one bug once. A minified bundle groups less well across builds: its function names change from one build to the
+next. Before storing, the Worker (and each SDK before queueing) cuts URL query strings, fragments and credentials, and
+replaces home folders with `~` in the message and detail (`C:\Users\John Smith\AppData` becomes `~\AppData`, and
+`open /Users/ana` becomes `open ~`).

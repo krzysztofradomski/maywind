@@ -117,7 +117,12 @@ pub extern "C" fn maywind_init(
 ) -> c_int {
 	// Batches say "cpp/<this crate's version>", not the Rust crate's. First call wins, so set it before starting.
 	maywind::set_sdk_id(SDK_ID);
-	match maywind::init(start_options(text(key), text(version), opt_text(endpoint), opt_text(data_dir))) {
+	match maywind::init(start_options(
+		text(key),
+		text(version),
+		opt_text(endpoint),
+		opt_text(data_dir),
+	)) {
 		Ok(()) => 0,
 		Err(InitError::MissingKeyOrVersion) => 1,
 		Err(InitError::NoDataDir) => 2,
@@ -487,7 +492,10 @@ mod tests {
 	fn automatic_memory_sampling_can_be_turned_off_before_init() {
 		assert!(AUTO_MEMORY.load(Ordering::Relaxed), "on by default");
 		maywind_set_auto_memory(false);
-		assert!(!start_options("k".into(), "1".into(), None, None).memory, "init starts without it");
+		assert!(
+			!start_options("k".into(), "1".into(), None, None).memory,
+			"init starts without it"
+		);
 		maywind_set_auto_memory(true);
 		assert!(start_options("k".into(), "1".into(), None, None).memory);
 	}

@@ -17,7 +17,7 @@ import type { ComponentChild } from "preact";
 import { build } from "vite";
 import { getPlatformProxy } from "wrangler";
 import { type App, type Dashboard, fmt, type Game, type GameListItem } from "../../admin/src/lib.ts";
-import { MAX_EVENTS, MAX_EXPERIMENTS } from "../../sdk/wire.ts";
+import { MAX_EVENTS, MAX_EXPERIMENTS, STATUS } from "../../sdk/wire.ts";
 import { METRIC, type Unit } from "../../src/catalogue.ts";
 import type { Experiment } from "../../src/config.ts";
 import { DEMO_PARTS } from "../../src/demo.ts";
@@ -1174,6 +1174,11 @@ test("every refusal reason the Worker counts has its own fix line, and an unknow
 	assert.match(fixOf("bad name"), new RegExp(`up to ${NAME_MAX} characters`));
 	assert.match(fixOf(`events must be 1-${MAX_EVENTS} items`), new RegExp(`${MAX_EVENTS}`));
 	assert.match(fixOf(`ab: at most ${MAX_EXPERIMENTS} experiments`), new RegExp(`${MAX_EXPERIMENTS}`));
+	// Every status of every type, from the contract: an ad's fail and an error's severities too.
+	for (const [type, statuses] of Object.entries(STATUS)) {
+		const listed = `${type} ${statuses.slice(0, -1).join(", ")} or ${statuses.at(-1)}`;
+		assert.ok(fixOf("bad status").includes(listed), `${fixOf("bad status")} lists ${listed}`);
+	}
 });
 
 test("the SDK list shows the busiest 20 and says how many more there were", async () => {

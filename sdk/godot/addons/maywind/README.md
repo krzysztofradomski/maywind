@@ -108,7 +108,7 @@ Maywind.is_opted_out()
 
 - **Lifecycle.** Losing focus or going to the background (`NOTIFICATION_APPLICATION_FOCUS_OUT`, `PAUSED`) ends the
   session, reports frame rate and sends; on a web export it hands the queue to `navigator.sendBeacon`, which sends it
-  even as the page goes away. Coming back after more than 5 minutes starts a new session. Closing the window saves
+  even as the page goes away (the events stay queued until the next send has them confirmed). Coming back after more than 5 minutes starts a new session. Closing the window saves
   the queue, which is sent at the next launch: holding the quit for a request would mean switching off
   `auto_accept_quit` behind your back. The autoload keeps working while the scene tree is paused.
 - **Frame rate.** Counted from this node's `_process`, with the share of frames slower than 50 ms, and sent with the

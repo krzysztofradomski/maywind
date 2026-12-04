@@ -52,6 +52,8 @@ fn the_constants_are_the_contracts() {
 	assert_eq!(c["paths"]["config"], CONFIG_PATH);
 	assert_eq!(c["maxEvents"], MAX_EVENTS);
 	assert_eq!(c["maxQueue"], MAX_QUEUE);
+	assert_eq!(c["maxBatchBytes"], MAX_BATCH_BYTES);
+	assert_eq!(c["maxQueueBytes"], MAX_QUEUE_BYTES);
 	assert_eq!(c["maxMessage"], MAX_MESSAGE);
 	assert_eq!(c["maxDetail"], MAX_DETAIL);
 	assert_eq!(c["maxFields"], MAX_FIELDS);
@@ -166,19 +168,21 @@ fn it_picks_the_variant_the_ts_sdk_picks() {
 #[test]
 fn it_splits_a_queue_into_the_batches_the_ts_sdk_sends() {
 	for case in contract()["batches"].as_array().expect("cases") {
-		let mut queue: Vec<(String, String)> = Vec::new();
+		let mut queue: Vec<(String, String, usize)> = Vec::new();
 		for run in case["queue"].as_array().expect("runs") {
-			let (s, v, n) = (
+			let (s, v, n, bytes) = (
 				run[0].as_str().unwrap(),
 				run[1].as_str().unwrap(),
 				run[2].as_u64().unwrap(),
+				run[3].as_u64().unwrap() as usize,
 			);
-			queue.extend((0..n).map(|_| (s.to_string(), v.to_string())));
+			queue.extend((0..n).map(|_| (s.to_string(), v.to_string(), bytes)));
 		}
+		let overhead = case["overhead"].as_u64().unwrap() as usize;
 		let mut sizes = Vec::new();
-		let mut rest: Vec<(&str, &str)> = queue.iter().map(|(s, v)| (s.as_str(), v.as_str())).collect();
+		let mut rest: Vec<(&str, &str, usize)> = queue.iter().map(|(s, v, b)| (s.as_str(), v.as_str(), *b)).collect();
 		while !rest.is_empty() {
-			let n = leading_run(&rest);
+			let n = leading_run(&rest, overhead);
 			sizes.push(n as u64);
 			rest.drain(..n);
 		}
@@ -189,6 +193,26 @@ fn it_splits_a_queue_into_the_batches_the_ts_sdk_sends() {
 			.map(|x| x.as_u64().unwrap())
 			.collect();
 		assert_eq!(sizes, expect, "{}", case["queue"]);
+	}
+}
+
+#[test]
+fn it_trims_the_saved_queue_as_the_ts_sdk_does() {
+	let cases = contract()["queueOverflow"].as_array().expect("cases").clone();
+	assert!(cases.len() >= 5);
+	for case in cases {
+		let bytes: Vec<usize> = case["queue"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.flat_map(|run| std::iter::repeat_n(run[1].as_u64().unwrap() as usize, run[0].as_u64().unwrap() as usize))
+			.collect();
+		assert_eq!(
+			queue_overflow(&bytes) as u64,
+			case["expect"].as_u64().unwrap(),
+			"{}",
+			case["queue"]
+		);
 	}
 }
 
@@ -376,7 +400,7 @@ fn every_kind_of_event_is_sent_in_one_batch_with_where_it_ran() {
 #[test]
 fn queries_agree_with_the_contract() {
 	let c = contract();
-	assert_eq!(c["legacyBodyBytes"], 1_048_576);
+	assert_eq!(c["legacyBodyBytes"], 65_536);
 	assert!(!c["configQuery"].as_array().unwrap().is_empty());
 	for case in c["configQuery"].as_array().unwrap() {
 		let s = |k: &str| case[k].as_str().unwrap();
@@ -385,7 +409,10 @@ fn queries_agree_with_the_contract() {
 	}
 	assert!(!c["eventQuery"].as_array().unwrap().is_empty());
 	for case in c["eventQuery"].as_array().unwrap() {
-		assert_eq!(event_query(case["key"].as_str().unwrap()), case["expect"].as_str().unwrap());
+		assert_eq!(
+			event_query(case["key"].as_str().unwrap()),
+			case["expect"].as_str().unwrap()
+		);
 	}
 }
 
@@ -518,6 +545,52 @@ fn the_queue_keeps_the_newest_500_and_sends_100_at_a_time() {
 		.map(|b| b["events"].as_array().unwrap().len())
 		.collect();
 	assert_eq!(sizes, [100; 5]);
+}
+
+#[test]
+fn a_heavy_queue_goes_in_batches_within_the_byte_budget() {
+	let fake = Fake::new();
+	let core = open(&fake, &temp_dir());
+	for i in 0..100 {
+		core.push(
+			Event::new("error")
+				.name(&format!("boom {i}"))
+				.detail(Some(&"d".repeat(4000))),
+		);
+	}
+	core.flush(REQUEST_WAIT);
+	let posts = fake.posts();
+	assert!(posts.len() > 2, "{} batches", posts.len());
+	for body in &posts {
+		assert!(serde_json::to_string(body).unwrap().len() <= MAX_BATCH_BYTES);
+	}
+	let sent: usize = posts.iter().map(|b| b["events"].as_array().unwrap().len()).sum();
+	assert_eq!(sent, 101);
+	assert!(lock(&core.state).queue.is_empty());
+}
+
+#[test]
+fn the_saved_queue_keeps_the_newest_events_within_the_byte_budget() {
+	let fake = Fake::new();
+	let dir = temp_dir();
+	let core = open(&fake, &dir);
+	for i in 0..300 {
+		core.push(
+			Event::new("error")
+				.name(&format!("boom {i}"))
+				.detail(Some(&"d".repeat(4000))),
+		);
+	}
+	core.save();
+	let text = fs::read_to_string(dir.join(QUEUE_FILE)).unwrap();
+	assert!(text.len() <= MAX_QUEUE_BYTES, "{} bytes", text.len());
+	let st = lock(&core.state);
+	assert!(st.queue.len() < 300 && st.queue.len() > 200, "{} kept", st.queue.len());
+	assert_eq!(
+		st.queue.last().unwrap().e.name.as_deref(),
+		Some("boom 299"),
+		"the newest stay"
+	);
 }
 
 #[test]
@@ -736,8 +809,10 @@ fn error_messages_share_details_privacy_rules() {
 		assert_eq!(clean_message(case["input"].as_str().unwrap()), case["expect"]);
 	}
 	for case in contract()["cleanDetail"].as_array().unwrap().iter().skip(3) {
-		// Long detail cases have a different bound; message-bound privacy is tested separately.
-		if case["input"].as_str().unwrap().chars().count() > 2 * MAX_MESSAGE {
+		// Long detail cases have a different bound; message-bound privacy is tested separately. A message turns line
+		// breaks and tabs into spaces before redaction, where a name may hold spaces: those cases differ by design.
+		let input = case["input"].as_str().unwrap();
+		if input.chars().count() > 2 * MAX_MESSAGE || input.chars().any(is_control) {
 			continue;
 		}
 		let expected = case["expect"].as_str().unwrap().replace('\n', " ");
@@ -805,7 +880,7 @@ fn bounded_error_text_drops_partial_private_tokens() {
 		};
 		assert_eq!(clean(&input), clean(&prefix));
 		assert!(!clean(&input).contains("alice"));
-		assert_eq!(clean(&"x".repeat(2 * limit + 1)) == "", limit == MAX_DETAIL);
+		assert_eq!(clean(&"x".repeat(2 * limit + 1)).is_empty(), limit == MAX_DETAIL);
 		assert_eq!(clean(&"x".repeat(2 * limit)), "x".repeat(limit));
 	}
 }
@@ -855,7 +930,10 @@ fn a_new_session_measures_boot_from_its_own_start() {
 	core.resume(); // a new session starts here, with a new start
 	core.playable(Instant::now());
 	let second = perf(&core, "boot")[1];
-	assert!(second < first, "measured from the resume, not the first start: {second} vs {first}");
+	assert!(
+		second < first,
+		"measured from the resume, not the first start: {second} vs {first}"
+	);
 	assert!(second < 5000.0);
 }
 

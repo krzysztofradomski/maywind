@@ -33,14 +33,16 @@ import {
 	type Fields,
 	FLUSH_INTERVAL_MS,
 	leadingRun,
+	MAX_BATCH_BYTES,
+	MAX_EVENTS,
 	MAX_FIELD_TEXT,
-	MAX_QUEUE,
 	NEW_SESSION_AFTER_MS,
 	PATHS,
 	PERF_BOOT,
 	type Platform,
 	type ProgressStatus,
 	problem,
+	queueOverflow,
 	type Runtime,
 	type Severity,
 	STORAGE,
@@ -115,6 +117,12 @@ const store = {
 	},
 };
 
+// Encoded JSON in bytes, as the batch and queue budgets count it.
+const bytes = (x: unknown) => new TextEncoder().encode(JSON.stringify(x)).length;
+// Each queued event's size as saved, worked out once.
+const savedBytes = new WeakMap<Event, number>();
+const sizeOf = (e: Event) => savedBytes.get(e) ?? savedBytes.set(e, bytes(e)).get(e)!;
+
 const randomId = () =>
 	Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 const save = () => store.set(Q, JSON.stringify(queue));
@@ -180,7 +188,9 @@ function push(e: Omit<Event, "ts" | "s" | "v" | "n">) {
 		}
 	}
 	queue.push({ ...e, fields, n: seq++, ts: Date.now(), s: session, v: opts.version });
-	if (queue.length > MAX_QUEUE) queue = queue.slice(-MAX_QUEUE);
+	// The newest events within MAX_QUEUE and MAX_QUEUE_BYTES: storage is small, and the oldest matter least.
+	const drop = queueOverflow(queue.map(sizeOf));
+	if (drop) queue = queue.slice(drop);
 	save();
 }
 
@@ -335,11 +345,11 @@ function reportPerformance() {
 
 // --- sending
 
-// The leading run of events that share a session and version (the server takes one of each per batch).
+// The leading run of events that share a session and version (the server takes one of each per batch), within the
+// byte budget a keepalive request allows.
 function nextBatch(q: Event[]) {
 	const first = q[0];
-	const n = leadingRun(q);
-	const events = q.slice(0, n).map(({ s, v, ...e }) => e);
+	const wire: WireEvent[] = q.slice(0, MAX_EVENTS).map(({ s, v, ...e }) => e);
 	// Variants are reported once, and again only if they change.
 	const ab = JSON.stringify(assigned);
 	const reportAb = ab !== "{}" && ab !== store.get(AB);
@@ -350,12 +360,27 @@ function nextBatch(q: Event[]) {
 		platform: where.platform,
 		runtime: where.runtime,
 		version: first.v,
-		events,
+		events: [],
 		sdk: `ts/${SDK_VERSION}`,
 		...(reportAb ? { ab: assigned } : {}),
 	};
+	const n = leadingRun(
+		wire.map((e, i) => ({ s: q[i].s, v: q[i].v, bytes: bytes(e) })),
+		bytes(batch),
+	);
+	batch.events = wire.slice(0, n);
 	return { n, body: JSON.stringify(batch), ab: reportAb ? ab : null };
 }
+
+// A keepalive request outlives the page, but the browser refuses one over 64 KiB: a bigger body (one event over the
+// budget) goes without it.
+const post = (url: string, body: string) =>
+	fetch(url, {
+		method: "POST",
+		body,
+		headers: { "content-type": "text/plain" },
+		keepalive: new TextEncoder().encode(body).length <= MAX_BATCH_BYTES,
+	});
 
 /** Sends queued events. Failed sends stay queued and are retried on the next flush or launch. */
 export async function flush(): Promise<void> {
@@ -366,12 +391,7 @@ export async function flush(): Promise<void> {
 			const { n, body, ab } = nextBatch(queue);
 			const done = queue.slice(0, n);
 			inFlight = done;
-			const res = await fetch(`${opts.endpoint}${PATHS.events}?${eventQuery(opts.key)}`, {
-				method: "POST",
-				body,
-				headers: { "content-type": "text/plain" },
-				keepalive: true,
-			});
+			const res = await post(`${opts.endpoint}${PATHS.events}?${eventQuery(opts.key)}`, body);
 			if (res.status >= 500 || res.status === 429) break; // retry later
 			queue = queue.filter((e) => !done.includes(e)); // sent, or refused for good (4xx); flushNow may have run meanwhile
 			// A refusal is nearly always a setup mistake (wrong key, odd version string): say so once, where a developer looks.
@@ -390,22 +410,19 @@ export async function flush(): Promise<void> {
 	}
 }
 
-// Page is going away or to the background: send what we have without waiting for a reply.
+// Page is going away or to the background: send what we have without waiting for a reply. Nothing leaves the queue
+// here: a beacon gives no reply, so the events stay saved until a normal flush has them confirmed, and the Worker
+// stores a resent event once (by its session and n).
 function flushNow() {
 	if (!opts || optedOut()) return;
-	// What flush is already sending is on a keepalive request of its own: sending it again would store it twice.
+	// What flush is already sending is on a keepalive request of its own.
 	let rest = queue.filter((e) => !inFlight.includes(e));
-	if (!rest.length) return;
+	const url = `${opts.endpoint}${PATHS.events}?${eventQuery(opts.key)}`;
 	while (rest.length) {
 		const { n, body } = nextBatch(rest);
-		const url = `${opts.endpoint}${PATHS.events}?${eventQuery(opts.key)}`;
-		const sent = navigator.sendBeacon?.(url, new Blob([body], { type: "text/plain" }));
-		if (!sent) {
-			fetch(url, { method: "POST", body, headers: { "content-type": "text/plain" }, keepalive: true }).catch(() => {});
-		}
+		if (!navigator.sendBeacon?.(url, new Blob([body], { type: "text/plain" }))) post(url, body).catch(() => {});
 		rest = rest.slice(n);
 	}
-	queue = [...inFlight]; // a copy: events pushed from here on are not part of the request that is still out
 	save();
 }
 

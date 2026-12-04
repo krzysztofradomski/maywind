@@ -243,7 +243,7 @@ test("invalid event fields reject the batch without writing", async () => {
 	assert.equal(await count("A"), before);
 });
 
-test("a 100-event batch with 16 full fields per event is accepted", async () => {
+test("a 100-event batch with 16 full fields per event is accepted with ?k=", async () => {
 	const fields = Object.fromEntries(
 		Array.from({ length: MAX_FIELDS }, (_, i) => [String(i).padStart(64, "k"), "界".repeat(MAX_FIELD_TEXT)]),
 	);
@@ -255,8 +255,10 @@ test("a 100-event batch with 16 full fields per event is accepted", async () => 
 		fields,
 		ts: now,
 	}));
-	assert.equal((await post(batch({ events }))).status, 204);
+	const body = JSON.stringify(batch({ events }));
+	assert.equal((await send("/v1/e?k=pk_a", { method: "POST", body })).status, 204);
 	assert.equal(await count("A"), before + 100);
+	assert.equal((await post(body)).status, 413, "over the cap of builds from before ?k=");
 });
 
 test("errors store cleaned detail and a server fingerprint, other events store neither", async () => {
@@ -392,14 +394,17 @@ test("with ?k= an unknown key is refused before the body is read, and a limited 
 	assert.equal((await handle(req("pk_a"), limited)).status, 429);
 });
 
-test("with ?k= the body may be up to 4 MiB; without it the cap is 1 MiB", async () => {
+test("with ?k= the body may be up to 4 MiB; without it the cap is 64 KiB, as before ?k= existed", async () => {
+	assert.equal(LEGACY_BODY_BYTES, 65_536);
 	const before = await count("A");
 	const big = padded(2 * 1024 * 1024);
 	assert.equal((await send("/v1/e?k=pk_a", { method: "POST", body: big })).status, 204);
 	assert.equal(await count("A"), before + 1);
 	assert.equal((await send("/v1/e", { method: "POST", body: big })).status, 413);
+	assert.equal((await send("/v1/e", { method: "POST", body: padded(LEGACY_BODY_BYTES) })).status, 413);
 	const legacy = padded(LEGACY_BODY_BYTES - 1000);
 	assert.equal((await send("/v1/e", { method: "POST", body: legacy })).status, 204);
+	assert.equal((await send("/v1/e?k=pk_a", { method: "POST", body: padded(LEGACY_BODY_BYTES) })).status, 204);
 	assert.equal((await send("/v1/e?k=pk_a", { method: "POST", body: padded(MAX_BODY_BYTES) })).status, 413);
 });
 
@@ -524,6 +529,19 @@ test("a rate-limited ?k= request counts as rate limited", async () => {
 	assert.deepEqual(await limitedCount("C"), { n: 1 });
 });
 
+test("a rate-limited batch without ?k= counts as rate limited too, once a minute", async () => {
+	await newGame("L");
+	const limited = { ...env, LIMITER: { limit: async () => ({ success: false }) } };
+	for (let i = 0; i < 3; i++) {
+		const res = await handle(
+			new Request("http://x/v1/e", { method: "POST", body: JSON.stringify(batch({ key: "pk_L" })) }),
+			limited,
+		);
+		assert.equal(res.status, 429);
+	}
+	assert.deepEqual(await limitedCount("L"), { n: 1 });
+});
+
 test("a refusal for a game that no longer exists writes nothing", async () => {
 	await fresh();
 	await env.KEYS.put("pk_gone", "gone");
@@ -595,4 +613,27 @@ test("a sample is cleaned like an event: no query strings, no home directories, 
 	assert.match(sample.name, /^boom at https:\/\/x\/a/);
 	assert.match(sample.detail, /~\//);
 	assert.doesNotMatch(JSON.stringify(sample.fields ?? {}), /\\n/);
+});
+
+test("every string in a sample loses query strings, credentials and home folders, not only an error's", async () => {
+	await fresh();
+	await post(
+		batch(
+			{},
+			{
+				type: "design",
+				name: "bad name",
+				item: "https://user:pw@x.test/a?token=SECRET",
+				fields: { path: "C:\\Users\\John Smith\\save.dat", home: "/home/alice", url: "https://x/a#SECRET" },
+				extra: ["open /Users/alice", { deep: "/Users/alice/x" }],
+			},
+		),
+	);
+	const r = await health("bad item");
+	assert.ok(r?.sample);
+	assert.doesNotMatch(r.sample, /SECRET|alice|John|user:pw/);
+	const sample = JSON.parse(r.sample) as { item: string; fields: Record<string, string>; extra: unknown[] };
+	assert.equal(sample.item, "https://x.test/a");
+	assert.deepEqual(sample.fields, { path: "~\\save.dat", home: "~", url: "https://x/a" });
+	assert.deepEqual(sample.extra, ["open ~", { deep: "~/x" }]);
 });

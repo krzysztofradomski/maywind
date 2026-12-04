@@ -9,11 +9,15 @@ import {
 	cleanDetail,
 	cleanMessage,
 	leadingRun,
+	MAX_BATCH_BYTES,
 	MAX_DETAIL,
 	MAX_MESSAGE,
+	MAX_QUEUE,
+	MAX_QUEUE_BYTES,
 	MESSAGE_TOO_LONG,
 	PLATFORMS,
 	problem,
+	queueOverflow,
 	RUNTIMES,
 	SDK_ID,
 	variantFor,
@@ -33,11 +37,13 @@ test("the contract's cases are the TS SDK's own answers", () => {
 	for (const x of c.assign) assert.equal(variantFor(x.install, x.experiment), x.expect);
 	assert.ok(new Set(c.assign.map((x) => x.expect)).size >= 3, "the assign cases land in more than one variant");
 	for (const x of c.batches) {
-		const queue = x.queue.flatMap(([s, v, n]) => Array.from({ length: n }, () => ({ s, v })));
+		const queue = x.queue.flatMap(([s, v, n, bytes]) => Array.from({ length: n }, () => ({ s, v, bytes })));
 		const sizes: number[] = [];
-		for (let q = queue; q.length; q = q.slice(sizes.at(-1))) sizes.push(leadingRun(q));
+		for (let q = queue; q.length; q = q.slice(sizes.at(-1))) sizes.push(leadingRun(q, x.overhead));
 		assert.deepEqual(sizes, x.expect);
 	}
+	for (const x of c.queueOverflow)
+		assert.equal(queueOverflow(x.queue.flatMap(([n, bytes]) => Array<number>(n).fill(bytes))), x.expect);
 });
 
 test("every export of the TS SDK has a row in the API table, and every row names one", async () => {
@@ -118,13 +124,19 @@ test("the shared detail contract covers URL and home-directory privacy", () => {
 	}
 });
 
+// The fastest of three runs, in milliseconds: the work itself, without a busy machine's pauses.
+const fastest = (run: () => void) =>
+	Math.min(
+		...[1, 2, 3].map(() => {
+			const start = performance.now();
+			run();
+			return performance.now() - start;
+		}),
+	);
+
 test("error cleaning bounds work before redaction", () => {
 	const hostile = "a".repeat(4_000_000);
-	for (const clean of [cleanMessage, cleanDetail]) {
-		const start = performance.now();
-		clean(hostile);
-		assert.ok(performance.now() - start < 50);
-	}
+	for (const clean of [cleanMessage, cleanDetail]) assert.ok(fastest(() => clean(hostile)) < 50);
 	assert.equal(cleanMessage(" ".repeat(2 * MAX_MESSAGE) + "late"), MESSAGE_TOO_LONG);
 	assert.equal(cleanDetail("\r".repeat(2 * MAX_DETAIL) + "late"), "\n".repeat(MAX_DETAIL));
 });
@@ -157,4 +169,84 @@ test("the contract's SDK id cases are SDK_ID's own answers", () => {
 	assert.equal(sdkId.pattern, SDK_ID.source);
 	assert.ok(sdkId.cases.some((x) => x.expect) && sdkId.cases.some((x) => !x.expect));
 	for (const x of sdkId.cases) assert.equal(SDK_ID.test(x.input), x.expect, x.input);
+});
+
+test("a batch stops at MAX_BATCH_BYTES of encoded JSON as well as at MAX_EVENTS, and always takes one event", () => {
+	const c = contract();
+	assert.equal(c.maxBatchBytes, 60_000);
+	const run = (n: number, bytes: number) => Array.from({ length: n }, () => ({ s: "s1", v: "1", bytes }));
+	// overhead + k events + (k - 1) commas: 1 + 10 * 5999 + 9 is exactly the budget, one byte more is over it.
+	assert.equal(leadingRun(run(20, 5999), 1), 10);
+	assert.equal(leadingRun(run(20, 5999), 2), 9);
+	assert.equal(leadingRun(run(3, MAX_BATCH_BYTES + 1), 200), 1, "an event over the budget goes alone");
+	assert.equal(leadingRun([...run(2, 100), ...run(1, 70_000)], 200), 2);
+	assert.equal(leadingRun(run(150, 10), 200), 100);
+	for (const expect of [
+		[59, 41],
+		[10, 10],
+		[9, 9, 2],
+		[1, 3],
+		[2, 1],
+	])
+		assert.ok(
+			c.batches.some((b) => JSON.stringify(b.expect) === JSON.stringify(expect)),
+			`a contract case sent as ${expect.join(", ")}`,
+		);
+});
+
+test("the saved queue keeps the newest events within MAX_QUEUE and MAX_QUEUE_BYTES", () => {
+	const c = contract();
+	assert.equal(c.maxQueueBytes, 1_000_000);
+	assert.equal(queueOverflow(Array(MAX_QUEUE + 1).fill(10)), 1);
+	// "[" + the events joined by commas + "]": 499,998 and 499,999 bytes make 1,000,000, one more byte is over.
+	assert.equal(queueOverflow([499_998, 499_999]), 0);
+	assert.equal(queueOverflow([499_999, 499_999]), 1);
+	assert.equal(queueOverflow([400_000, 400_000, 400_000]), 1);
+	assert.equal(queueOverflow([MAX_QUEUE_BYTES]), 1, "an event that can't fit is not kept");
+	assert.equal(queueOverflow([]), 0);
+	assert.ok(c.queueOverflow.length >= 5);
+});
+
+test("home folders with spaces, at the end of the text, and URL credentials are redacted", () => {
+	const cases = [
+		["C:\\Users\\John Smith\\AppData\\x", "~\\AppData\\x"],
+		["open /Users/ana", "open ~"],
+		["'/home/ana'", "'~'"],
+		['"/Users/ana" (C:\\Users\\ana) /home/ana\tnext', '"~" (~) ~\tnext'],
+		["https://user:pass@x.test/a", "https://x.test/a"],
+		["https://user:p@ss@x.test/a?k=1 ftp://anon@host/b", "https://x.test/a ftp://host/b"],
+		["https://x.test/a@b", "https://x.test/a@b"],
+		["file:///C:/Users/John Smith/game.ts", "file://~/game.ts"],
+		["/Users/ana and /Users/bob/x", "~~/x"],
+		["C:\\Users\\ana and C:\\Users\\bob\\x", "~ and ~\\x"],
+		[`/home/${"a".repeat(64)}/x /home/${"b".repeat(65)}/x`, `~/x /home/${"b".repeat(65)}/x`],
+		["/Users/ana\nb/x", "~\nb/x"],
+	];
+	const contracted = [...contract().cleanDetail, ...contract().cleanMessage];
+	for (const [input, expect] of cases) {
+		assert.equal(cleanDetail(input), expect, input);
+		assert.ok(
+			contracted.some((c) => c.input === input),
+			`contract case: ${input}`,
+		);
+	}
+	assert.equal(cleanMessage("open /Users/ana"), "open ~");
+	assert.equal(cleanMessage("\u200bboom\u200b"), "\u200bboom\u200b", "JS trim keeps U+200B");
+	assert.equal(cleanDetail("a\r\n\u0301b\r\u{1F3FB}c"), "a\n\u0301b\n\u{1F3FB}c");
+});
+
+test("redaction stays linear on 4 million characters of adversarial input", () => {
+	const hostile = [
+		"/Users/".repeat(600_000),
+		`C:\\Users\\${" ".repeat(63)}`.repeat(56_000),
+		`/home/${"a".repeat(63)} `.repeat(60_000),
+		"https://a:".repeat(400_000),
+		`file:///C:/Users/${"x".repeat(70)}`.repeat(46_000),
+		`/Users/${"x".repeat(63)}`.repeat(58_000),
+	];
+	for (const text of hostile) {
+		assert.ok(text.length >= 4_000_000);
+		for (const clean of [cleanMessage, cleanDetail])
+			assert.ok(fastest(() => clean(text)) < 50, `${clean.name} on ${text.slice(0, 12)}`);
+	}
 });

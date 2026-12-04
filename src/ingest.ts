@@ -6,6 +6,7 @@
 // IP addresses and user agents are never read. Country is Cloudflare's two-letter edge lookup or, off Cloudflare
 // (celld), the x-client-country header your TLS proxy sets from its own GeoIP lookup.
 import {
+	boundErrorText,
 	CONTROL,
 	cleanDetail,
 	cleanMessage,
@@ -17,6 +18,7 @@ import {
 	PATHS,
 	type Platform,
 	type Runtime,
+	redact,
 } from "../sdk/wire.ts";
 import { liveConfig } from "./config.ts";
 import { append, recordHealth } from "./db.ts";
@@ -65,12 +67,12 @@ const reply = (status: number, error?: string) =>
 	});
 
 // A refused event as the Setup page shows it. It is the client's own text, so it gets the cleaning an accepted event
-// gets before it is stored: no query strings or home directories in an error's message or stack, no control characters.
+// gets before it is stored, on every string in it: no query strings, credentials or home folders, no control characters.
 function scrub(v: unknown, key = "", type?: unknown, depth = 0): unknown {
 	if (typeof v === "string") {
 		if (key === "detail") return cleanDetail(v);
 		if (key === "name" && type === "error") return cleanMessage(v);
-		return v.replace(CONTROL, " ").slice(0, MAX_FIELD_TEXT);
+		return redact(boundErrorText(v, MAX_FIELD_TEXT).replace(CONTROL, " ")).slice(0, MAX_FIELD_TEXT);
 	}
 	if (!v || typeof v !== "object") return v;
 	if (depth >= 3) return "…";
@@ -133,15 +135,16 @@ function countryOf(req: Request): string | null {
 }
 
 async function events(req: Request, env: Env, url: URL): Promise<Response> {
+	const noteLimited = async (id: string) => {
+		if (shouldNoteLimited(id)) await note(env, id, "rate limited");
+	};
 	// With the key in the URL it is looked up and rate-limited before the body is read, so only a known key gets the
 	// big cap. Without it (older builds) the key is in the body, which stays small.
 	const urlKey = url.searchParams.get("k");
 	let known: string | null = null;
 	if (urlKey !== null) {
 		if (!urlKey || urlKey.length > 64) return reply(400, "bad key");
-		const found = await project(env, urlKey, async (id) => {
-			if (shouldNoteLimited(id)) await note(env, id, "rate limited");
-		});
+		const found = await project(env, urlKey, noteLimited);
 		if (found instanceof Response) return found;
 		known = found;
 	}
@@ -169,7 +172,7 @@ async function events(req: Request, env: Env, url: URL): Promise<Response> {
 		await refused("key mismatch", undefined, null); // no sample: the body's key may be another game's
 		return reply(400, "key mismatch");
 	}
-	const projectId = known ?? (await project(env, batch.key));
+	const projectId = known ?? (await project(env, batch.key, noteLimited));
 	if (projectId instanceof Response) return projectId;
 	// On an instance others can reach, the demo game stays as it was loaded: nobody outside can add to it.
 	if (projectId === DEMO_ID && env.DEMO_READ_ONLY === "true") return reply(403, "the demo game is read only");

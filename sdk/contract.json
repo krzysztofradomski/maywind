@@ -21,7 +21,7 @@
 	"maxFields": 16,
 	"maxFieldText": 100,
 	"maxBodyBytes": 4194304,
-	"legacyBodyBytes": 1048576,
+	"legacyBodyBytes": 65536,
 	"configQuery": [
 		{
 			"key": "pk_abc123",
@@ -97,6 +97,18 @@
 		{
 			"input": "see https://x.test/a?‍… end",
 			"expect": "see https://x.test/a end"
+		},
+		{
+			"input": "open /Users/ana",
+			"expect": "open ~"
+		},
+		{
+			"input": "​boom​",
+			"expect": "​boom​"
+		},
+		{
+			"input": "  boom ﻿",
+			"expect": "boom"
 		}
 	],
 	"cleanDetail": [
@@ -175,6 +187,62 @@
 		{
 			"input": "see https://x.test/a?‍… end",
 			"expect": "see https://x.test/a end"
+		},
+		{
+			"input": "C:\\Users\\John Smith\\AppData\\x",
+			"expect": "~\\AppData\\x"
+		},
+		{
+			"input": "open /Users/ana",
+			"expect": "open ~"
+		},
+		{
+			"input": "'/home/ana'",
+			"expect": "'~'"
+		},
+		{
+			"input": "\"/Users/ana\" (C:\\Users\\ana) /home/ana\tnext",
+			"expect": "\"~\" (~) ~\tnext"
+		},
+		{
+			"input": "https://user:pass@x.test/a",
+			"expect": "https://x.test/a"
+		},
+		{
+			"input": "https://user:p@ss@x.test/a?k=1 ftp://anon@host/b",
+			"expect": "https://x.test/a ftp://host/b"
+		},
+		{
+			"input": "https://x.test/a@b",
+			"expect": "https://x.test/a@b"
+		},
+		{
+			"input": "file:///C:/Users/John Smith/game.ts",
+			"expect": "file://~/game.ts"
+		},
+		{
+			"input": "file:///C:/Users/ana",
+			"expect": "file://~"
+		},
+		{
+			"input": "/Users/ana and /Users/bob/x",
+			"expect": "~~/x"
+		},
+		{
+			"input": "C:\\Users\\ana and C:\\Users\\bob\\x",
+			"expect": "~ and ~\\x"
+		},
+		{
+			"input": "/home/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/x /home/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/x",
+			"expect": "~/x /home/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/x"
+		},
+		{
+			"input": "/Users/ana\nb/x",
+			"expect": "~\nb/x"
+		},
+		{
+			"input": "a\r\ńb\r🏻c",
+			"expect": "a\ńb\n🏻c"
 		}
 	],
 	"flushIntervalMs": 10000,
@@ -1083,30 +1151,97 @@
 			"expect": "first"
 		}
 	],
+	"maxBatchBytes": 60000,
+	"maxQueueBytes": 1000000,
 	"batches": [
 		{
-			"queue": [["s1", "1.0.0", 3]],
+			"overhead": 200,
+			"queue": [["s1", "1.0.0", 3, 100]],
 			"expect": [3]
 		},
 		{
-			"queue": [["s1", "1.0.0", 100]],
+			"overhead": 200,
+			"queue": [["s1", "1.0.0", 100, 100]],
 			"expect": [100]
 		},
 		{
-			"queue": [["s1", "1.0.0", 250]],
+			"overhead": 200,
+			"queue": [["s1", "1.0.0", 250, 100]],
 			"expect": [100, 100, 50]
 		},
 		{
-			"queue": [["s1", "1.0.0", 2], ["s2", "1.0.0", 3]],
+			"overhead": 200,
+			"queue": [["s1", "1.0.0", 2, 100], ["s2", "1.0.0", 3, 100]],
 			"expect": [2, 3]
 		},
 		{
-			"queue": [["s1", "1.0.0", 2], ["s1", "1.0.1", 1]],
+			"overhead": 200,
+			"queue": [["s1", "1.0.0", 2, 100], ["s1", "1.0.1", 1, 100]],
 			"expect": [2, 1]
 		},
 		{
-			"queue": [["s1", "1.0.0", 1], ["s2", "1.0.0", 1], ["s1", "1.0.0", 1]],
+			"overhead": 200,
+			"queue": [["s1", "1.0.0", 1, 100], ["s2", "1.0.0", 1, 100], ["s1", "1.0.0", 1, 100]],
 			"expect": [1, 1, 1]
+		},
+		{
+			"overhead": 200,
+			"queue": [["s1", "1.0.0", 100, 1000]],
+			"expect": [59, 41]
+		},
+		{
+			"overhead": 1,
+			"queue": [["s1", "1.0.0", 20, 5999]],
+			"expect": [10, 10]
+		},
+		{
+			"overhead": 2,
+			"queue": [["s1", "1.0.0", 20, 5999]],
+			"expect": [9, 9, 2]
+		},
+		{
+			"overhead": 200,
+			"queue": [["s1", "1.0.0", 1, 70000], ["s1", "1.0.0", 3, 100]],
+			"expect": [1, 3]
+		},
+		{
+			"overhead": 200,
+			"queue": [["s1", "1.0.0", 2, 100], ["s1", "1.0.0", 1, 70000]],
+			"expect": [2, 1]
+		}
+	],
+	"queueOverflow": [
+		{
+			"queue": [[3, 100]],
+			"expect": 0
+		},
+		{
+			"queue": [[501, 10]],
+			"expect": 1
+		},
+		{
+			"queue": [[520, 3000]],
+			"expect": 187
+		},
+		{
+			"queue": [[1, 499998], [1, 499999]],
+			"expect": 0
+		},
+		{
+			"queue": [[2, 499999]],
+			"expect": 1
+		},
+		{
+			"queue": [[3, 400000]],
+			"expect": 1
+		},
+		{
+			"queue": [[1, 900000], [200, 1000]],
+			"expect": 1
+		},
+		{
+			"queue": [[1, 1000000]],
+			"expect": 1
 		}
 	],
 	"api": [

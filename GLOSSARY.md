@@ -39,16 +39,16 @@ A named value attached to an event: text, a number or true/false. An event carri
 _Avoid_: property, attribute, parameter, tag
 
 **Error detail**:
-The stack trace or other text that comes with an error's message, up to 4000 characters. Query strings in URLs and home-folder names are removed before it is stored.
+The stack trace or other text that comes with an error's message, up to 4000 characters. Query strings and credentials in URLs, and home-folder names, are removed before it is stored.
 _Avoid_: stack, trace, payload
 
 **Fingerprint**:
 A short code the Worker computes from an error's message and the first frame of the game's own code, so the same bug groups together across builds and players.
 _Avoid_: hash, signature, error id
 
-**Sequence number**:
+**Event number**:
 An event's number within its session: 0 for the first, then up by 1 (`n` on the wire). The Worker stores an event with the same install, session and number once, so a resent batch adds nothing.
-_Avoid_: event counter, event id, install counter
+_Avoid_: sequence number, event counter, event id, install counter
 
 **SDK id**:
 The SDK's name and version, such as `ts/1.0.0`, that every batch carries so the Setup page can show which builds a game runs.

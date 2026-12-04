@@ -48,6 +48,7 @@ type Post = {
 	path: string;
 	query: string;
 	via: "fetch" | "beacon";
+	keepalive: boolean;
 	body: {
 		events: { type: string; value?: number; n?: number }[];
 		ab?: Record<string, string>;
@@ -63,8 +64,12 @@ type Net = {
 	configs: string[]; // the query of each GET /v1/c
 	pending: Set<Promise<unknown>>;
 	hold: Promise<void> | null;
+	tooBig: number; // keepalive requests the browser refused for their size
 };
-type Outgoing = { method?: string; body?: string | Blob };
+type Outgoing = { method?: string; body?: string | Blob; keepalive?: boolean };
+// A browser refuses a keepalive request (sendBeacon, or fetch with keepalive) whose body is over 64 KiB.
+const KEEPALIVE_LIMIT = 65_536;
+const bytes = (text: string) => new TextEncoder().encode(text).length;
 
 let net: Net, page: Page, warnings: string[];
 function browser(storage: Record<string, string> = {}) {
@@ -99,14 +104,19 @@ const show = () => {
 };
 
 beforeEach(() => {
-	net = { mode: "online", posts: [], configs: [], pending: new Set(), hold: null };
+	net = { mode: "online", posts: [], configs: [], pending: new Set(), hold: null, tooBig: 0 };
 	warnings = [];
 	console.warn = (...a: unknown[]) => warnings.push(a.join(" "));
 	const deliver = async (target: string, init: Outgoing, via: Post["via"]) => {
 		if (net.mode === "offline") throw new TypeError("Failed to fetch");
 		const [path, query = ""] = target.split("?");
 		const body = typeof init.body === "string" ? init.body : await init.body?.text();
-		const post: Post = { path, query, via, body: body ? JSON.parse(body) : { events: [] }, status: 0 };
+		const keepalive = via === "beacon" || init.keepalive === true;
+		if (keepalive && bytes(body ?? "") > KEEPALIVE_LIMIT) {
+			net.tooBig++;
+			throw new TypeError("Failed to fetch: keepalive body over 64 KiB");
+		}
+		const post: Post = { path, query, via, keepalive, body: body ? JSON.parse(body) : { events: [] }, status: 0 };
 		if (path === "/v1/e") net.posts.push(post);
 		if (path === "/v1/c") net.configs.push(query);
 		if (net.hold) await net.hold;
@@ -140,6 +150,10 @@ beforeEach(() => {
 		writable: true,
 		value: {
 			sendBeacon: (url: string, blob: Blob) => {
+				if (blob.size > KEEPALIVE_LIMIT) {
+					net.tooBig++;
+					return false;
+				}
 				tracked(deliver(String(url).slice(ENDPOINT.length), { method: "POST", body: blob }, "beacon")).catch(() => {});
 				return true;
 			},
@@ -413,6 +427,73 @@ test("a long queue goes out in batches of 100 and never grows past 500", async (
 	const rows = await stored(game.id);
 	assert.equal(rows.length, 500);
 	assert.deepEqual([rows[0].value, rows.at(-1)?.value], [100, 599], "the oldest are the ones dropped");
+});
+
+test("a heavy queue goes out in batches under the browser's 64 KiB keepalive limit, none refused", async () => {
+	const game = await newGame();
+	net.mode = "offline";
+	const sdk = await start(game);
+	for (let i = 0; i < 100; i++) sdk.error(`boom ${i}`, "error", undefined, `${"d".repeat(3999)}${i % 10}`);
+	net.mode = "online";
+	await sdk.flush();
+	assert.equal(net.tooBig, 0, "no request refused for its size");
+	assert.ok(net.posts.length > 2, `${net.posts.length} batches`);
+	for (const p of net.posts) {
+		assert.equal(p.status, 204);
+		assert.ok(bytes(JSON.stringify(p.body)) <= 60_000);
+		assert.equal(p.keepalive, true, "a batch within the budget keeps keepalive");
+	}
+	assert.equal((await stored(game.id)).filter((r) => r.type === "error").length, 100);
+	assert.equal(page.storage.get("mw_q"), "[]");
+});
+
+test("a heavy queue hidden at once goes out in beacons under 64 KiB and stays queued until a flush confirms it", async () => {
+	const game = await newGame();
+	const sdk = await start(game);
+	net.mode = "offline";
+	for (let i = 0; i < 100; i++) sdk.error(`boom ${i}`, "error", undefined, `${"d".repeat(3999)}${i % 10}`);
+	net.mode = "online";
+	hide();
+	await drain();
+	assert.equal(net.tooBig, 0);
+	assert.ok(net.posts.filter((p) => p.via === "beacon").length > 2);
+	// The errors and session_end: session_start went when the game started.
+	assert.equal(JSON.parse(page.storage.get("mw_q") ?? "[]").length, 101, "kept until a normal flush has a 2xx");
+	await sdk.flush();
+	assert.equal(page.storage.get("mw_q"), "[]");
+	const errors = (await stored(game.id)).filter((r) => r.type === "error");
+	assert.equal(errors.length, 100, "sent twice, stored once");
+});
+
+test("a page that is closing keeps its events when the beacon is refused and the keepalive request fails", async () => {
+	const game = await newGame();
+	const sdk = await start(game);
+	navigator.sendBeacon = () => false;
+	net.mode = "offline";
+	sdk.design("last-words");
+	page.on.pagehide();
+	await drain();
+	const saved = JSON.parse(page.storage.get("mw_q") ?? "[]") as { name?: string }[];
+	assert.ok(
+		saved.some((e) => e.name === "last-words"),
+		"still queued on disk",
+	);
+	net.mode = "online";
+	await start(game); // the next launch sends it
+	assert.ok((await stored(game.id)).some((r) => r.name === "last-words"));
+});
+
+test("the saved queue keeps the newest events within 1,000,000 bytes", async () => {
+	const game = await newGame();
+	net.mode = "offline";
+	const sdk = await start(game);
+	for (let i = 0; i < 300; i++) sdk.error(`boom ${i}`, "error", undefined, `${"d".repeat(3995)}${i}`.slice(-4000));
+	const text = page.storage.get("mw_q") ?? "[]";
+	const saved = JSON.parse(text) as { name?: string }[];
+	assert.ok(bytes(text) <= 1_000_000, `${bytes(text)} bytes`);
+	assert.ok(saved.length < 300 && saved.length > 200, `${saved.length} kept`);
+	assert.equal(saved.at(-1)?.name, "boom 299", "the newest stay");
+	assert.ok(!saved.some((e) => e.name === "boom 0"), "the oldest go");
 });
 
 // --- consent
