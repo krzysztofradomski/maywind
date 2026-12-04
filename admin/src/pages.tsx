@@ -499,6 +499,8 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 					<button
 						type="button"
 						class="btn primary"
+						disabled={spec.dim === "field" && !spec.field}
+						title={spec.dim === "field" && !spec.field ? "Name the field to split by first" : undefined}
 						onClick={() => {
 							onAdd(spec);
 							setSpec(null);

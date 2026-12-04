@@ -778,5 +778,11 @@ test("a dashboard widget split by a field saves the field's name, and only a pla
 		});
 	assert.equal((await put("hero")).status, 200);
 	for (const bad of ['a"b', "a b", 7, "x".repeat(65)]) assert.equal((await put(bad)).status, 400, JSON.stringify(bad));
+	const none = await api<Refusal>("/games/A/dashboards/by-field", {
+		method: "PUT",
+		body: { name: "By field", layout: [{ metric: "event_count", dim: "field" }] },
+	});
+	assert.equal(none.status, 400, "a field split with no field would fail on every view");
+	assert.match(none.body.error, /field/);
 	await api("/games/A/dashboards/by-field", { method: "DELETE" });
 });

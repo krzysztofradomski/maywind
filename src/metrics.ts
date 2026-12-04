@@ -154,7 +154,9 @@ const DIM_SQL: Record<Dim, string> = {
 	status: "COALESCE(status, 'none')",
 	item: "COALESCE(item, 'none')",
 	// The key is a bound value (:dim_path, see q), never part of the SQL text. Numbers and text both become groups, as text.
-	field: "COALESCE(CAST(json_extract(fields, :dim_path) AS TEXT), 'none')",
+	// json_extract turns true and false into 1 and 0, so a boolean is told apart by its type.
+	field: `COALESCE(CASE json_type(fields, :dim_path) WHEN 'true' THEN 'true' WHEN 'false' THEN 'false'
+    ELSE CAST(json_extract(fields, :dim_path) AS TEXT) END, 'none')`,
 };
 const ALL = "all";
 const isSegment = (d: Dim | null | undefined): d is (typeof SEGMENTS)[number] =>
@@ -186,19 +188,20 @@ function nameFilter(c: Ctx): { sql: string; values: Record<string, unknown> } {
 }
 
 // The group a row falls in. A field's values are unbounded (a player id, a timestamp), so the 7 values with the most
-// matching rows in the period (rank: a WHERE, the same for the two halves of a ratio so they fold alike) keep their own
-// group and the rest become "Other" here in SQL, which keeps a result to days x 8 rows. `cte` goes before the SELECT.
+// largest total of the metric's own aggregate over the period (rank: the rows and the aggregate to order by; a ratio
+// ranks both halves by its denominator's, so they fold alike) keep their own group and the rest become "Other" here in SQL, which keeps a result to days x 8 rows. `cte` goes before the SELECT.
 const MAX_FIELD_GROUPS = 7;
-function groupSql(c: Ctx, rank: string, nf = "") {
+type Rank = { where: string; agg: string };
+function groupSql(c: Ctx, rank: Rank, nf = "") {
 	if (c.dim !== "field") return { cte: "", k: dimSql(c) };
 	const v = DIM_SQL.field;
 	return {
-		cte: `, top AS (SELECT ${v} AS k FROM f WHERE day BETWEEN :from AND :to AND (${rank})${nf} GROUP BY 1 ORDER BY COUNT(*) DESC, 1 LIMIT ${MAX_FIELD_GROUPS})`,
+		cte: `, top AS (SELECT ${v} AS k FROM f WHERE day BETWEEN :from AND :to AND (${rank.where})${nf} GROUP BY 1 ORDER BY ${rank.agg} DESC, 1 LIMIT ${MAX_FIELD_GROUPS})`,
 		k: `CASE WHEN ${v} IN (SELECT k FROM top) THEN ${v} ELSE 'Other' END`,
 	};
 }
 
-async function evDaily(c: Ctx, agg: string, where: string, byName = false, rank = where): Promise<Grid> {
+async function evDaily(c: Ctx, agg: string, where: string, byName = false, rank: Rank = { where, agg }): Promise<Grid> {
 	const nf = byName ? nameFilter(c) : { sql: "", values: {} };
 	const g = groupSql(c, rank, nf.sql);
 	return grid(
@@ -376,7 +379,8 @@ function toSeries(
 		)[],
 	}));
 	const sum = (s: { values: (number | null)[] }) => s.values.reduce((n: number, v) => n + (v ?? 0), 0);
-	series.sort((a, b) => sum(b) - sum(a));
+	// Other (the folded values) is last, as in the legend and the colours, whatever its size.
+	series.sort((a, b) => Number(a.key === "Other") - Number(b.key === "Other") || sum(b) - sum(a));
 	let note: string | undefined;
 	if (series.length > 8) {
 		const rest = series.slice(7);
@@ -460,7 +464,8 @@ async function mainCurrency(c: Ctx): Promise<string> {
 
 const revenue = async (c: Ctx) => {
 	const cur = await mainCurrency(c);
-	const g = groupSql(c, "type = 'business' AND currency = :cur");
+	const where = "type = 'business' AND currency = :cur";
+	const g = groupSql(c, { where, agg: "SUM(value)" });
 	return grid(
 		await q<Row3>(
 			c,
@@ -998,13 +1003,10 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
 		ratio(
 			c,
 			"percent",
-			await evDaily(
-				c,
-				"COUNT(*)",
-				"type = 'progress' AND status = 'complete'",
-				false,
-				"type = 'progress' AND status IN ('complete', 'fail')",
-			),
+			await evDaily(c, "COUNT(*)", "type = 'progress' AND status = 'complete'", false, {
+				where: "type = 'progress' AND status IN ('complete', 'fail')",
+				agg: "COUNT(*)",
+			}),
 			await evDaily(c, "COUNT(*)", "type = 'progress' AND status IN ('complete', 'fail')"),
 			100,
 		),
@@ -1116,9 +1118,11 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
 		ratio(
 			c,
 			"number",
-			await evDaily(c, "SUM(value)", "type = 'design' AND value IS NOT NULL", true),
+			await evDaily(c, "SUM(value)", "type = 'design' AND value IS NOT NULL", true, {
+				where: "type = 'design' AND value IS NOT NULL",
+				agg: "COUNT(*)",
+			}),
 			await evDaily(c, "COUNT(*)", "type = 'design' AND value IS NOT NULL", true),
-			// both halves rank on the same rows, so they fold the same values into Other
 		),
 	top_events: async (c) => ({
 		kind: "table",
@@ -1381,18 +1385,25 @@ export async function insights(c: Ctx, s: Summary): Promise<Insight[]> {
 
 // --- what exists in this game: filter options, event names, release days
 
-// The field keys events of each name carried in the last 30 days, the most used first, at most 50 pairs of name and key
-// in all. A key the games sent that NAME refuses can't be asked for, so it is left out (after the cap: ponytail).
+// The field keys events of each name carried lately, the most used first, at most 50 pairs of name and key in all.
+// Only the newest FIELD_KEYS_SAMPLE events within 30 days that have fields are read (through the project's ts index),
+// so a busy game's load doesn't scan a month of events. A key NAME refuses can't be asked for, so it is left out.
 const FIELD_KEYS_DAYS = 30;
 const FIELD_KEYS_MAX = 50;
-async function fieldKeys(db: D1Database, id: string): Promise<Record<string, string[]>> {
+export const FIELD_KEYS_SAMPLE = 5000;
+export async function fieldKeys(
+	db: D1Database,
+	id: string,
+	sample = FIELD_KEYS_SAMPLE,
+): Promise<Record<string, string[]>> {
 	const rows = await projectQuery<{ name: string; key: string }>(
 		db,
 		id,
-		`SELECT name, j.key AS key FROM ev, json_each(ev.fields) AS j
-     WHERE day >= :since AND fields IS NOT NULL AND name IS NOT NULL
-     GROUP BY name, j.key ORDER BY COUNT(*) DESC, name, j.key LIMIT ${FIELD_KEYS_MAX}`,
-		{ since: addDays(today(), -FIELD_KEYS_DAYS) },
+		`SELECT r.name AS name, j.key AS key
+     FROM (SELECT name, fields FROM ev WHERE ts >= :since AND fields IS NOT NULL AND name IS NOT NULL
+           ORDER BY ts DESC LIMIT :sample) AS r, json_each(r.fields) AS j
+     GROUP BY r.name, j.key ORDER BY COUNT(*) DESC, r.name, j.key LIMIT ${FIELD_KEYS_MAX}`,
+		{ since: Date.parse(`${addDays(today(), -FIELD_KEYS_DAYS)}T00:00:00Z`), sample },
 	);
 	const out: Record<string, string[]> = {};
 	for (const r of rows) {

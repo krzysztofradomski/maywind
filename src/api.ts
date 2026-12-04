@@ -75,6 +75,8 @@ function checkLayout(layout: unknown): string {
 		const field = (w as { field?: unknown }).field;
 		if (field !== undefined && field !== null && (typeof field !== "string" || !NAME.test(field)))
 			throw new HttpError(400, "A widget's field must be a field name: up to 64 letters, digits or . _ : / -.");
+		if ((w as { dim?: unknown }).dim === "field" && !field)
+			throw new HttpError(400, "A widget split by field needs field: the name of the field, like hero.");
 		// A retention chart's events are checked as a request's start and back are, so a saved one always runs.
 		for (const k of ["start", "back"] as const) {
 			const m = (w as Record<string, unknown>)[k];

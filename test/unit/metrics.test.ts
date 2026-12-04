@@ -8,8 +8,10 @@ import { DEMO_PARTS } from "../../src/demo.ts";
 import {
 	addDays,
 	customFunnel,
+	FIELD_KEYS_SAMPLE,
 	type Filters,
 	featureMatrix,
+	fieldKeys,
 	type HealthReport,
 	HISTOGRAM_ROW_LIMIT,
 	type HistogramResult,
@@ -1261,7 +1263,7 @@ test("custom event count by field hero", async () => {
 	assert.deepEqual(await by("event_count", { field: "a.b" }), { x: 1, none: 8 });
 	// Every metric the catalogue lets a field split runs.
 	const split = METRICS.filter((m) => m.dims?.includes("field"));
-	assert.ok(split.length >= 12);
+	assert.equal(split.length, 14);
 	for (const m of split)
 		await runMetric(
 			{ db: env.DB, id: g.id, f: month, dim: "field", field: "hero", event: m.event === "custom" ? "round:end" : null },
@@ -1303,7 +1305,7 @@ test("a field breakdown shows at most the usual number of groups, and needs a fi
 test("a field key with a quote is refused before SQL", async () => {
 	const g = await newGame("Quoted key");
 	const seen: string[] = [];
-	// A D1 that records the SQL it is asked to prepare.
+	// A D1 that records the SQL it is asked to prepare (cast through unknown: projectQuery uses only prepare).
 	const db = {
 		prepare: (sql: string) => {
 			seen.push(sql);
@@ -1365,7 +1367,8 @@ test("a field with 500 distinct values returns at most days x 8 rows, and the to
 				fields: { player: `p${b * 100 + i}` },
 			})),
 		);
-	// A D1 that records how many rows each statement returns.
+	// A D1 that records how many rows each statement returns (cast through unknown: projectQuery uses only
+	// prepare, bind and all).
 	const returned: number[] = [];
 	const db = {
 		prepare: (sql: string) => ({
@@ -1387,4 +1390,69 @@ test("a field with 500 distinct values returns at most days x 8 rows, and the to
 	assert.equal(split.series.length, 8);
 	assert.ok(split.series.some((s) => s.key === "Other"));
 	assert.equal(split.total, (await run(null)).total, "the groups add up to the unsplit metric");
+	assert.equal(split.series.at(-1)?.key, "Other", "Other is last, whatever its size");
+});
+
+test("a field breakdown keeps the values with the largest total, not the most rows", async () => {
+	const g = await newGame("Whale");
+	const t = now - HOUR;
+	const buy = (offer: string, value: number) => ({
+		type: "business",
+		name: "pack",
+		value,
+		currency: "USD",
+		ts: t,
+		fields: { offer },
+	});
+	await play(g.key, "install-1", [
+		...Array.from({ length: 8 }, (_, i) => [buy(`cheap${i}`, 1), buy(`cheap${i}`, 1), buy(`cheap${i}`, 1)]).flat(),
+		buy("whale", 500),
+	]);
+	const by = async (metric: string) => {
+		const r = (await runMetric(
+			{ db: env.DB, id: g.id, f: month, dim: "field", field: "offer" },
+			metric,
+		)) as SeriesResult;
+		return Object.fromEntries(r.series.map((s) => [s.key, s.values.reduce<number>((n, v) => n + (v ?? 0), 0)]));
+	};
+	const revenue = await by("revenue");
+	assert.equal(revenue.whale, 500, "the $500 offer, bought once, keeps its own group");
+	assert.equal(revenue.Other, 6, "two $3 offers are folded");
+	assert.equal(Object.keys(revenue).length, 8);
+	const count = await by("transactions");
+	assert.equal(count.whale, undefined, "by purchases the whale is one of the least bought");
+	assert.equal(count.Other, 4, "the whale and the offer that sorts last");
+});
+
+test("a boolean field splits as true and false", async () => {
+	const g = await newGame("Booleans");
+	const t = now - HOUR;
+	await play(g.key, "install-1", [
+		{ type: "design", name: "won", ts: t, fields: { hard: true } },
+		{ type: "design", name: "won", ts: t, fields: { hard: false } },
+		{ type: "design", name: "won", ts: t, fields: { hard: false } },
+	]);
+	const r = (await runMetric(
+		{ db: env.DB, id: g.id, f: month, dim: "field", field: "hard", event: "won" },
+		"event_count",
+	)) as SeriesResult;
+	assert.deepEqual(r.series.map((s) => s.key).sort(), ["false", "true"]);
+});
+
+test("the field keys come from the newest events only", async () => {
+	const g = await newGame("Sampled keys");
+	const t = now - 2 * HOUR;
+	await play(
+		g.key,
+		"install-old",
+		Array.from({ length: 5 }, (_, i) => ({ type: "design", name: "tick", ts: t, fields: { old: i } })),
+	);
+	await play(
+		g.key,
+		"install-new",
+		Array.from({ length: 5 }, (_, i) => ({ type: "design", name: "tick", ts: t + 60000 + i, fields: { fresh: i } })),
+	);
+	assert.deepEqual(await fieldKeys(env.DB, g.id), { tick: ["fresh", "old"] });
+	assert.deepEqual(await fieldKeys(env.DB, g.id, 5), { tick: ["fresh"] }, "five events read, the newest");
+	assert.equal(typeof FIELD_KEYS_SAMPLE, "number");
 });

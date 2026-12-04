@@ -43,7 +43,7 @@ const metricQuery = {
 	runtime: "Filter by runtime: browser or app.",
 	version: "Filter by game version.",
 	country: "Filter by two-letter country code.",
-	dim: "Breakdown: platform, runtime, version, country, name, status, item or field, where the metric supports it. field splits by the values of one event field and needs field=; the largest groups are shown, and events without the field are grouped as none.",
+	dim: "Breakdown: platform, runtime, version, country, name, status, item or field, where the metric supports it. field splits by the values of one event field and needs field=; the 7 values with the largest total are shown and the rest (and a value named Other) are grouped as Other; events without the field are grouped as none.",
 	event: "Event name, exact or a prefix ending in *; up to 200 characters.",
 	...segmentQuery,
 };

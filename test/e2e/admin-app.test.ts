@@ -2202,3 +2202,42 @@ test("a retention chart from any start event to any return event is added from t
 	assert.match(text($("section.cell h3", drawer)), /Retention from an event: tutorial:complete to any business/);
 	await server(`/api/games/demo/dashboards/${copy}`, { method: "DELETE" });
 });
+
+test("a chart can be split by an event field, and the picker offers it only when events carry fields", async () => {
+	// The demo game has no event fields, so its picker has no "Field…" (the public demo is built from the same data).
+	await open("#/g/demo/overview");
+	await click("New dashboard");
+	const bare = await until(() => $(".drawer"), "the chart picker");
+	await click("Event count", bare);
+	assert.ok(field("Split by", bare), "event count can be split");
+	assert.ok(!text(field("Split by", bare)).includes("Field…"), "no field keys, so no Field… option");
+	await server(`/api/games/demo/dashboards/${location.hash.split("/").at(-1)}`, { method: "DELETE" });
+
+	const { id, key } = await server<Created>("/api/games", { method: "POST", body: { name: "Heroes" } });
+	await ingest(key, "install-heroes", [
+		{ type: "design", name: "round:end", fields: { hero: "ada" } },
+		{ type: "design", name: "round:end", fields: { hero: "ada" } },
+		{ type: "design", name: "round:end", fields: { hero: "bo" } },
+	]);
+	await open(`#/g/${id}/overview`);
+	await click("New dashboard");
+	const drawer = await until(() => $(".drawer"), "the chart picker");
+	await click("Event count", drawer);
+	assert.ok(text(field("Split by", drawer)).includes("Field…"), "the game's events carry fields");
+	assert.equal(field("Field to split by", drawer), undefined, "no key input until Field… is chosen");
+	await type("Split by", "field", drawer);
+	assert.deepEqual(
+		$$("#mw-fields option", drawer).map((o) => o.getAttribute("value")),
+		["hero"],
+		"the keys are offered",
+	);
+	await type("Field to split by", "hero", drawer);
+	await until(() => {
+		const q = queryOf(lastRequest("/metrics/event_count?"));
+		return q.get("dim") === "field" && q.get("field") === "hero";
+	}, "the preview to split by hero");
+	await until(() => /by field hero/.test(text($("section.cell h3", drawer))), "the title");
+	await type("Split by", "", drawer);
+	await until(() => queryOf(lastRequest("/metrics/event_count?")).get("field") === null, "no field without the split");
+	await server(`/api/games/${id}/dashboards/${location.hash.split("/").at(-1)}`, { method: "DELETE" });
+});
