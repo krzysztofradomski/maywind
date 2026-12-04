@@ -522,7 +522,7 @@ struct Event {
 	fields: Option<Fields>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	detail: Option<String>,
-	// The install's event counter, set when the event is queued and kept when it is saved and resent.
+	// The event's number within its session, set when the event is queued and kept when it is saved and resent.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	n: Option<u64>,
 	#[serde(default)]

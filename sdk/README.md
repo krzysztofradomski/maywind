@@ -30,6 +30,13 @@ What every SDK does the same way:
   letters, an empty error message) is dropped with a warning before it is queued, so it can't take its batch with it.
   If the server refuses a batch anyway (a wrong key, a version with spaces), the SDK says why once.
 - **Sessions** start when the SDK starts and again after more than 5 minutes in the background.
+- **Event numbers.** Each queued event gets `n`, its number within its session: 0 for the first, then +1. A batch
+  that is sent again after a lost reply carries the same numbers, and the Worker stores it once. Nothing is
+  written to disk for the counter, and no two processes or windows share a session.
+- **Fields and error detail.** Any event can carry up to 16 named values, and an error can carry a stack trace of
+  up to 4000 characters. The Worker cleans error text before storing it: query strings and fragments of URLs and
+  home-folder names are removed.
+- **SDK id.** Each batch says which SDK and version sent it (`sdk`), so the Setup page's Health card can show them.
 - **Remote config** is downloaded at start and cached, so the last values work offline. An A/B variant is picked on
   the device from the install id, so an install keeps its variant without the server knowing who it is.
 - **Platform and runtime** are detected: the OS (`ios`, `android`, `windows`, `macos`, `linux`, `tvos`, `visionos`
@@ -67,6 +74,7 @@ maywind.init({
 | `endpoint`      | `https://in.maywind.app` | Your deployment                                                        |
 | `flushInterval` | `10000`                  | How often queued events are sent, in milliseconds                      |
 | `performance`   | `true`                   | Measure load time, web vitals and frame rate                           |
+| `errors`        | `true`                   | Report uncaught errors and unhandled rejections                        |
 
 `init` throws when `key` or `version` is missing, and does nothing the second time. Calls before `init` do nothing.
 
@@ -150,4 +158,9 @@ tabs and newlines are kept, and other control characters become spaces.
 In browsers, `init` captures uncaught `error` events and unhandled promise rejections by default, including their
 stack when available. Both share a limit of 10 automatic errors in any minute. Manual `error` calls are not
 limited. Set `init({ ..., errors: false })` to disable automatic capture. Reporting leaves the browser's default
-error handling in place and respects `optOut`.
+error handling in place and respects `optOut`. The cross-origin "Script error." the browser gives for a script it
+won't describe carries nothing to act on, so it is ignored.
+
+Errors with the same message and the same first frame of your own code get the same fingerprint, so the admin counts
+one bug once. Before storing, the Worker (and each SDK before queueing) cuts URL query strings and fragments and
+replaces home-folder names with `~` in the message and detail.

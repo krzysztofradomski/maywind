@@ -4,6 +4,7 @@
 //   node scripts/contract.ts      (pnpm run contract)
 // The cases' inputs are written here; their expected answers are the TS SDK's own, computed when the file is written.
 
+import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import {
 	cleanDetail,
@@ -427,4 +428,10 @@ export function contract() {
 	};
 }
 
-if (import.meta.main) writeFileSync("sdk/contract.json", `${JSON.stringify(contract(), null, "\t")}\n`);
+// Written the way `pnpm run format` leaves it, so regenerating needs no formatting pass afterwards.
+const formatted = (json: string): string =>
+	execFileSync("node_modules/.bin/biome", ["format", "--stdin-file-path=sdk/contract.json"], {
+		input: json,
+	}).toString();
+
+if (import.meta.main) writeFileSync("sdk/contract.json", formatted(`${JSON.stringify(contract(), null, "\t")}\n`));

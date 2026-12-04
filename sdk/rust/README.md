@@ -53,7 +53,8 @@ maywind::error("Boss fight crashed", Severity::Critical, None, None);     // Inf
 ```
 
 Names are letters, digits and `_ . : / -`, up to 64 characters; an event that breaks a rule is dropped with a
-`log::warn!`. Error messages are cut to 300 characters and written to disk at once, so a crash right after doesn't
+`log::warn!`. Each queued event gets a number within its session (`n`: 0, then +1) that is kept if it is saved and
+sent again, so the Worker stores a resent batch once. Error messages are cut to 300 characters and written to disk at once, so a crash right after doesn't
 lose them.
 
 ## Errors
@@ -72,6 +73,10 @@ previous hook. It respects opt-out and makes a best-effort disk save for the nex
 failed write may prevent saving. It does not send synchronously or catch native crashes. The previous hook
 keeps its own behavior, including terminating the process. Rust callers now pass `None` as the fourth argument
 when they have no detail.
+
+Before queueing, the message and detail lose URL query strings and fragments, and home-folder names become `~`;
+the Worker does the same again. Errors with the same message and first frame of your own code share a fingerprint
+in the admin.
 
 ## Event fields
 
@@ -117,8 +122,8 @@ maywind::shutdown(); // before exit: ends the session and sends, waiting at most
 
 `playable()` sends the milliseconds since `init` as the `boot` performance number, once per session; call it when
 the game can be played. `memory(mb)` sends resident memory as `memory_mb`. The SDK also samples it every 60 seconds
-while the game is in front on Linux and Android (from `/proc/self/status`; `Options { memory: false, .. }` turns that
-off). On macOS, iOS and Windows it sends nothing by itself, because reading memory there needs the `libc` or Windows
+while the game is in front on Linux and Android (from `/proc/self/status`; set `options.memory = false` on the
+`Options::new(...)` you pass to `init` to turn that off). On macOS, iOS and Windows it sends nothing by itself, because reading memory there needs the `libc` or Windows
 crates, which this crate doesn't depend on: call `memory(mb)` yourself. Call it occasionally (for example per level), not
 every frame.
 
@@ -142,6 +147,10 @@ maywind::is_opted_out();
   `mw_off` (opted out) and `mw_ab` (the variants last reported). Each is written through a temporary file and
   renamed, so a crash mid-write never damages it. The queue is written every send and on `pause`, `shutdown` and
   `error`, so a crash can lose up to one flush interval of other events.
+- **Session and forks.** The session id is drawn when `init` runs. A process that forks after `init` shares its
+  parent's session, so two processes would number their events from the same place and one could hide the other's:
+  start Maywind after forking, in each process that should report.
+- **SDK id.** Each batch says `rust/<this crate's version>`, so the Health card on the Setup page can show it.
 - **Platform.** The OS it was compiled for: `windows`, `macos` (Mac Catalyst too), `linux` (the Steam Deck too),
   `ios`, `android`, `tvos`, `visionos`, or `other`. The runtime is always `app`.
 

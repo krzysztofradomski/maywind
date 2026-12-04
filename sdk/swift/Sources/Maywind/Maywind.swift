@@ -371,7 +371,7 @@ struct Event: Codable, Equatable, Sendable {
 	var currency: String?
 	var fields: [String: MaywindField]?
 	var detail: String?
-	// The install's event counter, set when the event is queued and kept when it is saved and resent.
+	// The event's number within its session, set when the event is queued and kept when it is saved and resent.
 	var n: Int64?
 	var ts: Int64 = 0
 	// The session and version it happened in: kept in the queue, left out of what is sent.

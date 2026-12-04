@@ -80,6 +80,8 @@ become individual spaces, and the result is cut to 4000 Unicode scalars. Missing
 Errors are saved immediately. For example: `Maywind.error("Boss crashed", "critical", {}, stack_text)`.
 GDScript has no hook for script errors, so this port has no automatic error capture.
 
+Before queueing, the message and detail lose URL query strings and fragments, and home-folder names become `~`; the Worker does the same again. Errors with the same message and first frame of your own code share a fingerprint in the admin.
+
 ## Remote config and A/B tests
 
 ```gdscript
@@ -117,6 +119,7 @@ Maywind.is_opted_out()
   seconds while the game is in front the SDK samples `OS.get_static_memory_usage()` by itself: that is Godot's own
   allocations only, and it reads 0 in release exports, so a release game should call `memory(mb)` itself. `memory =
   false` in the start options turns the sampling off.
+- **Event numbers.** Each queued event gets `n`, its number within its session (0, then +1), kept when it is saved and sent again, so the Worker stores a resent batch once. The batch's `sdk` is `godot/<version>`.
 - **Storage.** Files in the data folder (IndexedDB on the web): `mw_q`, `mw_id`, `mw_cfg`, `mw_off`, `mw_ab`, each
   written through a temporary file.
 - **Platform.** The OS from `OS.get_name()`; on a web export, from the browser (`web_windows`, `web_macos` and the

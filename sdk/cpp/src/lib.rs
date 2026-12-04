@@ -95,8 +95,6 @@ fn give(s: &str, out: *mut c_char, cap: usize) -> usize {
 	need
 }
 
-/// 0: started (or already running). 1: key or version missing. 2: no data_dir on an OS that needs one (Android).
-/// 3: the data folder could not be made.
 /// What maywind_init starts with, including what maywind_set_auto_memory said before it.
 fn start_options(key: String, version: String, endpoint: Option<String>, data_dir: Option<String>) -> Options {
 	let mut o = Options::new(key, version);
@@ -108,6 +106,8 @@ fn start_options(key: String, version: String, endpoint: Option<String>, data_di
 	o
 }
 
+/// 0: started (or already running). 1: key or version missing. 2: no data_dir on an OS that needs one (Android).
+/// 3: the data folder could not be made.
 #[unsafe(no_mangle)]
 pub extern "C" fn maywind_init(
 	key: *const c_char,

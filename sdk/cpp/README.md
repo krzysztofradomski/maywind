@@ -81,6 +81,8 @@ opt-out, skips busy SDK locks and tolerates failed writes; it does not send sync
 across the C boundary: `maywind_capture_panics` covers Rust panics inside the maywind library only, not C++ exceptions,
 signals or native crashes. The previous hook keeps its own behavior, including terminating the process.
 
+Before queueing, the message and detail lose URL query strings and fragments, and home-folder names become `~`; the Worker does the same again. Errors with the same message and first frame of your own code share a fingerprint in the admin.
+
 ## Event fields
 
 Each C++ event call takes an optional `const maywind::Fields*` (defaults to `nullptr`); `error` takes detail after it:
@@ -138,6 +140,8 @@ maywind::flush();    // send now and wait for the replies
 maywind::opt_out(true); // stop sending and drop the queue, remembered; opt_out(false) starts again
 maywind::is_opted_out();
 ```
+
+Each queued event gets `n`, its number within its session (0, then +1), so a batch sent again is stored once. Batches say `cpp/<this library's version>`, which the Health card on the Setup page shows. A process that forks after `init` shares its parent's session: call `init` after forking.
 
 Sending, storage, retries and platform detection are the Rust SDK's: see [its README](../rust/README.md#what-it-does-by-itself).
 

@@ -34,6 +34,26 @@ _Avoid_: level (a game may call its stages levels; Maywind does not)
 An event whose name the game chooses, with an optional number attached.
 _Avoid_: design event, action
 
+**Field**:
+A named value attached to an event: text, a number or true/false. An event carries up to 16, and text is cut to 100 characters.
+_Avoid_: property, attribute, parameter, tag
+
+**Error detail**:
+The stack trace or other text that comes with an error's message, up to 4000 characters. Query strings in URLs and home-folder names are removed before it is stored.
+_Avoid_: stack, trace, payload
+
+**Fingerprint**:
+A short code the Worker computes from an error's message and the first frame of the game's own code, so the same bug groups together across builds and players.
+_Avoid_: hash, signature, error id
+
+**Sequence number**:
+An event's number within its session: 0 for the first, then up by 1 (`n` on the wire). The Worker stores an event with the same install, session and number once, so a resent batch adds nothing.
+_Avoid_: event counter, event id, install counter
+
+**SDK id**:
+The SDK's name and version, such as `ts/1.0.0`, that every batch carries so the Setup page can show which builds a game runs.
+_Avoid_: user agent, client version (the game's own version is separate)
+
 **Platform**:
 The OS an install runs on: ios, android, windows, macos, linux, tvos, visionos, or other. The SDK detects it; an iPad
 game installed on a Mac is macos, an iPad's Safari is ios.
@@ -64,6 +84,10 @@ _Avoid_: total (only some headlines are sums), summary number
 **Finding**:
 A sentence the Overview writes about what changed or where players stop, linking to the dashboard behind it.
 _Avoid_: insight, alert
+
+**Integration health**:
+What the Setup page shows about a game's connection: what has arrived and when, the batches that were refused with the reason and a fix, the SDKs and versions seen, and the latest events.
+_Avoid_: diagnostics, status page, debug view
 
 **Funnel**:
 For installs first seen in the period, how many reached each stage, in the game's own stage order.

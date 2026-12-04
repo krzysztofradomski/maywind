@@ -87,6 +87,8 @@ the name and reason form the message, with `callStackSymbols` as detail. It inst
 waits up to two seconds to flush, then calls the previous handler. This covers NSException, not Swift errors,
 `fatalError`, traps or signals. It is unavailable on platforms without NSException.
 
+Before queueing, the message and detail lose URL query strings and fragments, and home-folder names become `~`; the Worker does the same again. Errors with the same message and first frame of your own code share a fingerprint in the admin.
+
 ## Remote config and A/B tests
 
 ```swift
@@ -122,6 +124,7 @@ Maywind.isOptedOut()
   memory as `memory_mb`; every 60 seconds while the game is in front the SDK samples the app's footprint
   (`task_info`, `phys_footprint`) by itself. `memory: false` in `start` turns the sampling off. Call `memory(mb)`
   occasionally (for example per level), not every frame.
+- **Event numbers.** Each queued event gets `n`, its number within its session (0, then +1), kept when it is saved and sent again, so the Worker stores a resent batch once. The batch's `sdk` is `swift/<version>`.
 - **Storage.** Files in the data folder: `mw_q` (the queue), `mw_id` (the install id), `mw_cfg` (the cached config),
   `mw_off` (opted out) and `mw_ab` (the variants last reported), each written atomically. No `UserDefaults`.
 - **Platform.** Where it runs, not what it was built for: `ios` on iPhone and iPad (and an iPad app running as it is

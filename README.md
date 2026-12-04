@@ -13,6 +13,8 @@ It is one Cloudflare Worker with a D1 (SQLite) database. One deployment serves e
 
 **Privacy.** Each install gets a random id that is not tied to a device or a person. Maywind stores no IP addresses and no user agents. It stores a two-letter country code that Cloudflare derives at the edge. Workers invocation logs and traces are off, because they record request metadata. Players can opt out from inside your game.
 
+Error text comes from the game, so it is cleaned before it is stored, by the SDK and again by the Worker. In an error's message and its detail, URL query strings and fragments are cut off (`https://x.test/a?token=1` becomes `https://x.test/a`), home-folder names become `~` (`/Users/ana/game.ts` becomes `~/game.ts`; the same for `/home/` and `C:\Users\ana\`), and control characters are stripped (detail keeps its newlines and tabs). A message is cut to 300 characters and detail to 4000; a message that was one long token and could not be cleaned is stored as "Message too long to keep". The samples of refused events that the Setup page shows are cleaned the same way. Keep personal data out of field values and error text anyway: cleaning finds paths and URLs, not names.
+
 ## Use the SDK
 
 The TypeScript SDK in short; its full docs, and what every SDK shares, are in [sdk/README.md](sdk/README.md).
@@ -33,7 +35,8 @@ maywind.purchase("coin_pack", 1.99, "USD"); // real money
 maywind.earn("coins", 50, "level_reward"); // in-game currency in
 maywind.spend("coins", 200, "powerup"); // and out
 maywind.ad("level_end", "show", { network: "admob", revenue: 0.01 });
-maywind.error("Boss fight crashed"); // severity: info | warning | error | critical
+maywind.error("Boss fight crashed", "critical", { stage: 3 }, err.stack); // severity, fields and a stack trace are optional
+maywind.playable(); // call once the game can be played: sends the time since init, as the `boot` measurement
 
 const speed = maywind.config("level6_wind_speed", 1); // remote config, with a fallback
 maywind.onConfig(() => applySettings()); // called when fresh values arrive
@@ -42,11 +45,15 @@ maywind.variant("level6_difficulty"); // "control" | "easier" | null
 maywind.optOut(true); // stops sending and deletes queued events; remembered
 ```
 
+**Fields.** `progress`, `design`, `purchase`, `earn`, `spend`, `ad` and `error` take an optional last argument of named values: `maywind.design("shop:open", undefined, { hero: "mage", stage: 3, boss: false })`. An event carries up to 16; a value is text, a finite number or true/false. The SDK drops an event whose fields break the rules, and cuts text to 100 characters.
+
+**Errors are caught for you.** In a browser, `init` reports uncaught errors and unhandled promise rejections, with their stack, at most 10 a minute. It leaves the browser's own handling alone and respects `optOut`. The opaque cross-origin "Script error.", which says nothing, is ignored. Turn this off with `init({ ..., errors: false })`; `error(...)` calls always work. Errors with the same message and the same first line of your own code share a fingerprint, so one bug counts once however many players hit it.
+
 **Where it runs is detected.** The platform is the OS (`ios`, `android`, `windows`, `macos`, `linux`, `tvos`, `visionos` or `other`) and the runtime is `browser` or `app` (Electron, Capacitor and Tauri builds are apps). An iPad's Safari counts as `ios`. Only the one word is sent; the Worker never sees the user agent.
 
 **Performance is measured for you.** In a browser, the SDK also records how fast the game loaded (time to first byte, first and largest contentful paint, page load), how it responded (interaction delay, layout shift) and how smoothly it ran (frame rate, share of slow frames), and sends them when the page is hidden. They appear on the Performance dashboard, timings as the 75th percentile. A browser that cannot measure one of them sends the rest. Turn it off with `init({ ..., performance: false })`.
 
-Sessions start on `init` and after the game has been in the background for more than 5 minutes. Events are queued in `localStorage`, sent every 10 seconds and when the page is hidden or closed, and kept for retry while offline (up to 500 events). Remote config is cached, so the last known values work offline. An event the server would refuse (a zero or negative `earn`, a currency that is not three letters, an empty error message, a name with spaces) is dropped by the SDK with a console warning, so it cannot take the rest of its batch with it. If the server refuses a batch anyway (wrong key, a version string with spaces), the SDK logs the reason once.
+Sessions start on `init` and after the game has been in the background for more than 5 minutes. Events are queued in `localStorage`, sent every 10 seconds and when the page is hidden or closed, and kept for retry while offline (up to 500 events). Remote config is cached, so the last known values work offline. An event the server would refuse (a zero or negative `earn`, a currency that is not three letters, an empty error message, a name with spaces) is dropped by the SDK with a console warning, so it cannot take the rest of its batch with it. If the server refuses a batch anyway (wrong key, a version string with spaces), the SDK logs the reason once. The Health card on the Setup page shows what was refused and why ([Integration health](#integration-health)).
 
 **Choose the event address once.** Every shipped build sends to it, so it is permanent. Avoid `analytics`, `telemetry` or `track` in the hostname: ad blockers drop requests that contain them.
 
@@ -304,6 +311,8 @@ Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm r
 | `upgrade.test.ts`                               | A deployment from before accounts keeps working after the newer migrations                                                        |
 | `openapi.test.ts`                               | The OpenAPI reference matches the routes, parameters and authentication                                                           |
 | `sdk.test.ts`                                   | The built SDK in a pretend browser                                                                                                |
+| `sdk-capture.test.ts`                           | The SDK's automatic error capture: uncaught errors, rejections, the rate limit, `errors: false` and opt-out                       |
+| `fingerprint.test.ts`                           | Error fingerprints: the same bug groups across builds, players and platforms (JavaScript, Rust and Apple stacks)                  |
 | `contract.test.ts`                              | `sdk/contract.json` is up to date, its cases are the TS SDK's answers, and every SDK's API test calls every call it should        |
 | `admin.test.ts`                                 | The admin app's helpers and built-in dashboards                                                                                   |
 | `site.test.ts`                                  | The landing page                                                                                                                  |
@@ -363,20 +372,56 @@ Installed with pnpm, with these rules in `pnpm-workspace.yaml`: a release is not
 	"runtime": "browser",
 	"version": "1.0.0",
 	"ab": { "level6_difficulty": "easier" },
+	"sdk": "ts/1.0.0",
 	"events": [
-		{ "type": "progress", "name": "level-1", "status": "complete", "value": 1200, "ts": 1796255148036 },
-		{ "type": "business", "name": "coin_pack", "value": 1.99, "currency": "USD", "ts": 1796255149036 }
+		{
+			"type": "progress",
+			"name": "level-1",
+			"status": "complete",
+			"value": 1200,
+			"fields": { "hero": "mage" },
+			"n": 0,
+			"ts": 1796255148036
+		},
+		{ "type": "business", "name": "coin_pack", "value": 1.99, "currency": "USD", "n": 1, "ts": 1796255149036 },
+		{
+			"type": "error",
+			"name": "Boss fight crashed",
+			"status": "critical",
+			"detail": "at spawn (game.js:1:2)",
+			"n": 2,
+			"ts": 1796255150036
+		}
 	]
 }
 ```
 
 `platform` is the OS (`ios`, `android`, `windows`, `macos`, `linux`, `tvos`, `visionos` or `other`) and `runtime` is `browser` or `app`; the SDKs detect both.
 
-Types: `session_start`, `session_end`, `progress`, `design`, `business`, `resource`, `ad`, `error`, `perf` (a measurement: `name` such as `lcp` or `fps`, and a `value`). Up to 100 events per batch; timestamps up to 30 days old are accepted. Any invalid event rejects the whole batch with `400`, so the SDK checks names before queueing. Each event may carry `n`, its number within its session (a non-negative safe integer, 0 for the first event of a session): the Worker stores an event with the same install, session and `n` once, so a batch resent after a lost response adds nothing. Events without `n` are always stored.
+Types: `session_start`, `session_end`, `progress`, `design`, `business`, `resource`, `ad`, `error`, `perf` (a measurement: `name` such as `lcp` or `fps`, and a `value`). Up to 100 events per batch; timestamps up to 30 days old are accepted. Any invalid event rejects the whole batch with `400`, so the SDK checks names before queueing. Each event may carry:
+
+- `n`, its number within its session: 0 for the first event of a session, then up by 1 for each event (a non-negative safe integer). The Worker stores an event with the same install, session and `n` once, so a batch resent after a lost response adds nothing. Every process, tab and window has its own session, so two of them never collide. Events without `n` are always stored.
+- `fields`, up to 16 named values (names follow the event-name rule; a value is text, a finite number or true/false). Text is cut to 100 characters.
+- `detail`, on an `error` only: a stack trace as text, up to 4000 characters. The Worker groups errors by a fingerprint of the message and the first frame of the game's own code.
+
+A batch may carry `sdk`, which SDK and version sent it, such as `ts/1.0.0`, `rust/1.0.0`, `swift/1.0.0`, `godot/0.1.0` or `cpp/1.0.0`. A malformed value is ignored.
+
+**The key goes in the address too.** `POST /v1/e?k=<key>` looks the key up and rate-limits it before the body is read. A request with `?k=` may be up to 4 MiB (4,194,304 bytes); one without it (older builds) may be up to 1 MiB (1,048,576 bytes), because its key is only known after the body is read. If both are sent, they must match. The remote config request is `GET /v1/c?k=<key>&i=<install>&p=<platform>&r=<runtime>&v=<version>`: the key, the install id, the platform, the runtime and the game's version, URL-encoded, in this order.
+
+### Integration health
+
+The Setup page has a Health card for each game, closed until you open it. While it is open and the tab is visible it refreshes every 5 seconds; closed or hidden, it asks for nothing. It shows:
+
+- **A checklist** of what has arrived and when it was last seen: events, sessions, progress, purchases, errors, and the SDK and version.
+- **Turned away, last 7 days.** Every batch Maywind refused, counted by reason, with the day of the latest one, a sentence on how to fix it and a cleaned sample of what was sent. Refusals that belong to no game, such as an unknown key, are not shown. A burst of "rate limited" is written at most once a minute.
+- **SDK versions.** Which SDKs and versions sent batches, how many and when last, and a note when a TypeScript SDK is older than the one this deployment serves.
+- **Event inspector.** The last events as they arrived: time, type, name, status, value, fields, detail, platform and version.
+
+The counts are kept per day and per reason. The public demo game is left as it was loaded.
 
 ### Known limits
 
-- Two tabs of one game share one saved queue and overwrite each other's copy of it, so an event one tab had queued but not sent can be lost. A batch both tabs send is stored once.
+- Two tabs of one game share one saved queue, and each overwrites the other's copy of it, so an event one tab queued but had not yet sent can be lost.
 - A game runs at most 10 A/B tests at once.
 - Revenue is summed per currency and dashboards show your most used one. There is no currency conversion.
 - A/B results use a two-proportion z-test against the first variant and need at least 30 installs per group.

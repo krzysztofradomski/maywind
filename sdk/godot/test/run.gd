@@ -61,7 +61,7 @@ func _run() -> void:
 	await _query_requests()
 	_test("every kind of event is sent in one batch with where it ran")
 	await _sends()
-	_test("every event carries the install's counter, which continues after a restart")
+	_test("every event carries its number within the session, which starts again with a new session")
 	await _counter()
 	_test("an event the server would refuse is dropped before it is queued")
 	await _drops()
