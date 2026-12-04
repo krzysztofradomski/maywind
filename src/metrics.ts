@@ -1,6 +1,6 @@
 // Runs the metrics in catalogue.ts. Every read goes through projectQuery, so it is scoped to one project.
 
-import { EVENT_TYPES, TS_SDK_VERSION } from "../sdk/wire.ts";
+import { EVENT_TYPES, NAME, TS_SDK_VERSION } from "../sdk/wire.ts";
 import { DIM_LABEL, type Dim, MAX_HOURLY_DAYS, METRIC, SEGMENTS, type Unit } from "./catalogue.ts";
 import { projectQuery, today } from "./db.ts";
 import {
@@ -36,6 +36,8 @@ export type Ctx = {
 	funnel?: FunnelDef | null;
 	/** The events retention counts from and back to (checked matchers: see checkMatcher). Only event_retention reads it. */
 	retention?: { start: Matcher; back: Matcher } | null;
+	/** The name of a numeric event field (checked against NAME by runMetric). Only field_value_dist reads it. */
+	field?: string | null;
 	memo?: Map<string, Promise<unknown[]>>;
 };
 
@@ -68,7 +70,19 @@ export type TableResult = {
 	rows: Record<string, string | number | null>[];
 	note?: string;
 };
-export type Result = SeriesResult | CurveResult | CohortResult | TableResult;
+/** How values spread: bars of equal width (linear) or equal ratio (log) between the 1st and 99th percentile. */
+export type HistogramResult = {
+	kind: "histogram";
+	unit: Unit;
+	bins: { from: number; to: number; n: number }[];
+	median: number | null;
+	p90: number | null;
+	/** How many values there are (all of them, even when only HISTOGRAM_ROW_LIMIT feed the bins). */
+	n: number;
+	scale: "linear" | "log";
+	note?: string;
+};
+export type Result = SeriesResult | CurveResult | CohortResult | TableResult | HistogramResult;
 
 export class MetricError extends Error {}
 
@@ -684,6 +698,132 @@ const perfAverage = async (c: Ctx, name: string, unit: Unit) =>
 		await evDaily(c, "COUNT(*)", `type = 'perf' AND name = '${name}'`),
 	);
 
+// --- distributions
+
+/** The most values a histogram sorts. Past it the bins and percentiles use the first this many, and say so. */
+export const HISTOGRAM_ROW_LIMIT = 200_000;
+const BINS = 20;
+// A log scale when the 99th percentile is over this many times the 1st (and the 1st is above zero).
+const LOG_RATIO = 50;
+// Bin edges are shown to 4 significant digits; the counts use the exact edges.
+const edge = (v: number) => Number(v.toPrecision(4));
+
+/** The spread of the values `valuesSql` selects (one numeric column named v, read from f and bounded to the period by
+ *  the caller): the count, the median and 90th percentile, and 20 bins between the 1st and 99th percentile, with the
+ *  values outside counted in the first and last bin. Percentiles are nearest-rank, read with ORDER BY v LIMIT 1 OFFSET k. */
+export async function histogram(
+	c: Ctx,
+	unit: Unit,
+	valuesSql: string,
+	more: Record<string, unknown> = {},
+	rows = HISTOGRAM_ROW_LIMIT,
+): Promise<HistogramResult> {
+	// s is what the bins and percentiles read: at most `rows` of the values. k counts them (n) and all of them (total).
+	const base = `, vals AS MATERIALIZED (${valuesSql}), s AS MATERIALIZED (SELECT v FROM vals LIMIT :hist_rows),
+     k AS (SELECT (SELECT COUNT(*) FROM vals) AS total, COUNT(*) AS n FROM s)`;
+	const at = (percent: number) =>
+		`(SELECT v FROM s ORDER BY v LIMIT 1 OFFSET (SELECT (n * ${percent} + 99) / 100 - 1 FROM k))`;
+	const [stats] = await q<Record<"total" | "n" | "p1" | "p99" | "median" | "p90", number | null>>(
+		c,
+		`${base} SELECT total, n, ${at(1)} AS p1, ${at(99)} AS p99, ${at(50)} AS median, ${at(90)} AS p90 FROM k`,
+		{ ...more, hist_rows: rows },
+	);
+	const total = Number(stats?.total ?? 0);
+	if (!total || stats?.p1 == null || stats.p99 == null)
+		return { kind: "histogram", unit, bins: [], median: null, p90: null, n: 0, scale: "linear" };
+	const lo = Number(stats.p1),
+		hi = Number(stats.p99),
+		used = Number(stats.n);
+	const head = {
+		kind: "histogram" as const,
+		unit,
+		median: round(Number(stats.median), unit),
+		p90: round(Number(stats.p90), unit),
+		n: total,
+		...(used < total
+			? {
+					note: `Bars and percentiles use the first ${used.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} values.`,
+				}
+			: {}),
+	};
+	if (hi <= lo) return { ...head, bins: [{ from: edge(lo), to: edge(hi), n: used }], scale: "linear" };
+	const log = lo > 0 && hi / lo > LOG_RATIO;
+	const edges = Array.from({ length: BINS + 1 }, (_, i) =>
+		log ? lo * (hi / lo) ** (i / BINS) : lo + ((hi - lo) * i) / BINS,
+	);
+	edges[0] = lo;
+	edges[BINS] = hi;
+	// A value's bin is found by walking the inner edges, so SQLite needs no ln or floor. The edges are numbers of ours,
+	// bound by name like every other value. GROUP BY 1: the position, as ev has columns of many names.
+	const inner = edges.slice(1, BINS);
+	const counts = await q<{ bin: number; n: number }>(
+		c,
+		`${base} SELECT CASE ${inner.map((_, i) => `WHEN v < :hist_e${i} THEN ${i}`).join(" ")} ELSE ${BINS - 1} END AS bin, COUNT(*) AS n
+     FROM s GROUP BY 1`,
+		{ ...more, hist_rows: rows, ...Object.fromEntries(inner.map((e, i) => [`hist_e${i}`, e])) },
+	);
+	const n = Array<number>(BINS).fill(0);
+	for (const r of counts) n[Number(r.bin)] = Number(r.n);
+	return {
+		...head,
+		bins: n.map((count, i) => ({ from: edge(edges[i]), to: edge(edges[i + 1]), n: count })),
+		scale: log ? "log" : "linear",
+	};
+}
+
+const IN_PERIOD = "day BETWEEN :from AND :to";
+// A session's length in seconds, from its first event to its last.
+const SESSION_SECONDS = "(MAX(ts) - MIN(ts)) / 1000.0";
+
+const sessionLengths = (c: Ctx) =>
+	histogram(c, "seconds", `SELECT ${SESSION_SECONDS} AS v FROM f WHERE ${IN_PERIOD} GROUP BY session_id`);
+const sessionsPerInstall = (c: Ctx) =>
+	histogram(c, "count", `SELECT COUNT(DISTINCT session_id) AS v FROM f WHERE ${IN_PERIOD} GROUP BY install_id`);
+const playtimePerInstall = (c: Ctx) =>
+	histogram(
+		c,
+		"seconds",
+		`SELECT SUM(len) AS v FROM (SELECT install_id, ${SESSION_SECONDS} AS len FROM f WHERE ${IN_PERIOD} GROUP BY session_id) GROUP BY install_id`,
+	);
+// One currency's amounts, the main one as revenue picks it: never several currencies added together.
+const spendPerPayer = async (c: Ctx) =>
+	histogram(
+		c,
+		"money",
+		`SELECT SUM(value) AS v FROM f WHERE type = 'business' AND currency = :cur AND ${IN_PERIOD} GROUP BY install_id`,
+		{ cur: await mainCurrency(c) },
+	);
+// One count for each install and stage (progress start events), narrowed to a stage or a prefix with event.
+const attemptsPerStage = (c: Ctx) => {
+	const nf = nameFilter(c);
+	return histogram(
+		c,
+		"count",
+		`SELECT COUNT(*) AS v FROM f WHERE type = 'progress' AND status = 'start' AND ${IN_PERIOD}${nf.sql} GROUP BY install_id, name`,
+		nf.values,
+	);
+};
+const eventValues = (c: Ctx) => {
+	const nf = nameFilter(c);
+	return histogram(
+		c,
+		"number",
+		`SELECT value AS v FROM f WHERE type = 'design' AND value IS NOT NULL AND ${IN_PERIOD}${nf.sql}`,
+		nf.values,
+	);
+};
+// The field's name is checked in runMetric, and its json path is a bound value ($."key", quoted so a dotted name is one
+// key). Only numbers count: json_type says whether a field is a number, a text or absent.
+const fieldValues = (c: Ctx) => {
+	const nf = nameFilter(c);
+	return histogram(
+		c,
+		"number",
+		`SELECT json_extract(fields, :hist_path) AS v FROM f WHERE fields IS NOT NULL AND json_type(fields, :hist_path) IN ('integer', 'real') AND ${IN_PERIOD}${nf.sql}`,
+		{ ...nf.values, hist_path: `$."${c.field}"` },
+	);
+};
+
 // --- the metrics
 
 const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
@@ -880,6 +1020,13 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
 		toSeries(c, "count", await evDaily(c, "COUNT(DISTINCT install_id)", "type = 'design'", true), {
 			total: "avg per day",
 		}),
+	session_length_dist: sessionLengths,
+	sessions_per_install_dist: sessionsPerInstall,
+	playtime_per_install_dist: playtimePerInstall,
+	spend_per_payer_dist: spendPerPayer,
+	attempts_per_stage_dist: attemptsPerStage,
+	event_value_dist: eventValues,
+	field_value_dist: fieldValues,
 	event_value: async (c) =>
 		toSeries(c, "number", await evDaily(c, "SUM(value)", "type = 'design' AND value IS NOT NULL", true), {
 			total: "total",
@@ -972,6 +1119,10 @@ export async function runMetric(c: Ctx, metric: string): Promise<Result> {
 	if (def.needs === "retention" && !c.retention)
 		throw new MetricError(
 			`${def.title} needs a start and a return event: send start=<an event matcher as JSON> and back=<another>, like start={"type":"design","name":"tutorial_done"}&back={"type":"session_start"}.`,
+		);
+	if (def.needs === "field" && !(c.field && NAME.test(c.field)))
+		throw new MetricError(
+			`${def.title} needs the name of a numeric event field: send field=<a field name>, up to 64 letters, digits or . _ : / -.`,
 		);
 	if (def.event === "custom" && def.kind === "series" && !c.event && c.dim !== "name")
 		c = { ...c, dim: c.dim ?? "name" };

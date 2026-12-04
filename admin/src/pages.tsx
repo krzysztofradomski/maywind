@@ -282,9 +282,12 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 	const [spec, setSpec] = useState<WidgetSpec | null>(null);
 	const def = spec ? METRIC[spec.metric] : null;
 	// A metric that needs a saved definition (the custom funnel) lives on its own page: a widget can't hold one yet.
-	// Retention from an event needs two events, which a widget does hold (start and back).
+	// Retention from an event needs two events, which a widget does hold (start and back). A field's name it doesn't yet.
 	const found = METRICS.filter(
-		(m) => m.needs !== "funnel" && `${m.title} ${m.group} ${m.about}`.toLowerCase().includes(search.toLowerCase()),
+		(m) =>
+			m.needs !== "funnel" &&
+			m.needs !== "field" &&
+			`${m.title} ${m.group} ${m.about}`.toLowerCase().includes(search.toLowerCase()),
 	);
 	return (
 		<div class="drawer" role="dialog" aria-label="Add a chart">

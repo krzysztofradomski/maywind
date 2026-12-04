@@ -10,6 +10,9 @@ import {
 	customFunnel,
 	type Filters,
 	type HealthReport,
+	HISTOGRAM_ROW_LIMIT,
+	type HistogramResult,
+	histogram,
 	type Insight,
 	LAST_EVENT_SQL,
 	type live,
@@ -77,6 +80,7 @@ test("the demo game seeds and every metric runs with every breakdown", async () 
 				...(dim ? { dim } : {}),
 				...(m.event === "custom" ? { event: "shop:*" } : {}),
 				...(m.needs === "funnel" ? { funnel: "loop" } : {}),
+				...(m.needs === "field" ? { field: "score" } : {}),
 				...(m.needs === "retention" ? { start: JSON.stringify(TUTORIAL), back: JSON.stringify(LAUNCH) } : {}),
 			});
 			const res = await api<SeriesResult>(`/games/demo/metrics/${m.id}?${qs}`);
@@ -104,6 +108,7 @@ test("the demo game seeds and every metric runs with every breakdown", async () 
 					dim: dim ?? null,
 					event: m.event === "custom" ? "shop:*" : null,
 					funnel: m.needs === "funnel" ? loop : null,
+					field: m.needs === "field" ? "score" : null,
 					retention: m.needs === "retention" ? { start: TUTORIAL, back: LAUNCH } : null,
 					segment,
 				},
@@ -904,4 +909,178 @@ test("every hourly metric runs by the hour with every breakdown", async () => {
 	const revenue = await hourly(id, "revenue", { from: day, to: day });
 	assert.equal(revenue.series[0].values[3], 2.5);
 	assert.equal(revenue.total, 2.5);
+});
+
+// --- distributions
+
+const spread = (g: { id: string; key: string }, metric: string, more: Record<string, unknown> = {}) =>
+	runMetric({ db: env.DB, id: g.id, f: month, ...more }, metric) as Promise<HistogramResult>;
+const sum = (h: HistogramResult) => h.bins.reduce((n, b) => n + b.n, 0);
+
+test("session lengths 10..109 s give 20 linear bins summing to 100", async () => {
+	const g = await newGame("Session lengths");
+	const t = now - HOUR;
+	for (let i = 10; i < 110; i++) await play(g.key, `install-s${i}`, [open(t), buy(t + i * 1000)]);
+	const h = await spread(g, "session_length_dist");
+	assert.equal(h.kind, "histogram");
+	assert.equal(h.unit, "seconds");
+	assert.equal(h.scale, "linear");
+	assert.equal(h.n, 100);
+	assert.equal(h.bins.length, 20);
+	assert.equal(sum(h), 100, "values outside the 1st and 99th percentile land in the first and last bin");
+	assert.equal(h.bins[0].from, 10);
+	assert.equal(h.bins[19].to, 108);
+	assert.equal(h.median, 59);
+	assert.equal(h.p90, 99);
+	for (let i = 1; i < 20; i++) assert.equal(h.bins[i].from, h.bins[i - 1].to, "the bins touch");
+});
+
+test("spend 0.99..99.99 uses log bins", async () => {
+	const g = await newGame("Spend");
+	const t = now - HOUR;
+	for (let i = 0; i < 100; i++)
+		await play(g.key, `install-p${i}`, [{ type: "business", value: 0.99 + i, currency: "USD", name: "pack", ts: t }]);
+	// A second currency with bigger numbers must not leak in: the distribution is of the main currency.
+	await play(g.key, "install-eur", [{ type: "business", value: 5, currency: "EUR", name: "pack", ts: t }]);
+	const h = await spread(g, "spend_per_payer_dist");
+	assert.equal(h.unit, "money");
+	assert.equal(h.scale, "log");
+	assert.equal(h.n, 100);
+	assert.equal(h.bins.length, 20);
+	assert.equal(sum(h), 100);
+	const widths = h.bins.map((b) => b.to / b.from);
+	assert.ok(
+		widths.every((w) => Math.abs(w - widths[0]) < 0.05),
+		"each log bin spans the same ratio",
+	);
+	assert.equal(h.median, 49.99);
+	assert.equal((await spread(g, "spend_per_payer_dist", { event: "EUR" })).n, 1, "a currency can be asked for");
+});
+
+test("no data gives n 0 and no bins", async () => {
+	const g = await newGame("Nothing");
+	for (const m of [
+		"session_length_dist",
+		"sessions_per_install_dist",
+		"playtime_per_install_dist",
+		"spend_per_payer_dist",
+	])
+		assert.deepEqual(
+			await spread(g, m),
+			{ kind: "histogram", unit: (await spread(g, m)).unit, bins: [], median: null, p90: null, n: 0, scale: "linear" },
+			m,
+		);
+	assert.equal((await spread(g, "field_value_dist", { field: "score" })).n, 0);
+	const none: Record<string, unknown> = { segment: { match: "all", rules: [{ kind: "spent", op: ">=", amount: 0 }] } };
+	assert.equal((await spread(g, "event_value_dist", { event: "shop:*", ...none })).n, 0);
+});
+
+test("installs' sessions, playtime and stage attempts are counted per install, inside the period", async () => {
+	const g = await newGame("Per install");
+	const t = now - HOUR;
+	const old = now - 40 * 24 * HOUR;
+	await post(batch({ key: g.key, install: "install-a", session: "session-a1", events: [open(t), open(t + 4000)] }));
+	await post(
+		batch({ key: g.key, install: "install-a", session: "session-a2", events: [open(t + 10000), open(t + 16000)] }),
+	);
+	await post(batch({ key: g.key, install: "install-b", session: "session-b1", events: [open(t)] }));
+	await post(
+		batch({ key: g.key, install: "install-b", session: "session-b0", events: [open(old), open(old + 99000)] }),
+	);
+	const sessions = await spread(g, "sessions_per_install_dist");
+	assert.equal(sessions.n, 2);
+	assert.equal(sessions.median, 1, "install b has one session in the period (the old one is out)");
+	assert.equal(sessions.p90, 2);
+	const time = await spread(g, "playtime_per_install_dist");
+	assert.equal(time.n, 2);
+	assert.equal(time.p90, 10, "install a played 4 + 6 seconds");
+	const stage = (name: string, status: string, ts: number) => ({ type: "progress", name, status, ts });
+	await post(
+		batch({
+			key: g.key,
+			install: "install-a",
+			events: [stage("level-1", "start", t), stage("level-1", "start", t + 1), stage("level-2", "start", t + 2)],
+		}),
+	);
+	await post(batch({ key: g.key, install: "install-b", events: [stage("level-1", "start", t)] }));
+	const all = await spread(g, "attempts_per_stage_dist");
+	assert.equal(all.n, 3, "a count for each install and stage");
+	const one = await spread(g, "attempts_per_stage_dist", { event: "level-1" });
+	assert.equal(one.n, 2);
+	assert.equal(one.p90, 2);
+	assert.equal((await spread(g, "attempts_per_stage_dist", { event: "level-*" })).n, 3, "a prefix works");
+});
+
+test("an event's value and a numeric field are read as numbers, and only numbers", async () => {
+	const g = await newGame("Values");
+	const t = now - HOUR;
+	const score = (n: number, fields: Record<string, unknown>, value?: number) => ({
+		type: "design",
+		name: "round:end",
+		ts: t,
+		...(value === undefined ? {} : { value }),
+		fields: { ...fields, score: n },
+	});
+	await play(g.key, "install-1", [score(10, {}, 5), score(20, {}, 7)]);
+	await play(g.key, "install-2", [{ type: "design", name: "round:end", ts: t, fields: { score: "lots", "a.b": 3 } }]);
+	const values = await spread(g, "event_value_dist", { event: "round:end" });
+	assert.equal(values.n, 2, "events without a value are left out");
+	assert.equal(values.median, 5);
+	const field = await spread(g, "field_value_dist", { field: "score" });
+	assert.equal(field.n, 2, "the text 'lots' is not a number");
+	assert.equal(field.p90, 20);
+	assert.equal((await spread(g, "field_value_dist", { field: "a.b" })).n, 1, "a dotted name is one key");
+	assert.equal((await spread(g, "field_value_dist", { field: "nope" })).n, 0);
+	for (const bad of [null, "", 'x"] OR 1=1 --', "a b", "x".repeat(65)])
+		await assert.rejects(
+			spread(g, "field_value_dist", { field: bad }),
+			/field=<a field name>|field name/,
+			`field ${JSON.stringify(bad)}`,
+		);
+	const viaApi = await api<HistogramResult>(`/games/${g.id}/metrics/field_value_dist?field=score`);
+	assert.equal(viaApi.body.n, 2);
+	assert.equal((await api(`/games/${g.id}/metrics/field_value_dist`)).status, 400);
+	assert.equal((await api(`/games/${g.id}/metrics/field_value_dist?field=a%22b`)).status, 400);
+});
+
+test("a segment narrows a distribution", async () => {
+	const g = await newGame("Narrowed");
+	const t = now - HOUR;
+	await play(g.key, "install-pay", [open(t), { type: "business", value: 3, currency: "USD", name: "x", ts: t + 5000 }]);
+	await play(g.key, "install-free", [open(t), open(t + 1000)]);
+	assert.equal((await spread(g, "session_length_dist")).n, 2);
+	const payers = checkSegment({ match: "all", rules: [{ kind: "spent", op: ">=", amount: 0.01 }] });
+	const only = await spread(g, "session_length_dist", { segment: payers });
+	assert.equal(only.n, 1);
+	assert.equal(only.median, 5);
+});
+
+test("a histogram sorts at most HISTOGRAM_ROW_LIMIT values and says so", async () => {
+	const g = await newGame("Many values");
+	const t = now - HOUR;
+	await play(
+		g.key,
+		"install-many",
+		Array.from({ length: 30 }, (_, i) => ({ type: "design", name: "tick", value: i + 1, ts: t })),
+	);
+	assert.equal(HISTOGRAM_ROW_LIMIT, 200_000);
+	const c = { db: env.DB, id: g.id, f: month };
+	const values = "SELECT value AS v FROM f WHERE type = 'design' AND value IS NOT NULL AND day BETWEEN :from AND :to";
+	const whole = await histogram(c, "number", values);
+	assert.equal(whole.n, 30);
+	assert.equal(sum(whole), 30);
+	assert.equal(whole.note, undefined);
+	const cut = await histogram(c, "number", values, {}, 10);
+	assert.equal(cut.n, 30, "the count is the true one");
+	assert.equal(sum(cut), 10, "the bins hold the values used");
+	assert.match(cut.note ?? "", /first 10 of 30 values/);
+});
+
+test("every value equal gives one bin", async () => {
+	const g = await newGame("Same");
+	const t = now - HOUR;
+	for (let i = 0; i < 3; i++) await play(g.key, `install-q${i}`, [open(t), buy(t + 7000)]);
+	const h = await spread(g, "session_length_dist");
+	assert.deepEqual(h.bins, [{ from: 7, to: 7, n: 3 }]);
+	assert.equal(h.median, 7);
 });

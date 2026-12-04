@@ -3,7 +3,7 @@
 
 export type Unit = "count" | "percent" | "seconds" | "ms" | "money" | "number";
 export type Dim = "platform" | "runtime" | "version" | "country" | "name" | "status" | "item";
-type Kind = "series" | "table" | "cohort" | "curve" | "funnel";
+type Kind = "series" | "table" | "cohort" | "curve" | "funnel" | "histogram";
 type Group =
 	| "Engagement"
 	| "Retention"
@@ -26,9 +26,10 @@ export type MetricDef = {
 	event?: "custom" | "currency" | "text"; // needs (custom) or accepts (currency) a name to narrow it; "text" searches messages
 	good?: "up" | "down"; // which direction is good news
 	additive?: boolean; // daily values can be summed across days and across breakdown groups
-	// runs only with a saved funnel (funnel=<id>), or with a start and a return event (start=<matcher>&back=<matcher>):
-	// it has no meaning without them
-	needs?: "funnel" | "retention";
+	// runs only with a saved funnel (funnel=<id>), with a start and a return event (start=<matcher>&back=<matcher>), or
+	// with the name of a numeric event field (field=<name>): it has no meaning without them
+	// a numeric field of the events (field=<name>, see NAME in sdk/wire.ts) joins them
+	needs?: "funnel" | "retention" | "field";
 	// can be charted by the hour (UTC) for ranges of up to 14 days: grain=hour
 	hourly?: true;
 };
@@ -145,6 +146,33 @@ export const METRICS: MetricDef[] = [
 		dims: SEG,
 		good: "up",
 		about: "Total session time that day divided by daily active installs.",
+	},
+	{
+		id: "session_length_dist",
+		title: "Session length spread",
+		group: "Engagement",
+		unit: "seconds",
+		kind: "histogram",
+		about:
+			"How long sessions last, as bars: each bar counts the sessions in a range of lengths. The middle line is the median (half the sessions are shorter) and the tooltip gives the 90th percentile (nine in ten are shorter). An average hides a few very long sessions; this shows them. Time between a session's first and last event.",
+	},
+	{
+		id: "sessions_per_install_dist",
+		title: "Sessions per install spread",
+		group: "Engagement",
+		unit: "count",
+		kind: "histogram",
+		about:
+			"How many sessions each install played in the period, as bars: each bar counts the installs with that many. The median is the typical install; the 90th percentile is the keen one.",
+	},
+	{
+		id: "playtime_per_install_dist",
+		title: "Playtime per install spread",
+		group: "Engagement",
+		unit: "seconds",
+		kind: "histogram",
+		about:
+			"How much time each install spent playing in the period (the length of its sessions added up), as bars of installs.",
 	},
 	{
 		id: "events_total",
@@ -299,6 +327,16 @@ export const METRICS: MetricDef[] = [
 		about:
 			"Completions divided by completions plus fails. A stage far below the others is too hard; far above, perhaps too easy.",
 	},
+	{
+		id: "attempts_per_stage_dist",
+		title: "Attempts per stage spread",
+		group: "Progression",
+		unit: "count",
+		kind: "histogram",
+		event: "custom",
+		about:
+			"How many times an install started a stage, as bars of installs. Pick one stage or a prefix like level-*; with none, each install and stage counts once. A long tail means some players are stuck.",
+	},
 
 	// --- Monetization
 	{
@@ -365,6 +403,16 @@ export const METRICS: MetricDef[] = [
 		dims: SEG,
 		good: "up",
 		about: "Revenue divided by the installs that paid that day.",
+	},
+	{
+		id: "spend_per_payer_dist",
+		title: "Spend per paying install spread",
+		group: "Monetization",
+		unit: "money",
+		kind: "histogram",
+		event: "currency",
+		about:
+			"How much each paying install spent in the period, as bars of installs, in the game's main currency (or the one you pick). Wide bars on the right are the few big spenders; a typical payer is the median.",
 	},
 	{
 		id: "ltv_curve",
@@ -487,6 +535,27 @@ export const METRICS: MetricDef[] = [
 		dims: ["name", ...SEG],
 		event: "custom",
 		about: "Average of the number sent with the custom event.",
+	},
+	{
+		id: "event_value_dist",
+		title: "Event value spread",
+		group: "Custom events",
+		unit: "number",
+		kind: "histogram",
+		event: "custom",
+		about:
+			"The number sent with a custom event (pick one event, or a prefix ending in *), as bars of events: how the values spread, with the median and 90th percentile.",
+	},
+	{
+		id: "field_value_dist",
+		title: "Event field spread",
+		group: "Custom events",
+		unit: "number",
+		kind: "histogram",
+		event: "custom",
+		needs: "field",
+		about:
+			"A numeric field sent with events (for example score), as bars of events. Needs the field's name; events where the field is text or missing are left out. Pick one event or a prefix ending in * to narrow it.",
 	},
 	{
 		id: "top_events",

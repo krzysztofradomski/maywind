@@ -2,7 +2,18 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addDays, bucketLabel, bucketTitle, dayLabel, fmt, hourlyGrain, query, range } from "../../admin/src/lib.ts";
+import {
+	addDays,
+	along,
+	type Bins,
+	bucketLabel,
+	bucketTitle,
+	dayLabel,
+	fmt,
+	hourlyGrain,
+	query,
+	range,
+} from "../../admin/src/lib.ts";
 import { OVERVIEW, PRESETS } from "../../admin/src/presets.ts";
 import { METRIC } from "../../src/catalogue.ts";
 
@@ -124,4 +135,42 @@ test("the hour switch applies only to ranges of 14 days or less and to metrics f
 	assert.equal(hourlyGrain(f, METRIC.d1), undefined, "retention is per day");
 	assert.equal(hourlyGrain({ ...f, grain: "day" }, METRIC.dau), undefined);
 	assert.equal(hourlyGrain({ ...f, grain: undefined }, METRIC.dau), undefined);
+});
+
+test("a histogram's median line sits inside the bar that holds it, by the scale of the bars", () => {
+	const bins = (scale: "linear" | "log", edges: number[]): Bins => ({
+		unit: "number",
+		scale,
+		median: null,
+		p90: null,
+		n: 4,
+		bins: edges.slice(1).map((to, i) => ({ from: edges[i], to, n: 1 })),
+	});
+	const linear = bins("linear", [0, 10, 20, 30, 40]);
+	assert.equal(along(linear, 0), 0);
+	assert.equal(along(linear, 15), 0.375, "half way through the second of four bars");
+	assert.equal(along(linear, 40), 1, "the last edge closes the last bar");
+	assert.equal(along(linear, 99), 1, "a value past the bars stays on the chart");
+	assert.equal(along(linear, -5), 0, "and so does one before them");
+	const log = bins("log", [1, 10, 100, 1000]);
+	assert.ok(Math.abs(along(log, 31.6227766) - 0.5 / 3 - 1 / 3) < 1e-6, "the middle of the second bar, by ratio");
+	assert.equal(along(bins("linear", [7, 7]), 7), 0.5, "one bar of one value");
+});
+
+test("a histogram metric has no breakdown, and the picker leaves out the one that needs a field's name", () => {
+	const spread = Object.values(METRIC).filter((m) => m.kind === "histogram");
+	assert.deepEqual(spread.map((m) => m.id).sort(), [
+		"attempts_per_stage_dist",
+		"event_value_dist",
+		"field_value_dist",
+		"playtime_per_install_dist",
+		"session_length_dist",
+		"sessions_per_install_dist",
+		"spend_per_payer_dist",
+	]);
+	for (const m of spread) assert.equal(m.dims, undefined, m.id);
+	assert.deepEqual(
+		spread.filter((m) => m.needs === "field").map((m) => m.id),
+		["field_value_dist"],
+	);
 });

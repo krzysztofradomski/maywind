@@ -4,9 +4,19 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { DIM_LABEL, METRIC, type MetricDef, type Unit } from "../../src/catalogue.ts";
 import type { Matcher } from "../../src/segments.ts";
-import { CohortHeatmap, DataTable, type Flag, FunnelStream, type Line, Spark, TimeChart } from "./charts.tsx";
+import {
+	CohortHeatmap,
+	DataTable,
+	type Flag,
+	FunnelStream,
+	Histogram,
+	type Line,
+	Spark,
+	TimeChart,
+} from "./charts.tsx";
 import {
 	addDays,
+	type Bins,
 	copy,
 	csv,
 	entityColor,
@@ -122,9 +132,26 @@ type CohortData = {
 	cohorts: { day: string; size: number; values: (number | null)[] }[];
 	average: (number | null)[];
 };
-type Data = SeriesData | CurveData | TableData | CohortData;
+type HistogramData = Bins & { kind: "histogram"; note?: string };
+type Data = SeriesData | CurveData | TableData | CohortData | HistogramData;
 
 const eventName = (m: Matcher) => m.name ?? (m.type === "session_start" ? "app launch" : `any ${m.type}`);
+
+// A histogram as a table: one row per bar, with the share of all values that fall in it.
+const binTable = (h: HistogramData) => ({
+	columns: [
+		{ key: "range", title: "Range", unit: "text" as const },
+		{ key: "n", title: "Count", unit: "count" as const },
+		{ key: "share", title: "Share", unit: "percent" as const },
+	],
+	rows: h.bins.map(
+		(b): Record<string, string | number | null> => ({
+			range: `${fmt(b.from, h.unit)} to ${fmt(b.to, h.unit)}`,
+			n: b.n,
+			share: h.n ? Math.round((b.n / h.n) * 1000) / 10 : null,
+		}),
+	),
+});
 
 export const widgetTitle = (spec: WidgetSpec, def: MetricDef) =>
 	spec.title ??
@@ -160,6 +187,11 @@ export function VIZ_OPTIONS(def: MetricDef): [string, string][] {
 	if (def.kind === "curve")
 		return [
 			["line", "Line"],
+			["table", "Table"],
+		];
+	if (def.kind === "histogram")
+		return [
+			["histogram", "Bars"],
 			["table", "Table"],
 		];
 	return [[def.kind, def.kind === "cohort" ? "Heatmap" : "Table"]];
@@ -362,6 +394,26 @@ export function Widget({
 				/>
 			);
 		}
+	} else if (data.kind === "histogram") {
+		const table = binTable(data);
+		download = () =>
+			csv(
+				table.columns.map((c) => c.title),
+				table.rows.map((row) => table.columns.map((c) => row[c.key])),
+				spec.metric,
+			);
+		if (!data.n)
+			body = <div class="empty">Nothing recorded for this period{spec.event ? ` for “${spec.event}”` : ""}.</div>;
+		else if (viz === "table") body = <DataTable columns={table.columns} rows={table.rows} currency={currency} />;
+		else {
+			big = (
+				<div class="big">
+					{fmt(data.median, data.unit, currency)}
+					<small>median of {fmt(data.n, "count")}</small>
+				</div>
+			);
+			body = <Histogram data={data} currency={currency} label={title} />;
+		}
 	} else if (data.kind === "cohort") body = <CohortHeatmap data={data} />;
 	else {
 		download = () =>
@@ -378,7 +430,9 @@ export function Widget({
 			);
 	}
 	const canTable =
-		data && (data.kind === "series" || data.kind === "curve" || data.kind === "funnel") && spec.viz !== "table";
+		data &&
+		(data.kind === "series" || data.kind === "curve" || data.kind === "funnel" || data.kind === "histogram") &&
+		spec.viz !== "table";
 
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: dragging reorders tiles; "Move earlier" and "Move later" do it from the keyboard
@@ -466,7 +520,7 @@ export function Widget({
 			</div>
 			{about && <p class="about">{def.about}</p>}
 			<div class={`wbody${stale ? " stale" : ""}`}>{body}</div>
-			{data && data.kind === "series" && data.note && (
+			{data && (data.kind === "series" || data.kind === "histogram") && data.note && (
 				<p class="muted" style={{ fontSize: "12px", marginTop: "6px" }}>
 					{data.note}
 				</p>

@@ -34,6 +34,7 @@ const START: Matcher = { type: "design", name: "shop:open" };
 const needs = (m: MetricDef) => ({
 	event: m.event === "custom" ? "shop:*" : null,
 	funnel: m.needs === "funnel" ? SHOP : null,
+	field: m.needs === "field" ? "score" : null,
 	retention: m.needs === "retention" ? { start: START, back: { type: "session_start" } satisfies Matcher } : null,
 });
 const lastDau = async (id: string, segment: SegmentDef | null, f = period) =>

@@ -366,3 +366,22 @@ export function csv(columns: string[], rows: (string | number | null)[][], name:
 // browsers when something already has the focus, which is always the case after a click opened the field.
 export const focusNow = (el: HTMLElement | null) => el?.focus();
 export const copy = (text: string) => navigator.clipboard.writeText(text);
+
+export type Bins = {
+	unit: Unit;
+	bins: { from: number; to: number; n: number }[];
+	median: number | null;
+	p90: number | null;
+	n: number;
+	scale: "linear" | "log";
+};
+
+/** How far along the bars a value sits (0 to 1): inside its own bar by its position in the bar's range. */
+export function along(h: Bins, v: number): number {
+	const { bins, scale } = h;
+	const k = bins.findIndex((b, i) => v < b.to || i === bins.length - 1);
+	const b = bins[k];
+	const span = scale === "log" && b.from > 0 && v > 0 ? Math.log(b.to / b.from) : b.to - b.from;
+	const into = scale === "log" && b.from > 0 && v > 0 ? Math.log(v / b.from) : v - b.from;
+	return (k + Math.max(0, Math.min(1, span > 0 ? into / span : 0.5))) / bins.length;
+}

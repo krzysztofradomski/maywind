@@ -133,6 +133,15 @@ async function requestFunnel(c: RouteCtx): Promise<FunnelDef | null> {
 	return saved.def;
 }
 
+// The numeric event field field_value_dist reads, named by field=: checked here (and again by runMetric) because it ends
+// up in a json path.
+function requestField(c: RouteCtx): string | null {
+	const field = c.url.searchParams.get("field") || null;
+	if (field && !NAME.test(field))
+		throw new HttpError(400, "field must be a field name: up to 64 letters, digits or . _ : / -.");
+	return field;
+}
+
 // The events event_retention counts from and back to: two matchers sent as JSON (start= and back=), checked like a
 // segment's. They come from outside, so each is capped at 1 KB (a matcher is far smaller) before it is parsed.
 const MAX_RETENTION_EVENT = 1024;
@@ -436,6 +445,7 @@ export async function metric(c: RouteCtx): Promise<Response> {
 				f: { ...ctx.f, grain: requestGrain(c) },
 				funnel: await requestFunnel(c),
 				retention: requestRetention(c),
+				field: requestField(c),
 			},
 			c.params.metric,
 		),

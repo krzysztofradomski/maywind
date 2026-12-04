@@ -1,7 +1,7 @@
 // Hand-drawn SVG charts. Thin marks, hairline grid, a tooltip that lists every series, keyboard access.
 import { useMemo, useState } from "preact/hooks";
 import type { Unit } from "../../src/catalogue.ts";
-import { bucketLabel, bucketTitle, dayLabel, fmt, SERIES, useSize } from "./lib.ts";
+import { along, type Bins, bucketLabel, bucketTitle, dayLabel, fmt, SERIES, useSize } from "./lib.ts";
 
 /** key identifies a line (unique in its chart); label is what the legend and tooltip show, the key when absent. */
 export type Line = { key: string; label?: string; values: (number | null)[]; color?: string; quiet?: boolean };
@@ -543,6 +543,126 @@ export function DataTable({
 					))}
 				</tbody>
 			</table>
+		</div>
+	);
+}
+
+/** A distribution: one bar per range of values, a line at the median, the 90th percentile in the tooltip. */
+export function Histogram({
+	data,
+	currency,
+	height = 220,
+	label,
+}: {
+	data: Bins;
+	currency?: string;
+	height?: number;
+	label: string;
+}) {
+	const [ref, w] = useSize<HTMLDivElement>();
+	const [hover, setHover] = useState<number | null>(null);
+	const { bins, unit } = data;
+	const n = bins.length;
+	const pad = { l: 44, r: 14, t: 18, b: 24 };
+	const iw = Math.max(10, w - pad.l - pad.r),
+		ih = height - pad.t - pad.b;
+	const top = niceMax(Math.max(0, ...bins.map((b) => b.n)), "count");
+	const band = iw / Math.max(1, n);
+	const ys = (v: number) => pad.t + ih - (v / top) * ih;
+	const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => t * top);
+	const share = (count: number) => (data.n ? `${Math.round((count / data.n) * 1000) / 10}%` : "0%");
+	const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(iw / 78))));
+	const medianAt = data.median === null || !n ? null : pad.l + along(data, data.median) * iw;
+	const tipRight = hover !== null && pad.l + (hover + 0.5) * band > w * 0.6;
+	return (
+		<div class="chart" ref={ref}>
+			{w > 0 && (
+				<svg
+					height={height}
+					role="img"
+					aria-label={label}
+					// biome-ignore lint/a11y/noNoninteractiveTabindex: focusable so the arrow keys can read the chart bar by bar
+					tabIndex={0}
+					onPointerMove={(e) => {
+						const px = e.clientX - e.currentTarget.getBoundingClientRect().left;
+						setHover(Math.max(0, Math.min(n - 1, Math.floor((px - pad.l) / band))));
+					}}
+					onPointerLeave={() => setHover(null)}
+					onKeyDown={(e) => {
+						if (e.key === "ArrowRight") setHover((h) => Math.min(n - 1, (h ?? -1) + 1));
+						if (e.key === "ArrowLeft") setHover((h) => Math.max(0, (h ?? n) - 1));
+						if (e.key === "Escape") setHover(null);
+					}}
+					onBlur={() => setHover(null)}
+				>
+					{ticks.map((t) => (
+						<g key={t}>
+							<line class={t === 0 ? "axisline" : "gridline"} x1={pad.l} x2={pad.l + iw} y1={ys(t)} y2={ys(t)} />
+							<text x={pad.l - 8} y={ys(t) + 3.5} text-anchor="end">
+								{fmt(t, "count", currency, true)}
+							</text>
+						</g>
+					))}
+					{bins.map(
+						(b, i) =>
+							i % every === 0 && (
+								<text key={i} x={pad.l + i * band} y={height - 6} text-anchor="start">
+									{fmt(b.from, unit, currency, true)}
+								</text>
+							),
+					)}
+					{hover !== null && (
+						<rect x={pad.l + hover * band} y={pad.t} width={band} height={ih} fill="var(--wind-wash)" />
+					)}
+					{bins.map(
+						(b, i) =>
+							b.n > 0 && (
+								<path
+									key={i}
+									d={topRounded(pad.l + i * band + 1, ys(b.n), Math.max(1, band - 2), Math.max(1, (b.n / top) * ih), 3)}
+									fill={SERIES[0]}
+								/>
+							),
+					)}
+					{medianAt !== null && (
+						<g class="flag">
+							<line x1={medianAt} x2={medianAt} y1={pad.t - 4} y2={pad.t + ih} />
+							<text x={medianAt + 4} y={pad.t - 6}>
+								median {fmt(data.median, unit, currency, true)}
+							</text>
+						</g>
+					)}
+				</svg>
+			)}
+			{hover !== null && w > 0 && (
+				<div
+					class="tip"
+					style={
+						tipRight
+							? { right: `${w - (pad.l + (hover + 0.5) * band) + 12}px`, top: "8px" }
+							: { left: `${pad.l + (hover + 0.5) * band + 12}px`, top: "8px" }
+					}
+				>
+					<h4>
+						{fmt(bins[hover].from, unit, currency)} to {fmt(bins[hover].to, unit, currency)}
+					</h4>
+					<div>
+						<i class="key" style={{ background: SERIES[0] }} />
+						<em>Count</em>
+						<b>
+							{fmt(bins[hover].n, "count")} ({share(bins[hover].n)})
+						</b>
+					</div>
+					<div>
+						<em>Median</em>
+						<b>{fmt(data.median, unit, currency)}</b>
+					</div>
+					<div>
+						<em>90th percentile</em>
+						<b>{fmt(data.p90, unit, currency)}</b>
+					</div>
+				</div>
+			)}
 		</div>
 	);
 }

@@ -360,6 +360,8 @@ export const ROUTES: Route[] = [
 			start:
 				'For event_retention, which needs it with back: the event installs are counted from, as JSON of at most 1 KB, like {"type":"design","name":"tutorial_done"}. Types: session_start, progress, design, business, resource, ad, error; name is exact or a prefix ending in *.',
 			back: 'For event_retention, which needs it with start: the event that counts as a return, in the same form, like {"type":"session_start"}. Day N means it happened exactly N days after the install\'s first start event in the period.',
+			field:
+				"For field_value_dist, which needs it: the name of a numeric field sent with events, like score (up to 64 letters, digits or . _ : / -). Events where the field is text or missing are left out. Name the events with event.",
 		},
 		need: "read",
 		summary: "Read a metric.",
