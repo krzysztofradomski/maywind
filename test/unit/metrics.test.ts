@@ -543,3 +543,28 @@ test("median times are left out for steps reached by too many installs, with a n
 	assert.equal(cut.rows[1].median_seconds, null);
 	assert.match(cut.note ?? "", /Median times are left out for steps reached by 3 installs or more/);
 });
+
+test("the median's row cap counts every group, not only the groups a breakdown shows", async () => {
+	const { id, key } = await newGame("Many versions");
+	const t = now - HOUR;
+	// 25 versions with one converting install each: a breakdown shows 20 of them, but the median would sort all 25.
+	for (let v = 0; v < 25; v++)
+		await post(
+			batch({
+				key,
+				install: `install-v${v}`,
+				session: `session-v${v}`,
+				version: `1.0.${v}`,
+				events: [open(t), buy(t + 1000)],
+			}),
+		);
+	const c = { db: env.DB, id, f: month, funnel: OPEN_BUY, dim: "version" as const };
+	const shown = await customFunnel(c, 21);
+	assert.equal(shown.rows.length, 20 * 2, "the 20 largest groups");
+	assert.ok(
+		shown.rows.every((r) => r.median_seconds === null),
+		"25 installs reached step 2, over the limit of 21",
+	);
+	assert.match(shown.note ?? "", /Median times are left out for steps reached by 21 installs or more/);
+	assert.equal((await customFunnel(c, 26)).rows[1].median_seconds, 1, "under the limit, the medians are there");
+});

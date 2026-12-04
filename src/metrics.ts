@@ -513,11 +513,13 @@ export async function customFunnel(c: Ctx, medianRows = MEDIAN_ROW_LIMIT): Promi
 	const counts = await q(
 		c,
 		`${ctes}
-     SELECT s0.k AS k, ${steps.map((i) => `COUNT(s${i}.install_id) AS n${i}`).join(", ")}
+     SELECT s0.k AS k, ${steps.map((i) => `COUNT(s${i}.install_id) AS n${i}, SUM(COUNT(s${i}.install_id)) OVER () AS t${i}`).join(", ")}
      FROM s0${joins} GROUP BY s0.k ORDER BY n0 DESC, k LIMIT ${FUNNEL_GROUPS}`,
 		values,
 	);
-	const total = (i: number) => counts.reduce((n, r) => n + Number(r[`n${i}`] ?? 0), 0);
+	// Each step's installs over every group, not only the groups shown: the window sums run before the LIMIT. The
+	// median query sorts every group's installs, so its cap is checked against these.
+	const total = (i: number) => Number(counts[0]?.[`t${i}`] ?? 0);
 	// The median sorts every install's time, so it runs (as a second query) only for steps it can sort quickly.
 	const timed = steps.filter((i) => i > 0 && total(i) > 0 && total(i) < medianRows);
 	const medians = timed.length
