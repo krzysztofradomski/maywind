@@ -19,6 +19,29 @@ fn strings(v: &Value) -> Vec<&str> {
 		.collect()
 }
 
+// SDK_ID of sdk/wire.ts, without a regex crate: the SDK's name, a slash, and 1-20 of letters, digits and . + -
+fn is_sdk_id(id: &str) -> bool {
+	let Some((name, version)) = id.split_once('/') else {
+		return false;
+	};
+	["ts", "rust", "swift", "godot", "cpp"].contains(&name)
+		&& (1..=20).contains(&version.len())
+		&& version
+			.bytes()
+			.all(|b| b.is_ascii_alphanumeric() || b".+-".contains(&b))
+}
+
+#[test]
+fn sdk_ids_agree_with_the_contract() {
+	let c = contract();
+	assert!(!c["sdkId"]["cases"].as_array().unwrap().is_empty());
+	for case in c["sdkId"]["cases"].as_array().unwrap() {
+		let input = case["input"].as_str().unwrap();
+		assert_eq!(is_sdk_id(input), case["expect"].as_bool().unwrap(), "{input}");
+	}
+	assert!(is_sdk_id(SDK_ID), "{SDK_ID}");
+}
+
 // --- the contract
 
 #[test]
@@ -315,6 +338,8 @@ fn every_kind_of_event_is_sent_in_one_batch_with_where_it_ran() {
 	assert_eq!(b["version"], "1.2.3");
 	assert_eq!(b["platform"], PLATFORM);
 	assert_eq!(b["runtime"], "app");
+	assert_eq!(b["sdk"], concat!("rust/", env!("CARGO_PKG_VERSION")));
+	assert!(is_sdk_id(b["sdk"].as_str().unwrap()), "the id matches SDK_ID");
 	assert_eq!(b["install"].as_str().unwrap().len(), 32);
 	assert_eq!(b["install"].as_str(), read_file(&dir.join(INSTALL_FILE)).as_deref());
 	assert_eq!(

@@ -45,6 +45,10 @@ import {
 	type WireEvent,
 } from "./wire.ts";
 
+/** This SDK's own version, sent as `ts/<SDK_VERSION>` on every batch. Bump it with sdk/README.md, whose "SDK version"
+ *  line a test checks. It is not the game's version and not package.json's. */
+export const SDK_VERSION = "1.0.0";
+
 const { queue: Q, install: ID, optOut: OFF, config: CFG, ab: AB } = STORAGE;
 
 export type Options = {
@@ -336,6 +340,7 @@ function nextBatch(q: Event[]) {
 		runtime: where.runtime,
 		version: first.v,
 		events,
+		sdk: `ts/${SDK_VERSION}`,
 		...(reportAb ? { ab: assigned } : {}),
 	};
 	return { n, body: JSON.stringify(batch), ab: reportAb ? ab : null };

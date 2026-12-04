@@ -54,6 +54,22 @@ func event(_ json: [String: Any]) -> Event {
 	#expect((contract["runtimes"] as! [String]).contains(Contract.runtime))
 }
 
+/// SDK_ID of sdk/wire.ts, from the pattern the contract carries.
+func isSdkId(_ id: String) -> Bool {
+	let pattern = (contract["sdkId"] as! [String: Any])["pattern"] as! String
+	return id.range(of: pattern, options: .regularExpression) != nil
+}
+
+@Test func theSDKIdAgreesWithTheContractAndTheREADME() throws {
+	let cases = (contract["sdkId"] as! [String: Any])["cases"] as! [[String: Any]]
+	#expect(!cases.isEmpty)
+	for c in cases { #expect(isSdkId(c["input"] as! String) == (c["expect"] as! Bool), "\(c["input"]!)") }
+	#expect(isSdkId(Contract.sdkId))
+	let readme = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+		.appendingPathComponent("../../README.md").standardized
+	#expect(try String(contentsOf: readme, encoding: .utf8).contains("SDK version: **\(Contract.sdkVersion)**"))
+}
+
 @Test func itJudgesEveryEventAsTheTSSDKDoes() {
 	let cases = contract["problem"] as! [[String: Any]]
 	#expect(cases.count >= 30)
@@ -227,6 +243,8 @@ func queuedNs(_ core: Core) -> [Int64] { core.locked { $0.queue.map { $0.e.n! } 
 	#expect(b["version"] as? String == "1.2.3")
 	#expect(b["platform"] as? String == Contract.platform)
 	#expect(b["runtime"] as? String == "app")
+	#expect(b["sdk"] as? String == "swift/1.0.0")
+	#expect(isSdkId(b["sdk"] as? String ?? ""))
 	#expect((b["install"] as? String)?.count == 32)
 	#expect(b["install"] as? String == Core.read(dir, Contract.installFile))
 	#expect(fake.sent == ["session_start:", "progress:level-1", "design:shop:open"])

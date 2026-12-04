@@ -129,6 +129,18 @@ func _constants() -> void:
 	check(c.seqRule == "0 at the start of a session, +1 per event", "the n rule")
 	check(c.platforms.has(SDK.detect_platform()), "the platform is one of the contract's")
 	check(c.runtimes.has("app") and c.runtimes.has("browser"), "runtimes")
+	_sdk_id()
+
+
+func _sdk_id() -> void:
+	var cfg := ConfigFile.new()
+	check(cfg.load("res://addons/maywind/plugin.cfg") == OK, "plugin.cfg loads")
+	check(cfg.get_value("plugin", "version", "") == SDK.SDK_VERSION, "SDK_VERSION is plugin.cfg's version")
+	var pattern := RegEx.create_from_string(_contract.sdkId.pattern)
+	check(not _contract.sdkId.cases.is_empty(), "sdk id cases")
+	for x: Dictionary in _contract.sdkId.cases:
+		check((pattern.search(x.input) != null) == x.expect, "sdk id case %s" % x.input)
+	check(pattern.search("godot/" + SDK.SDK_VERSION) != null, "the addon's id matches SDK_ID")
 
 
 func _problems() -> void:
@@ -180,6 +192,8 @@ func _sends() -> void:
 	var b: Dictionary = posts[-1]
 	check(b.key == "pk_test" and b.version == "1.2.3", "key and version")
 	check(b.platform == SDK.detect_platform() and b.runtime == "app", "where it ran")
+	check(b.sdk == "godot/" + SDK.SDK_VERSION, "the batch says which SDK sent it: %s" % b.get("sdk"))
+	check(RegEx.create_from_string(_contract.sdkId.pattern).search(b.sdk) != null, "the id matches SDK_ID")
 	check(b.install.length() == 32 and b.install == FileAccess.get_file_as_string(dir.path_join("mw_id")), "install")
 	check(fake.sent == ["session_start:", "progress:level-1", "design:shop:open"], str(fake.sent))
 	check(not b.events[1].has("s") and not b.events[1].has("v"), "the queue's own fields stay home")

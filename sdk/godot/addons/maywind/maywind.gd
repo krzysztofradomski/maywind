@@ -31,6 +31,9 @@ signal config_changed
 const DEFAULT_ENDPOINT := "https://in.maywind.app"
 const EVENTS_PATH := "/v1/e"
 const CONFIG_PATH := "/v1/c"
+## This addon's own version, sent as "godot/<SDK_VERSION>" on every batch. Keep it equal to plugin.cfg's version: the
+## tests fail when they differ.
+const SDK_VERSION := "0.1.0"
 const MAX_EVENTS := 100
 const MAX_QUEUE := 500
 const MAX_MESSAGE := 300
@@ -576,6 +579,7 @@ func _next_batch() -> Dictionary:
 		runtime = _runtime,
 		version = events[0].get("v", ""),
 		events = wire,
+		sdk = "godot/" + SDK_VERSION,
 	}
 	if report:
 		batch.ab = _assigned

@@ -45,6 +45,9 @@ What every SDK does the same way:
 One file with no dependencies, about 5 KB compressed. Download `maywind.js` (and `maywind.d.ts` for its types) from
 your admin's Setup page, or from `/sdk/maywind.js` on your deployment.
 
+SDK version: **1.0.0**. Every batch says which SDK and version sent it (`ts/1.0.0`; the others send `rust/`, `swift/`,
+`godot/` or `cpp/` and their own version), so the admin can tell which build of an SDK a game runs.
+
 ```ts
 import * as maywind from "./maywind.js";
 

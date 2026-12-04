@@ -15,6 +15,7 @@ import {
 	PLATFORMS,
 	problem,
 	RUNTIMES,
+	SDK_ID,
 	variantFor,
 } from "../../sdk/wire.ts";
 
@@ -41,7 +42,9 @@ test("the contract's cases are the TS SDK's own answers", () => {
 
 test("every export of the TS SDK has a row in the API table, and every row names one", async () => {
 	const sdk: Record<string, unknown> = await import("../../public/sdk/maywind.js");
-	const exported = Object.keys(sdk).sort();
+	const exported = Object.keys(sdk)
+		.filter((name) => name !== "SDK_VERSION") // a constant, not a call
+		.sort();
 	const rows = API.map((r) => r.ts).filter((n) => n !== "-" && !n.includes("."));
 	assert.deepEqual([...rows].sort(), exported, "rows for exactly the SDK's exports");
 	assert.equal(new Set(rows).size, rows.length, "one row each");
@@ -147,4 +150,11 @@ test("a bounded error text drops its trailing partial private token", () => {
 		const cases = contract()[limit === MAX_DETAIL ? "cleanDetail" : "cleanMessage"];
 		assert.ok(cases.some((c) => c.input === input && c.expect === clean(prefix)));
 	}
+});
+
+test("the contract's SDK id cases are SDK_ID's own answers", () => {
+	const { sdkId } = contract();
+	assert.equal(sdkId.pattern, SDK_ID.source);
+	assert.ok(sdkId.cases.some((x) => x.expect) && sdkId.cases.some((x) => !x.expect));
+	for (const x of sdkId.cases) assert.equal(SDK_ID.test(x.input), x.expect, x.input);
 });

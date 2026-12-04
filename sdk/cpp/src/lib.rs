@@ -12,6 +12,9 @@ use std::time::Duration;
 
 use maywind::{AdAction, ConfigListener, InitError, Options, Progress, Severity};
 
+/// What each batch's `sdk` says (see SDK_ID in sdk/wire.ts).
+const SDK_ID: &str = concat!("cpp/", env!("CARGO_PKG_VERSION"));
+
 /// Opaque C handle. The header defines its ownership and synchronization rules.
 #[allow(non_camel_case_types)]
 pub struct maywind_fields(maywind::Fields);
@@ -97,6 +100,8 @@ pub extern "C" fn maywind_init(
 	endpoint: *const c_char,
 	data_dir: *const c_char,
 ) -> c_int {
+	// Batches say "cpp/<this crate's version>", not the Rust crate's. First call wins, so set it before starting.
+	maywind::set_sdk_id(SDK_ID);
 	let mut o = Options {
 		key: text(key),
 		version: text(version),
@@ -350,6 +355,91 @@ pub extern "C" fn maywind_shutdown() {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use std::io::{BufRead, BufReader, Read, Write};
+	use std::net::TcpListener;
+	use std::sync::mpsc;
+
+	// SDK_ID of sdk/wire.ts, without a regex crate.
+	fn is_sdk_id(id: &str) -> bool {
+		let Some((name, version)) = id.split_once('/') else {
+			return false;
+		};
+		["ts", "rust", "swift", "godot", "cpp"].contains(&name)
+			&& (1..=20).contains(&version.len())
+			&& version
+				.bytes()
+				.all(|b| b.is_ascii_alphanumeric() || b".+-".contains(&b))
+	}
+
+	#[test]
+	fn the_sdk_id_agrees_with_the_contract() {
+		let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../contract.json");
+		let c: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+		let cases = c["sdkId"]["cases"].as_array().unwrap();
+		assert!(!cases.is_empty());
+		for case in cases {
+			let input = case["input"].as_str().unwrap();
+			assert_eq!(is_sdk_id(input), case["expect"].as_bool().unwrap(), "{input}");
+		}
+		assert!(is_sdk_id(SDK_ID), "{SDK_ID}");
+		assert!(SDK_ID.starts_with("cpp/"));
+	}
+
+	// One fake server that keeps the body of the first event batch it gets.
+	fn serve() -> (String, mpsc::Receiver<String>) {
+		let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+		let endpoint = format!("http://{}", listener.local_addr().unwrap());
+		let (tx, rx) = mpsc::channel();
+		std::thread::spawn(move || {
+			for stream in listener.incoming().flatten() {
+				let mut reader = BufReader::new(stream);
+				let mut line = String::new();
+				if reader.read_line(&mut line).is_err() {
+					continue;
+				}
+				let path = line.split(' ').nth(1).unwrap_or("").to_string();
+				let mut length = 0;
+				loop {
+					let mut header = String::new();
+					if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
+						break;
+					}
+					if let Some(v) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+						length = v.trim().parse().unwrap_or(0);
+					}
+				}
+				let mut body = vec![0; length];
+				let _ = reader.read_exact(&mut body);
+				let (status, payload) = if path == "/v1/e" {
+					let _ = tx.send(String::from_utf8_lossy(&body).into_owned());
+					("204 No Content", "")
+				} else {
+					("200 OK", r#"{"v":0,"values":{},"experiments":[]}"#)
+				};
+				let _ = write!(
+					reader.get_mut(),
+					"HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
+					payload.len()
+				);
+			}
+		});
+		(endpoint, rx)
+	}
+
+	#[test]
+	fn a_sent_batch_says_cpp_and_this_crates_version() {
+		let (endpoint, batches) = serve();
+		let dir = std::env::temp_dir().join(format!("maywind-c-{}", std::process::id()));
+		let (key, version) = (c"pk_c".as_ptr(), c"1.0.0".as_ptr());
+		let endpoint = std::ffi::CString::new(endpoint).unwrap();
+		let dir = std::ffi::CString::new(dir.to_str().unwrap()).unwrap();
+		assert_eq!(maywind_init(key, version, endpoint.as_ptr(), dir.as_ptr()), 0);
+		maywind_flush();
+		let body = batches.recv_timeout(Duration::from_secs(10)).expect("a batch");
+		let sent: serde_json::Value = serde_json::from_str(&body).unwrap();
+		assert_eq!(sent["sdk"], concat!("cpp/", env!("CARGO_PKG_VERSION")));
+		assert!(is_sdk_id(sent["sdk"].as_str().unwrap()));
+	}
 
 	#[test]
 	fn fields_copy_replace_and_free() {

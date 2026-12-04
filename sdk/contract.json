@@ -134,6 +134,67 @@
 		"ab": "mw_ab"
 	},
 	"seqRule": "0 at the start of a session, +1 per event",
+	"sdkId": {
+		"pattern": "^(ts|rust|swift|godot|cpp)\\/[0-9A-Za-z.+-]{1,20}$",
+		"cases": [
+			{
+				"input": "ts/1.0.0",
+				"expect": true
+			},
+			{
+				"input": "rust/0.3.1",
+				"expect": true
+			},
+			{
+				"input": "swift/1.0.0",
+				"expect": true
+			},
+			{
+				"input": "godot/1.2.3-rc.1+b5",
+				"expect": true
+			},
+			{
+				"input": "cpp/1.0.0",
+				"expect": true
+			},
+			{
+				"input": "cpp/11111111111111111111",
+				"expect": true
+			},
+			{
+				"input": "",
+				"expect": false
+			},
+			{
+				"input": "ts",
+				"expect": false
+			},
+			{
+				"input": "ts/",
+				"expect": false
+			},
+			{
+				"input": "ruby/1.0.0",
+				"expect": false
+			},
+			{
+				"input": "TS/1.0.0",
+				"expect": false
+			},
+			{
+				"input": "ts/1 0",
+				"expect": false
+			},
+			{
+				"input": "ts/111111111111111111111",
+				"expect": false
+			},
+			{
+				"input": "ts/1.0.0/x",
+				"expect": false
+			}
+		]
+	},
 	"problem": [
 		{
 			"event": {

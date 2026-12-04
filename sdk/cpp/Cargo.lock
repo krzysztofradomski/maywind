@@ -135,6 +135,7 @@ version = "0.3.0"
 dependencies = [
  "maywind",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

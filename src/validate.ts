@@ -14,6 +14,7 @@ import {
 	NAME,
 	NAMED,
 	problem,
+	SDK_ID,
 	STATUS,
 } from "../sdk/wire.ts";
 import type { EventRow } from "./db.ts";
@@ -28,7 +29,8 @@ const VERSION = /^[A-Za-z0-9._+-]{1,32}$/;
 
 type Row = Omit<EventRow, "country" | "fp">; // the country comes from the request, not the payload
 
-export type Batch = { key: string; rows: Row[]; ab: [experiment: string, variant: string][] };
+/** `sdk` is the batch's SDK id, or null when it sent none or a bad one: that never refuses a batch. */
+export type Batch = { key: string; sdk: string | null; rows: Row[]; ab: [experiment: string, variant: string][] };
 
 // Error messages are free text from any game client. Keep them printable and short so they can't smuggle
 // control characters or hidden lines into logs, pages or an AI agent's context.
@@ -104,5 +106,5 @@ export function validate(body: unknown, now = Date.now()): Batch | string {
 			day: new Date(ts).toISOString().slice(0, 10),
 		});
 	}
-	return { key: b.key, rows, ab };
+	return { key: b.key, sdk: typeof b.sdk === "string" && SDK_ID.test(b.sdk) ? b.sdk : null, rows, ab };
 }

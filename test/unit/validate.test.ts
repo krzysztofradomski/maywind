@@ -11,6 +11,7 @@ import {
 	PLATFORMS,
 	problem,
 	RUNTIMES,
+	SDK_ID,
 	STATUS,
 } from "../../sdk/wire.ts";
 import { MAX_BODY_BYTES, MAX_EVENTS, validate } from "../../src/validate.ts";
@@ -166,6 +167,7 @@ test("the SDK and the Worker read the wire format from one file, and the built S
 		.map((m) => m[1])
 		.sort();
 	assert.deepEqual(exported, [
+		"SDK_VERSION",
 		"ad",
 		"config",
 		"design",
@@ -338,4 +340,12 @@ test("error messages and detail redact URL secrets and home directories; empty d
 	assert.equal(row.name, "failed https://game.test/a at ~/game.ts");
 	assert.equal(row.detail, row.name);
 	assert.equal(accepted(batch({}, { type: "error", name: "boom", status: "error", detail: "" })).rows[0].detail, null);
+});
+
+test("a bad sdk value is ignored, not refused", () => {
+	assert.equal(accepted(batch({ sdk: "ts/1.0.0" })).sdk, "ts/1.0.0");
+	assert.equal(accepted(batch({})).sdk, null);
+	for (const sdk of ["", "ts", "ruby/1.0", "ts/", `ts/${"1".repeat(21)}`, "ts/1 0", 7, null, {}, ["ts/1.0.0"]])
+		assert.equal(accepted(batch({ sdk })).sdk, null, JSON.stringify(sdk));
+	assert.match("godot/1.2.3-rc.1+b5", SDK_ID);
 });

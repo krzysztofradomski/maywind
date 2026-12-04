@@ -46,6 +46,9 @@ export const SEQ_RULE = "0 at the start of a session, +1 per event";
 /** Names of events, stages, items and experiments: letters, digits and _ . : / - up to 64 characters. */
 export const NAME = /^[A-Za-z0-9_.:/-]{1,64}$/;
 
+/** What a batch's `sdk` says: the SDK's name, a slash, and its own version (not the game's). */
+export const SDK_ID = /^(ts|rust|swift|godot|cpp)\/[0-9A-Za-z.+-]{1,20}$/;
+
 /** The most events one batch may carry. */
 export const MAX_EVENTS = 100;
 
@@ -198,6 +201,8 @@ export type WireBatch = {
 	version: string;
 	events: WireEvent[];
 	ab?: Record<string, string>; // experiment -> variant, sent when it changes
+	/** Which SDK and version built the batch, e.g. "ts/1.0.0" (see SDK_ID). The Worker ignores a bad one. */
+	sdk?: string;
 };
 
 /** How many events from the front of the queue go in the next batch: the leading run that shares a session and a

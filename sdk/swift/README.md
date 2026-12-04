@@ -38,6 +38,8 @@ try Maywind.start(
 | `performance`    | `true`                              | Measure frame rate on iOS, tvOS and visionOS                                                                |
 | `dataDirectory`  | Application Support/maywind/`<key>` | Where the queue, install id and cached config are kept (Caches on tvOS, which keeps no Application Support) |
 
+SDK version: **1.0.0**. Every batch says `swift/1.0.0`, so the admin can tell which build of the SDK a game runs.
+
 `start` throws `Maywind.StartError.missingKeyOrVersion` when either is empty, or `.dataDirectory` when the folder
 can't be made. It runs once; later calls do nothing. Calls before `start` do nothing. Every function is safe to call
 from any thread.

@@ -31,6 +31,9 @@ func _ready() -> void:
 | `dir`            | `user://maywind/<key>`   | Where the queue, install id and cached config are kept |
 | `flush_interval` | `10.0`                   | How often queued events are sent, in seconds           |
 
+SDK version: **0.1.0** (plugin.cfg's version). Every batch says `godot/0.1.0`, so the admin can tell which build of the
+addon a game runs.
+
 `start` returns `false` (and prints an error) when `key` or `version` is missing. It runs once; later calls return
 `true` and do nothing. Calls before `start` do nothing.
 

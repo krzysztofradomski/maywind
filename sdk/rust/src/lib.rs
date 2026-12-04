@@ -51,6 +51,8 @@ const DEFAULT_ENDPOINT: &str = "https://in.maywind.app";
 const EVENTS_PATH: &str = "/v1/e";
 const CONFIG_PATH: &str = "/v1/c";
 const RUNTIME: &str = "app";
+/// What a batch's `sdk` says when no other SDK (the C one, over this crate) has named itself: this crate's version.
+const SDK_ID: &str = concat!("rust/", env!("CARGO_PKG_VERSION"));
 const MAX_EVENTS: usize = 100;
 const MAX_QUEUE: usize = 500;
 const MAX_MESSAGE: usize = 300;
@@ -235,6 +237,18 @@ impl ConfigListener {
 }
 
 static SDK: OnceLock<Arc<Core>> = OnceLock::new();
+static SDK_NAME: OnceLock<String> = OnceLock::new();
+
+/// Names the SDK a batch says sent it, for the C SDK, which wraps this crate. Set once, before `init`; later calls do
+/// nothing. Games using this crate directly never call it.
+#[doc(hidden)]
+pub fn set_sdk_id(id: &str) {
+	let _ = SDK_NAME.set(id.to_string());
+}
+
+fn sdk_id() -> &'static str {
+	SDK_NAME.get().map_or(SDK_ID, String::as_str)
+}
 static STARTING: Mutex<()> = Mutex::new(());
 
 /// Starts the SDK: a session, the remote config download, and the thread that sends events. Runs once; later calls
@@ -976,6 +990,7 @@ struct Batch<'a> {
 	runtime: &'static str,
 	version: &'a str,
 	events: Vec<Event>,
+	sdk: &'static str,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	ab: Option<&'a BTreeMap<String, String>>,
 }
@@ -1240,6 +1255,7 @@ impl Core {
 							..q.e.clone()
 						})
 						.collect(),
+					sdk: sdk_id(),
 					ab: report_ab.then_some(&st.assigned),
 				};
 				let ids: Vec<u64> = st.queue[..n].iter().map(|q| q.id).collect();

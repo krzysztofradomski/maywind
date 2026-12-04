@@ -28,6 +28,7 @@ import {
 	PLATFORMS,
 	problem,
 	RUNTIMES,
+	SDK_ID,
 	SEQ_RULE,
 	STATUS,
 	STORAGE,
@@ -193,6 +194,10 @@ const batchSizes = (runs: [string, string, number][]) => {
 	}
 	return sizes;
 };
+
+// Ids an SDK's own must match, and ids it must not: the Worker ignores a bad one, so only the ports' own are checked.
+const SDK_IDS = ["ts/1.0.0", "rust/0.3.1", "swift/1.0.0", "godot/1.2.3-rc.1+b5", "cpp/1.0.0", `cpp/${"1".repeat(20)}`];
+const BAD_SDK_IDS = ["", "ts", "ts/", "ruby/1.0.0", "TS/1.0.0", "ts/1 0", `ts/${"1".repeat(21)}`, "ts/1.0.0/x"];
 
 const FIELDS_NOTE =
 	"takes optional fields; Swift fields: [String: MaywindField]? = nil; Godot fields: Dictionary = {}; Rust fields: Option<&Fields>; C const maywind_fields *fields; C++ const Fields *fields = nullptr";
@@ -368,6 +373,10 @@ export function contract() {
 		newSessionAfterMs: NEW_SESSION_AFTER_MS,
 		storage: STORAGE,
 		seqRule: SEQ_RULE,
+		sdkId: {
+			pattern: SDK_ID.source,
+			cases: [...SDK_IDS, ...BAD_SDK_IDS].map((input) => ({ input, expect: SDK_ID.test(input) })),
+		},
 		problem: EVENTS.map((event) => ({ event, expect: problem(event) })),
 		assign: INSTALLS.flatMap((install) =>
 			EXPERIMENTS.map((experiment) => ({ install, experiment, expect: variantFor(install, experiment) })),

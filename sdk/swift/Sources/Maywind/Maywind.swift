@@ -254,6 +254,10 @@ public enum Contract {
 	static let eventsPath = "/v1/e"
 	static let configPath = "/v1/c"
 	static let runtime = "app"
+	/// This package's own version; the README states it, and a test checks the two agree.
+	static let sdkVersion = "1.0.0"
+	/// What each batch's `sdk` says (SDK_ID in sdk/wire.ts).
+	static let sdkId = "swift/" + sdkVersion
 	static let maxEvents = 100
 	static let maxQueue = 500
 	static let maxMessage = 300
@@ -862,6 +866,7 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 		var runtime: String
 		var version: String
 		var events: [Event]
+		var sdk: String
 		var ab: [String: String]?
 	}
 
@@ -893,7 +898,8 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 				}
 				let batch = Batch(
 					key: key, install: install, session: first.s ?? "", platform: Contract.platform,
-					runtime: Contract.runtime, version: first.v ?? "", events: events, ab: report ? st.assigned : nil)
+					runtime: Contract.runtime, version: first.v ?? "", events: events, sdk: Contract.sdkId,
+					ab: report ? st.assigned : nil)
 				guard let body = try? encoder.encode(batch) else { return nil }
 				return (st.queue.prefix(n).map(\.id), body, report ? ab : nil)
 			}

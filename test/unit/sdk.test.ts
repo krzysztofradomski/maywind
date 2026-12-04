@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 import { getPlatformProxy } from "wrangler";
 import type { Options } from "../../sdk/maywind.ts";
+import { SDK_ID } from "../../sdk/wire.ts";
 import { type Created, handle } from "../worker.ts";
 
 type Sdk = typeof import("../../sdk/maywind.ts");
@@ -51,6 +52,7 @@ type Post = {
 		ab?: Record<string, string>;
 		platform?: string;
 		runtime?: string;
+		sdk?: string;
 	};
 	status: number;
 };
@@ -238,6 +240,19 @@ test("every kind of event the SDK sends is stored by the Worker", async () => {
 	assert.match(page.storage.get("mw_id") ?? "", /^[0-9a-f]{32}$/);
 	assert.ok(net.posts.every((p) => p.status === 204));
 	assert.equal(page.storage.get("mw_q"), "[]", "nothing is left queued");
+});
+
+test("the built SDK sends ts/<SDK_VERSION> on every batch, and the README states that version", async () => {
+	const game = await newGame();
+	const sdk = await start(game);
+	sdk.design("shop:open");
+	await sdk.flush();
+	assert.ok(net.posts.length > 0);
+	for (const p of net.posts) {
+		assert.equal(p.body.sdk, `ts/${sdk.SDK_VERSION}`);
+		assert.match(p.body.sdk ?? "", SDK_ID);
+	}
+	assert.match(readFileSync("sdk/README.md", "utf8"), new RegExp(`SDK version: \\*\\*${sdk.SDK_VERSION}\\*\\*`));
 });
 
 test("init needs a key and a version, runs once, and detects Capacitor", async () => {
