@@ -640,6 +640,24 @@ const retentionOf = async (
 		{ db: env.DB, id, f: more.f ?? month, dim: more.dim ?? null, segment: more.segment, retention: { start, back } },
 		"event_retention",
 	)) as Curve;
+test("retention cohorts group by day offset even when events carry a sequence number n", async () => {
+	const { id, key } = await newGame("Numbered retention");
+	const t = now - 10 * DAY_MS;
+	// 20 installs start ten days ago; 5 come back the next day with several events. Each event has its own n, as SDKs
+	// send it: grouping by the event column n instead of the day offset would split the cells and miscount them.
+	for (let i = 0; i < 20; i++) {
+		const events: Record<string, unknown>[] = [{ type: "session_start", ts: t, n: 1 }];
+		if (i < 5)
+			for (let j = 0; j < 3; j++) events.push({ type: "design", name: "tap", ts: t + DAY_MS + j * 1000, n: 2 + j + i });
+		await play(key, `install-num${i}`, events);
+	}
+	const { series } = (await runMetric(
+		{ db: env.DB, id, f: { from: addDays(today, -10), to: addDays(today, -10) }, dim: null },
+		"retention_curve",
+	)) as Curve;
+	assert.equal(series[0].values[1], 25);
+});
+
 const TUTORIAL: Matcher = { type: "design", name: "tutorial_done" };
 const LAUNCH: Matcher = { type: "session_start" };
 

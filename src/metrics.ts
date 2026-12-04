@@ -200,20 +200,21 @@ async function cohorts(c: Ctx, maxN: number, kind: "returned" | "revenue" = "ret
 		c,
 		`SELECT i.first_day AS d0, ${dimI} AS k, COUNT(*) AS size FROM fi i WHERE i.first_day BETWEEN :from AND :to GROUP BY d0, k`,
 	);
+	// The cells group by position: ev has a column called n (the event's sequence number), which GROUP BY n would mean.
 	const cells =
 		kind === "returned"
 			? q<{ d0: string; k: string; n: number; v: number }>(
 					c,
 					`SELECT i.first_day AS d0, ${dimI} AS k, CAST(julianday(e.day) - julianday(i.first_day) AS INTEGER) AS n, COUNT(DISTINCT i.install_id) AS v
          FROM fi i JOIN ev e ON e.install_id = i.install_id AND e.day > i.first_day AND e.day <= date(i.first_day, :reach)
-         WHERE i.first_day BETWEEN :from AND :to GROUP BY d0, k, n`,
+         WHERE i.first_day BETWEEN :from AND :to GROUP BY 1, 2, 3`,
 					{ reach: `+${maxN} day` },
 				)
 			: q<{ d0: string; k: string; n: number; v: number }>(
 					c,
 					`SELECT i.first_day AS d0, ${dimI} AS k, CAST(julianday(e.day) - julianday(i.first_day) AS INTEGER) AS n, SUM(e.value) AS v
          FROM fi i JOIN ev e ON e.install_id = i.install_id AND e.type = 'business' AND e.currency = :cur AND e.day >= i.first_day AND e.day <= date(i.first_day, :reach)
-         WHERE i.first_day BETWEEN :from AND :to GROUP BY d0, k, n`,
+         WHERE i.first_day BETWEEN :from AND :to GROUP BY 1, 2, 3`,
 					{ reach: `+${maxN} day`, cur: currency },
 				);
 	return { sizes: await sizes, cells: await cells };
