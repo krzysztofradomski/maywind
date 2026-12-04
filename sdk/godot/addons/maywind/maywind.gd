@@ -173,13 +173,7 @@ func ad(
 
 ## An error, cut to 300 characters: severity "info", "warning", "error" or "critical". Written to disk at once.
 func error(message: String, severity: String = "error", fields: Dictionary = {}, detail: String = "") -> void:
-	var cleaned := (
-		RegEx
-		. create_from_string(r"[\x00-\x1f\x7f-\x9f\x{2028}\x{2029}]+")
-		. sub(_redact_error_text(message), " ", true)
-		. strip_edges()
-	)
-	var e := {type = "error", name = cleaned.substr(0, MAX_MESSAGE), status = severity, fields = fields}
+	var e := {type = "error", name = clean_message(message), status = severity, fields = fields}
 	if not detail.is_empty():
 		e.detail = clean_detail(detail)
 	_push(e)
@@ -302,22 +296,34 @@ func problem(e: Dictionary) -> String:
 	return _fields_problem(e.fields) if e.has("fields") else ""
 
 
+# JavaScript \s includes the byte order mark; PCRE's default \s differs from it.
+const ERROR_WHITESPACE := r"\x09-\x0d\x20\x{00a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}"
+
+
+static func _error_pattern(pattern: String) -> RegEx:
+	return RegEx.create_from_string(pattern.replace(r"\s", ERROR_WHITESPACE))
+
+
 static func _redact_error_text(text: String) -> String:
-	var cleaned := RegEx.create_from_string(r"(?i)([a-z][a-z0-9+.-]*://[^\s)?#]*)[?#][^\s)]*").sub(text, "$1", true)
-	cleaned = RegEx.create_from_string(r"(?i)file:///[a-z]:[\\/]Users[\\/][^\\/\s]+[\\/]").sub(
-		cleaned, "file://~/", true
+	var cleaned := _error_pattern(r"(?i)([a-z][a-z0-9+.-]{0,31}://[^\s)?#]*)[?#][^\s)]*").sub(text, "$1", true)
+	cleaned = _error_pattern(r"(?i)file:///[a-z]:[\\/]Users[\\/][^\\/\s]+[\\/]").sub(cleaned, "file://~/", true)
+	cleaned = _error_pattern(r"(?i)[a-z]:[\\/]Users[\\/][^\\/\s]+[\\/]").sub(cleaned, "~\\", true)
+	return _error_pattern(r"/(?:Users|home)/[^/\s]+/").sub(cleaned, "~/", true)
+
+
+## Bound work before cleaning controls, then redact and trim with the reference SDK's whitespace.
+static func clean_message(text: String) -> String:
+	var cleaned := RegEx.create_from_string(r"[\x00-\x1f\x7f-\x9f\x{2028}\x{2029}]+").sub(
+		text.substr(0, 2 * MAX_MESSAGE), " ", true
 	)
-	cleaned = RegEx.create_from_string(r"(?i)[a-z]:[\\/]Users[\\/][^\\/\s]+[\\/]").sub(cleaned, "~\\", true)
-	return RegEx.create_from_string(r"/(?:Users|home)/[^/\s]+/").sub(cleaned, "~/", true)
+	return _error_pattern(r"^[\s]+|[\s]+$").sub(_redact_error_text(cleaned), "", true).substr(0, MAX_MESSAGE)
 
 
 ## Keep stack lines and tabs; Godot strings are indexed by Unicode scalar.
 static func clean_detail(text: String) -> String:
-	var normalized := _redact_error_text(text).replace("\r\n", "\n").replace("\r", "\n")
+	var normalized := text.substr(0, 2 * MAX_DETAIL).replace("\r\n", "\n").replace("\r", "\n")
 	var cleaned := ""
 	for i in normalized.length():
-		if cleaned.length() == MAX_DETAIL:
-			break
 		var c := normalized.unicode_at(i)
 		if c in [0x2028, 0x2029]:
 			cleaned += "\n"
@@ -325,7 +331,7 @@ static func clean_detail(text: String) -> String:
 			cleaned += " "
 		else:
 			cleaned += normalized[i]
-	return cleaned
+	return _redact_error_text(cleaned).substr(0, MAX_DETAIL)
 
 
 func _fields_problem(fields: Variant) -> String:

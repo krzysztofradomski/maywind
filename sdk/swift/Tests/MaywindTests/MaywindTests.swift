@@ -475,3 +475,29 @@ func kinds(_ core: Core) -> [String] { core.locked { $0.queue.map(\.e.type) } }
 		if !expected.isEmpty { #expect(core.locked { $0.queue.last?.e.name } == expected) }
 	}
 }
+
+@Test func exceptionCaptureDoesNothingAfterOptOut() throws {
+	let core = try open(Fake(), tempDir())
+	core.save()
+	core.optOut(true)
+	let crash = Event("error", name: "crash", status: "critical", detail: "at boss()")
+	#expect(!core.capture(crash))
+	#expect(core.locked { $0.queue.isEmpty })
+	#expect(Core.read(core.dir, Contract.queueFile) == nil)
+	let again = try open(Fake(), core.dir)
+	#expect(!again.capture(crash))
+	#expect(Core.read(core.dir, Contract.queueFile) == nil)
+}
+
+@Test func errorRedactionCutsInputBeforeScanning() throws {
+	let core = try open(Fake(), tempDir())
+	core.push(Event("error", name: "https://game.test/?" + String(repeating: "a", count: 600) + " tail"))
+	#expect(core.locked { $0.queue.last?.e.name } == "https://game.test/")
+	#expect(cleanDetail("https://game.test/?" + String(repeating: "a", count: 8000) + " tail") == "https://game.test/")
+	let letters = String(repeating: "a", count: 4_000_000)
+	let start = ContinuousClock.now
+	#expect(cleanDetail(letters) == String(repeating: "a", count: Contract.maxDetail))
+	core.push(Event("error", name: letters))
+	#expect(core.locked { $0.queue.last?.e.name } == String(repeating: "a", count: Contract.maxMessage))
+	#expect(ContinuousClock.now - start < .milliseconds(50))
+}

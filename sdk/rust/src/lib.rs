@@ -521,7 +521,12 @@ fn is_control(c: char) -> bool {
 	matches!(c, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{2028}' | '\u{2029}')
 }
 
-/// Match the reference SDK's URL and home-directory redaction before any truncation.
+/// JavaScript \s (controls are cleaned before this runs).
+fn js_space(c: char) -> bool {
+	matches!(c, '\u{9}'..='\u{d}' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
+}
+
+/// The same bounded scheme and sequential path replacements as sdk/wire.ts.
 fn redact_error_text(s: &str) -> String {
 	let mut urls = String::new();
 	let mut rest = s;
@@ -529,74 +534,77 @@ fn redact_error_text(s: &str) -> String {
 		let c = rest.chars().next().unwrap();
 		if c.is_ascii_alphabetic() {
 			let scheme = rest
-				.find(|c: char| !c.is_ascii_alphanumeric() && !"+.-".contains(c))
-				.unwrap_or(rest.len());
+				.bytes()
+				.take(32)
+				.take_while(|b| b.is_ascii_alphanumeric() || b"+.-".contains(b))
+				.count();
 			if rest[scheme..].starts_with("://") {
-				let end = rest.find(|c: char| c.is_whitespace() || c == ')').unwrap_or(rest.len());
-				let url = &rest[..end];
-				urls.push_str(url.split(['?', '#']).next().unwrap());
+				let end = rest.find(|c: char| js_space(c) || c == ')').unwrap_or(rest.len());
+				urls.push_str(rest[..end].split(['?', '#']).next().unwrap());
 				rest = &rest[end..];
 				continue;
 			}
-			urls.push_str(&rest[..scheme]);
-			rest = &rest[scheme..];
-		} else {
-			urls.push(c);
-			rest = &rest[c.len_utf8()..];
 		}
-	}
-	let mut out = String::new();
-	let mut rest = urls.as_str();
-	while !rest.is_empty() {
-		let file_drive = rest.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("file:///"));
-		let path = if file_drive { &rest[8..] } else { rest };
-		let b = path.as_bytes();
-		let slash = |c: u8| c == b'/' || c == b'\\';
-		let windows = b.len() >= 9
-			&& b[0].is_ascii_alphabetic()
-			&& b[1] == b':'
-			&& slash(b[2])
-			&& b[3..8].eq_ignore_ascii_case(b"Users")
-			&& slash(b[8]);
-		let prefix = if windows {
-			9
-		} else if rest.starts_with("/Users/") {
-			7
-		} else if rest.starts_with("/home/") {
-			6
-		} else {
-			0
-		};
-		if prefix > 0 {
-			let path = if windows { path } else { rest };
-			let name = &path[prefix..];
-			let end = name.find(|c: char| c.is_whitespace() || c == '/' || (windows && c == '\\'));
-			if let Some(end) = end.filter(|end| *end > 0) {
-				let sep = name.as_bytes()[end];
-				if sep == b'/' || (windows && sep == b'\\') {
-					out.push_str(if windows && file_drive {
-						"file://~/"
-					} else if windows {
-						"~\\"
-					} else {
-						"~/"
-					});
-					rest = &path[prefix + end + 1..];
-					continue;
-				}
-			}
-		}
-		let c = rest.chars().next().unwrap();
-		out.push(c);
+		urls.push(c);
 		rest = &rest[c.len_utf8()..];
 	}
-	out
+	// Each pass sees the previous pass's output, including its replacement separators.
+	for pass in 0..3 {
+		let mut out = String::new();
+		let mut rest = urls.as_str();
+		while !rest.is_empty() {
+			let file_drive = pass == 0 && rest.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("file:///"));
+			let path = if file_drive { &rest[8..] } else { rest };
+			let b = path.as_bytes();
+			let slash = |c: u8| c == b'/' || c == b'\\';
+			let windows = (pass == 1 || file_drive)
+				&& b.len() >= 9
+				&& b[0].is_ascii_alphabetic()
+				&& b[1] == b':'
+				&& slash(b[2])
+				&& b[3..8].eq_ignore_ascii_case(b"Users")
+				&& slash(b[8]);
+			let prefix = if windows {
+				9
+			} else if pass == 2 && rest.starts_with("/Users/") {
+				7
+			} else if pass == 2 && rest.starts_with("/home/") {
+				6
+			} else {
+				0
+			};
+			if prefix > 0 {
+				let name = &path[prefix..];
+				let end = name.find(|c: char| js_space(c) || c == '/' || (windows && c == '\\'));
+				if let Some(end) = end.filter(|end| *end > 0) {
+					let sep = name.as_bytes()[end];
+					if sep == b'/' || (windows && sep == b'\\') {
+						out.push_str(if file_drive {
+							"file://~/"
+						} else if windows {
+							"~\\"
+						} else {
+							"~/"
+						});
+						rest = &path[prefix + end + 1..];
+						continue;
+					}
+				}
+			}
+			let c = rest.chars().next().unwrap();
+			out.push(c);
+			rest = &rest[c.len_utf8()..];
+		}
+		urls = out;
+	}
+	urls
 }
 
 fn clean_message(s: &str) -> String {
 	let mut control_run = false;
-	let text: String = redact_error_text(s)
+	let text: String = s
 		.chars()
+		.take(2 * MAX_MESSAGE)
 		.filter_map(|c| {
 			let control = is_control(c);
 			let keep = !control || !control_run;
@@ -604,10 +612,35 @@ fn clean_message(s: &str) -> String {
 			keep.then_some(if control { ' ' } else { c })
 		})
 		.collect();
-	text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+	redact_error_text(&text)
+		.trim_matches(js_space)
 		.chars()
 		.take(MAX_MESSAGE)
 		.collect()
+}
+
+/// Flatten qualified symbols, preferring the trait path in `<Type as Trait>::method`.
+fn normalise_symbol(symbol: &str) -> String {
+	if !symbol.starts_with('<') {
+		return symbol.to_owned();
+	}
+	let mut depth = 1;
+	let mut start = 1;
+	for (i, c) in symbol.char_indices().skip(1) {
+		if depth == 1 && symbol[i..].starts_with(" as ") {
+			start = i + 4;
+		}
+		if c == '<' {
+			depth += 1;
+		}
+		if c == '>' {
+			depth -= 1;
+			if depth == 0 {
+				return format!("{}{}", &symbol[start..i], &symbol[i + 1..]);
+			}
+		}
+	}
+	symbol.to_owned()
 }
 
 /// Keep the game's frames after the leading panic/hook machinery, including their source lines.
@@ -620,17 +653,10 @@ fn panic_detail(stack: &str) -> &str {
 			.split_once(": ")
 			.filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
 		if let Some((_, symbol)) = frame {
-			let machinery = [
-				"core::panicking",
-				"std::panicking",
-				"std::backtrace",
-				"rust_begin_unwind",
-				"__rust_",
-				"maywind::Core::report_panic",
-				"maywind::capture_panics",
-			]
-			.iter()
-			.any(|name| symbol.contains(name));
+			let symbol = normalise_symbol(symbol);
+			let machinery = ["core::", "std::", "alloc::", "rust_begin_unwind", "__rust", "maywind::"]
+				.iter()
+				.any(|name| symbol.starts_with(name));
 			if machinery {
 				dropping = true;
 			} else {
@@ -644,9 +670,9 @@ fn panic_detail(stack: &str) -> &str {
 
 /// Preserve stack lines and tabs, normalize line endings, then cut by Unicode scalars.
 fn clean_detail(s: &str) -> String {
-	let redacted = redact_error_text(s);
-	let mut chars = redacted.chars().peekable();
-	std::iter::from_fn(|| {
+	let bounded: String = s.chars().take(2 * MAX_DETAIL).collect();
+	let mut chars = bounded.chars().peekable();
+	let cleaned: String = std::iter::from_fn(|| {
 		chars.next().map(|c| match c {
 			'\r' => {
 				if chars.peek() == Some(&'\n') {
@@ -660,8 +686,8 @@ fn clean_detail(s: &str) -> String {
 			c => c,
 		})
 	})
-	.take(MAX_DETAIL)
-	.collect()
+	.collect();
+	redact_error_text(&cleaned).chars().take(MAX_DETAIL).collect()
 }
 
 /// Why the server would refuse this event, or `None` when it is fine: `problem()` in sdk/wire.ts. The server refuses

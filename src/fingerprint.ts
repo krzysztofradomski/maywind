@@ -1,4 +1,32 @@
-// A frame's identity retains its symbol and file base name, never its directory or volatile location.
+// Rust's qualified symbols use the trait path for runtime detection.
+function rustIdentity(symbol: string): string {
+	if (symbol.startsWith("<")) {
+		let depth = 1;
+		let end = 1;
+		let trait = -1;
+		for (; end < symbol.length; end++) {
+			if (depth === 1 && symbol.startsWith(" as ", end)) trait = end + 4;
+			if (symbol[end] === "<") depth++;
+			if (symbol[end] === ">" && --depth === 0) break;
+		}
+		symbol = symbol.slice(trait < 0 ? 1 : trait, end) + symbol.slice(end + 1);
+	}
+	let depth = 0;
+	let plain = "";
+	for (const c of symbol) {
+		if (c === "<") depth++;
+		else if (c === ">") depth = Math.max(0, depth - 1);
+		else if (!depth) plain += c;
+	}
+	return plain
+		.replace(/::h[0-9a-f]+$/, "")
+		.replace(/:{3,}/g, "::")
+		.replace(/::$/, "")
+		.replace(/[a-f0-9]{6,}|\d+/gi, "#");
+}
+
+// JS and Apple frames retain their symbol and file base name. Rust uses only the symbol,
+// so stripped release builds and debug builds share the same identity.
 function identity(symbol: string, location: string): string {
 	const file =
 		location
@@ -19,15 +47,22 @@ function identity(symbol: string, location: string): string {
 }
 
 function firstFrame(detail: string | null): string {
-	let rustSymbol = "";
+	let rustLocation = false;
 	// Bound work before any pattern test: even hostile detail cannot grow a regex's input beyond 300 characters.
 	for (const raw of detail?.split("\n", 50) ?? []) {
 		const line = raw.slice(0, 300).trim();
 		const rust = /^\d+:\s+(.+)$/.exec(line);
 		if (rust) {
-			rustSymbol = rust[1];
+			rustLocation = true;
+			const symbol = rustIdentity(rust[1]);
+			if (identity(symbol, "")) return symbol;
 			continue;
 		}
+		if (rustLocation && line.startsWith("at ")) {
+			rustLocation = false;
+			continue;
+		}
+		rustLocation = false;
 		const apple = /^\d+\s+(\S+)\s+0x[\da-f]+\s+(.+?)\s+\+\s+\d+$/i.exec(line);
 		if (apple) {
 			const frame = identity(apple[2], apple[1]);
@@ -37,9 +72,8 @@ function firstFrame(detail: string | null): string {
 		if (line.startsWith("at ")) {
 			const body = line.slice(3).trim();
 			const paren = body.indexOf(" (");
-			const symbol = rustSymbol || (paren < 0 ? "" : body.slice(0, paren));
+			const symbol = paren < 0 ? "" : body.slice(0, paren);
 			const location = paren < 0 ? body : body.slice(paren + 2, body.endsWith(")") ? -1 : undefined);
-			rustSymbol = "";
 			if (!/:\d+(?::\d+)?$/.test(location) && !/^[a-z][a-z0-9+.-]*:\/\//i.test(location)) continue;
 			const frame = identity(symbol, location);
 			if (frame) return frame;
@@ -47,8 +81,6 @@ function firstFrame(detail: string | null): string {
 			const at = line.lastIndexOf("@");
 			const frame = identity(line.slice(0, at), line.slice(at + 1));
 			if (frame) return frame;
-		} else {
-			rustSymbol = "";
 		}
 	}
 	return "";

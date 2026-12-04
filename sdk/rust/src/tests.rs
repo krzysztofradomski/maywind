@@ -621,3 +621,26 @@ fn panic_detail_drops_machinery_before_the_character_limit() {
 	assert_eq!(panic_detail(&(prefix + game)), game);
 	assert_eq!(panic_detail(game), game);
 }
+
+#[test]
+fn qualified_panic_frames_are_runtime() {
+	let game = "5: game::boss\n at game.rs:1:2\n";
+	let prefix = "0: <maywind::Core>::report_panic\n1: <std::backtrace::Backtrace>::create\n2: <core::option::Option<u32>>::unwrap\n3: <usize as core::slice::index::SliceIndex<[u32]>>::index\n4: <alloc::vec::Vec<u32> as core::ops::index::Index<usize>>::index\n";
+	assert_eq!(panic_detail(&(prefix.to_owned() + game)), game);
+}
+#[test]
+fn redaction_is_bounded_and_sequential() {
+	assert_eq!(clean_message(&(" ".repeat(MAX_MESSAGE * 2) + "late")), "");
+	assert_eq!(
+		clean_detail(&("\r".repeat(MAX_DETAIL * 2) + "late")),
+		"\n".repeat(MAX_DETAIL)
+	);
+	assert_eq!(clean_detail("file:///C:/Users/alice/Users/bob/x.ts"), "file://~~/x.ts");
+	for (input, expected) in [
+		("https://x/a?q=secret\u{85}after", "https://x/a after"),
+		("https://x/a?q=secret\u{feff}after", "https://x/a\u{feff}after"),
+	] {
+		assert_eq!(clean_detail(input), expected);
+		assert_eq!(clean_message(input), expected);
+	}
+}

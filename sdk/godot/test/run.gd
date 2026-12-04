@@ -392,6 +392,22 @@ func _detail() -> void:
 				"message privacy: %s => %s" % [c.input, message_sdk._queue[0].name]
 			)
 			message_sdk.free()
+	check(
+		SDK.clean_detail("https://game.test/?" + "a".repeat(8000) + " tail") == "https://game.test/",
+		"detail input is cut before redaction"
+	)
+	var bounded_sdk: Node = SDK.new()
+	bounded_sdk._started = true
+	bounded_sdk._dir = _dir()
+	bounded_sdk.error("https://game.test/?" + "a".repeat(600) + " tail")
+	check(bounded_sdk._queue[0].name == "https://game.test/", "message input is cut before redaction")
+	var letters := "a".repeat(4000000)
+	var start := Time.get_ticks_usec()
+	check(SDK.clean_detail(letters) == "a".repeat(4000), "long detail is bounded")
+	bounded_sdk.error(letters)
+	check(bounded_sdk._queue[1].name == "a".repeat(300), "long message is bounded")
+	check(Time.get_ticks_usec() - start < 50000, "long error cleaning takes under 50 ms")
+	bounded_sdk.free()
 	check(SDK.clean_detail("😀" + "á".repeat(3000)).length() == int(_contract.maxDetail), "scalar limit")
 	var sdk: Node = SDK.new()
 	sdk._started = true

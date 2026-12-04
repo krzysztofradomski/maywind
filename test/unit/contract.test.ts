@@ -5,7 +5,17 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { API, contract, PORT_API_TESTS } from "../../scripts/contract.ts";
-import { cleanDetail, leadingRun, PLATFORMS, problem, RUNTIMES, variantFor } from "../../sdk/wire.ts";
+import {
+	cleanDetail,
+	cleanMessage,
+	leadingRun,
+	MAX_DETAIL,
+	MAX_MESSAGE,
+	PLATFORMS,
+	problem,
+	RUNTIMES,
+	variantFor,
+} from "../../sdk/wire.ts";
 
 test("sdk/contract.json is what scripts/contract.ts writes from sdk/wire.ts (run `pnpm run contract`)", () => {
 	assert.deepEqual(JSON.parse(readFileSync("sdk/contract.json", "utf8")), contract());
@@ -85,6 +95,9 @@ test("the shared detail contract covers URL and home-directory privacy", () => {
 	const cases = [
 		["https://game.test/a?token=secret#frag)", "https://game.test/a)"],
 		["custom://host/a#frag next", "custom://host/a next"],
+		["file:///C:/Users/alice/Users/bob/x.ts", "file://~~/x.ts"],
+		["https://x/a?q=secret\u0085after", "https://x/a after"],
+		["https://x/a?q=secret\ufeffafter", "https://x/a\ufeffafter"],
 		["C:\\Users\\alice\\game.ts", "~\\game.ts"],
 		["D:/Users/bob/game.ts", "~\\game.ts"],
 		["/Users/alice/game.ts", "~/game.ts"],
@@ -98,5 +111,23 @@ test("the shared detail contract covers URL and home-directory privacy", () => {
 			contract().cleanDetail.some((c) => c.input === input && c.expect === expect),
 			input,
 		);
+	}
+});
+
+test("error cleaning bounds work before redaction", () => {
+	const hostile = "a".repeat(4_000_000);
+	for (const clean of [cleanMessage, cleanDetail]) {
+		const start = performance.now();
+		clean(hostile);
+		assert.ok(performance.now() - start < 50);
+	}
+	assert.equal(cleanMessage(" ".repeat(2 * MAX_MESSAGE) + "late"), "");
+	assert.equal(cleanDetail("\r".repeat(2 * MAX_DETAIL) + "late"), "\n".repeat(MAX_DETAIL));
+});
+
+test("URLs end at JS whitespace after controls are cleaned", () => {
+	for (const clean of [cleanMessage, cleanDetail]) {
+		assert.equal(clean("https://x/a?q=secret\u0085after"), "https://x/a after");
+		assert.equal(clean("https://x/a?q=secret\ufeffafter"), "https://x/a\ufeffafter");
 	}
 });

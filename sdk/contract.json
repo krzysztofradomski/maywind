@@ -46,6 +46,18 @@
 			"expect": "custom://host/a next"
 		},
 		{
+			"input": "file:///C:/Users/alice/Users/bob/x.ts",
+			"expect": "file://~~/x.ts"
+		},
+		{
+			"input": "https://x/a?q=secretafter",
+			"expect": "https://x/a after"
+		},
+		{
+			"input": "https://x/a?q=secret﻿after",
+			"expect": "https://x/a﻿after"
+		},
+		{
 			"input": "C:\\Users\\alice\\game.ts",
 			"expect": "~\\game.ts"
 		},

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { cleanDetail, MAX_DETAIL } from "../../sdk/wire.ts";
 import { fingerprint } from "../../src/fingerprint.ts";
@@ -48,6 +49,7 @@ test("frame identity handles JS, Rust and Apple stacks and skips only SDK/runtim
 		const actual = await fingerprint("boom", detail);
 		if (detail === "at https://maywind.example/game.js:99:2")
 			assert.equal(actual, await fingerprint("boom", "at game.js:1:2"));
+		else if (detail.startsWith("0: std::")) assert.equal(actual, await fingerprint("boom", "0: spawn"));
 		else assert.equal(actual, expected, detail);
 	}
 	assert.notEqual(expected, await fingerprint("boom", "0 game.js 0x1234 boss + 42"));
@@ -88,4 +90,28 @@ test("redacted URL frames still retain their symbol and file identity", async ()
 		assert.equal(await fingerprint("boom", cleanDetail(raw)), expected);
 	const apple = "0 libobjc.A.dylib 0x1234 error + 2\n1 libdyld.dylib 0x1234 start + 3\n2 game 0x1234 spawn + 1";
 	assert.equal(await fingerprint("boom", apple), await fingerprint("boom", "0 game 0x5678 spawn + 22"));
+});
+
+test("real Rust debug and release backtraces group by the game symbol", async () => {
+	const fixture: { stacks: Record<string, Record<string, string>> } = JSON.parse(
+		readFileSync(new URL("../fixtures/rust-backtraces.json", import.meta.url), "utf8"),
+	);
+	const groups = new Set<string>();
+	for (const name of ["unwrap_alpha", "unwrap_beta", "index_alpha", "index_beta"]) {
+		const debug = await fingerprint("panic", fixture.stacks.debug[name]);
+		assert.equal(debug, await fingerprint("panic", fixture.stacks.release[name]), name);
+		groups.add(debug);
+	}
+	assert.equal(groups.size, 4);
+});
+
+test("Rust qualified symbols skip SDK and runtime and erase generics and hashes", async () => {
+	const game = "game::boss::<u32>::h0123456789abcdef";
+	const prefix =
+		"0: <maywind::Core>::report_panic\n1: <core::option::Option<u32>>::unwrap\n2: <usize as core::slice::index::SliceIndex<[u32]>>::index\n3: <alloc::vec::Vec<u32> as core::ops::index::Index<usize>>::index\n";
+	assert.equal(
+		await fingerprint("panic", prefix + "4: " + game),
+		await fingerprint("panic", "0: game::boss::<u64>\n at game.rs:1:2"),
+	);
+	assert.notEqual(await fingerprint("panic", prefix + "4: " + game), await fingerprint("panic", null));
 });

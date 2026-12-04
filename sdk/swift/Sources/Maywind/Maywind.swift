@@ -370,21 +370,30 @@ func isControl(_ c: Unicode.Scalar) -> Bool {
 
 /// Match the reference SDK's privacy rules before truncating either messages or stacks.
 func redactErrorText(_ text: String) -> String {
-	text.replacingOccurrences(of: #"(?i)([a-z][a-z0-9+.-]*://[^\s)?#]*)[?#][^\s)]*"#, with: "$1", options: .regularExpression)
-		.replacingOccurrences(of: #"(?i)file:///[a-z]:[\\/]Users[\\/][^\\/\s]+[\\/]"#, with: "file://~/", options: .regularExpression)
-		.replacingOccurrences(of: #"(?i)[a-z]:[\\/]Users[\\/][^\\/\s]+[\\/]"#, with: #"~\\"#, options: .regularExpression)
-		.replacingOccurrences(of: #"/(?:Users|home)/[^/\s]+/"#, with: "~/", options: .regularExpression)
+	text.replacingOccurrences(of: #"(?i)([a-z][a-z0-9+.-]{0,31}://[^\s\uFEFF)?#]*)[?#][^\s\uFEFF)]*"#, with: "$1", options: .regularExpression)
+		.replacingOccurrences(of: #"(?i)file:///[a-z]:[\\/]Users[\\/][^\\/\s\uFEFF]+[\\/]"#, with: "file://~/", options: .regularExpression)
+		.replacingOccurrences(of: #"(?i)[a-z]:[\\/]Users[\\/][^\\/\s\uFEFF]+[\\/]"#, with: #"~\\"#, options: .regularExpression)
+		.replacingOccurrences(of: #"/(?:Users|home)/[^/\s\uFEFF]+/"#, with: "~/", options: .regularExpression)
 }
 
 /// Keep stack lines and tabs, normalize line endings, then bound Unicode scalars.
 func cleanDetail(_ text: String) -> String {
-	let normalized = redactErrorText(text).replacingOccurrences(of: "\r\n", with: "\n")
+	let bounded = String(String.UnicodeScalarView(text.unicodeScalars.prefix(2 * Contract.maxDetail)))
+	let normalized = bounded.replacingOccurrences(of: "\r\n", with: "\n")
 		.replacingOccurrences(of: "\r", with: "\n")
 	let scalars = normalized.unicodeScalars.map { c -> Unicode.Scalar in
 		if c.value == 0x2028 || c.value == 0x2029 { return "\n" }
 		return isControl(c) && c != "\n" && c != "\t" ? " " : c
 	}
-	return String(String.UnicodeScalarView(scalars.prefix(Contract.maxDetail)))
+	return String(String.UnicodeScalarView(redactErrorText(String(String.UnicodeScalarView(scalars))).unicodeScalars.prefix(Contract.maxDetail)))
+}
+
+/// Bound the work before cleaning controls and redacting private text, as the wire contract does.
+func cleanMessage(_ text: String) -> String {
+	let bounded = String(String.UnicodeScalarView(text.unicodeScalars.prefix(2 * Contract.maxMessage)))
+	let cleaned = bounded.replacingOccurrences(of: #"[\u0000-\u001f\u007f-\u009f\u2028\u2029]+"#, with: " ", options: .regularExpression)
+	let redacted = redactErrorText(cleaned).trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
+	return String(String.UnicodeScalarView(redacted.unicodeScalars.prefix(Contract.maxMessage)))
 }
 
 /// Why the server would refuse this event, or nil when it is fine: `problem()` in sdk/wire.ts. The server refuses a
@@ -647,6 +656,10 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 	/// Skip capture when a crash interrupts SDK state mutation on this thread.
 	func capture(_ event: Event) -> Bool {
 		guard lock.try() else { return false }
+		guard !state.optedOut else {
+			lock.unlock()
+			return false
+		}
 		push(&state, event)
 		let data = try? JSONEncoder().encode(state.queue.map(\.e))
 		state.dirty = false
@@ -667,8 +680,7 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 		}
 		var e = event
 		if e.type == "error", let name = e.name {
-			let cleaned = redactErrorText(name).replacingOccurrences(of: #"[\u0000-\u001f\u007f-\u009f\u2028\u2029]+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
-			e.name = String(String.UnicodeScalarView(cleaned.unicodeScalars.prefix(Contract.maxMessage)))
+			e.name = cleanMessage(name)
 		}
 		if let detail = e.detail {
 			let cleaned = cleanDetail(detail)
