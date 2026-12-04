@@ -1517,6 +1517,46 @@ test("two messages with one fingerprint are one group", async () => {
 	assert.equal(detail?.stacks[0].detail, "at spawn (game.js:1:2)");
 });
 
+test("every read of one group is a range on its own index, bounded in time", async () => {
+	const g = await newGame("Planned reads");
+	await play(g.key, "install-1", [failure("Boom", now - HOUR)]);
+	const [group] = await errorGroups({ db: env.DB, id: g.id, f: month });
+	// The database as the code sees it, writing down each statement and its values.
+	const seen: { sql: string; args: unknown[] }[] = [];
+	const real = env.DB;
+	const spy = new Proxy(real, {
+		get(target, key) {
+			const value = Reflect.get(target, key);
+			if (key !== "prepare") return typeof value === "function" ? value.bind(target) : value;
+			return (sql: string) =>
+				new Proxy(target.prepare(sql), {
+					get(statement, k) {
+						const v = Reflect.get(statement, k);
+						if (k !== "bind") return typeof v === "function" ? v.bind(statement) : v;
+						return (...args: unknown[]) => {
+							seen.push({ sql, args });
+							return statement.bind(...args);
+						};
+					},
+				});
+		},
+	});
+	await errorGroup({ db: spy, id: g.id, f: month }, group.id);
+	const reads = seen.filter((s) => /fp = \?\d/.test(s.sql));
+	assert.ok(reads.length >= 5, `${reads.length} reads of the group`);
+	for (const r of reads) {
+		const plan = await real
+			.prepare(`EXPLAIN QUERY PLAN ${r.sql}`)
+			.bind(...r.args)
+			.all<{ detail: string }>();
+		const details = plan.results.map((p) => p.detail);
+		assert.ok(
+			details.some((d) => /events_by_fp \(project_id=\? AND fp=\? AND ts>\? AND ts<\?\)/.test(d)),
+			details.join(" | "),
+		);
+	}
+});
+
 test("an error from before fingerprints groups by name under an id a route can carry", async () => {
 	const g = await newGame("Old errors");
 	const row = (version: string) => ({

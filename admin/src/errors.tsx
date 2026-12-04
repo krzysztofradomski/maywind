@@ -48,11 +48,15 @@ function GroupDetail({
 	if (!data) return <p class="muted">Loading…</p>;
 	const { group, stacks } = data;
 	const note = typed ?? group.note ?? "";
-	const set = async (status: ErrorStatus) => {
+	// `again` records the versions seen so far afresh (after a regression); without it, the same status changes only the note.
+	const set = async (status: ErrorStatus, again = false) => {
 		setBusy(true);
 		setProblem("");
 		try {
-			await api(`/games/${gameId}/errors/${id}`, { method: "PATCH", body: { status, note: note.trim() } });
+			await api(`/games/${gameId}/errors/${id}`, {
+				method: "PATCH",
+				body: { status, note: note.trim(), ...(again ? { again } : {}) },
+			});
 			setTyped(null);
 			reload();
 			changed();
@@ -95,8 +99,9 @@ function GroupDetail({
 			</table>
 			<h3>Last {stacks.length === 1 ? "stack" : `${stacks.length} stacks`}</h3>
 			{stacks.length === 0 && <p class="muted">None of this group's errors came with a stack or fields.</p>}
-			{stacks.map((s) => (
-				<div class="stack" key={`${s.ts}${s.version}`}>
+			{stacks.map((s, i) => (
+				// two errors can share a millisecond: the place in the list is part of the key
+				<div class="stack" key={`${i}/${s.ts}${s.version}`}>
 					<small class="muted">
 						{ago(s.ts)} ago, {s.version} on {s.platform}
 					</small>
@@ -125,10 +130,17 @@ function GroupDetail({
 					{problem && <p class="err">{problem}</p>}
 					<div class="row">
 						{group.status === "resolved" ? (
-							<button type="button" class="btn" disabled={busy} onClick={() => set("resolved")}>
-								<Icon name="check" />
-								{group.regressed ? "Resolve again" : "Update note"}
-							</button>
+							<>
+								{group.regressed && (
+									<button type="button" class="btn primary" disabled={busy} onClick={() => set("resolved", true)}>
+										<Icon name="check" />
+										Resolve again
+									</button>
+								)}
+								<button type="button" class="btn" disabled={busy} onClick={() => set("resolved")}>
+									Update note
+								</button>
+							</>
 						) : (
 							<button type="button" class="btn primary" disabled={busy} onClick={() => set("resolved")}>
 								<Icon name="check" />

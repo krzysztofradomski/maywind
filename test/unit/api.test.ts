@@ -7,10 +7,12 @@ import { test } from "node:test";
 import type { Dashboard } from "../../admin/src/lib.ts";
 import { hashPassword, userSession } from "../../src/auth.ts";
 import type { Experiment } from "../../src/config.ts";
+import { append, type EventRow } from "../../src/db.ts";
 import {
 	api,
 	batch,
 	type Created,
+	call,
 	count,
 	env,
 	handle,
@@ -908,10 +910,10 @@ type Group = {
 const STACK = "at spawn (game.js:1:2)";
 const newGame = async (name: string) => (await api<Created>("/games", { method: "POST", body: { name } })).body;
 // One error event from a version, on a game's key (the same stack, so one group).
-const crash = (key: string, version: string, install: string, detail = STACK) =>
+const crash = (key: string, version: string, install: string, detail = STACK, platform = "windows") =>
 	post(
 		batch(
-			{ key, install, session: `session-${install}`, version },
+			{ key, install, session: `session-${install}`, version, platform },
 			{ type: "error", name: `Boss ${version} crashed`, status: undefined, detail, ts: Date.now() },
 		),
 	);
@@ -946,7 +948,7 @@ test("resolving then seeing the error in a new version marks it regressed", asyn
 	assert.equal((await groupsOf(g.id, "?status=open")).length, 0);
 	// resolving again takes the new version in; reopening goes back to open
 	await later();
-	await setStatus(g.id, group.id, { status: "resolved" });
+	await setStatus(g.id, group.id, { status: "resolved", again: true });
 	assert.equal((await groupsOf(g.id))[0].regressed, false);
 	assert.equal((await setStatus(g.id, group.id, { status: "reopen" })).body.group.status, "open");
 });
@@ -1020,4 +1022,124 @@ test("regressed groups list first, and a status change is validated, trimmed, au
 	assert.ok(trail.body.entries.some((e) => e.action === "error.status" && e.target === big.id));
 	await setStatus(g.id, big.id, { status: "reopen", note: "" });
 	assert.equal((await groupsOf(g.id)).find((x) => x.id === big.id)?.note, null);
+});
+
+test("every version seen before resolving counts, however many there were", async () => {
+	const g = await newGame("Many versions");
+	for (let i = 0; i < 25; i++) await crash(g.key, `1.0.${i}`, `install-${i}`);
+	const [group] = await groupsOf(g.id);
+	await later();
+	await setStatus(g.id, group.id, { status: "resolved" });
+	await later();
+	await crash(g.key, "1.0.0", "install-late");
+	assert.equal((await groupsOf(g.id))[0].regressed, false, "1.0.0 was seen before, though not among the 20 newest");
+	await crash(g.key, "9.0.0", "install-late");
+	assert.equal((await groupsOf(g.id))[0].regressed, true);
+});
+
+test("a regression shows under any filter, and a note change can't erase it", async () => {
+	const g = await newGame("Filtered regressions");
+	await crash(g.key, "1.0.0", "install-1", STACK, "ios");
+	const [group] = await groupsOf(g.id);
+	await later();
+	await setStatus(g.id, group.id, { status: "resolved" });
+	await later();
+	await crash(g.key, "2.0.0", "install-2", STACK, "android");
+	for (const qs of ["", "?platform=ios", "?version=1.0.0", "?text=nothing-like-it"]) {
+		const [seen] = await groupsOf(g.id, qs);
+		// a filter that leaves the group out of the list leaves no row to flag; the others all flag it
+		if (seen) assert.equal(seen.regressed, true, qs);
+	}
+	assert.equal((await groupsOf(g.id, "?platform=ios&regressed=1")).length, 1, "the ios page still lists it");
+	// same status again: only the note changes
+	await setStatus(g.id, group.id, { status: "resolved", note: "looking" });
+	const [kept] = await groupsOf(g.id);
+	assert.equal(kept.regressed, true);
+	assert.equal(kept.note, "looking");
+	assert.equal((await setStatus(g.id, group.id, { status: "open", again: true })).status, 400);
+	assert.equal((await setStatus(g.id, group.id, { status: "resolved", again: "yes" })).status, 400);
+	await later();
+	await setStatus(g.id, group.id, { status: "resolved", again: true });
+	assert.equal((await groupsOf(g.id))[0].regressed, false, "resolving again takes the new version in");
+	assert.equal((await api(`/games/${g.id}/errors?regressed=maybe`)).status, 400, "refused, not read as all");
+});
+
+test("status and regressed filters find groups past the 100 busiest", async () => {
+	const g = await newGame("Busy game");
+	const row = (fp: string, version: string, ts: number): EventRow => ({
+		install_id: "install-1",
+		session_id: "session-1",
+		platform: "windows",
+		runtime: "browser",
+		version,
+		type: "error",
+		name: `Group ${fp}`,
+		status: "error",
+		value: null,
+		item: null,
+		currency: null,
+		fields: null,
+		detail: null,
+		fp,
+		country: null,
+		ts,
+		day: new Date(ts).toISOString().slice(0, 10),
+	});
+	const t = Date.now() - 3600000;
+	const quiet = "ffffffffffffffff";
+	const busy = Array.from({ length: 101 }, (_, i) => i.toString(16).padStart(16, "0"));
+	await append(env.DB, g.id, [
+		row(quiet, "1.0.0", t),
+		...busy.flatMap((fp) => [0, 1, 2].map((k) => row(fp, "1.0.0", t + k))),
+	]);
+	assert.equal(
+		(await groupsOf(g.id)).some((x) => x.id === quiet),
+		false,
+		"past the cap while it has no status",
+	);
+	await setStatus(g.id, quiet, { status: "resolved" });
+	await setStatus(g.id, busy[0], { status: "ignored" });
+	await later();
+	await append(env.DB, g.id, [row(quiet, "2.0.0", Date.now())]);
+	assert.deepEqual(
+		(await groupsOf(g.id, "?regressed=1")).map((x) => x.id),
+		[quiet],
+	);
+	assert.deepEqual(
+		(await groupsOf(g.id, "?status=resolved")).map((x) => x.id),
+		[quiet],
+	);
+	assert.deepEqual(
+		(await groupsOf(g.id, "?status=ignored")).map((x) => x.id),
+		[busy[0]],
+	);
+	const open = await groupsOf(g.id, "?status=open");
+	assert.equal(open.length, 100);
+	assert.ok(open.every((x) => x.status === "open"));
+	assert.equal((await groupsOf(g.id))[0].id, quiet, "regressed first in the whole list too");
+	const asked = await call<{ errors: { fingerprint: string }[] }>("search_errors", { game: g.id, regressed: true });
+	assert.deepEqual(
+		asked.structuredContent.errors.map((e) => e.fingerprint),
+		[quiet],
+	);
+	const resolved = await call<{ errors: { fingerprint: string }[] }>("search_errors", {
+		game: g.id,
+		status: "resolved",
+	});
+	assert.deepEqual(
+		resolved.structuredContent.errors.map((e) => e.fingerprint),
+		[quiet],
+	);
+});
+
+test("two games with one fingerprint keep their own statuses", async () => {
+	const a = await newGame("Same bug A");
+	const b = await newGame("Same bug B");
+	await crash(a.key, "1.0.0", "install-1");
+	await crash(b.key, "1.0.0", "install-1");
+	const [ga] = await groupsOf(a.id);
+	const [gb] = await groupsOf(b.id);
+	assert.equal(ga.id, gb.id);
+	await setStatus(a.id, ga.id, { status: "resolved" });
+	assert.equal((await groupsOf(b.id))[0].status, "open");
 });

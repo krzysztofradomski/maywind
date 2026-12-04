@@ -409,6 +409,8 @@ export const ROUTES: Route[] = [
 			status:
 				"open, resolved or ignored; reopen is open again. Resolving records when, and the versions the group has been seen in; an event after that from another version makes it regressed.",
 			note: "Optional note, trimmed and cut to 500 characters; omitted keeps the current note, an empty one clears it.",
+			again:
+				"Boolean, only with status resolved: record the versions seen so far afresh, which clears a regression. Setting the status a group already has changes only its note.",
 		},
 		need: "analyse",
 		summary: "Set an error group's status and note.",

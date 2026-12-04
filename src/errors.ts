@@ -10,13 +10,28 @@ import {
 	type StatusGroup,
 } from "./error-types.ts";
 import { HttpError } from "./http.ts";
-import { addDays, type Ctx, errorGroup, errorGroups, today } from "./metrics.ts";
+import {
+	addDays,
+	type Ctx,
+	type ErrorPick,
+	errorGroup,
+	errorGroups,
+	errorSeenSince,
+	errorVersionsSeen,
+	MAX_ERROR_GROUPS,
+	today,
+} from "./metrics.ts";
 
 export { type ErrorStatus, STATUSES, type StatusFields, type StatusGroup };
 
 const MAX_NOTE = 500;
+// Longer than any note is worth reading: refused before it is cleaned.
+const MAX_NOTE_RAW = 10000;
 // How far back a resolve looks for the versions the group was seen in, and where a status change looks for the group.
 const LOOKBACK_DAYS = 90;
+// The most groups with a status a list brings in beside the busiest (the newest resolved first).
+const MAX_WITH_STATUS = 500;
+const FINGERPRINT = /^[0-9a-f]{16}$/;
 
 type Stored = {
 	status: ErrorStatus;
@@ -36,26 +51,8 @@ function versionsOf(raw: string | null): Set<string> {
 	}
 }
 
-// Resolved, and since then an event from a version the group had not been seen in when it was resolved.
-function regressed(s: Stored | undefined, g: ErrorGroup): boolean {
-	if (s?.status !== "resolved" || s.resolved_at === null) return false;
-	const known = versionsOf(s.resolved_versions);
-	const at = s.resolved_at;
-	return g.versions.some((v) => v.last_ts > at && !known.has(v.version));
-}
-
-function join(g: ErrorGroup, s: Stored | undefined): StatusGroup {
-	return {
-		...g,
-		status: s?.status ?? "open",
-		regressed: regressed(s, g),
-		resolved_at: s?.resolved_at ?? null,
-		note: s?.note ?? null,
-	};
-}
-
 // Group ids come from game text (a legacy id) or a fingerprint: Maps, never a plain object.
-async function stored(db: D1Database, game: string, id?: string): Promise<Map<string, Stored>> {
+async function stored(db: D1Database, game: string, id?: string): Promise<Map<string, Stored & { fp: string }>> {
 	const { results } = await db
 		.prepare(
 			`SELECT fp, status, resolved_at, resolved_versions, note FROM error_groups WHERE project_id = ?1${id ? " AND fp = ?2" : ""}`,
@@ -65,13 +62,65 @@ async function stored(db: D1Database, game: string, id?: string): Promise<Map<st
 	return new Map(results.map((r) => [r.fp, r]));
 }
 
+// The groups that came back: resolved, and since then an event from a version the group had not been seen in when it
+// was resolved. Worked out from the group's own events in the period, whatever platform, version or text the page is
+// filtered by, so a filter can't hide one. (A legacy "n_" group has no fingerprint to look up: it is judged by the
+// versions of the listed group.)
+async function regressions(c: Ctx, saved: Map<string, Stored>, groups: ErrorGroup[]): Promise<Set<string>> {
+	const out = new Set<string>();
+	const resolved = groups.filter((g) => {
+		const s = saved.get(g.id);
+		return s?.status === "resolved" && s.resolved_at !== null;
+	});
+	if (!resolved.length) return out;
+	const known = new Map(resolved.map((g) => [g.id, versionsOf(saved.get(g.id)?.resolved_versions ?? null)]));
+	const at = (id: string) => saved.get(id)?.resolved_at ?? 0;
+	const fps = resolved.filter((g) => FINGERPRINT.test(g.id)).map((g) => g.id);
+	const since = Math.min(...resolved.map((g) => at(g.id)));
+	for (const r of await errorSeenSince(c, fps, since))
+		if (r.last_ts > at(r.fp) && !known.get(r.fp)?.has(r.version)) out.add(r.fp);
+	for (const g of resolved)
+		if (!FINGERPRINT.test(g.id) && g.versions.some((v) => v.last_ts > at(g.id) && !known.get(g.id)?.has(v.version)))
+			out.add(g.id);
+	return out;
+}
+
+function join(g: ErrorGroup, s: Stored | undefined, back: Set<string>): StatusGroup {
+	return {
+		...g,
+		status: s?.status ?? "open",
+		regressed: back.has(g.id),
+		resolved_at: s?.resolved_at ?? null,
+		note: s?.note ?? null,
+	};
+}
+
+// Which groups a list must hold, beside or instead of the busiest: the ones with a status the list is about. A group
+// with no events in the period is not listed, whatever it holds.
+function pickFor(saved: Map<string, Stored>, status: ErrorStatus | null, regressedOnly: boolean): ErrorPick {
+	const withStatus = (s: ErrorStatus) =>
+		[...saved]
+			.filter(([id, v]) => v.status === s && FINGERPRINT.test(id))
+			.sort((a, b) => (b[1].resolved_at ?? 0) - (a[1].resolved_at ?? 0))
+			.slice(0, MAX_WITH_STATUS)
+			.map(([id]) => id);
+	if (regressedOnly) return { include: withStatus("resolved"), exclude: [], top: 0 };
+	if (status === "resolved" || status === "ignored") return { include: withStatus(status), exclude: [], top: 0 };
+	if (status === "open")
+		return { include: [], exclude: [...withStatus("resolved"), ...withStatus("ignored")], top: MAX_ERROR_GROUPS };
+	// everything: a resolved group is brought in, so one that came back is listed first however quiet it is
+	return { include: withStatus("resolved"), exclude: [], top: MAX_ERROR_GROUPS };
+}
+
 /** The period's groups with their status, regressed ones first, then the most frequent. */
 export async function listErrors(
 	c: Ctx,
 	{ status = null, regressed: only = false }: { status?: ErrorStatus | null; regressed?: boolean } = {},
 ): Promise<StatusGroup[]> {
-	const [groups, saved] = await Promise.all([errorGroups(c), stored(c.db, c.id)]);
-	const all = groups.map((g) => join(g, saved.get(g.id)));
+	const saved = await stored(c.db, c.id);
+	const groups = await errorGroups(c, pickFor(saved, status, only));
+	const back = await regressions(c, saved, groups);
+	const all = groups.map((g) => join(g, saved.get(g.id), back));
 	const shown = all.filter((g) => (!status || g.status === status) && (!only || g.regressed));
 	// Array.sort is stable: the frequency order stays within each half.
 	return shown.sort((a, b) => Number(b.regressed) - Number(a.regressed));
@@ -81,54 +130,73 @@ export async function listErrors(
 export async function errorDetail(c: Ctx, id: string): Promise<(ErrorGroupDetail & StatusFields) | null> {
 	const group = await errorGroup(c, id);
 	if (!group) return null;
-	return { ...group, ...join(group, (await stored(c.db, c.id, id)).get(id)) };
+	const saved = await stored(c.db, c.id, id);
+	return { ...group, ...join(group, saved.get(id), await regressions(c, saved, [group])) };
 }
 
-/** What a PATCH body means: the new status ("reopen" is "open") and the note (undefined keeps it, "" clears it). */
-export function readChange(body: Record<string, unknown>): { status: ErrorStatus; note: string | null | undefined } {
+type Change = { status: ErrorStatus; note: string | null | undefined; again: boolean };
+
+/**
+ * What a PATCH body means: the new status ("reopen" is "open"), the note (undefined keeps it, "" clears it) and
+ * `again`, which only goes with resolved: record the group's versions afresh (after a regression).
+ */
+export function readChange(body: Record<string, unknown>): Change {
 	const raw = body.status === "reopen" ? "open" : body.status;
 	if (!isStatus(raw)) throw new HttpError(400, `status must be one of ${STATUSES.join(", ")}, or reopen.`);
+	if (body.again !== undefined && typeof body.again !== "boolean")
+		throw new HttpError(400, "again must be true or false.");
+	if (body.again === true && raw !== "resolved")
+		throw new HttpError(400, "again goes with status resolved: it records the versions seen so far afresh.");
 	let note: string | null | undefined;
 	if (body.note !== undefined && body.note !== null) {
 		if (typeof body.note !== "string") throw new HttpError(400, "note must be text.");
+		if (body.note.length > MAX_NOTE_RAW) throw new HttpError(400, `note is too long: ${MAX_NOTE} characters at most.`);
 		// Control characters other than a line break go; the page shows the note as text, never as markup.
 		const plain = Array.from(body.note)
 			.filter((ch) => ch === "\n" || (ch >= " " && ch !== "\u007f"))
-			.join("");
-		note = plain.trim().slice(0, MAX_NOTE).trim() || null;
+			.join("")
+			.trim();
+		// By characters, not UTF-16 units: a cut never leaves half of one.
+		note = Array.from(plain).slice(0, MAX_NOTE).join("").trim() || null;
 	} else if (body.note === null) note = null;
-	return { status: raw, note };
+	return { status: raw, note, again: body.again === true };
 }
 
 /**
- * Sets a group's status. Resolving records when and the versions the group had been seen in, which is what a later
- * event from another version is measured against; resolving again (after a regression) takes the new versions in.
+ * Sets a group's status. Resolving records when and every version the group had been seen in (in the last 90 days),
+ * which is what a later event from another version is measured against. Setting the status it already has changes
+ * only the note; resolving again to take new versions in (after a regression) is asked for with `again`.
  */
-export async function changeStatus(
-	c: Ctx,
-	id: string,
-	{ status, note }: { status: ErrorStatus; note: string | null | undefined },
-): Promise<StatusGroup> {
+export async function changeStatus(c: Ctx, id: string, { status, note, again }: Change): Promise<StatusGroup> {
 	const to = today();
-	const group = await errorGroup({ ...c, f: { from: addDays(to, -(LOOKBACK_DAYS - 1)), to } }, id);
+	const year = { ...c, f: { from: addDays(to, -(LOOKBACK_DAYS - 1)), to }, event: null, segment: null };
+	const group = await errorGroup(year, id);
 	if (!group) throw new HttpError(404, `No such error group in the last ${LOOKBACK_DAYS} days.`);
 	const before = (await stored(c.db, c.id, id)).get(id);
-	const resolved = status === "resolved";
+	const same = (before?.status ?? "open") === status && !(again && status === "resolved");
 	const kept = note === undefined ? (before?.note ?? null) : note;
-	await c.db
-		.prepare(
-			`INSERT INTO error_groups (project_id, fp, status, resolved_at, resolved_versions, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-       ON CONFLICT (project_id, fp) DO UPDATE SET status = ?3, resolved_at = ?4, resolved_versions = ?5, note = ?6`,
-		)
-		.bind(
-			c.id,
-			id,
-			status,
-			resolved ? Date.now() : null,
-			resolved ? JSON.stringify(group.versions.map((v) => v.version)) : null,
-			kept,
-		)
-		.run();
-	const [saved] = [...(await stored(c.db, c.id, id)).values()];
-	return join(group, saved);
+	if (same && before) {
+		await c.db
+			.prepare("UPDATE error_groups SET note = ?3 WHERE project_id = ?1 AND fp = ?2")
+			.bind(c.id, id, kept)
+			.run();
+	} else {
+		const resolved = status === "resolved";
+		await c.db
+			.prepare(
+				`INSERT INTO error_groups (project_id, fp, status, resolved_at, resolved_versions, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (project_id, fp) DO UPDATE SET status = ?3, resolved_at = ?4, resolved_versions = ?5, note = ?6`,
+			)
+			.bind(
+				c.id,
+				id,
+				status,
+				resolved ? Date.now() : null,
+				resolved ? JSON.stringify((await errorVersionsSeen(year, id)) ?? []) : null,
+				kept,
+			)
+			.run();
+	}
+	const saved = await stored(c.db, c.id, id);
+	return join(group, saved.get(id), await regressions(year, saved, [group]));
 }

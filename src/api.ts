@@ -532,10 +532,13 @@ export async function errorList(c: RouteCtx): Promise<Response> {
 	if (status && !isStatus(status)) throw new HttpError(400, `status must be one of ${STATUSES.join(", ")}.`);
 	const text = p.get("text") || null;
 	if (text && text.length > 200) throw new HttpError(400, "text is too long.");
+	const flag = p.get("regressed") ?? "";
+	if (flag && !["1", "true", "0", "false"].includes(flag))
+		throw new HttpError(400, "regressed must be 1, true, 0 or false.");
 	const ctx = await metricCtx(c);
 	const groups = await listErrors(
 		{ ...ctx, event: text },
-		{ status: status as ErrorStatus | null, regressed: ["1", "true"].includes(p.get("regressed") ?? "") },
+		{ status: status as ErrorStatus | null, regressed: ["1", "true"].includes(flag) },
 	);
 	return json({ groups });
 }

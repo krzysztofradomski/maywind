@@ -1191,7 +1191,7 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
 // Every read is bounded by the period, and a group's own by its index (events_by_fp).
 
 /** The most groups one list holds, the most versions kept for one group, and the most stacks a detail shows. */
-const MAX_ERROR_GROUPS = 100;
+export const MAX_ERROR_GROUPS = 100;
 const MAX_ERROR_VERSIONS = 20;
 const MAX_ERROR_STACKS = 5;
 const SPARK_DAYS = 14;
@@ -1204,14 +1204,34 @@ const SEVERITY = ["critical", "error", "warning"] as const;
 export type { ErrorGroup, ErrorGroupDetail } from "./error-types.ts";
 
 type Only = { sql: string; values: Record<string, unknown> };
+/**
+ * Which groups a list holds: the `top` most frequent ones that are not in `exclude`, and every one in `include` (the
+ * groups someone gave a status, so a quiet one is not lost behind a hundred busy ones). Keys are fingerprints.
+ */
+export type ErrorPick = { include: string[]; exclude: string[]; top: number };
+const BUSIEST: ErrorPick = { include: [], exclude: [], top: MAX_ERROR_GROUPS };
 
-async function errorRows(c: Ctx, only: Only | null): Promise<ErrorGroup[]> {
+// The period as milliseconds, for the (project_id, fp, ts) and (project_id, type, ts) indexes to range over; the day
+// test stays beside it, as the period is whole days.
+const tsRange = (f: Filters) => ({ from_ms: Date.parse(f.from), to_ms: Date.parse(f.to) + DAY });
+const IN_TIME = "ts >= :from_ms AND ts < :to_ms";
+
+async function errorRows(c: Ctx, only: Only | null, keys: ErrorPick = BUSIEST): Promise<ErrorGroup[]> {
 	const sparkFrom = addDays(c.f.to, -(SPARK_DAYS - 1));
 	// c.event is a text to find in the message (search_errors); it narrows the events, so the counts are of matching ones.
 	const base = `, eg AS (SELECT ${ERROR_KEY} AS k, name, status, version, platform, install_id, session_id, ts, day FROM f
-      WHERE type = 'error' AND day BETWEEN :from AND :to AND (:text IS NULL OR instr(lower(name), lower(:text)) > 0)${only?.sql ?? ""}),
-    pick AS (SELECT k FROM eg GROUP BY 1 ORDER BY COUNT(*) DESC, 1 LIMIT ${MAX_ERROR_GROUPS})`;
-	const values = { text: c.event ?? null, spark_from: sparkFrom, ...only?.values };
+      WHERE type = 'error' AND day BETWEEN :from AND :to AND ${IN_TIME} AND (:text IS NULL OR instr(lower(name), lower(:text)) > 0)${only?.sql ?? ""}),
+    pick AS (SELECT k FROM (SELECT k FROM eg WHERE k NOT IN (SELECT value FROM json_each(:exclude))
+        GROUP BY 1 ORDER BY COUNT(*) DESC, 1 LIMIT ${keys.top})
+      UNION SELECT k FROM eg WHERE k IN (SELECT value FROM json_each(:include)))`;
+	const values = {
+		text: c.event ?? null,
+		spark_from: sparkFrom,
+		include: JSON.stringify(keys.include),
+		exclude: JSON.stringify(keys.exclude),
+		...tsRange(c.f),
+		...only?.values,
+	};
 	const [heads, versions, sparks, messages] = await Promise.all([
 		q<{
 			k: string;
@@ -1293,38 +1313,79 @@ async function errorRows(c: Ctx, only: Only | null): Promise<ErrorGroup[]> {
 	);
 }
 
-/** The period's error groups, the most frequent first (at most MAX_ERROR_GROUPS). c.event narrows to messages containing it. */
-export const errorGroups = (c: Ctx): Promise<ErrorGroup[]> => errorRows(c, null);
+/** The period's error groups: by default the most frequent (at most MAX_ERROR_GROUPS); `keys` says which others. c.event narrows to messages containing it. */
+export const errorGroups = (c: Ctx, keys?: ErrorPick): Promise<ErrorGroup[]> => errorRows(c, null, keys);
+
+// What selects one group's events: its fingerprint, or for the legacy "n_" id its message, found among the period's
+// fingerprint-less messages (the most frequent LEGACY_NAMES of them, so every listed group is found).
+async function groupOnly(c: Ctx, id: string): Promise<Only | null> {
+	if (!ERROR_ID.test(id)) return null;
+	if (!id.startsWith("n_")) return { sql: " AND fp = :only", values: { only: id } };
+	const names = await q<{ name: string }>(
+		c,
+		`SELECT COALESCE(name, '') AS name FROM f WHERE type = 'error' AND fp IS NULL AND day BETWEEN :from AND :to AND ${IN_TIME}
+      GROUP BY 1 ORDER BY COUNT(*) DESC, 1 LIMIT ${LEGACY_NAMES}`,
+		tsRange(c.f),
+	);
+	for (const { name } of names) {
+		if ((await legacyErrorId(name)) === id)
+			return { sql: " AND fp IS NULL AND COALESCE(name, '') = :only", values: { only: name } };
+	}
+	return null;
+}
 
 /** One group of the period with its last stacks, or null when the id is not an error group id or has no events in it. */
 export async function errorGroup(c: Ctx, id: string): Promise<ErrorGroupDetail | null> {
-	if (!ERROR_ID.test(id)) return null;
-	let only: Only = { sql: " AND fp = :only", values: { only: id } };
-	if (id.startsWith("n_")) {
-		const names = await q<{ name: string }>(
-			c,
-			`SELECT DISTINCT name FROM f WHERE type = 'error' AND fp IS NULL AND name IS NOT NULL AND day BETWEEN :from AND :to LIMIT ${LEGACY_NAMES}`,
-		);
-		let found: string | null = null;
-		for (const { name } of names) {
-			if ((await legacyErrorId(name)) === id) {
-				found = name;
-				break;
-			}
-		}
-		if (found === null) return null;
-		only = { sql: " AND fp IS NULL AND name = :only", values: { only: found } };
-	}
+	const only = await groupOnly(c, id);
+	if (!only) return null;
 	const [group] = await errorRows({ ...c, event: null }, only);
 	if (!group) return null;
 	const stacks = await q<ErrorStack>(
 		c,
 		`SELECT ts, version, platform, name AS message, detail, fields FROM f
-      WHERE type = 'error' AND day BETWEEN :from AND :to${only.sql} AND (detail IS NOT NULL OR fields IS NOT NULL)
+      WHERE type = 'error' AND day BETWEEN :from AND :to AND ${IN_TIME}${only.sql} AND (detail IS NOT NULL OR fields IS NOT NULL)
       ORDER BY ts DESC LIMIT ${MAX_ERROR_STACKS}`,
-		only.values,
+		{ ...only.values, ...tsRange(c.f) },
 	);
 	return { ...group, stacks: stacks.map((s) => ({ ...s, ts: Number(s.ts) })) };
+}
+
+// A group's versions are text from games: a game that sends a new one every event would otherwise fill this.
+const MAX_VERSIONS_SEEN = 1000;
+
+/** Every distinct version one group was seen in during the period (not the display list's few), or null if no such group. */
+export async function errorVersionsSeen(c: Ctx, id: string): Promise<string[] | null> {
+	const only = await groupOnly(c, id);
+	if (!only) return null;
+	const rows = await q<{ version: string }>(
+		c,
+		`SELECT version FROM f WHERE type = 'error' AND day BETWEEN :from AND :to AND ${IN_TIME}${only.sql}
+      GROUP BY 1 ORDER BY 1 LIMIT ${MAX_VERSIONS_SEEN}`,
+		{ ...only.values, ...tsRange(c.f) },
+	);
+	return rows.length ? rows.map((r) => r.version) : null;
+}
+
+/**
+ * The versions the given fingerprints were seen in after `since` (ms) within the period, with the last time each was.
+ * No platform, version, text or segment filter applies: a filter must not hide a group that came back.
+ */
+export async function errorSeenSince(
+	c: Ctx,
+	ids: string[],
+	since: number,
+): Promise<{ fp: string; version: string; last_ts: number }[]> {
+	if (!ids.length) return [];
+	const range = tsRange(c.f);
+	const wide: Ctx = { db: c.db, id: c.id, f: { from: c.f.from, to: c.f.to }, memo: c.memo };
+	const rows = await q<{ fp: string; version: string; last_ts: number }>(
+		wide,
+		`SELECT fp, version, MAX(ts) AS last_ts FROM f
+      WHERE type = 'error' AND day BETWEEN :from AND :to AND ts >= :seen_from AND ts < :to_ms
+        AND fp IN (SELECT value FROM json_each(:ids)) GROUP BY 1, 2 LIMIT 20000`,
+		{ ids: JSON.stringify(ids), seen_from: Math.max(range.from_ms, since + 1), to_ms: range.to_ms },
+	);
+	return rows.map((r) => ({ ...r, last_ts: Number(r.last_ts) }));
 }
 
 export async function runMetric(c: Ctx, metric: string): Promise<Result> {
