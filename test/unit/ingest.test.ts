@@ -369,6 +369,70 @@ test("old /v1/c?k= requests get the same answer as before", async () => {
 	assert.equal((await send("/v1/c?k=pk_nope&p=ios")).status, 403);
 });
 
+test("GET /v1/c with i,p resolves and is private; with k only it is public and untargeted", async () => {
+	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Targeted" } })).body;
+	const rules = [
+		{
+			id: "ios_speed",
+			audience: { match: "all", conditions: [{ attr: "platform", op: "is", values: ["ios"] }] },
+			rollout: 100,
+			values: { speed: 2 },
+		},
+	];
+	assert.equal(
+		(await api(`/games/${id}/config`, { method: "PUT", body: { values: { speed: 1, title: "Hi" }, rules } })).status,
+		200,
+	);
+	// An experiment for iOS only, as Task 3 will save it; written here straight into the live document.
+	const variants = [
+		{ name: "a", weight: 1, values: {} },
+		{ name: "b", weight: 1, values: {} },
+	];
+	const live = JSON.parse((await env.KEYS.get(`cfg:${id}`)) ?? "") as Record<string, unknown>;
+	await env.KEYS.put(
+		`cfg:${id}`,
+		JSON.stringify({ ...live, experiments: [{ id: "ios_test", variants, audience: rules[0].audience, traffic: 100 }] }),
+	);
+	type Answer = { v: number; values: Record<string, unknown>; experiments: { id: string }[] };
+	const get = async (q: string) => {
+		const res = await send(`/v1/c?k=${key}${q}`);
+		return { cache: res.headers.get("cache-control"), body: await res.json<Answer>() };
+	};
+
+	const ios = await get("&i=install-ios1&p=ios&r=app&v=1.0.0");
+	assert.equal(ios.cache, "private, max-age=60");
+	assert.deepEqual(ios.body, {
+		v: 1,
+		values: { speed: 2, title: "Hi" },
+		experiments: [{ id: "ios_test", variants }],
+	});
+	const android = await get("&i=install-and1&p=android");
+	assert.equal(android.cache, "private, max-age=60");
+	assert.deepEqual(android.body, { v: 1, values: { speed: 1, title: "Hi" }, experiments: [] });
+	// An old SDK on iOS: the base values and no targeted experiment, cacheable by anyone.
+	for (const old of ["", "&p=ios", "&i=x&p=ios"]) {
+		const res = await get(old);
+		assert.equal(res.cache, "public, max-age=60", old);
+		assert.deepEqual(res.body, { v: 1, values: { speed: 1, title: "Hi" }, experiments: [] }, old);
+	}
+	assert.equal((await env.KEYS.get(`cfg:${id}`))?.includes("ios_speed"), true, "the rules stay in the live document");
+});
+
+test("a live document written before rules existed is served as it was, to every install, publicly", async () => {
+	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Old document" } })).body;
+	const variants = [
+		{ name: "a", weight: 1, values: { x: 1 } },
+		{ name: "b", weight: 1, values: { x: 2 } },
+	];
+	const old = { v: 7, values: { speed: 3 }, experiments: [{ id: "e", variants }] };
+	await env.KEYS.put(`cfg:${id}`, JSON.stringify(old));
+	for (const q of ["", "&i=install-old1&p=ios&r=app&v=1.0.0"]) {
+		const res = await send(`/v1/c?k=${key}${q}`);
+		assert.equal(res.headers.get("cache-control"), "public, max-age=60", q);
+		assert.deepEqual(await res.json(), old, q);
+	}
+});
+
 // --- the key in the event URL (R2-10)
 
 const padded = (bytes: number) => JSON.stringify(batch({ pad: "x".repeat(bytes) }));

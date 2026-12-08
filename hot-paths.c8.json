@@ -11,6 +11,7 @@
 		"src/routes.ts",
 		"src/metrics.ts",
 		"src/segments.ts",
+		"src/targeting.ts",
 		"public/sdk/maywind.js"
 	],
 	"per-file": true,

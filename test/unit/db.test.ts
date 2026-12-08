@@ -27,6 +27,15 @@ test("projectQuery only sees the given project's rows", async () => {
 		0,
 	);
 	assert.equal((await projectQuery(env.DB, "B", "SELECT COUNT(*) AS n FROM asg"))[0].n, 0);
+	await env.DB.prepare(
+		"INSERT INTO segment_members VALUES ('B', 'payers', 'install-000b') ON CONFLICT DO NOTHING",
+	).run();
+	assert.equal((await projectQuery(env.DB, "A", "SELECT COUNT(*) AS n FROM mem"))[0].n, 0);
+	assert.equal(
+		(await projectQuery(env.DB, "B", "SELECT segment FROM mem WHERE install_id = :i", { i: "install-000b" }))[0]
+			.segment,
+		"payers",
+	);
 	const [p] = await projectQuery(env.DB, "A", "SELECT id FROM project");
 	assert.equal(p.id, "A");
 });
@@ -50,6 +59,7 @@ test("projectQuery refuses to name real tables", async () => {
 		"SELECT * FROM funnels",
 		"SELECT * FROM error_groups",
 		"SELECT * FROM shares",
+		"SELECT * FROM segment_members",
 		"SELECT * FROM sqlite_master",
 		"SELECT 1; DELETE FROM ev",
 		"PRAGMA table_info(ev)",
@@ -191,6 +201,8 @@ async function gameInEveryTable(name: string) {
 		env.DB.prepare("INSERT INTO funnels VALUES (?, 'f', 'F', '{}', 0)").bind(id),
 		env.DB.prepare("INSERT INTO error_groups (project_id, fp) VALUES (?, 'fp')").bind(id),
 		env.DB.prepare("INSERT INTO shares VALUES (?, 's', ?, 'd1', 'u', 0, NULL, NULL)").bind(id, `hash-${id}`),
+		// Segment membership is refreshed by a daily job (phase 4 Task 2); until then a row is put in directly.
+		env.DB.prepare("INSERT INTO segment_members VALUES (?, 'payers', ?)").bind(id, `install-${id}`),
 	]);
 	await api(`/games/${id}/experiments`, {
 		method: "PUT",

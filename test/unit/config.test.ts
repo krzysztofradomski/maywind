@@ -3,7 +3,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Experiment } from "../../src/config.ts";
-import { api, batch, type Created, call, oneRow, post, type Refusal, type Served, send, useWorker } from "../worker.ts";
+import {
+	api,
+	batch,
+	type Created,
+	call,
+	env,
+	oneRow,
+	post,
+	type Refusal,
+	type Served,
+	send,
+	useWorker,
+} from "../worker.ts";
 
 type Config = { version: number; values: Record<string, unknown>; history: { version: number; note: string | null }[] };
 type Tested = Experiment & { results: { variant: string; installs: number; goal: { n: number; of: number } | null }[] };
@@ -181,4 +193,49 @@ test("config and experiment input is checked, and each refusal says what to fix"
 	assert.match(await tune({ expected_version: 1, remove: "wind" }), /"set" must be an object/);
 	assert.match(await tune({ expected_version: 1 }), /Nothing to change/);
 	assert.match(await tune({ expected_version: 1, set: { "bad key": 1 } }), /Bad config key/);
+});
+
+test("rules are published with a version, kept when a publish leaves them out, and checked", async () => {
+	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Rules" } })).body;
+	type WithRules = Config & { rules: { id: string; rollout: number }[] };
+	// A version stored before rules existed has none.
+	await env.DB.prepare("INSERT INTO configs (project_id, version, json, published_at) VALUES (?, 1, '{\"a\":1}', 0)")
+		.bind(id)
+		.run();
+	assert.deepEqual((await api<WithRules>(`/games/${id}/config`)).body.rules, []);
+
+	const rules = [{ id: "half", rollout: 50, audience: null, values: { a: 2 } }];
+	const v2 = await api<WithRules>(`/games/${id}/config`, {
+		method: "PUT",
+		body: { values: { a: 1 }, rules, expected_version: 1 },
+	});
+	assert.equal(v2.status, 200);
+	assert.deepEqual(v2.body.rules, [{ id: "half", name: "half", audience: null, rollout: 50, values: { a: 2 } }]);
+	const v3 = await api<WithRules>(`/games/${id}/config`, { method: "PUT", body: { values: { a: 5 } } });
+	assert.deepEqual(
+		v3.body.rules.map((r) => r.id),
+		["half"],
+		"a publish without rules keeps the current ones",
+	);
+	const tuned = await call("update_game_config", { game: id, expected_version: 3, set: { a: 6 } });
+	assert.equal(tuned.isError, undefined);
+	assert.deepEqual(
+		(await api<WithRules>(`/games/${id}/config`)).body.rules.map((r) => r.id),
+		["half"],
+		"so does a change of values over MCP",
+	);
+	const live = JSON.parse((await env.KEYS.get(`cfg:${id}`)) ?? "") as { v: number; rules: unknown[] };
+	assert.deepEqual([live.v, live.rules.length], [4, 1]);
+	const cleared = await api<WithRules>(`/games/${id}/config`, { method: "PUT", body: { values: { a: 6 }, rules: [] } });
+	assert.deepEqual(cleared.body.rules, []);
+	assert.deepEqual(await served(key), { v: 5, values: { a: 6 }, experiments: [] });
+
+	const bad = await api<Refusal>(`/games/${id}/config`, {
+		method: "PUT",
+		body: { values: { a: 1 }, rules: [{ id: "r", rollout: 101, audience: null, values: {} }] },
+	});
+	assert.equal(bad.status, 400);
+	assert.match(bad.body.error, /whole number from 0 to 100/);
+	assert.equal((await api(`/games/${id}/config`, { method: "PUT", body: { values: {}, rules: "all" } })).status, 400);
+	assert.equal((await api<Config>(`/games/${id}/config`)).body.version, 5, "a refused publish writes nothing");
 });

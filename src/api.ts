@@ -615,6 +615,7 @@ export async function saveConfig(c: RouteCtx): Promise<Response> {
 			b.values,
 			typeof b.note === "string" ? b.note : null,
 			typeof b.expected_version === "number" ? b.expected_version : undefined,
+			b.rules,
 		),
 	);
 }

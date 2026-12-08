@@ -25,6 +25,7 @@ import { append, recordHealth } from "./db.ts";
 import { DEMO_ID } from "./demo.ts";
 import { fingerprint } from "./fingerprint.ts";
 import { allowed, EVENTS } from "./limit.ts";
+import { readLive, resolve, targeted } from "./targeting.ts";
 import { ID, VERSION, validate } from "./validate.ts";
 
 // Reads at most `limit` bytes so an oversized or endless body can't exhaust memory.
@@ -233,10 +234,19 @@ async function config(req: Request, url: URL, env: Env): Promise<Response> {
 	if (!key || key.length > 64) return reply(400, "pass your project key as ?k=");
 	const projectId = await project(env, key);
 	if (projectId instanceof Response) return projectId;
-	configAsk(url, req); // phase 4 targets by it; for now every ask gets the same answer
-	const live = (await liveConfig(env.KEYS, projectId)) ?? '{"v":0,"values":{},"experiments":[]}';
-	return new Response(live, {
-		headers: { ...CORS, "content-type": "application/json", "cache-control": "public, max-age=60" },
+	const ask = configAsk(url, req);
+	const live = readLive(await liveConfig(env.KEYS, projectId));
+	// Segment membership is read in phase 4 Task 2; until then a segment condition matches nobody.
+	const answer = resolve(live, ask, new Set());
+	// A shared cache may keep an answer only when it is everyone's: no rules or audiences, or an SDK that doesn't say
+	// who it is.
+	const perInstall = ask.install !== null && targeted(live);
+	return new Response(JSON.stringify(answer), {
+		headers: {
+			...CORS,
+			"content-type": "application/json",
+			"cache-control": `${perInstall ? "private" : "public"}, max-age=60`,
+		},
 	});
 }
 

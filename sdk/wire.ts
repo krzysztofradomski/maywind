@@ -300,7 +300,8 @@ export const queueOverflow = (bytes: number[]): number => {
 
 // FNV-1a: a stable hash, so an install always lands in the same variant without the server knowing who it is.
 // Over UTF-16 code units; install ids and experiment ids are ASCII, so hashing UTF-8 bytes gives the same number.
-const fnv1a = (s: string) => {
+// The Worker also buckets installs for config rollouts with it (src/targeting.ts); the SDKs never do.
+export const fnv1a = (s: string) => {
 	let h = 2166136261;
 	for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
 	return h >>> 0;

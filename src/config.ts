@@ -2,6 +2,7 @@
 
 import { MAX_EXPERIMENTS, NAME } from "../sdk/wire.ts";
 import { liveConfigKey } from "./db.ts";
+import { type Audience, type ConfigRule, checkRules, type LiveDoc } from "./targeting.ts";
 import { asText } from "./validate.ts";
 
 export type Values = Record<string, string | number | boolean | null | object>;
@@ -11,6 +12,8 @@ export type Experiment = {
 	name: string;
 	status: "draft" | "running" | "stopped";
 	variants: Variant[];
+	audience: Audience | null;
+	traffic: number;
 	goal: string | null;
 	created_at: number;
 	started_at: number | null;
@@ -21,7 +24,7 @@ const MAX_CONFIG_BYTES = 32 * 1024;
 
 export class ConfigError extends Error {}
 
-function checkValues(values: unknown): Values {
+export function checkValues(values: unknown): Values {
 	if (!values || typeof values !== "object" || Array.isArray(values))
 		throw new ConfigError("Config must be an object of key/value pairs.");
 	for (const k of Object.keys(values)) {
@@ -32,45 +35,56 @@ function checkValues(values: unknown): Values {
 	return values as Values;
 }
 
+// The current version's rules sit beside its values; a version published before rules existed has none (NULL).
 export async function getConfig(db: D1Database, projectId: string) {
 	const { results } = await db
 		.prepare(
-			"SELECT version, json, note, published_at FROM configs WHERE project_id = ? ORDER BY version DESC LIMIT 20",
+			"SELECT version, json, rules, note, published_at FROM configs WHERE project_id = ? ORDER BY version DESC LIMIT 20",
 		)
 		.bind(projectId)
-		.all<{ version: number; json: string; note: string | null; published_at: number }>();
+		.all<{ version: number; json: string; rules: string | null; note: string | null; published_at: number }>();
 	const history = results.map((r) => ({
 		version: r.version,
 		note: r.note,
 		published_at: r.published_at,
 		values: JSON.parse(r.json) as Values,
 	}));
-	return { version: history[0]?.version ?? 0, values: history[0]?.values ?? {}, history };
+	const rules = results[0]?.rules ? (JSON.parse(results[0].rules) as ConfigRule[]) : [];
+	return { version: history[0]?.version ?? 0, values: history[0]?.values ?? {}, rules, history };
 }
 
 export async function listExperiments(db: D1Database, projectId: string): Promise<Experiment[]> {
 	const { results } = await db
 		.prepare(
-			"SELECT id, name, status, variants, goal, created_at, started_at, stopped_at FROM experiments WHERE project_id = ? ORDER BY created_at DESC",
+			"SELECT id, name, status, variants, audience, traffic, goal, created_at, started_at, stopped_at FROM experiments WHERE project_id = ? ORDER BY created_at DESC",
 		)
 		.bind(projectId)
-		.all<Omit<Experiment, "variants"> & { variants: string }>();
-	return results.map((r) => ({ ...r, variants: JSON.parse(r.variants) as Variant[] }));
+		.all<Omit<Experiment, "variants" | "audience"> & { variants: string; audience: string | null }>();
+	return results.map((r) => ({
+		...r,
+		variants: JSON.parse(r.variants) as Variant[],
+		audience: r.audience ? (JSON.parse(r.audience) as Audience) : null,
+	}));
 }
 
-// What games download: current values plus the running experiments. The SDK picks variants itself, so this is cacheable.
+// What GET /v1/c resolves for each install (src/targeting.ts): current values and rules plus the running experiments
+// with their audience and traffic. The SDK picks variants itself.
 async function publishLive(db: D1Database, kv: KVNamespace, projectId: string) {
 	const [config, experiments] = await Promise.all([getConfig(db, projectId), listExperiments(db, projectId)]);
-	const live = {
+	const live: LiveDoc = {
 		v: config.version,
 		values: config.values,
-		experiments: experiments.filter((e) => e.status === "running").map((e) => ({ id: e.id, variants: e.variants })),
+		rules: config.rules,
+		experiments: experiments
+			.filter((e) => e.status === "running")
+			.map((e) => ({ id: e.id, variants: e.variants, audience: e.audience, traffic: e.traffic })),
 	};
 	await kv.put(liveConfigKey(projectId), JSON.stringify(live));
 	return live;
 }
 
-// expectedVersion guards against two people (or agents) overwriting each other.
+// expectedVersion guards against two people (or agents) overwriting each other. Rules left out (undefined) are kept
+// as the current version has them, so a change of values alone never drops them.
 export async function publishConfig(
 	db: D1Database,
 	kv: KVNamespace,
@@ -78,8 +92,10 @@ export async function publishConfig(
 	values: unknown,
 	note: string | null,
 	expectedVersion?: number,
+	rules?: unknown,
 ) {
 	const clean = checkValues(values);
+	const cleanRules = rules === undefined ? undefined : checkRules(rules);
 	const current = await getConfig(db, projectId);
 	if (expectedVersion !== undefined && expectedVersion !== current.version) {
 		throw new ConfigError(
@@ -88,9 +104,16 @@ export async function publishConfig(
 	}
 	const res = await db
 		.prepare(
-			"INSERT INTO configs (project_id, version, json, note, published_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+			"INSERT INTO configs (project_id, version, json, rules, note, published_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
 		)
-		.bind(projectId, current.version + 1, JSON.stringify(clean), note?.slice(0, 200) ?? null, Date.now())
+		.bind(
+			projectId,
+			current.version + 1,
+			JSON.stringify(clean),
+			JSON.stringify(cleanRules ?? current.rules),
+			note?.slice(0, 200) ?? null,
+			Date.now(),
+		)
 		.run();
 	if (res.meta.changes !== 1)
 		throw new ConfigError("Someone else published at the same moment. Read the config again and retry.");

@@ -5,6 +5,7 @@
 // Reading. Each query sees pre-filtered views of ONE project:
 //   ev      = its events          inst    = its installs (first-seen day, platform, runtime, version, country)
 //   asg     = its A/B assignments project = its row     health  = its integration health (day, reason, n, sample)
+//   mem     = which saved segments each install is in (refreshed daily)
 // and may not name the real tables, so a query cannot read another tenant's rows even if it forgets a WHERE.
 // Values go in by name: write :since in the SQL and pass { since }. The store numbers the slots itself, so no query
 // counts them and two helpers can't claim the same one. A name with no value is an error; a value nobody names is ignored.
@@ -15,6 +16,7 @@ const SCOPE = [
 	"asg AS (SELECT * FROM assignments WHERE project_id = ?1)",
 	"project AS (SELECT * FROM projects WHERE id = ?1)",
 	"health AS (SELECT * FROM ingest_health WHERE project_id = ?1)",
+	"mem AS (SELECT * FROM segment_members WHERE project_id = ?1)",
 ].join(", ");
 // Every table keyed by project_id. The read guard and eraseProject both come from this list: add a new table here.
 // Deployment-wide tables users, invites, api_tokens, audit and dashboard_templates are refused by the read guard but
@@ -31,9 +33,10 @@ const PROJECT_TABLES = [
 	"funnels",
 	"error_groups",
 	"shares",
+	"segment_members",
 ] as const;
 // What a reset keeps: the game's own arrangements (dashboards, saved segments and funnels, the links that share a
-// dashboard). Everything recorded, and everything derived from it (error groups), goes.
+// dashboard). Everything recorded, and everything derived from it (error groups, segment membership), goes.
 const KEPT_ON_RESET: readonly string[] = ["dashboards", "segments", "funnels", "shares"];
 const FORBIDDEN = new RegExp(
 	`\\b(${PROJECT_TABLES.join("|")}|projects|users|invites|api_tokens|audit|dashboard_templates|sqlite_\\w*|attach|pragma)\\b|;`,
@@ -47,7 +50,8 @@ export async function projectQuery<T = Record<string, unknown>>(
 	values: Record<string, unknown> = {},
 ): Promise<T[]> {
 	if (!projectId) throw new Error("projectQuery: projectId is required");
-	if (FORBIDDEN.test(sql)) throw new Error("projectQuery: use the ev, inst, asg and project views, not tables");
+	if (FORBIDDEN.test(sql))
+		throw new Error("projectQuery: use the ev, inst, asg, project, health and mem views, not tables");
 	if (sql.includes("?")) throw new Error("projectQuery: pass values by name (:name), not as ? slots");
 	const names: string[] = [];
 	// String literals and -- comments are matched first and passed through, so a colon inside them stays text.

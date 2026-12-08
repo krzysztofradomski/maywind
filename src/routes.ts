@@ -394,6 +394,8 @@ export const ROUTES: Route[] = [
 			values: "Object of config key/value pairs, at most 32 KB.",
 			note: "Optional publication note, truncated to 200 characters.",
 			expected_version: "Optional current version number; refuses publication if it no longer matches.",
+			rules:
+				"Optional list of up to 20 rules ({ id, name, audience, rollout, values }) applied in order over the values, for an audience or a percentage of installs. Left out, the current rules are kept.",
 		},
 		need: "tune",
 		summary: "Publish remote config.",
