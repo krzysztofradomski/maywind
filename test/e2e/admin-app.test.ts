@@ -2374,16 +2374,16 @@ test("a retention chart from any start event to any return event is added from t
 });
 
 test("a chart can be split by an event field, and the picker offers it only when events carry fields", async () => {
-	// The demo game has no event fields, so its picker has no "Field…" (the public demo is built from the same data).
-	await open("#/g/demo/overview");
+	// A game whose events carry no fields yet has no "Field…" in its picker.
+	const { id, key } = await server<Created>("/api/games", { method: "POST", body: { name: "Heroes" } });
+	await open(`#/g/${id}/overview`);
 	await click("New dashboard");
 	const bare = await until(() => $(".drawer"), "the chart picker");
 	await click("Event count", bare);
 	assert.ok(field("Split by", bare), "event count can be split");
 	assert.ok(!text(field("Split by", bare)).includes("Field…"), "no field keys, so no Field… option");
-	await server(`/api/games/demo/dashboards/${location.hash.split("/").at(-1)}`, { method: "DELETE" });
+	await server(`/api/games/${id}/dashboards/${location.hash.split("/").at(-1)}`, { method: "DELETE" });
 
-	const { id, key } = await server<Created>("/api/games", { method: "POST", body: { name: "Heroes" } });
 	await ingest(key, "install-heroes", [
 		{ type: "design", name: "round:end", fields: { hero: "ada" } },
 		{ type: "design", name: "round:end", fields: { hero: "ada" } },
