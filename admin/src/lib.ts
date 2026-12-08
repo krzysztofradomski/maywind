@@ -467,6 +467,8 @@ export type App = {
 	go: (hash: string) => void;
 	theme: string;
 	toggleTheme: () => void;
+	/** Opens the agent chat with a question in the box to edit and send. Absent where the agent isn't offered. */
+	ask?: (question: string) => void;
 };
 export const AppCtx = createContext<App>(null as unknown as App);
 export const useApp = () => useContext(AppCtx);

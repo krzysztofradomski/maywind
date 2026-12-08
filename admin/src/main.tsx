@@ -3,6 +3,7 @@ import { render } from "preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import "./styles.css";
 import { METRICS } from "../../src/catalogue.ts";
+import { AgentDrawer } from "./agent.tsx";
 import { AlertsPage } from "./alerts.tsx";
 import { DataPage } from "./data.tsx";
 import { ErrorsPage } from "./errors.tsx";
@@ -147,6 +148,8 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 	const [theme, setTheme] = useState(document.documentElement.dataset.theme ?? "light");
 	const [palette, setPalette] = useState(false);
 	const [picking, setPicking] = useState(false);
+	// The agent's drawer. It stays mounted once opened, so an answer on its way isn't lost when it is closed.
+	const [agent, setAgent] = useState({ open: false, opened: false, prefill: { text: "", n: 0 } });
 	const p = account ? principal(account) : null;
 	const team = !viewer && !!p && can(p, "manage_team");
 	// Settings belong to the whole deployment: members with access to every game (the Worker checks the same).
@@ -154,6 +157,9 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 	const tokens = !viewer && !!p && p.kind !== "share";
 	const tune = !viewer && !!p && can(p, "tune", gameId);
 	const analyse = !viewer && !!p && can(p, "analyse", gameId);
+	// The agent is for members looking at a game: not on the public demo, not through a share link.
+	const askable = !viewer && !!p && p.kind !== "share" && !!gameId;
+	const aiOn = askable && !!account?.features.ai;
 	// Without the query: a page keeps its own state there (Explore), and changing it must not remount the page.
 	const globalPage = hash.slice(2).split("?")[0];
 	const game = gameApi.data && gameApi.data.id === gameId ? gameApi.data : null;
@@ -171,6 +177,18 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 		addEventListener("keydown", on);
 		return () => removeEventListener("keydown", on);
 	}, []);
+	const toggleAgent = () => setAgent((a) => ({ ...a, open: !a.open, opened: true }));
+	useEffect(() => {
+		if (!askable) return;
+		const on = (e: KeyboardEvent) => {
+			if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
+				e.preventDefault();
+				toggleAgent();
+			}
+		};
+		addEventListener("keydown", on);
+		return () => removeEventListener("keydown", on);
+	}, [askable]);
 	// Filters belong to a game: a version or country from one game means nothing in another.
 	useEffect(() => {
 		setF((f) => ({ ...f, platform: "", runtime: "", version: "", country: "", segment: "", segments: null }));
@@ -210,6 +228,10 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 		go,
 		theme,
 		toggleTheme,
+		// Opens the agent with a question to edit and send. Only where the agent can answer.
+		ask: aiOn
+			? (question) => setAgent((a) => ({ open: true, opened: true, prefill: { text: question, n: a.prefill.n + 1 } }))
+			: undefined,
 	};
 	const g = (p: string) => `#/g/${gameId}/${p}`;
 	const addDashboard = async () => {
@@ -281,11 +303,12 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 							: []),
 					]
 				: []),
+			...(askable ? [{ label: "Ask the agent", hint: "Action", run: toggleAgent }] : []),
 			...(tokens ? [{ label: "Tokens", hint: "Page", run: () => go("#/tokens") }] : []),
 			{ label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", hint: "Action", run: toggleTheme },
 			...(viewer ? [] : [{ label: "Sign out", hint: "Action", run: signOut }]),
 		],
-		[gameId, app.games, app.dashboards, theme, viewer, team, deployment, tokens, tune, analyse],
+		[gameId, app.games, app.dashboards, theme, viewer, team, deployment, tokens, tune, analyse, askable],
 	);
 
 	const Nav = ({
@@ -506,6 +529,15 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 						</a>
 					)}
 					<div class="spacer" />
+					{askable && (
+						<button type="button" class="nav" title="Ask the agent" onClick={toggleAgent}>
+							<Icon name="chat" />
+							Ask the agent
+							<span class="count">
+								<span class="kbd">⌘J</span>
+							</span>
+						</button>
+					)}
 					<button type="button" class="nav" onClick={() => setPalette(true)}>
 						<Icon name="search" />
 						Go to…
@@ -535,6 +567,16 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 					{body}
 				</main>
 			</div>
+			{askable && gameId && agent.opened && (
+				<AgentDrawer
+					key={gameId}
+					game={gameId}
+					enabled={aiOn}
+					open={agent.open}
+					prefill={agent.prefill}
+					onClose={() => setAgent((a) => ({ ...a, open: false }))}
+				/>
+			)}
 			{palette && <Palette commands={commands} onClose={() => setPalette(false)} />}
 		</AppCtx.Provider>
 	);

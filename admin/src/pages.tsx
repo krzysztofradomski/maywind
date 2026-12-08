@@ -21,6 +21,7 @@ import {
 	platformColor,
 	principal,
 	query,
+	range,
 	type SavedFunnel,
 	type ShareLink,
 	type Template,
@@ -215,7 +216,7 @@ const KPIS: [key: string, label: string, unit: Unit, to: string, good?: "down"][
 ];
 
 export function Overview() {
-	const { game, filters, go } = useApp();
+	const { game, filters, go, ask } = useApp();
 	const { data, stale } = useApi<Summary>(game && `/games/${game.id}/summary?${query(filters)}`);
 	const live = useApi<{ active_installs: number }>(game && `/games/${game.id}/live`, 15000);
 	const canvas = useRef<HTMLCanvasElement>(null);
@@ -228,6 +229,10 @@ export function Overview() {
 	if (!game) return null;
 	const link = (dash: string) => `#/g/${game.id}/d/${dash}`;
 	const first = data?.insights[0];
+	const askAbout = (f: { title: string; detail: string }) => () => {
+		const r = range(filters);
+		ask?.(`About this finding for ${r.from} to ${r.to}: "${f.title}" (${f.detail}). What is behind it?`);
+	};
 	const empty = data && !data.current.events;
 
 	return (
@@ -249,6 +254,11 @@ export function Overview() {
 							? "No events have arrived for this period. Set up the SDK, or widen the period."
 							: (first?.detail ?? "")}
 					</p>
+					{ask && first && !empty && (
+						<button type="button" class="ask" onClick={askAbout(first)}>
+							Ask about this
+						</button>
+					)}
 					{empty && (
 						<a class="btn primary" style={{ alignSelf: "flex-start" }} href={`#/g/${game.id}/setup`}>
 							Set up the SDK
@@ -263,6 +273,11 @@ export function Overview() {
 								<b>{f.title}</b>
 								<span>{f.detail}</span>
 							</a>
+							{ask && (
+								<button type="button" class="ask" onClick={askAbout(f)}>
+									Ask about this
+								</button>
+							)}
 						</li>
 					))}
 				</ul>

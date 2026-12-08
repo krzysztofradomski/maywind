@@ -139,6 +139,7 @@ const GLOBALS = [
 	"location",
 	"history",
 	"localStorage",
+	"sessionStorage",
 	"HTMLElement",
 	"Element",
 	"Node",
@@ -478,7 +479,9 @@ test("configure From, send a test, see it worked", async (t) => {
 	await until(() => /no Email Service binding/.test(text(email())), "the missing binding");
 	assert.match(text(email()), /"send_email": \[\{ "name": "EMAIL" \}\]/);
 	assert.ok(
-		$$("section.panel").some((s) => text($("h2", s)) === "AI" && /later update/.test(text(s))),
+		$$("section.panel").some(
+			(s) => text($("h2", s)) === "AI" && /Workers AI is not connected/.test(text(s)) && control("Save limits", s),
+		),
 		"AI",
 	);
 	// The Data card sets up the daily export: off until a bucket is chosen, R2 offered only with its binding.
@@ -2723,8 +2726,13 @@ test("on the public demo's address the app opens without signing in and shows ca
 			"Remote config",
 			"A/B tests",
 			"All games",
+			"Ask the agent",
 		])
 			assert.ok(!side.includes(gone), `the sidebar offers no "${gone}"`);
+		win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "j", metaKey: true, bubbles: true }));
+		await tick();
+		assert.equal($("[role=dialog][aria-label='Ask the agent']"), null, "no shortcut either");
+		assert.equal(control("Ask about this"), undefined, "no links on the findings or charts");
 		assert.ok($(".gamepick") === null, "there is one game, so nothing to switch to");
 
 		// The filters it has answers for work; the others are not offered.
@@ -3503,4 +3511,203 @@ test("on the public demo Explore offers only the charts it has canned answers fo
 	} finally {
 		env = usual;
 	}
+});
+
+// --- the agent chat
+
+// A fake Workers AI binding for the Worker: each run() answers with the next scripted reply (the last one repeats).
+// Replies come in the shape newer models answer with, as test/unit/agent.test.ts does.
+type Ran = { messages: { role: string; content?: string | null }[] };
+function workersAi(t: TestContext, replies: object[]) {
+	const calls: Ran[] = [];
+	const run = async (_model: string, inputs: Ran): Promise<object> => {
+		calls.push(structuredClone(inputs));
+		return replies[Math.min(calls.length - 1, replies.length - 1)];
+	};
+	Object.assign(env, { AI: { run } });
+	t.after(() => Reflect.deleteProperty(env, "AI"));
+	return calls;
+}
+const modelAsks = (name: string, args: Record<string, unknown>) => ({
+	choices: [
+		{
+			message: {
+				content: null,
+				tool_calls: [{ id: "call_0", type: "function", function: { name, arguments: JSON.stringify(args) } }],
+			},
+		},
+	],
+	usage: { prompt_tokens: 100, completion_tokens: 10 },
+});
+const modelSays = (content: string) => ({
+	choices: [{ message: { content } }],
+	usage: { prompt_tokens: 120, completion_tokens: 30 },
+});
+const configNow = () => server<{ version: number; values: Record<string, unknown> }>("/api/games/demo/config");
+const publishNow = async (values: Record<string, unknown>) =>
+	server("/api/games/demo/config", {
+		method: "PUT",
+		body: { values, expected_version: (await configNow()).version },
+	});
+const drawer = () => $("[role=dialog][aria-label='Ask the agent']:not([hidden])");
+async function ask(question: string) {
+	await type("Your question", question, drawer());
+	await click("Send", drawer());
+}
+
+test("ask a question, see the answer and the steps", async (t) => {
+	const calls = workersAi(t, [
+		modelAsks("get_game_report", { days: 7 }),
+		modelSays("Players quit most at **level 3**.\n\n- retention: `D1`\n- see [the dashboard](#/g/demo/engagement)"),
+	]);
+	await open("#/g/demo/overview");
+	await loaded("Daily active installs");
+	await click("Ask the agent", $(".side"));
+	await until(drawer, "the drawer");
+	assert.deepEqual(
+		$$(".chips button", drawer()).map(text),
+		["Where do players quit?", "What changed this week?", "Is the A/B test done?", "Why did revenue change?"],
+		"suggestions before the first question",
+	);
+	await click("Where do players quit?", drawer());
+	await until(() => /level 3/.test(text($(".turn.assistant", drawer()))), "the answer");
+	const answer = $(".turn.assistant", drawer());
+	assert.equal(text($("strong", answer)), "level 3");
+	assert.equal(text($("li code", answer)), "D1");
+	assert.equal($("a", answer)?.getAttribute("href"), "#/g/demo/engagement");
+	assert.equal($$("li", answer).length, 2);
+	const [step] = $$("details.step", drawer());
+	assert.match(text($("summary", step)), /7 days/, "the step shows its summary");
+	assert.ok(!step.hasAttribute("open"), "steps start collapsed");
+	assert.equal($(".chips", drawer()), null, "the suggestions go once there is a conversation");
+	assert.equal(calls[0].messages.at(-1)?.content, "Where do players quit?");
+	assert.equal(lastRequest("POST /api/games/demo/agent"), "POST /api/games/demo/agent");
+	assert.match(win.sessionStorage.getItem("mw_agent:demo") ?? "", /Where do players quit\?/);
+	// The history is kept for the game; New chat clears it.
+	await click("New chat", drawer());
+	await until(() => $(".chips", drawer()) && !$(".turn", drawer()), "an empty chat");
+	await until(() => win.sessionStorage.getItem("mw_agent:demo") === null, "the history to be forgotten");
+});
+
+test("the drawer opens with Ctrl+J and from Ask about this, with the question to edit", async (t) => {
+	workersAi(t, [modelSays("Fine.")]);
+	await open("#/g/demo/overview");
+	const w = await loaded("Daily active installs");
+	assert.equal(drawer(), null);
+	win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "j", ctrlKey: true, bubbles: true }));
+	await until(drawer, "the drawer from the keyboard");
+	win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "j", ctrlKey: true, bubbles: true }));
+	await until(() => !drawer(), "the drawer closed again");
+	await click("Ask about this", w);
+	await until(drawer, "the drawer from the chart");
+	await until(() => field("Your question", drawer())?.value, "the question");
+	const asked = field("Your question", drawer())?.value ?? "";
+	assert.match(asked, /Daily active installs/);
+	assert.match(asked, /\d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}/, "the period");
+	assert.equal(lastRequest("POST /api/games/demo/agent"), "", "nothing is sent until the person sends it");
+	win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
+	const palette = await until(() => $(".palette"), "the palette");
+	await type("Go to a dashboard, a game, a metric…", "Ask the agent", palette);
+	assert.ok($$("[role=option]", palette).some((o) => text(o).startsWith("Ask the agent")));
+	await until(() => $$(".findings li").length > 0, "findings");
+	assert.ok(control("Ask about this", $(".findings")), "each finding has it too");
+});
+
+test("apply a proposal publishes a new config version", async (t) => {
+	await publishNow({ coins: 100, speed: 2 });
+	const before = await configNow();
+	workersAi(t, [
+		modelAsks("propose_config_change", { set: { coins: 150, bonus: true }, remove: ["speed"], summary: "More coins." }),
+		modelSays("I propose raising coins to 150."),
+	]);
+	await open("#/g/demo/overview");
+	await click("Ask the agent", $(".side"));
+	await ask("Give players more coins");
+	const card = await until(() => $(".proposal", drawer()), "the proposal card");
+	assert.match(text(card), /More coins\./);
+	await until(() => $(".diff li", card), "the diff");
+	const rows = $$(".diff li", card).map(text);
+	assert.ok(
+		rows.some((r) => r.startsWith("Changed coins: 100 → 150")),
+		rows.join("|"),
+	);
+	assert.ok(
+		rows.some((r) => r.startsWith("Added bonus: true")),
+		rows.join("|"),
+	);
+	assert.ok(
+		rows.some((r) => r.startsWith("Removed speed: 2")),
+		rows.join("|"),
+	);
+	assert.ok(control("Dismiss", card));
+	assert.equal((await configNow()).version, before.version, "nothing is published until Apply");
+	await click("Apply", card);
+	await until(() => /Published as version/.test(text($(".proposal", drawer()))), "the published note");
+	const after = await configNow();
+	assert.equal(after.version, before.version + 1);
+	assert.deepEqual(after.values, { coins: 150, bonus: true });
+	assert.equal(requests.filter((r) => r.startsWith("PUT /api/games/demo/config")).length, 1);
+	assert.equal(control("Apply", $(".proposal", drawer())), undefined, "applied once");
+});
+
+test("a proposal made on an old config says so when applied, and Dismiss removes it", async (t) => {
+	await publishNow({ coins: 100 });
+	workersAi(t, [
+		modelAsks("propose_config_change", { set: { coins: 120 }, summary: "A bit more." }),
+		modelSays("Proposed."),
+	]);
+	await open("#/g/demo/overview");
+	await click("Ask the agent", $(".side"));
+	await ask("More coins?");
+	const card = await until(() => $(".proposal", drawer()), "the proposal card");
+	const before = await configNow();
+	await publishNow({ coins: 100, other: 1 });
+	await click("Apply", card);
+	await until(() => /changed since/.test(text($(".proposal .err", drawer()))), "the conflict message");
+	assert.match(text($(".proposal .err", drawer())), /version/);
+	assert.equal((await configNow()).version, before.version + 1, "the proposal was not published");
+	await click("Dismiss", $(".proposal", drawer()));
+	await until(() => /Dismissed/.test(text($(".turn.assistant", drawer()))), "dismissed");
+	assert.equal(control("Apply", drawer()), undefined);
+});
+
+test("a viewer sees a proposal without Apply", async (t) => {
+	await publishNow({ coins: 100 });
+	workersAi(t, [modelAsks("propose_config_change", { set: { coins: 999 }, summary: "Lots." }), modelSays("Proposed.")]);
+	const viewer = await member("viewer", ["demo"], "Reader");
+	await open("#/g/demo/overview", { as: viewer.cookie });
+	await click("Ask the agent", $(".side"));
+	await ask("Set coins to 999");
+	const card = await until(() => $(".proposal", drawer()), "the proposal card");
+	assert.equal(control("Apply", card), undefined);
+	assert.match(text(card), /Your role can't change config/);
+	await until(() => $(".diff li", card), "the diff");
+	assert.ok($$(".diff li", card).length > 0, "the change is still shown");
+});
+
+test("an agent that fails shows the reason it was given", async (t) => {
+	const run = async () => {
+		throw new Error("3036: out of neurons");
+	};
+	Object.assign(env, { AI: { run } });
+	t.after(() => Reflect.deleteProperty(env, "AI"));
+	await open("#/g/demo/overview");
+	await click("Ask the agent", $(".side"));
+	await ask("Hello?");
+	const err = await until(() => $(".turn.error", drawer()), "the error");
+	assert.ok(text(err).length > 20);
+	assert.equal($(".turn.assistant", drawer()), null);
+});
+
+test("without Workers AI the button explains how to enable it", async () => {
+	await open("#/g/demo/overview");
+	await loaded("Daily active installs");
+	await click("Ask the agent", $(".side"));
+	const panel = await until(() => $("[role=dialog][aria-label='Ask the agent']"), "the panel");
+	assert.match(text(panel), /Workers AI/);
+	assert.match(text(panel), /"ai" binding/);
+	assert.match(text(panel), /wrangler\.jsonc/);
+	assert.match(text(panel), /celld/);
+	assert.equal(field("Your question", panel), undefined, "no chat");
+	assert.equal(control("Ask about this"), undefined, "no links on the charts either");
 });

@@ -39,6 +39,7 @@ import {
 } from "./lib.ts";
 
 const PATHS: Record<string, string> = {
+	chat: "M4 5h16v11H9l-5 4V5Z",
 	info: "M12 16v-5m0-3h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
 	table: "M3 6h18M3 12h18M3 18h18M9 6v12",
 	download: "M12 4v11m0 0-4-4m4 4 4-4M5 20h14",
@@ -287,7 +288,7 @@ export function Widget({
 		drop: (from: number) => void;
 	};
 }) {
-	const { game, filters, segments } = useApp();
+	const { game, filters, segments, ask } = useApp();
 	const def = METRIC[spec.metric];
 	const [about, setAbout] = useState(false);
 	const [asRows, setAsRows] = useState(false);
@@ -542,6 +543,18 @@ export function Widget({
 							>
 								<Icon name="info" />
 							</button>
+							{ask && base && (
+								<button
+									type="button"
+									class="tool"
+									title="Ask about this"
+									onClick={() =>
+										ask(`Explain the "${title}" chart for ${r.from} to ${r.to}: what changed, and what is behind it?`)
+									}
+								>
+									<Icon name="chat" />
+								</button>
+							)}
 							{canTable && (
 								<button
 									type="button"

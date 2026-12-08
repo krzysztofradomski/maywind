@@ -30,6 +30,7 @@ import {
 	scatterTable,
 	type WidgetSpec,
 } from "../../admin/src/lib.ts";
+import { type Inline, parseMarkdown } from "../../admin/src/markdown.ts";
 import { demoCharts, OVERVIEW, PRESETS, RETENTION_DEFAULT } from "../../admin/src/presets.ts";
 import { describeSchedule, EMPTY, reportBody } from "../../admin/src/report-draft.ts";
 import { METRIC } from "../../src/catalogue.ts";
@@ -541,4 +542,55 @@ test("a report's schedule reads as a sentence, and the form sends only what its 
 		content: { summary: true, findings: true },
 		channels: [],
 	});
+});
+
+// --- the agent's answers: a safe Markdown subset, parsed into data and drawn as Preact nodes
+
+const flat = (inline: Inline[]): string =>
+	inline.map((n) => (n.t === "text" || n.t === "code" ? n.s : flat(n.c))).join("");
+
+test("links to other origins render as text", () => {
+	const origin = "http://admin.example";
+	const [p] = parseMarkdown(
+		"See [the dashboard](#/g/demo/overview), [this page](http://admin.example/x), [elsewhere](https://evil.example/x), [script](javascript:alert(1)) and [data](data:text/html,x).",
+		origin,
+	);
+	assert.equal(p.t, "p");
+	const inline = p.t === "p" ? p.c : [];
+	const hrefs = inline.flatMap((n) => (n.t === "a" ? [n.href] : []));
+	assert.deepEqual(hrefs, ["#/g/demo/overview", "http://admin.example/x"]);
+	assert.equal(
+		flat(inline),
+		"See the dashboard, this page, elsewhere, script and data.",
+		"the label stays, the address is dropped",
+	);
+});
+
+test("<img onerror> stays text", () => {
+	const raw = '<img src=x onerror="alert(1)"> and <script>alert(2)</script>';
+	const blocks = parseMarkdown(raw, "http://admin.example");
+	assert.equal(blocks.length, 1);
+	const [p] = blocks;
+	const inline = p.t === "p" ? p.c : [];
+	assert.ok(inline.length === 1 && inline[0].t === "text");
+	assert.equal(flat(inline), raw);
+	// Even inside bold and a link label, markup is only ever text.
+	const [q] = parseMarkdown("**<b onclick=x>hi</b>** [<i>x</i>](#/a)", "http://admin.example");
+	assert.equal(q.t === "p" ? flat(q.c) : "", "<b onclick=x>hi</b> <i>x</i>");
+});
+
+test("bold, lists and inline code are understood; nothing else is", () => {
+	const blocks = parseMarkdown(
+		"Day 1 retention is **31%**, down from `34%`.\n\nWatch:\n- level 3\n- level `5`\n\n1. first\n2. second\n\n*not italic*",
+		"http://admin.example",
+	);
+	assert.deepEqual(
+		blocks.map((b) => b.t),
+		["p", "p", "ul", "ol", "p"],
+	);
+	const [first, , ul, ol, last] = blocks;
+	assert.deepEqual(first.t === "p" ? first.c.map((n) => n.t) : [], ["text", "b", "text", "code", "text"]);
+	assert.deepEqual(ul.t === "ul" ? ul.items.map(flat) : [], ["level 3", "level 5"]);
+	assert.deepEqual(ol.t === "ol" ? ol.items.map(flat) : [], ["first", "second"]);
+	assert.equal(last.t === "p" ? flat(last.c) : "", "*not italic*");
 });
