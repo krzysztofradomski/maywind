@@ -12,6 +12,7 @@ import { type HTMLElement as PageElement, Window } from "happy-dom";
 import {
 	buildSite,
 	checkLinks,
+	checkPages,
 	codeFacts,
 	mcpToolTable,
 	metricsPage,
@@ -133,25 +134,82 @@ test("an unresolved or empty fact fails the build, and a known one is written in
 	);
 });
 
-test("no external scripts, no cookies, no inline scripts except ld+json", () => {
+test("no external scripts, no cookies, no inline scripts except ld+json: the build checks every page", () => {
 	assert.doesNotMatch(
 		readFileSync("site/site.js", "utf8"),
 		/document\.cookie|https?:\/\//,
 		"the site script sets no cookies and asks no other origin",
 	);
-	for (const [path, h] of pages) {
-		for (const [tag] of h.matchAll(/<script\b[^>]*>/g)) {
-			// ld+json is data for search engines, never run: the one script a page may carry inside it.
-			if (/type="application\/ld\+json"/.test(tag)) continue;
-			assert.match(tag, /\ssrc="\/[a-z]/, `${path}: ${tag} loads a file of this site`);
-		}
-		assert.doesNotMatch(h, /\son[a-z]+\s*=/i, `${path}: no inline event handlers`);
-		for (const [, url] of h.matchAll(/\s(?:src|srcset|poster|data)="([^"]+)"/g))
-			assert.doesNotMatch(url, /^(https?:)?\/\//, `${path}: ${url} would be fetched from another origin`);
-		for (const [tag] of h.matchAll(/<link\b[^>]*>/g))
-			if (/rel="(stylesheet|preload|icon|manifest|modulepreload|prefetch|preconnect|dns-prefetch)"/.test(tag))
-				assert.doesNotMatch(tag, /href="(https?:)?\/\//, `${path}: ${tag}`);
+	// The build refuses a page that breaks a rule (checkPages), so the built pages pass it.
+	assert.deepEqual(checkPages(pages), []);
+	const ok = '<a href="/x/">x</a><h1>One</h1>';
+	const bad = (h: string) =>
+		checkPages(
+			new Map([
+				["/", ok],
+				["/x/", `${h}<h1>X</h1><a href="/">home</a>`],
+			]),
+		);
+	assert.deepEqual(
+		checkPages(
+			new Map([
+				["/", ok],
+				["/x/", '<h1>X</h1><a href="/">home</a>'],
+			]),
+		),
+		[],
+	);
+	assert.match(bad("<script>alert(1)</script>").join(), /\/x\/: <script> is not a file of this site/);
+	assert.deepEqual(bad('<script type="application/ld+json">{}</script>'), [], "ld+json is data, never run");
+	assert.match(bad('<script src="https://cdn.example/x.js"></script>').join(), /not a file of this site/);
+	assert.match(bad('<img src="//cdn.example/x.png" alt="">').join(), /another origin/);
+	assert.match(bad('<link rel="stylesheet" href="https://cdn.example/x.css">').join(), /another origin/);
+	assert.match(bad('<button onclick="x()">x</button>').join(), /inline event handler/);
+	assert.deepEqual(bad("<p>&lt;div onclick=&quot;x()&quot;&gt;</p>"), [], "escaped text is not a handler");
+});
+
+test("no page calls Maywind open source: the build checks every page", () => {
+	// Maywind is source-available (FSL-1.1-MIT). The words may describe someone else's project, each allowed in the build.
+	const one = (h: string) => checkPages(new Map([["/", `<h1>Maywind</h1>${h}<a href="/">home</a>`]]));
+	assert.match(one("<p>Maywind is open source.</p>").join(), /says "open source"/);
+	assert.match(one("<p>An Open-Source tool</p>").join(), /says "open source"/);
+	assert.deepEqual(one("<p>celld is an open-source daemon from Deno that runs it</p>"), [], "celld is someone else's");
+	assert.match(text(html), /celld , Deno's open-source runtime/, "the allowed sentence is still there to allow");
+});
+
+test("every page has one h1 and is linked from another page: the build checks", () => {
+	const two = checkPages(new Map([["/", '<h1>A</h1><h1>B</h1><a href="/">x</a>']]));
+	assert.match(two.join(), /\/: 2 h1 elements/);
+	const orphan = checkPages(
+		new Map([
+			["/", '<h1>Home</h1><a href="/docs/">Docs</a>'],
+			["/docs/", '<h1>Docs</h1><a href="/">Home</a>'],
+			["/lost/", '<h1>Lost</h1><a href="/">Home</a>'],
+		]),
+	);
+	assert.deepEqual(orphan, ["/lost/: no other page links to it"]);
+});
+
+test("raw HTML in Markdown is shown as text, and a link may only go to this site, http(s) or mailto", () => {
+	const out = render(fake('Hi <b>there</b> <script>x()</script>\n\n<div onclick="x()">y</div>\n'), layout, nav, facts);
+	const body = out.match(/<main[\s\S]*<\/main>/)?.[0] ?? "";
+	assert.doesNotMatch(body, /<b>|<script>x|<div onclick/);
+	assert.match(body, /&lt;b&gt;there&lt;\/b&gt;/);
+	for (const href of [
+		"javascript:alert(1)",
+		"JavaScript:alert(1)",
+		"vbscript:x",
+		"data:text/html,x",
+		"file:///etc/passwd",
+	]) {
+		assert.throws(() => render(fake(`[x](${href})`), layout, nav, facts), /link/, href);
+		assert.throws(() => render(fake(`![x](${href})`), layout, nav, facts), /link/, href);
 	}
+	for (const href of ["https://example.com/", "http://example.com/", "mailto:a@b.c", "/docs/", "#here", "../x/", "x/"])
+		assert.doesNotThrow(() => render(fake(`[x](${href})`), layout, nav, facts), href);
+	// The agent's note reads as its words, where it was once a <summary> element that swallowed the rest of the page.
+	assert.ok(text(pages.get("/docs/ai/agent/") ?? "").includes("The audit log shows the person, not the agent."));
+	assert.doesNotMatch(pages.get("/docs/ai/agent/") ?? "", /<summary>(?!Docs pages)/);
 });
 
 test("the landing page gets the shared header and footer", () => {

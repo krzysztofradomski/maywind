@@ -23,7 +23,7 @@ The agent never changes anything. For "make level 6 easier" it makes a **proposa
 key and rule by rule, with **Apply** and **Dismiss**.
 
 - A member who can tune the game (an editor, admin or owner) presses Apply. That publishes it as that person, through the same
-  version-guarded route as the Config page, with the note "Agent: <summary>". The audit log shows the person, not the agent.
+  version-guarded route as the Config page, with the note `Agent:` followed by the proposal's summary. The audit log shows the person, not the agent.
 - If someone published in the meantime, the card says so and Apply is off. If it happens after the card was drawn, the config
   route refuses, nothing is published, and you ask the agent for a fresh proposal.
 - A viewer can ask but gets no Apply button. A proposal for a viewer is refused when it is made.

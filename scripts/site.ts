@@ -328,13 +328,25 @@ const slug = (s: string) =>
 		.replace(/[^\p{L}\p{N}\s_-]/gu, "")
 		.replace(/\s/g, "-") || "section";
 
+/** Where a link or an image may point: this site (a path, an anchor or a relative address), http(s) or mailto. */
+const SAFE_LINK = /^(https?:|mailto:|[/#.?]|[^:]*$)/i;
+const safeLink = (href: string) => {
+	if (!SAFE_LINK.test(href.trim())) throw new Error(`a link to "${href}": links go to this site, http(s) or mailto`);
+};
+
 /** Markdown to HTML: every heading gets an id (its own, written "## Title {#id}", or one made from its text) and a
- *  link to itself, and a table scrolls sideways on a small screen. */
+ *  link to itself, and a table scrolls sideways on a small screen. HTML written in the Markdown is shown as text, as
+ *  our pages never need it and a stray tag (a "<summary>" in a sentence) would break the page, and a link to any
+ *  other scheme (javascript:, data:) fails the build. */
 export function markdown(src: string): string {
 	const seen = new Map<string, number>();
 	const md = new Marked({ gfm: true, async: false });
 	md.use({
+		walkTokens(token) {
+			if (is(token, "link") || is(token, "image")) safeLink(token.href);
+		},
 		renderer: {
+			html: ({ text }) => esc(text),
 			heading({ tokens, depth }) {
 				let own: string | undefined;
 				const last = tokens.at(-1);
@@ -1032,6 +1044,57 @@ export function checkLinks(pages: Map<string, string>): string[] {
 	return [...new Set(broken)];
 }
 
+/** Every address a page links to on this site, resolved against the page (#anchors dropped). */
+const internalLinks = (path: string, html: string) =>
+	Array.from(html.matchAll(/\s(?:href|src)="([^"]*)"/g), (m) => m[1])
+		.filter((raw) => raw && !/^[a-z][a-z0-9+.-]*:/i.test(raw) && !raw.startsWith("//"))
+		.map((raw) => decodeURIComponent(new URL(raw.replace(/&amp;/g, "&"), `https://site.invalid${path}`).pathname));
+
+/** Words that may describe someone else's project as open source: celld, which runs Maywind on your own machines. */
+const OPEN_SOURCE_ALLOWED = [
+	"celld , Deno's open-source runtime for Workers apps",
+	"celld is an open-source daemon from Deno",
+];
+
+/** The visible text of a page, as a reader sees it. */
+const visible = (html: string) =>
+	textOf(html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, " ").replace(/&nbsp;/g, " "));
+
+/** What every built page must be, checked on each build so a page that breaks a rule fails it: one h1; no script but
+ *  this site's own files and ld+json data (which no browser runs); no inline event handlers; nothing fetched from
+ *  another origin; Maywind never called open source (it is source-available); and every page linked from another.
+ *  `pages` maps each address to its HTML, as checkLinks takes it. */
+export function checkPages(pages: Map<string, string>): string[] {
+	const problems: string[] = [];
+	const linked = new Set<string>();
+	for (const [path, html] of pages) {
+		if (!isPage(path)) continue;
+		for (const to of internalLinks(path, html)) if (to !== path) linked.add(to.replace(/\/index\.html$/, "/"));
+		const h1s = html.match(/<h1[\s>]/g)?.length ?? 0;
+		if (h1s !== 1) problems.push(`${path}: ${h1s} h1 elements; a page has one`);
+		for (const [tag] of html.matchAll(/<script\b[^>]*>/gi)) {
+			if (/\stype="application\/ld\+json"/i.test(tag)) continue;
+			if (!/\ssrc="\/[a-z]/i.test(tag)) problems.push(`${path}: ${tag} is not a file of this site`);
+		}
+		for (const [tag] of html.matchAll(/<[a-z][^>]*\son[a-z]+\s*=[^>]*>/gi))
+			problems.push(`${path}: ${tag} has an inline event handler`);
+		for (const [, url] of html.matchAll(/<[a-z][^>]*\s(?:src|srcset|poster|data)="([^"]+)"/gi))
+			if (/^(https?:)?\/\//i.test(url)) problems.push(`${path}: ${url} would be fetched from another origin`);
+		for (const [tag] of html.matchAll(/<link\b[^>]*>/gi))
+			if (
+				/rel="(stylesheet|preload|icon|manifest|modulepreload|prefetch|preconnect|dns-prefetch)"/i.test(tag) &&
+				/href="(https?:)?\/\//i.test(tag)
+			)
+				problems.push(`${path}: ${tag} would be fetched from another origin`);
+		let text = visible(html);
+		for (const allowed of OPEN_SOURCE_ALLOWED) text = text.replaceAll(allowed, "");
+		if (/open[\s-]source/i.test(text)) problems.push(`${path} says "open source"; Maywind is source-available`);
+	}
+	for (const path of pages.keys())
+		if (isPage(path) && path !== "/" && !linked.has(path)) problems.push(`${path}: no other page links to it`);
+	return problems;
+}
+
 // --- Zip, for the press kit
 
 /** A zip of the files as they are (stored, not compressed: images are compressed already). */
@@ -1147,6 +1210,11 @@ export async function buildSite(now = new Date()): Promise<{ pages: number; brok
 	out.set("/sitemap.xml", sitemap(["/", ...pages.map((p) => p.path)]));
 	out.set("/robots.txt", `User-agent: *\nAllow: /\n\nSitemap: ${ORIGIN}/sitemap.xml\n`);
 	out.set("/.well-known/security.txt", securityTxt(facts, pages, now));
+
+	const html = new Map<string, string>();
+	for (const [path, data] of out) if (typeof data === "string") html.set(path, data);
+	const problems = checkPages(html);
+	if (problems.length) throw new Error(`site: pages that break the site's rules:\n${problems.join("\n")}`);
 
 	clean();
 	const written: string[] = [];
