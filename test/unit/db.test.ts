@@ -87,6 +87,7 @@ for (const table of [
 	"status_days",
 	"status_notes",
 	"fx_rates",
+	"ai_usage",
 ]) {
 	test(`projectQuery refuses the deployment-wide ${table} table`, async () => {
 		await assert.rejects(projectQuery(env.DB, "A", `SELECT * FROM ${table}`), /views, not tables/);

@@ -1,5 +1,6 @@
 // One table names every API route and the action needed before its handler runs.
 import { EVENT_TYPES, NAME } from "../sdk/wire.ts";
+import * as agent from "./agent.ts";
 import * as alerts from "./alerts.ts";
 import * as api from "./api.ts";
 import { audit, listAudit } from "./audit.ts";
@@ -492,6 +493,18 @@ export const ROUTES: Route[] = [
 		need: "read",
 		summary: "Read game headlines and findings.",
 		handler: (c) => api.gameSummary(c),
+	},
+	{
+		method: "POST",
+		path: "/games/:game/agent",
+		body: {
+			messages:
+				"The conversation so far, oldest first, ending with the question: { role: user or assistant, content: text of at most 4000 characters }. The agent reads the last 8.",
+		},
+		need: "read",
+		summary:
+			"Ask the agent about this game. It answers from the game's numbers with the steps it took, and may propose a config change, which it never makes: { reply, steps, proposals, model, usage }. 503 without Workers AI or when its free daily allocation is used up, 502 when Workers AI fails, 429 over the daily message limits.",
+		handler: (c) => agent.agentRoute(c),
 	},
 	{
 		method: "GET",

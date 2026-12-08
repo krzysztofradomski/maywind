@@ -16,6 +16,7 @@
 		"src/jobs.ts",
 		"src/notify.ts",
 		"src/status.ts",
+		"src/agent.ts",
 		"public/sdk/maywind.js"
 	],
 	"per-file": true,
