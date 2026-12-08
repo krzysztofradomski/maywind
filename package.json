@@ -1,6 +1,7 @@
 {
 	"name": "maywind",
 	"private": true,
+	"license": "FSL-1.1-MIT",
 	"type": "module",
 	"engines": {
 		"node": ">=24"

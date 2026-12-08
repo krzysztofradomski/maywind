@@ -1,0 +1,16 @@
+{
+	"legal_entity": "Coming soon",
+	"address": "Coming soon",
+	"hosted_plans": "Coming soon",
+	"hosted_price": "Coming soon",
+	"maintainer": "Krzysztof Radomski",
+	"repository": "https://github.com/krzysztofradomski/maywind",
+	"contact_general": "hello@maywind.app",
+	"contact_bugs": "https://github.com/krzysztofradomski/maywind/issues",
+	"contact_questions": "https://github.com/krzysztofradomski/maywind/discussions",
+	"contact_security": "https://github.com/krzysztofradomski/maywind/security/advisories/new",
+	"support_response": "Best effort by the maintainer. There is no guaranteed response time yet.",
+	"bug_bounty": "None",
+	"licence": "FSL-1.1-MIT",
+	"legal_reviewed": false
+}

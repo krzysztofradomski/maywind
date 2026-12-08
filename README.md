@@ -733,4 +733,4 @@ The counts are kept per day and per reason. The public demo game is left as it w
 
 ## Licence
 
-FSL-1.1-MIT (chosen; the LICENSE file is added with the website phase). It is the Functional Source License, which becomes the MIT licence two years after each release.
+[FSL-1.1-MIT](LICENSE), the Functional Source License: Maywind is source-available. You may use, change and self-host it, commercially too, for your own games and studio. You may not offer it as a competing product or hosted service. Each release becomes MIT-licensed two years after it is published.
