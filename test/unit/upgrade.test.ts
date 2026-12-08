@@ -43,6 +43,13 @@ before(async () => {
 		.bind(now, today)
 		.run();
 	assert.equal(seeded.success, true, "the old schema still takes events");
+	// An error from before fingerprints: no fp and no detail, which the old schema had no columns for.
+	await env.DB.prepare(
+		`INSERT INTO events (project_id, install_id, session_id, platform, runtime, version, type, name, status, ts, day)
+		 VALUES ('A', 'install-0001', 'session-0001', 'windows', 'browser', '1.0.0', 'error', 'Old crash 12', 'error', ?, ?)`,
+	)
+		.bind(now, today)
+		.run();
 	await env.DB.prepare(
 		`INSERT INTO install_log (project_id, install_id, first_day, platform, runtime, version)
 		 VALUES ('A', 'install-0001', ?, 'windows', 'browser', '1.0.0')`,
@@ -180,6 +187,37 @@ test("old and new SDK batches are both stored after the upgrade, and the new one
 
 	assert.equal((await postEvents("/v1/e?k=pk_a", fresh)).status, 204, "a retried batch");
 	assert.equal(await count(), (before?.n ?? 0) + 3, "is stored once");
+});
+
+// Phase 3 (0006): error groups and segments read rows stored before it.
+test("an error stored before fingerprints is listed as an n_ group after the upgrade, and opens", async () => {
+	const auth = { authorization: `Bearer ${TOKEN}` };
+	const list = await get("/api/games/A/errors", auth);
+	assert.equal(list.status, 200);
+	type Group = { id: string; message: string; events: number; status: string };
+	const old = (await list.json<{ groups: Group[] }>()).groups.find((g) => g.message === "Old crash 12");
+	assert.ok(old, "the old error is a group");
+	assert.match(old.id, /^n_[0-9a-f]{16}$/);
+	assert.deepEqual([old.events, old.status], [1, "open"]);
+	const one = await get(`/api/games/A/errors/${old.id}`, auth);
+	assert.equal(one.status, 200);
+	assert.equal((await one.json<{ group: Group }>()).group.message, "Old crash 12");
+});
+
+test("a segment counts installs from rows stored before the upgrade", async () => {
+	const seg = (def: unknown) => `/api/games/A/segment-count?seg=${encodeURIComponent(JSON.stringify(def))}`;
+	const did = {
+		match: "all",
+		rules: [{ kind: "did", event: { type: "progress", name: "level-1", status: "complete" } }],
+	};
+	const res = await get(seg(did), { authorization: `Bearer ${TOKEN}` });
+	assert.equal(res.status, 200);
+	assert.equal((await res.json<{ installs: number }>()).installs, 1, "install-0001, from the old schema");
+	const windows = { match: "all", rules: [{ kind: "attr", attr: "platform", op: "is", values: ["windows"] }] };
+	assert.equal(
+		(await (await get(seg(windows), { authorization: `Bearer ${TOKEN}` })).json<{ installs: number }>()).installs,
+		1,
+	);
 });
 
 test("remote config answers with the default after the upgrade", async () => {
