@@ -169,23 +169,33 @@ function message(out: unknown): Record<string, unknown> | null {
 	return record(first?.message) ?? o;
 }
 
-function argsOf(v: unknown): Record<string, unknown> {
-	if (typeof v !== "string") return record(v) ?? {};
-	try {
-		return record(JSON.parse(v)) ?? {};
-	} catch {
-		return {};
-	}
+// A call's arguments as an object, or what the model sent instead (to tell it so) with {} in their place. Left out,
+// they are {}.
+function argsOf(v: unknown): { args: Record<string, unknown>; unreadable: string | null } {
+	if (v === undefined || v === null || v === "") return { args: {}, unreadable: null };
+	let parsed: unknown = v;
+	if (typeof v === "string")
+		try {
+			parsed = JSON.parse(v);
+		} catch {
+			parsed = null;
+		}
+	const args = record(parsed);
+	return args
+		? { args, unreadable: null }
+		: { args: {}, unreadable: (typeof v === "string" ? v : String(JSON.stringify(v))).slice(0, 200) };
 }
 
-function calls(out: unknown): { id: string | null; name: string; arguments: Record<string, unknown> }[] {
+type Call = { id: string | null; name: string; arguments: Record<string, unknown>; unreadable: string | null };
+function calls(out: unknown): Call[] {
 	const list = message(out)?.tool_calls;
 	return (Array.isArray(list) ? list : []).flatMap((c: unknown) => {
 		const call = record(c);
 		const fn = record(call?.function) ?? call;
 		const name = fn?.name;
 		if (typeof name !== "string" || !name) return [];
-		return [{ id: typeof call?.id === "string" ? call.id : null, name, arguments: argsOf(fn?.arguments) }];
+		const { args, unreadable } = argsOf(fn?.arguments);
+		return [{ id: typeof call?.id === "string" ? call.id : null, name, arguments: args, unreadable }];
 	});
 }
 
@@ -194,17 +204,27 @@ export function toolCalls(out: unknown): { name: string; arguments: Record<strin
 	return calls(out).map((c) => ({ name: c.name, arguments: c.arguments }));
 }
 
+// The reply's text: a string, or a list of parts ("text", or { type: "text", text }) whose text is joined.
 function textOf(out: unknown): string {
 	const content = message(out)?.content;
 	if (typeof content === "string") return content;
+	if (Array.isArray(content))
+		return content
+			.map((part: unknown) => {
+				const text = typeof part === "string" ? part : record(part)?.text;
+				return typeof text === "string" ? text : "";
+			})
+			.join("");
 	const response = record(out)?.response;
 	return typeof response === "string" ? response : "";
 }
 
+// The tokens a round used, named as OpenAI does (prompt_tokens, completion_tokens) or as others do (input_tokens,
+// output_tokens).
 function usageOf(out: unknown): { input: number; output: number } | null {
 	const u = record(record(out)?.usage);
-	const input = u?.prompt_tokens,
-		output = u?.completion_tokens;
+	const input = u?.prompt_tokens ?? u?.input_tokens,
+		output = u?.completion_tokens ?? u?.output_tokens;
 	return typeof input === "number" && typeof output === "number" ? { input, output } : null;
 }
 
@@ -430,12 +450,16 @@ export async function chat(
 	const usage = () => (counted ? { ...tokens } : null);
 
 	// One tool call: its result for the model, and its step for the person.
-	const step = async (name: string, asked: Record<string, unknown>): Promise<string> => {
+	const step = async (name: string, asked: Record<string, unknown>, unreadable: string | null): Promise<string> => {
 		const { game: _ignored, ...args } = asked;
 		const summary = describe(name, args);
 		try {
 			if (!OFFERED_NAMES.includes(name))
 				throw new ToolError(`Unknown tool "${name}". Available: ${OFFERED_NAMES.join(", ")}.`);
+			if (unreadable !== null)
+				throw new ToolError(
+					`The arguments must be a JSON object, like {"days": 7}, and nothing ran. You sent: ${unreadable}`,
+				);
 			const key = `${name} ${JSON.stringify(args)}`;
 			if (seen.has(key))
 				throw new ToolError(`You already called ${name} with these arguments: use that result, above.`);
@@ -499,7 +523,7 @@ export async function chat(
 			})),
 		});
 		for (const [i, c] of asked.entries())
-			sent.push({ role: "tool", tool_call_id: ids[i], content: await step(c.name, c.arguments) });
+			sent.push({ role: "tool", tool_call_id: ids[i], content: await step(c.name, c.arguments, c.unreadable) });
 	}
 	const looked = steps.map((s) => (s.error ? `${s.summary} (${s.error})` : s.summary)).join("; ");
 	return {

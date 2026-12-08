@@ -309,6 +309,45 @@ test("six rounds at most, then an honest answer with the steps", async () => {
 	assert.deepEqual(r.usage, { input: 6000, output: 120 });
 });
 
+test("a reply's text in parts, and its tokens under either name, are read", async () => {
+	const ai = script([
+		{
+			choices: [
+				{
+					message: {
+						content: [
+							{ type: "text", text: "Part one. " },
+							{ type: "text", text: "Part two." },
+						],
+					},
+				},
+			],
+			usage: { input_tokens: 10, output_tokens: 2 },
+		},
+	]);
+	const r = await chat(withAi(ai), owner, "A", user("Hi"), "http://x");
+	assert.equal(r.reply, "Part one. Part two.");
+	assert.deepEqual(r.usage, { input: 10, output: 2 });
+});
+
+test("arguments that aren't a JSON object go back to the model as an error, and nothing runs", async () => {
+	const ai = script([
+		{
+			tool_calls: [
+				{ name: "get_metric", arguments: '{"metric": "dau"' },
+				{ name: "get_game_config", arguments: "[1]" },
+			],
+		},
+		says("Sorry."),
+	]);
+	const r = await chat(withAi(ai), owner, "A", user("Hi"), "http://x");
+	assert.equal(r.steps.length, 2);
+	for (const s of r.steps) assert.match(s.error ?? "", /arguments must be a JSON object/, s.tool);
+	const [first] = toolMessages(ai.calls[1]);
+	assert.match(first, /arguments must be a JSON object/);
+	assert.match(first, /metric/, "the model sees what it sent");
+});
+
 test("toolCalls reads both shapes and JSON-string arguments", () => {
 	assert.deepEqual(toolCalls({ response: "Hi" }), []);
 	assert.deepEqual(toolCalls(null), []);
