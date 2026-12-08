@@ -146,15 +146,14 @@ export async function deliver(env: MailEnv, db: D1Database, ch: Channel, msg: Me
 }
 
 /** Sends `msg` to each channel in turn. One failing (Email Service refusing, a webhook down) never stops the rest.
- *  The From address is read once, and the outcomes are recorded in one batch with `also` (what the caller writes
- *  with them, like an alert's new state): at most two D1 queries however many channels, one when none is email, and
- *  one fetch (or Email Service send) per channel. Throws only when that batch fails and it held `also`. */
+ *  The From address is read once, and the outcomes are recorded in one batch: at most two D1 queries however many
+ *  channels, one when none is email, and one fetch (or Email Service send) per channel. Never throws: a caller that
+ *  must not send twice writes what it sent before calling this, and a failed record of the outcomes is only logged. */
 export async function deliverAll(
 	env: MailEnv,
 	db: D1Database,
 	channels: Channel[],
 	msg: Message,
-	also: D1PreparedStatement[] = [],
 ): Promise<(Delivery & { id: string })[]> {
 	let from: Promise<string | null> | undefined;
 	const fromOnce = () => {
@@ -163,13 +162,12 @@ export async function deliverAll(
 	};
 	const results: (Delivery & { id: string })[] = [];
 	for (const ch of channels) results.push({ id: ch.id, ...(await send(env, ch, msg, fromOnce)) });
-	const writes = [...results.map((r) => recorded(db, r.id, r)), ...also];
+	const writes = results.map((r) => recorded(db, r.id, r));
 	if (writes.length)
 		try {
 			await db.batch(writes);
 		} catch (error) {
 			console.error(JSON.stringify({ message: "deliveries not recorded", error: String(error) }));
-			if (also.length) throw error;
 		}
 	return results;
 }

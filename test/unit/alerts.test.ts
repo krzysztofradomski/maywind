@@ -533,6 +533,45 @@ test("a firing alert notifies once, reminds every 24 hours and says once when it
 	assert.deepEqual([back.state, back.since], ["ok", null]);
 });
 
+// The bindings with a D1 whose batches fail once fetch has posted anything: the deliveries went out, and recording
+// their outcomes fails.
+function failingAfterSend(calls: unknown[]): Env {
+	const DB = new Proxy(env.DB, {
+		get(target, key) {
+			if (key === "batch")
+				return (statements: D1PreparedStatement[]) =>
+					calls.length ? Promise.reject(new Error("D1 is down")) : target.batch(statements);
+			const value: unknown = Reflect.get(target, key);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+	return { ...env, DB };
+}
+
+test("an alert claims its news before it sends: a failed write of the outcomes never sends it twice", async (t) => {
+	const calls = posted(t);
+	const now = Math.floor(Date.now() / (5 * MINUTE)) * 5 * MINUTE;
+	const id = await scratchGame(t, "Claimed");
+	await append(env.DB, id, [event("c1", now - 7 * HOUR)]);
+	const ch = await hook("Claimed hook", "https://hooks.example.com/claimed");
+	const alert = (
+		await api<{ id: string }>(`/games/${id}/alerts`, {
+			method: "POST",
+			body: { name: "Gone quiet", rule: { kind: "quiet", hours: 6 }, channels: [ch] },
+		})
+	).body.id;
+	await runDue(failingAfterSend(calls), now, "alerts-fast");
+	assert.deepEqual(
+		calls.map((c) => c.event),
+		["alert.firing"],
+	);
+	const row = await alertRow(id, alert);
+	assert.deepEqual([row.state, row.last_notified, row.last_checked], ["firing", now, now], "claimed before sending");
+	// The next check finds the news already told.
+	await runDue(env, now + 5 * MINUTE, "alerts-fast");
+	assert.equal(calls.length, 1, calls.map((c) => c.event).join());
+});
+
 test("muted alerts evaluate but don't notify", async (t) => {
 	const calls = posted(t);
 	const now = Math.floor(Date.now() / (5 * MINUTE)) * 5 * MINUTE;

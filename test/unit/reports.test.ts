@@ -373,8 +373,9 @@ test("a run sends what fits its budget and says more are due; the rest go on the
 	}
 	const job = JOBS.find((j) => j.name === "reports");
 	assert.ok(job);
-	// Its budget: the read of every report, then two, each its rendering, its record and the From address.
-	assert.equal(job.budget, 1 + 2 * (REPORT_QUERIES + 2));
+	// Its budget: the read of every report, then two, each the claim of its slot, its rendering, the record of its
+	// deliveries and the From address.
+	assert.equal(job.budget, 1 + 2 * (REPORT_QUERIES + 3));
 	assert.equal(job.fetches, 2 * 3);
 	const at = slotStart(WEEKLY, Date.now() + 7 * DAY) + MINUTE;
 	const counted = countingQueries();
@@ -386,6 +387,39 @@ test("a run sends what fits its budget and says more are due; the rest go on the
 	assert.deepEqual(await runDue(env, at + 5 * MINUTE, "reports"), [{ name: "reports", ok: true, outcome: "2 sent" }]);
 	assert.equal(calls.length, 8);
 	await api(`/games/${id}`, { method: "DELETE", body: { confirm: "Busy Monday" } });
+});
+
+test("a report claims its slot before it sends: a failed write of the outcomes never sends it twice", async (t) => {
+	await noReports();
+	const calls = posted(t);
+	const id = await playedDaily("Claimed slot", 7, () => 2);
+	const ch = await hook("Claimed hook", "https://hooks.example.com/claimed");
+	await api(`/games/${id}/reports`, {
+		method: "POST",
+		body: { name: "Claimed", schedule: WEEKLY, content: ALL, channels: [ch] },
+	});
+	// D1 refuses every batch once the report went out: recording the deliveries fails.
+	const DB = new Proxy(env.DB, {
+		get(target, key) {
+			if (key === "batch")
+				return (statements: D1PreparedStatement[]) =>
+					calls.length ? Promise.reject(new Error("D1 is down")) : target.batch(statements);
+			const value: unknown = Reflect.get(target, key);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+	const at = slotStart(WEEKLY, Date.now() + 7 * DAY) + MINUTE;
+	await runDue({ ...env, DB }, at, "reports");
+	assert.equal(calls.length, 1);
+	const row = await oneRow<{ last_sent: number; last_error: string | null }>(
+		"SELECT last_sent, last_error FROM reports WHERE project_id = ?",
+		id,
+	);
+	assert.equal(row.last_sent, at, "the slot was claimed before sending");
+	assert.doesNotMatch(row.last_error ?? "", /making the report failed/, "it was made, and sent");
+	assert.deepEqual(await runDue(env, at + 5 * MINUTE, "reports"), [{ name: "reports", ok: true, outcome: "0 sent" }]);
+	assert.equal(calls.length, 1, "not sent twice");
+	await api(`/games/${id}`, { method: "DELETE", body: { confirm: "Claimed slot" } });
 });
 
 // --- who sees what

@@ -569,23 +569,31 @@ export function refusal(row: ReportRow, maker: Maker | null): string | null {
 		: `Not sent: ${maker.name}, who set this report up, can no longer analyse this game. ${fix}`;
 }
 
-/** Renders the report as its maker and sends it to its channels as `now`, recording last_sent in the same batch as
- *  the deliveries, so a slot it went out in isn't sent again. The caller has checked the maker (refusal). */
+/** Sends the report as its maker to its channels as `now`. The slot is claimed first (last_sent), so whatever fails
+ *  after that, the slot is never sent twice: then the report is rendered (when that fails, last_error says so and the
+ *  error is thrown), then delivered, and the deliveries' outcomes recorded. The caller has checked the maker
+ *  (refusal). D1: the claim, the rendering (REPORT_QUERIES), the outcomes and the From address. */
 export async function sendReport(env: MailEnv, row: ReportRow, maker: Maker, now: number) {
-	const msg = await renderReport(
-		env,
-		{
-			project_id: row.project_id,
-			name: row.name,
-			schedule: scheduleOf(row),
-			content: JSON.parse(row.content) as ReportContent,
-			by: maker,
-		},
-		now,
-		row.origin,
-	);
-	const sent = env.DB.prepare("UPDATE reports SET last_sent = ?, last_error = NULL WHERE id = ?").bind(now, row.id);
-	return deliverAll(env, env.DB, channelsOf(row), { ...msg, data: { ...msg.data, report: row.id } }, [sent]);
+	await env.DB.prepare("UPDATE reports SET last_sent = ?, last_error = NULL WHERE id = ?").bind(now, row.id).run();
+	let msg: Awaited<ReturnType<typeof renderReport>>;
+	try {
+		msg = await renderReport(
+			env,
+			{
+				project_id: row.project_id,
+				name: row.name,
+				schedule: scheduleOf(row),
+				content: JSON.parse(row.content) as ReportContent,
+				by: maker,
+			},
+			now,
+			row.origin,
+		);
+	} catch (error) {
+		await recordRefusal(env.DB, row.id, now, "Not sent: making the report failed. The Worker log has the details.");
+		throw error;
+	}
+	return deliverAll(env, env.DB, channelsOf(row), { ...msg, data: { ...msg.data, report: row.id } });
 }
 
 /** Records that the report was not sent for the slot `now` falls in, and why. */

@@ -130,12 +130,12 @@ export const JOBS: Job[] = [
 	// The status heartbeat (src/jobs/status.ts): the probes' SELECT 1 (1) and job_runs write (1), then one batch of the
 	// rows (1). KV: a get, and a put at most hourly. Pinned: a missed slot reads as down on the status page.
 	{ name: "status", every: 5, budget: 3, pinned: true, run: runStatus },
-	// 1 read of the due alerts, then the worst fast alert: a threshold over 1h (2), its state written with the
-	// deliveries' records (1) and the From address (1). 3 channels each for two alerts.
-	{ ...alertJob("alerts-fast", "fast", 5, undefined, 5, 6), pinned: true },
-	// 1 read, then the worst daily alert: a regressed error or a change (6), its state (1) and the From address (1).
-	// 3 channels each for four alerts.
-	alertJob("alerts-daily", "daily", 24 * 60, 1, 9, 12),
+	// 1 read of the due alerts, then the worst fast alert: a threshold over 1h (2), its state written before sending
+	// (1), the deliveries' records (1) and the From address (1). 3 channels each for two alerts.
+	{ ...alertJob("alerts-fast", "fast", 5, undefined, 6, 6), pinned: true },
+	// 1 read, then the worst daily alert: a regressed error or a change (6), its state (1), the deliveries' records
+	// (1) and the From address (1). 3 channels each for four alerts.
+	alertJob("alerts-daily", "daily", 24 * 60, 1, 10, 12),
 	// Segment membership for config rules and experiment audiences: one read of the saved segments, one batch.
 	perGame("segment-members", 2, 2, async (env, game) => `${await refreshMembers(env, game)} memberships`),
 	// The experiment review: at worst 16 queries and a notice to 3 channels (src/jobs/experiments.ts; the test
@@ -149,10 +149,10 @@ export const JOBS: Job[] = [
 		),
 		fetches: 3,
 	},
-	// Reports (src/jobs/reports.ts): 1 read of every report, then two at most, each reserving its rendering (8, the
-	// test measures it), the batch that records it with its deliveries (1) and the From address (1): 1 + 2 * 10 = 21,
-	// so it fits after the pinned jobs. 3 channels each for two reports: 6 fetches.
-	{ name: "reports", every: 5, budget: 21, fetches: 6, run: (env, now) => runReports(env, now, 21, 6) },
+	// Reports (src/jobs/reports.ts): 1 read of every report, then two at most, each reserving the claim of its slot (1),
+	// its rendering (8, the test measures it), the batch that records its deliveries (1) and the From address (1):
+	// 1 + 2 * 11 = 23, so it fits after the pinned jobs. 3 channels each for two reports: 6 fetches.
+	{ name: "reports", every: 5, budget: 23, fetches: 6, run: (env, now) => runReports(env, now, 23, 6) },
 	// Housekeeping (src/jobs/prune.ts): chunked deletes of old rows, 13 queries at most; `more` while a chunk was full.
 	{ name: "prune", every: 24 * 60, at: 3, budget: PRUNE_BUDGET, run: runPrune },
 ];

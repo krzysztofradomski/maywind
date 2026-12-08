@@ -626,11 +626,11 @@ test("the registry: the status heartbeat, the alert jobs, the segment membership
 		JOBS.map((j) => [j.name, j.every, j.at, j.budget, j.fetches ?? 0]),
 		[
 			["status", 5, undefined, 3, 0],
-			["alerts-fast", 5, undefined, 5, 6],
-			["alerts-daily", 1440, 1, 9, 12],
+			["alerts-fast", 5, undefined, 6, 6],
+			["alerts-daily", 1440, 1, 10, 12],
 			["segment-members", 1440, 2, 4, 0],
 			["experiment-review", 1440, 4, 18, 3],
-			["reports", 5, undefined, 21, 6],
+			["reports", 5, undefined, 23, 6],
 			["prune", 1440, 3, 13, 0],
 		],
 	);
@@ -837,11 +837,11 @@ test("POST /api/jobs/run needs manage_team", async () => {
 		listed.body.jobs.map((j) => [j.name, j.every, j.at, j.budget, j.fetches]),
 		[
 			["status", 5, null, 3, 0],
-			["alerts-fast", 5, null, 5, 6],
-			["alerts-daily", 1440, 1, 9, 12],
+			["alerts-fast", 5, null, 6, 6],
+			["alerts-daily", 1440, 1, 10, 12],
 			["segment-members", 1440, 2, 4, 0],
 			["experiment-review", 1440, 4, 18, 3],
-			["reports", 5, null, 21, 6],
+			["reports", 5, null, 23, 6],
 			["prune", 1440, 3, 13, 0],
 		],
 	);

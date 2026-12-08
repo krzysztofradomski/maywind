@@ -16,9 +16,9 @@ import {
 } from "../reports.ts";
 
 /** Sends the reports due as of `now` within `budget` D1 queries (a batch is one) and `fetches` deliveries. Each report
- *  reserves its worst case before it is sent: its rendering (REPORT_QUERIES), the batch that records it with its
- *  deliveries, the From address when one of its channels is email, and a fetch per channel. One that can't be sent
- *  (its maker lost access, or it has no channel left) reserves the one write that records why. The first that
+ *  reserves its worst case before it is sent: the claim of its slot, its rendering (REPORT_QUERIES), the batch that
+ *  records its deliveries, the From address when one of its channels is email, and a fetch per channel. One that can't
+ *  be sent (its maker lost access, or it has no channel left) reserves the one write that records why. The first that
  *  doesn't fit ends the run, with `more`. */
 export async function runReports(
 	env: MailEnv,
@@ -40,7 +40,7 @@ export async function runReports(
 		const why =
 			refusal(row, maker) ??
 			(channels.length ? null : "Not sent: none of its channels is left. Edit the report to choose one.");
-		const queries = why ? 1 : REPORT_QUERIES + 1 + (channels.some((c) => c.kind === "email") ? 1 : 0);
+		const queries = why ? 1 : REPORT_QUERIES + 2 + (channels.some((c) => c.kind === "email") ? 1 : 0);
 		const posts = why ? 0 : channels.length;
 		if (queries > left || posts > fetchesLeft) {
 			more = true;
@@ -57,9 +57,8 @@ export async function runReports(
 			await sendReport(env, row, maker, now);
 			sent++;
 		} catch (error) {
-			// Recorded for its slot, so a report that can't be made isn't tried again every 5 minutes.
+			// The slot was claimed first, so a report that can't be made isn't tried again every 5 minutes.
 			console.error(JSON.stringify({ message: "report failed", report: row.id, error: String(error) }));
-			await recordRefusal(env.DB, row.id, now, "Not sent: making the report failed. The Worker log has the details.");
 			failed++;
 		}
 	}

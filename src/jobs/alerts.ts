@@ -35,8 +35,8 @@ const channelsOf = (rows: string) => channelRows(rows, MAX_ALERT_CHANNELS);
 
 /** Checks the `cadence` alerts not checked since `since`, the longest unchecked first, within `budget` D1 queries (a
  *  batch is one) and `fetches` deliveries. Each alert reserves its worst case before it is checked: its evaluation
- *  (evaluationQueries), the write of its state (in one batch with the deliveries' records), the From address when one
- *  of its channels is email, and a fetch per channel. The first that doesn't fit ends the run, with `more`. */
+ *  (evaluationQueries), the write of its state, the batch that records the deliveries, the From address when one of
+ *  its channels is email, and a fetch per channel. The first that doesn't fit ends the run, with `more`. */
 export async function runAlerts(
 	env: MailEnv,
 	now: number,
@@ -71,7 +71,7 @@ export async function runAlerts(
 			// A rule the catalogue no longer allows: recorded as such below.
 		}
 		const channels = channelsOf(row.channel_rows);
-		const queries = (rule ? evaluationQueries(rule) : 0) + 1 + (channels.some((c) => c.kind === "email") ? 1 : 0);
+		const queries = (rule ? evaluationQueries(rule) : 0) + 2 + (channels.some((c) => c.kind === "email") ? 1 : 0);
 		if (queries > left || channels.length > fetchesLeft) {
 			more = true;
 			break;
@@ -86,6 +86,8 @@ export async function runAlerts(
 
 // Checks one alert, writes what it saw and tells its channels when that is news. True when it told them. dailyPeriod:
 // when the daily alerts' current period started, or null for a fast alert (see transition).
+// The new state (and last_notified) is written before anything is sent, then the deliveries go out, then their
+// outcomes are recorded: whatever fails after the write, the next check finds the news told and never sends it twice.
 async function checkOne(
 	env: MailEnv,
 	row: Due,
@@ -127,7 +129,7 @@ async function checkOne(
 	const tell = step !== "none" && !muted;
 	// A first firing hidden by a mute leaves last_notified empty, so the first check after the mute is a reminder.
 	const lastNotified = tell ? now : step === "notify_fire" ? null : row.last_notified;
-	const write = record(
+	await record(
 		"state = ?, since = ?, last_notified = ?, last_value = ?, last_sentence = ?, memo = ?",
 		seen.firing ? "firing" : "ok",
 		seen.firing ? (row.state === "firing" ? row.since : now) : null,
@@ -135,11 +137,8 @@ async function checkOne(
 		seen.value,
 		seen.sentence,
 		seen.memo ?? row.memo,
-	);
-	if (!tell || !channels.length) {
-		await write.run();
-		return tell;
-	}
+	).run();
+	if (!tell || !channels.length) return tell;
 	const [label, event] =
 		step === "notify_fire"
 			? ["Firing", "alert.firing"]
@@ -147,20 +146,14 @@ async function checkOne(
 				? ["Still firing", "alert.reminder"]
 				: ["Back to normal", "alert.resolved"];
 	const title = `${row.name} (${row.game_name})`;
-	await deliverAll(
-		env,
-		db,
-		channels,
-		{
-			subject: step === "notify_fire" ? title : `${label}: ${title}`,
-			text: `${seen.sentence}\n${label}: alert “${row.name}” in ${row.game_name}.`,
-			url: seen.url,
-			event,
-			game: row.project_id,
-			data: { alert: row.id, kind: rule.kind, value: seen.value },
-		},
-		[write],
-	);
+	await deliverAll(env, db, channels, {
+		subject: step === "notify_fire" ? title : `${label}: ${title}`,
+		text: `${seen.sentence}\n${label}: alert “${row.name}” in ${row.game_name}.`,
+		url: seen.url,
+		event,
+		game: row.project_id,
+		data: { alert: row.id, kind: rule.kind, value: seen.value },
+	});
 	return true;
 }
 
