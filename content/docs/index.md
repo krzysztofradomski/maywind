@@ -9,6 +9,23 @@ order: 0
 Maywind is game analytics, remote config and A/B tests in one Cloudflare Worker that you run yourself. These pages
 explain how to set it up, how to send events from your game, and how to read what comes back.
 
-{{pages}}
+New here? Do the [Quickstart](/docs/quickstart/). You will deploy Maywind, add a game and see its first event in about
+ten minutes.
 
-The [README on GitHub]({{fact:repository}}#readme) covers everything in one long page until these docs do.
+The words on these pages mean one thing each. An **install** is one copy of a game on one device, and Maywind counts
+installs, not people. The [Glossary](/docs/glossary/) has the rest.
+
+## Where to find things
+
+- [x] Getting started: [Quickstart](/docs/quickstart/), [Plan your events](/docs/plan-events/), [Members and roles](/docs/members/), [Glossary](/docs/glossary/)
+- [x] SDKs: [Choosing an SDK](/docs/choosing-an-sdk/), [Privacy and opt-out](/docs/privacy-and-opt-out/), [Offline and queues](/docs/offline-and-queues/), and one page for each [SDK](/docs/sdks/)
+- [x] Events: [Event reference](/docs/events/), [Event fields](/docs/event-fields/), [Errors and stacks](/docs/errors-and-stacks/), [Measurements](/docs/measurements/)
+- [x] Analysis: [Overview and findings](/docs/analysis/), [Metrics reference](/docs/metrics/), and the pages for dashboards, Explore, segments, funnels, retention, distributions, errors, the portfolio and share links
+- [x] Live ops: [Remote config, rules, experiments and automatic actions](/docs/live-ops/)
+- [x] Notifications: [Channels, alerts and scheduled reports](/docs/notifications/)
+- [x] AI: [The agent, the MCP server and what they cost](/docs/ai/)
+- [x] Data: [Raw events API, exports, warehouse recipes, retention, erasure and the reporting currency](/docs/data/)
+- [x] Self-hosting: [Deploy, settings, upgrading, celld, the status page and limits](/docs/self-hosting/)
+- [x] REST API: [REST API reference](/docs/api/) and [Authentication and tokens](/docs/api-authentication/)
+
+The source is on [GitHub]({{fact:repository}}). The README there covers the same ground in one long page.

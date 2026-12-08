@@ -1,0 +1,70 @@
+---
+
+title: Privacy and opt-out
+description: What Maywind stores about an install, what it never stores, how error text is cleaned, and how a player opts out or asks for erasure.
+section: SDKs
+order: 2
+---
+
+Maywind is built so that it cannot tell you who a player is. This page lists what it keeps, what it does not, and what you
+can offer players.
+
+## What is stored
+
+- **An install id.** A random id, 16 random bytes written as 32 hex characters, made on the first launch. It is not tied to
+  a device or a person. One person on two devices is two installs.
+- **The platform and the runtime.** One word each: `ios`, `android`, `windows`, `macos`, `linux`, `tvos`, `visionos` or
+  `other`, and `browser` or `app`.
+- **The game's version**, as your game sets it.
+- **A country.** A two-letter code that Cloudflare finds at the edge. On celld your own proxy supplies it.
+- **The events your game sends.** Names, values and fields are yours to choose.
+
+## What is not stored
+
+- No IP addresses and no user agents. The Worker never sees the user agent, because the SDK sends only the platform word.
+- No advertising id, vendor id or hardware id. The SDKs do not read them.
+- No cookies. The SDK uses local storage for its queue, install id and cached config.
+- No invocation logs or traces. They are off, because they record request metadata.
+
+## Keep personal data out of what you send
+
+Cleaning finds paths and URLs. It does not find names. Do not put email addresses, player names or typed text in field
+values, event names or error messages.
+
+## How error text is cleaned
+
+Error text comes from the game, so the SDK cleans it and the Worker cleans it again before it is stored.
+
+- URL query strings and fragments are cut off: `https://x.test/a?token=1` becomes `https://x.test/a`.
+- Credentials in a URL, the part before an `@` in its host, are dropped.
+- Home-folder names become `~`: `/Users/ana/game.ts` becomes `~/game.ts`. The same goes for `/home/` and `C:\Users\ana\`.
+- Control characters are removed. A stack trace keeps its newlines and tabs.
+- A message is cut to 300 characters and the detail to 4000.
+
+It does not cover URLs without `scheme://`, percent-encoded delimiters, or a password that holds a `/` or a space.
+[Errors and stacks](/docs/errors-and-stacks/) has the full list.
+
+## Opt-out
+
+Give players a switch in your settings screen:
+
+```ts
+maywind.optOut(true); // stops sending, deletes queued events, and is remembered
+maywind.optOut(false); // starts again
+```
+
+The other SDKs have the same call: `opt_out(true)` in Rust, C++ and Godot, `Maywind.optOut(true)` in Swift. An opted-out
+install sends nothing, and the automatic error capture respects it.
+
+## Erasure
+
+When a player asks for their data to be erased, ask for their install id. Show it where they can copy it:
+`installId()` in the TypeScript SDK and Swift, `install_id()` in Rust and C++, `Maywind.install_id()` in Godot.
+
+Then, on the game's Setup page, use **Erase an install**. It deletes that install's events, its first-seen record, its A/B
+assignments and its segment membership in that game. It cannot be undone. See [Retention and erasure](/docs/data/retention/).
+
+## For store listings
+
+The Swift SDK ships a privacy manifest (`PrivacyInfo.xcprivacy`): no tracking, with product interaction, purchase
+history, performance and crash data collected. Check the manifest against what your own game sends before you submit.

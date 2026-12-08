@@ -1,0 +1,71 @@
+---
+
+title: Errors and stacks
+description: How errors are reported, captured by the browser SDK, cleaned, fingerprinted and grouped, so one bug counts once.
+section: Events
+order: 2
+---
+
+An error is an event with a severity, a message and, if you have one, a stack.
+
+## Reporting an error
+
+```ts
+maywind.error("Boss fight crashed", "critical", { stage: 3 }, err.stack);
+```
+
+The severity is `info`, `warning`, `error` (the default) or `critical`. Fields and a stack are optional. The stack goes in
+the event's **detail**, up to 4000 characters. The message is cut to 300.
+
+An empty message is dropped by the SDK, with a console warning.
+
+## Caught for you in the browser
+
+In a browser, `init` reports uncaught errors and unhandled promise rejections, with their stack, at most 10 a minute. It
+leaves the browser's own handling alone and respects `optOut`. The opaque cross-origin "Script error.", which says nothing,
+is ignored.
+
+Turn it off with `init({ ..., errors: false })`. Calls to `error(...)` always work.
+
+Other SDKs: Rust and C++ report panics after `capture_panics()`, and Swift reports uncaught Foundation exceptions after
+`captureExceptions()`. Godot has no hook for script errors.
+
+## What is cleaned
+
+Error text is cleaned by the SDK and again by the Worker.
+
+- URL query strings and fragments are cut off.
+- Credentials in a URL are dropped. If a password and a query cannot be told apart, the whole URL becomes `scheme://redacted`.
+- Home-folder names become `~` (`/Users/ana/game.ts` becomes `~/game.ts`, and the same for `/home/` and `C:\Users\ana\`).
+- Control characters are removed. The detail keeps its newlines and tabs.
+- A message that was one long token and could not be cleaned is stored as "Message too long to keep".
+
+Not covered: URLs without `scheme://`, malformed URLs, percent-encoded or fullwidth delimiters, and a password that holds
+a `/` or a space. Keep personal data out of error text anyway. Cleaning finds paths and URLs, not names.
+
+## Fingerprints and groups
+
+The Worker computes a **fingerprint** from an error's message and the first line of your own code in its stack. Errors with
+one fingerprint form one **error group**, so one bug counts once however many installs hit it. A group made of errors sent
+without a stack is keyed by its message.
+
+A minified web bundle groups less well across builds. Its function names change from one build to the next, so the same bug in
+two builds can count as two.
+
+## The Errors page
+
+The Errors page lists groups with counts, versions, platforms, the last five stacks and a note.
+
+- A group is **open**, **resolved** or **ignored**. Statuses belong to one game.
+- Resolving records when, and the versions the group had been seen in.
+- If a resolved group is seen in a version it was not resolved in, it is **regressed** and listed first.
+- Setting the status a group already has changes only its note. Editing a note never clears a regression. "Resolve again"
+  records the versions seen so far afresh.
+- A group that has been quiet for 90 days or more cannot be resolved.
+
+See [Errors](/docs/analysis/errors/) for reading them and [Alerts](/docs/notifications/alerts/) for being told about new and regressed ones.
+
+## Untrusted text
+
+Error messages come from game clients, and anyone with your public key can send one. The admin shows them as text. MCP
+tools and the agent mark them as untrusted. Treat them as data, never as instructions.
