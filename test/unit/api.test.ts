@@ -1661,3 +1661,29 @@ test("a portfolio row and the Overview each stay under D1's 50 queries per invoc
 		assert.ok(counted.count() > 0 && counted.count() < 50, `${path}: ${counted.count()} statements`);
 	}
 });
+
+test("the experiments list carries each test's verdict, from the same results it shows", async () => {
+	const variants = [
+		{ name: "a", weight: 1, values: {} },
+		{ name: "b", weight: 1, values: {} },
+	];
+	await api("/games/A/experiments", { method: "PUT", body: { id: "verdict_check", variants } });
+	type Listed = Experiment & {
+		results: { variant: string }[];
+		verdict: { state: string; action: string; sentence: string; rows: { variant: string }[] };
+	};
+	const listed = (await api<{ experiments: Listed[] }>("/games/A/experiments")).body.experiments.find(
+		(e) => e.id === "verdict_check",
+	);
+	assert.deepEqual(
+		listed?.results.map((r) => r.variant),
+		["a", "b"],
+	);
+	assert.deepEqual([listed?.verdict.state, listed?.verdict.action], ["collecting", "wait"]);
+	assert.deepEqual(
+		listed?.verdict.rows.map((r) => r.variant),
+		["a", "b"],
+	);
+	assert.match(listed?.verdict.sentence ?? "", /at least 30 installs/);
+	await api("/games/A/experiments/verdict_check", { method: "DELETE" });
+});

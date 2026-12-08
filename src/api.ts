@@ -7,6 +7,7 @@ import { ConfigError, deleteExperiment, getConfig, listExperiments, publishConfi
 import { eraseProject, listProjects, projectQuery, randomHex, renameProject, setUpGame } from "./db.ts";
 import { DEMO_ID, DEMO_PARTS, seedDemo, simulateLive } from "./demo.ts";
 import { changeStatus, type ErrorStatus, errorDetail, isStatus, listErrors, readChange, STATUSES } from "./errors.ts";
+import { defaultPlan, explain } from "./explain.ts";
 import { HttpError, SIGN_IN_OFF } from "./http.ts";
 import { allowed, clientAddress, SIGN_IN } from "./limit.ts";
 import {
@@ -625,9 +626,20 @@ export async function experiments(c: RouteCtx): Promise<Response> {
 	const id = c.params.game;
 
 	const list = await listExperiments(env.DB, id);
+	if (!list.length) return json({ experiments: [] });
+	// Days left come from the last 30 days' new installs, as the new_installs metric counts them.
+	// ponytail: the whole game's installs, not the experiment's audience; traffic is the only narrowing applied.
+	const to = today();
+	const f: Filters = { from: addDays(to, -29), to, platform: null, runtime: null, version: null, country: null };
+	const installs = await runMetric({ db: env.DB, id, f }, "new_installs");
+	const perDay = installs.kind === "series" ? (installs.total ?? 0) / 30 : 0;
 	return json({
 		experiments: await Promise.all(
-			list.map(async (e) => ({ ...e, results: await experimentResults(env.DB, id, e.id, e.goal) })),
+			list.map(async (e) => {
+				const results = await experimentResults(env.DB, id, e);
+				// ponytail: until the plan step saves a plan with the experiment, each is judged by the default one.
+				return { ...e, results, verdict: explain(results, defaultPlan(e.goal), perDay, e.traffic, e.goal) };
+			}),
 		),
 	});
 }

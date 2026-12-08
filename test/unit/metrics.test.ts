@@ -5,7 +5,7 @@ import { test } from "node:test";
 import type { HealthReport as AdminHealth, Game } from "../../admin/src/lib.ts";
 import { PERF_BOOT, PERF_MEMORY } from "../../sdk/wire.ts";
 import { type Dim, METRICS } from "../../src/catalogue.ts";
-import { append } from "../../src/db.ts";
+import { append, type EventRow } from "../../src/db.ts";
 import { DEMO_PARTS } from "../../src/demo.ts";
 import { ERROR_ID } from "../../src/fingerprint.ts";
 import {
@@ -13,6 +13,7 @@ import {
 	customFunnel,
 	errorGroup,
 	errorGroups,
+	experimentResults,
 	FIELD_KEYS_SAMPLE,
 	type Filters,
 	featureMatrix,
@@ -1822,4 +1823,126 @@ test("an error from before fingerprints groups by name under an id a route can c
 	assert.equal(await errorGroup(c, "0123456789abcdef"), null);
 	for (const bad of ["", "placeholder", "' OR 1=1 --", "n_", "0123456789ABCDEF", "constructor", "__proto__"])
 		assert.equal(await errorGroup(c, bad), null, bad);
+});
+
+// --- A/B results
+
+test("experiment results count each variant's installs from assignment to the day the test stopped", async () => {
+	const { id } = (await api<Created>("/games", { method: "POST", body: { name: "Split" } })).body;
+	const start = addDays(today, -3),
+		stop = addDays(today, -1);
+	const ev = (install: string, session: string, day: string, type: string, more: Partial<EventRow> = {}): EventRow => ({
+		install_id: install,
+		session_id: session,
+		platform: "web",
+		runtime: "browser",
+		version: "1.0.0",
+		type,
+		name: null,
+		status: null,
+		value: null,
+		item: null,
+		currency: null,
+		fields: null,
+		detail: null,
+		fp: null,
+		country: null,
+		ts: Date.parse(day) + 1000,
+		day,
+		...more,
+	});
+	await append(
+		env.DB,
+		id,
+		[
+			// install-a1: a session with an error and a purchase, then a clean one the next day with two stages done.
+			ev("install-a1", "s1", start, "session_start"),
+			ev("install-a1", "s1", start, "error", { name: "boom", status: "error" }),
+			ev("install-a1", "s1", start, "business", { name: "pack", value: 2, currency: "USD" }),
+			ev("install-a1", "s2", addDays(start, 1), "progress", { name: "l1", status: "complete" }),
+			ev("install-a1", "s2", addDays(start, 1), "progress", { name: "l2", status: "complete" }),
+			// After the test stopped: not counted.
+			ev("install-a1", "s9", today, "business", { name: "pack", value: 100, currency: "USD" }),
+			// A warning doesn't spoil a session.
+			ev("install-a2", "s3", start, "error", { name: "meh", status: "warning" }),
+			ev("install-a2", "s3", start, "progress", { name: "l1", status: "complete" }),
+			ev("install-a2", "s3", start, "design", { name: "shop:buy" }),
+			// Before its assignment: not counted.
+			ev("install-b1", "s4", addDays(start, -1), "business", { name: "pack", value: 5, currency: "USD" }),
+		],
+		[
+			{ experiment: "split", install_id: "install-a1", variant: "control", day: start },
+			{ experiment: "split", install_id: "install-a2", variant: "control", day: start },
+			{ experiment: "split", install_id: "install-b1", variant: "b", day: start },
+			{ experiment: "split", install_id: "install-x1", variant: "renamed", day: start },
+		],
+	);
+	const experiment = {
+		id: "split",
+		goal: "shop:*",
+		variants: [
+			{ name: "control", weight: 1 },
+			{ name: "b", weight: 1 },
+			{ name: "c", weight: 2 },
+		],
+		stopped_at: Date.parse(stop) + 3600000,
+	};
+	const rows = await experimentResults(env.DB, id, experiment);
+	assert.deepEqual(rows, [
+		{
+			variant: "control",
+			weight: 1,
+			installs: 2,
+			d1: { n: 1, of: 2 },
+			d7: { n: 0, of: 0 },
+			goal: { n: 1, of: 2 },
+			payers: { n: 1, of: 2 },
+			error_free: { n: 2, of: 3 },
+			sessions_per_install: 1.5,
+			revenue_per_install: 1,
+			stages_per_install: 1.5,
+			revenue: 2,
+			revenue_sq: 4,
+			completes: 3,
+			completes_sq: 5,
+		},
+		{
+			variant: "b",
+			weight: 1,
+			installs: 1,
+			d1: { n: 0, of: 1 },
+			d7: { n: 0, of: 0 },
+			goal: { n: 0, of: 1 },
+			payers: { n: 0, of: 1 },
+			error_free: { n: 0, of: 0 },
+			sessions_per_install: 0,
+			revenue_per_install: 0,
+			stages_per_install: 0,
+			revenue: 0,
+			revenue_sq: 0,
+			completes: 0,
+			completes_sq: 0,
+		},
+		{
+			variant: "c",
+			weight: 2,
+			installs: 0,
+			d1: { n: 0, of: 0 },
+			d7: { n: 0, of: 0 },
+			goal: { n: 0, of: 0 },
+			payers: { n: 0, of: 0 },
+			error_free: { n: 0, of: 0 },
+			sessions_per_install: 0,
+			revenue_per_install: 0,
+			stages_per_install: 0,
+			revenue: 0,
+			revenue_sq: 0,
+			completes: 0,
+			completes_sq: 0,
+		},
+	]);
+	// While it runs, today counts.
+	const [running] = await experimentResults(env.DB, id, { ...experiment, stopped_at: null });
+	assert.deepEqual([running.revenue, running.revenue_sq, running.error_free], [102, 10404, { n: 3, of: 4 }]);
+	await api(`/games/${id}`, { method: "DELETE", body: { confirm: "Split" } });
 });

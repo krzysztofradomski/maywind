@@ -29,7 +29,9 @@ import { type Created, handle, type Served } from "../worker.ts";
 type Games = { games: GameListItem[] };
 type Overview = Summary & { insights: Insight[] };
 type Boards = { dashboards: Dashboard[] };
-type Tests = { experiments: (Experiment & { results: { variant: string; installs: number }[] })[] };
+type Tests = {
+	experiments: (Experiment & { results: { variant: string; installs: number }[]; verdict: { sentence: string } })[];
+};
 
 const OUT = "test/.build";
 let proxy: Awaited<ReturnType<typeof getPlatformProxy<Env>>>,
@@ -1187,10 +1189,12 @@ test("A/B tests: results show per group, and a test is drafted, started, stopped
 	);
 	assert.equal(text($$("tbody tr", panel)[0].children[2]), fmt(demo.results[0].installs, "count"));
 	assert.match(text(panel), /Running for/);
+	assert.ok(text(panel).includes(demo.verdict.sentence), "the server's verdict sits on top");
+	assert.doesNotMatch(text(panel), /NaN|Infinity/);
 	assert.match(
-		text(panel),
-		/% sure|no clear difference yet|too few players yet/,
-		"the second group is compared with the first",
+		text($$("tbody tr", panel)[1].children[3]),
+		/[+-]\d+%|no clear difference yet|too few players yet/,
+		"the second group's day 1 is compared with the first",
 	);
 
 	await click("New test");

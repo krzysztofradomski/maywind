@@ -4,6 +4,7 @@ import { EVENT_TYPES, NAME, PERF_BOOT, PERF_MEMORY, TS_SDK_VERSION } from "../sd
 import { DIM_LABEL, type Dim, MAX_HOURLY_DAYS, METRIC, SEGMENTS, type Unit } from "./catalogue.ts";
 import { projectQuery, today } from "./db.ts";
 import type { ErrorGroup, ErrorGroupDetail, ErrorStack, ErrorVersion } from "./error-types.ts";
+import type { ExperimentResults } from "./explain.ts";
 import { ERROR_ID, legacyErrorId } from "./fingerprint.ts";
 import {
 	compileSegment,
@@ -1794,38 +1795,77 @@ export type HealthReport = Awaited<ReturnType<typeof health>>;
 
 // --- A/B results: one row per variant
 
-export async function experimentResults(db: D1Database, id: string, experiment: string, goal: string | null) {
+/** One row per variant, in the experiment's order (the first is the control), counting each install from the day it
+ *  was assigned to the day the test stopped (today while it runs). A variant no install was assigned to still gets its
+ *  row of zeros. The sums and sums of squares feed the tests on means in src/explain.ts. */
+export async function experimentResults(
+	db: D1Database,
+	id: string,
+	experiment: {
+		id: string;
+		goal: string | null;
+		variants: { name: string; weight: number }[];
+		stopped_at: number | null;
+	},
+): Promise<ExperimentResults> {
+	const goal = experiment.goal;
 	const prefix = goal?.endsWith("*") ?? false;
+	const until = new Date(experiment.stopped_at ?? Date.now()).toISOString().slice(0, 10);
+	// Aliases no view has (arm, joined, sess, ...) keep each name in the outer query unambiguous. A session with an error
+	// or a critical error isn't error-free, as error_free_sessions counts it.
 	const rows = await projectQuery<Record<string, number | string | null>>(
 		db,
 		id,
-		`WITH a AS (SELECT install_id, variant, day FROM asg WHERE experiment = :experiment),
+		`WITH a AS (SELECT install_id, variant, day FROM asg WHERE experiment = :experiment AND day <= :until),
        per AS (
-         SELECT a.variant, a.install_id, a.day,
-           COUNT(DISTINCT e.session_id) AS sessions,
-           MAX(e.day = date(a.day, '+1 day')) AS d1, MAX(e.day = date(a.day, '+7 day')) AS d7,
-           SUM(CASE WHEN e.type = 'business' THEN e.value ELSE 0 END) AS revenue,
+         SELECT a.variant AS arm, a.day AS joined,
+           COUNT(DISTINCT e.session_id) AS sess,
+           COUNT(DISTINCT CASE WHEN e.type = 'error' AND e.status IN ('error', 'critical') THEN e.session_id END) AS bad,
+           MAX(e.day = date(a.day, '+1 day')) AS back1, MAX(e.day = date(a.day, '+7 day')) AS back7,
+           COALESCE(SUM(CASE WHEN e.type = 'business' THEN e.value ELSE 0 END), 0) AS rev,
            MAX(e.type = 'business') AS paid,
-           MAX(e.type = 'design' AND :goal IS NOT NULL AND (CASE WHEN :goal_is_prefix THEN substr(e.name, 1, length(:goal)) = :goal ELSE e.name = :goal END)) AS goal,
-           SUM(e.type = 'progress' AND e.status = 'complete') AS completes
-         FROM a LEFT JOIN ev e ON e.install_id = a.install_id AND e.day >= a.day
-         GROUP BY a.variant, a.install_id)
-     SELECT variant, COUNT(*) AS installs,
-       SUM(day <= date('now', '-1 day')) AS d1_eligible, SUM(CASE WHEN day <= date('now', '-1 day') THEN d1 ELSE 0 END) AS d1,
-       SUM(day <= date('now', '-7 day')) AS d7_eligible, SUM(CASE WHEN day <= date('now', '-7 day') THEN d7 ELSE 0 END) AS d7,
-       AVG(sessions) AS sessions, SUM(revenue) AS revenue, SUM(paid) AS payers, SUM(goal) AS goal, AVG(completes) AS completes
-     FROM per GROUP BY variant ORDER BY variant`,
-		{ experiment, goal: goal ? (prefix ? goal.slice(0, -1) : goal) : null, goal_is_prefix: prefix ? 1 : 0 },
+           MAX(e.type = 'design' AND :goal IS NOT NULL AND (CASE WHEN :goal_is_prefix THEN substr(e.name, 1, length(:goal)) = :goal ELSE e.name = :goal END)) AS hit,
+           COALESCE(SUM(e.type = 'progress' AND e.status = 'complete'), 0) AS done
+         FROM a LEFT JOIN ev e ON e.install_id = a.install_id AND e.day >= a.day AND e.day <= :until
+         GROUP BY 1, a.install_id)
+     SELECT arm, COUNT(*) AS installs,
+       SUM(joined <= date(:until, '-1 day')) AS d1_eligible, SUM(CASE WHEN joined <= date(:until, '-1 day') THEN back1 ELSE 0 END) AS d1,
+       SUM(joined <= date(:until, '-7 day')) AS d7_eligible, SUM(CASE WHEN joined <= date(:until, '-7 day') THEN back7 ELSE 0 END) AS d7,
+       SUM(sess) AS sess, SUM(bad) AS bad, SUM(rev) AS rev, SUM(rev * rev) AS rev_sq, SUM(paid) AS payers, SUM(hit) AS hit,
+       SUM(done) AS done, SUM(done * done) AS done_sq
+     FROM per GROUP BY 1`,
+		{
+			experiment: experiment.id,
+			until,
+			goal: goal ? (prefix ? goal.slice(0, -1) : goal) : null,
+			goal_is_prefix: prefix ? 1 : 0,
+		},
 	);
-	return rows.map((r) => ({
-		variant: String(r.variant),
-		installs: Number(r.installs),
-		d1: { n: Number(r.d1 ?? 0), of: Number(r.d1_eligible ?? 0) },
-		d7: { n: Number(r.d7 ?? 0), of: Number(r.d7_eligible ?? 0) },
-		goal: { n: Number(r.goal ?? 0), of: Number(r.installs) },
-		payers: { n: Number(r.payers ?? 0), of: Number(r.installs) },
-		sessions_per_install: Math.round(Number(r.sessions ?? 0) * 100) / 100,
-		revenue_per_install: Number(r.installs) ? Math.round((Number(r.revenue ?? 0) / Number(r.installs)) * 100) / 100 : 0,
-		stages_per_install: Math.round(Number(r.completes ?? 0) * 100) / 100,
-	}));
+	const byArm = new Map(rows.map((r) => [String(r.arm), r]));
+	const num = (v: number | string | null | undefined) => Number(v ?? 0);
+	const per = (sum: number, installs: number) => (installs ? Math.round((sum / installs) * 100) / 100 : 0);
+	return experiment.variants.map((v) => {
+		const r = byArm.get(v.name) ?? {};
+		const installs = num(r.installs),
+			sessions = num(r.sess),
+			revenue = num(r.rev),
+			completes = num(r.done);
+		return {
+			variant: v.name,
+			weight: v.weight,
+			installs,
+			d1: { n: num(r.d1), of: num(r.d1_eligible) },
+			d7: { n: num(r.d7), of: num(r.d7_eligible) },
+			goal: { n: num(r.hit), of: installs },
+			payers: { n: num(r.payers), of: installs },
+			error_free: { n: sessions - num(r.bad), of: sessions },
+			sessions_per_install: per(sessions, installs),
+			revenue_per_install: per(revenue, installs),
+			stages_per_install: per(completes, installs),
+			revenue,
+			revenue_sq: num(r.rev_sq),
+			completes,
+			completes_sq: num(r.done_sq),
+		};
+	});
 }

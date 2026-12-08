@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { MAX_EVENTS, MAX_EXPERIMENTS, STATUS } from "../../sdk/wire.ts";
 import { METRIC, type Unit } from "../../src/catalogue.ts";
+import type { Comparison, Verdict } from "../../src/explain.ts";
 import { EVENTS_RATE, MAX_AGE_MS, MAX_SKEW_MS, NAME_MAX } from "../../src/refusals.ts";
 import { Spark } from "./charts.tsx";
 import {
@@ -649,49 +650,40 @@ type Experiment = {
 	started_at: number | null;
 	variants: { name: string; weight: number; values: Record<string, Value> }[];
 	results: Result[];
+	verdict: Verdict;
 };
 
-// Two-proportion z-test: how sure can we be that this variant's rate differs from the first variant's?
-function confidence(a: Count, b: Count): number | null {
-	if (a.of < 30 || b.of < 30) return null;
-	const p1 = a.n / a.of,
-		p2 = b.n / b.of,
-		p = (a.n + b.n) / (a.of + b.of);
-	const se = Math.sqrt(p * (1 - p) * (1 / a.of + 1 / b.of));
-	if (!se) return null;
-	const z = Math.abs(p2 - p1) / se;
-	// normal CDF approximation (Abramowitz and Stegun 26.2.17)
-	const t = 1 / (1 + 0.2316419 * z);
-	const tail =
-		0.3989423 *
-		Math.exp((-z * z) / 2) *
-		t *
-		(0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
-	return 1 - 2 * tail;
-}
+const share = (x: number) => `${Math.round(x * 100) + 0}%`;
 
-function Rate({ c, base }: { c: Count; base?: Count }) {
+// A rate, and for a group after the first the server's comparison with the first (src/explain.ts): the relative
+// change with its 95% interval once the difference is clear.
+function Rate({ c, vs }: { c: Count; vs?: Comparison }) {
 	const rate = c.of ? (c.n / c.of) * 100 : null;
-	const conf = base && confidence(base, c);
-	const lift = base?.of && c.of ? rate! - (base.n / base.of) * 100 : null;
+	const clear = vs?.p != null && vs.p < 0.05;
 	return (
 		<td>
 			{fmt(rate, "percent")}{" "}
 			<span class="muted">
 				({c.n}/{c.of})
 			</span>
-			{lift !== null && (
+			{vs && (
 				<div class="delta" style={{ justifyContent: "flex-end" }}>
-					{conf === null || conf === undefined ? (
+					{vs.p === null ? (
 						"too few players yet"
-					) : conf >= 0.95 ? (
+					) : clear && vs.lift !== null ? (
 						<>
-							<i style={{ color: lift > 0 ? "var(--up)" : "var(--down)" }}>
-								{lift > 0 ? "+" : ""}
-								{lift.toFixed(1)} pts
+							<i style={{ color: vs.lift > 0 ? "var(--up)" : "var(--down)" }}>
+								{vs.lift > 0 ? "+" : ""}
+								{share(vs.lift)}
 							</i>
-							<span>{Math.round(conf * 100)}% sure</span>
+							{vs.low !== null && vs.high !== null && (
+								<span>
+									{share(vs.low)} to {share(vs.high)}
+								</span>
+							)}
 						</>
+					) : clear ? (
+						"clearly different"
 					) : (
 						"no clear difference yet"
 					)}
@@ -855,6 +847,11 @@ export function ExperimentsPage() {
 								Delete
 							</button>
 						</div>
+						{x.status !== "draft" && (
+							<p class="note verdict" role="status">
+								{x.verdict.sentence}
+							</p>
+						)}
 						<div class="tablewrap" style={{ margin: "0 -22px" }}>
 							<table class="data">
 								<thead>
@@ -873,7 +870,8 @@ export function ExperimentsPage() {
 								<tbody>
 									{x.variants.map((v, i) => {
 										const r = x.results.find((y) => y.variant === v.name);
-										const base = i > 0 ? x.results.find((y) => y.variant === x.variants[0].name) : undefined;
+										// The first group is what the others are compared with.
+										const vs = i > 0 ? x.verdict.rows.find((y) => y.variant === v.name) : undefined;
 										const none = { n: 0, of: 0 };
 										return (
 											<tr key={v.name}>
@@ -888,10 +886,10 @@ export function ExperimentsPage() {
 														: "the normal settings"}
 												</td>
 												<td>{fmt(r?.installs ?? 0, "count")}</td>
-												<Rate c={r?.d1 ?? none} base={base?.d1} />
-												<Rate c={r?.d7 ?? none} base={base?.d7} />
-												{x.goal && <Rate c={r?.goal ?? none} base={base?.goal} />}
-												<Rate c={r?.payers ?? none} base={base?.payers} />
+												<Rate c={r?.d1 ?? none} vs={vs?.guardrails.d1} />
+												<Rate c={r?.d7 ?? none} />
+												{x.goal && <Rate c={r?.goal ?? none} vs={vs?.primary} />}
+												<Rate c={r?.payers ?? none} />
 												<td>{fmt(r?.sessions_per_install ?? 0, "number")}</td>
 												<td>{fmt(r?.revenue_per_install ?? 0, "money", game.meta.money[0])}</td>
 											</tr>
