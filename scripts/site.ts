@@ -359,7 +359,13 @@ export function markdown(src: string): string {
 }
 
 /** Plain text of Markdown tokens, for search engines' data and the search index. */
-const plain = (tokens: Token[]) => new Parser().parseInline(tokens, new TextRenderer());
+const plain = (tokens: Token[]) => {
+	// A renderer used on its own isn't told its parser, and a link or emphasis inside it reads its tokens through it.
+	const parser = new Parser();
+	const text = new TextRenderer();
+	text.parser = parser;
+	return parser.parseInline(tokens, text);
+};
 
 /** FAQPage data from ### questions and the answers under them. */
 function faqData(body: string): string {
@@ -370,7 +376,11 @@ function faqData(body: string): string {
 			at = token.depth === 3 ? { name: plain(token.tokens), answer: [] } : null;
 			if (at) questions.push(at);
 		} else if (at && is(token, "paragraph")) at.answer.push(plain(token.tokens));
-		else if (at && is(token, "list")) at.answer.push(token.items.map((i) => i.text).join("; "));
+		else if (at && is(token, "list"))
+			// A list item holds blocks; their inline tokens are what reads as text.
+			at.answer.push(
+				token.items.map((i) => plain(i.tokens.flatMap((t) => ("tokens" in t && t.tokens ? t.tokens : [t])))).join("; "),
+			);
 	}
 	const data = {
 		"@context": "https://schema.org",
@@ -753,6 +763,9 @@ function sdkPages(repository: string): Page[] {
 }
 
 /** The changelog page, from CHANGELOG.md (kept by hand, a section a month). */
+const INTRO =
+	"This page is built from [CHANGELOG.md]({{fact:repository}}/blob/main/CHANGELOG.md) in the repository, which is kept by hand: a change that someone running Maywind or sending it events would notice gets a line when it lands. A [Markdown copy](/changelog.md) is easy for an AI assistant to read, and every commit is in the [history]({{fact:repository}}/commits/main).";
+
 function changelogPage(): Page {
 	const src = readFileSync("CHANGELOG.md", "utf8");
 	return {
@@ -760,7 +773,7 @@ function changelogPage(): Page {
 		title: "Changelog",
 		description: "What changed in Maywind, newest first, a month at a time.",
 		section: "Resources",
-		body: src.replace(/^# .+\n+/, ""),
+		body: `${INTRO}\n\n${src.replace(/^# .+\n+/, "")}`,
 	};
 }
 

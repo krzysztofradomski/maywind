@@ -247,6 +247,20 @@ test("an FAQ page carries its questions as FAQPage data for search engines", () 
 	);
 });
 
+test("FAQPage data reads links, code and emphasis in a question and its answer as plain text", () => {
+	const faq = fake(
+		"## About\n\n### Where is the [demo](https://demo.example) `thing`?\n\nSee the [docs](/docs/), **now**, and `config()`.\n\n- one [x](/x/)\n- two\n",
+		{ path: "/faq/", faq: true },
+	);
+	const out = render(faq, layout, nav, facts);
+	const json = out.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)?.[1] ?? "";
+	const data: { mainEntity: { name: string; acceptedAnswer: { text: string } }[] } = JSON.parse(json);
+	assert.deepEqual(
+		data.mainEntity.map((q) => [q.name, q.acceptedAnswer.text]),
+		[["Where is the demo thing?", "See the docs, now, and config(). one x; two"]],
+	);
+});
+
 test("the build can pack files into a zip, for the press kit", () => {
 	const dir = mkdtempSync(join(tmpdir(), "maywind-zip-"));
 	const file = join(dir, "kit.zip");
@@ -407,6 +421,67 @@ test("the changelog page is CHANGELOG.md, grouped by month", () => {
 	const h = pages.get("/changelog/") ?? "";
 	for (const m of months) assert.ok(headed(h).has(m), m);
 	assert.match(readFileSync("AGENTS.md", "utf8"), /CHANGELOG\.md/, "the rule to keep it by hand");
+});
+
+test("the changelog page opens with where it comes from and how to follow it", () => {
+	const h = pages.get("/changelog/") ?? "";
+	assert.match(
+		h,
+		/href="https:\/\/github\.com\/krzysztofradomski\/maywind\/blob\/main\/CHANGELOG\.md"/,
+		"the source file",
+	);
+	assert.match(h, /href="\/changelog\.md"/, "the Markdown copy");
+});
+
+test("the company, support and trust pages are written, linked from the footer, and say no certification is held", () => {
+	const footer = (pages.get("/") ?? "").match(/<footer[\s\S]*<\/footer>/)?.[0] ?? "";
+	for (const href of [
+		"/about/",
+		"/press/",
+		"/contact/",
+		"/support/",
+		"/security/",
+		"/trust/subprocessors/",
+		"/legal/dpa/",
+	])
+		assert.ok(footer.includes(`href="${href}"`), `the footer links ${href}`);
+	for (const path of ["/pricing/", "/integrations/", "/security/", "/trust/certifications/", "/faq/", "/support/"])
+		assert.ok(pages.has(path), `${path} is built`);
+	assert.match(pages.get("/trust/certifications/") ?? "", /holds no certification/);
+});
+
+test("every legal page says Draft while the lawyer's review is not confirmed", () => {
+	for (const path of ["/legal/terms/", "/legal/privacy/", "/legal/cookies/", "/legal/dpa/"]) {
+		assert.match(pages.get(path) ?? "", /class="draft"[^>]*>[\s\S]*?Draft/, path);
+	}
+	assert.equal(facts.legal_reviewed, false, "the owner flips this after a review, and this test is then updated");
+});
+
+test("the FAQ has its questions in nine groups, as FAQPage data", () => {
+	const h = pages.get("/faq/") ?? "";
+	const data: { mainEntity: unknown[] } = JSON.parse(
+		h.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)?.[1] ?? "{}",
+	);
+	assert.ok(data.mainEntity.length >= 45, `${data.mainEntity.length} questions`);
+	assert.equal(h.match(/<h2 id=/g)?.length, 9, "nine groups");
+});
+
+test("the pricing page shows its method and dates, and the hosted price from the facts", () => {
+	const h = pages.get("/pricing/") ?? "";
+	assert.match(h, /How this was measured/);
+	assert.match(h, /2026-12-08/, "the day the rows were counted");
+	assert.match(h, /2026-12-09/, "the day Cloudflare's prices were read");
+	assert.ok(h.includes(String(facts.hosted_price)), "the hosted price is the fact");
+});
+
+test("the press kit zip holds the logos in both themes and the screenshots", () => {
+	const dir = mkdtempSync(join(tmpdir(), "maywind-press-"));
+	const file = join(dir, "kit.zip");
+	writeFileSync(file, readFileSync("site/press/press-kit.zip"));
+	const names = execFileSync("unzip", ["-Z1", file], { encoding: "utf8" }).split("\n");
+	for (const n of ["light", "dark"])
+		for (const ext of ["svg", "png"]) assert.ok(names.includes(`press-kit/maywind-mark-${n}.${ext}`), `${n} ${ext}`);
+	assert.ok(names.includes("shots/overview.webp"));
 });
 
 test("llms.txt links every docs page's .md copy", () => {
