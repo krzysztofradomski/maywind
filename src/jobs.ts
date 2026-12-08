@@ -2,20 +2,24 @@
 // that is due. Where no cron runs (celld dev, another host), POST /api/jobs/run does the same (doc/celld.md).
 //
 // A tick stays within what one Workers invocation may do on the Free plan: 50 D1 queries (a batch is one) and 50
-// fetches. It spends at most TICK_BUDGET, its own job_runs queries included: a job starts only while what is left
-// covers its budget, and one that doesn't fit stays due for the next tick. Nor does a tick start a job after 20 s.
+// fetches, two separate limits. It spends at most TICK_BUDGET queries, its own job_runs queries included, and
+// TICK_FETCHES fetches: a job starts only while what is left of both covers its budget and its fetches, and one that
+// doesn't fit stays due for the next tick. Nor does a tick start a job after 20 s.
 // A job never runs twice at once: job_runs.running_since is a lease, taken in one statement, that expires after
 // 10 minutes. A failed run is recorded with its error and tried again in the job's next period.
 
 import { gamesAfter } from "./db.ts";
+import { runAlerts } from "./jobs/alerts.ts";
 import { reviewExperiments } from "./jobs/experiments.ts";
 import { refreshMembers } from "./jobs/members.ts";
 
 const MINUTE = 60_000;
-/** D1 queries and fetches one tick may spend: 50 on Workers Free, 5 kept spare. */
-const TICK_BUDGET = 45;
+/** D1 queries one tick may spend: 50 on Workers Free, 5 kept spare. */
+export const TICK_BUDGET = 45;
+/** Fetches (deliveries to channels) one tick may spend: 50 on Workers Free, 5 kept spare. */
+export const TICK_FETCHES = 45;
 /** The runner's own queries for each job it starts: taking the lease, then recording the run. */
-const PER_JOB = 2;
+export const PER_JOB = 2;
 /** A tick starts no new job after this much wall time. */
 const WALL_MS = 20_000;
 /** A lease older than this belongs to a run that died. */
@@ -31,8 +35,10 @@ export type Job = {
 	every: number;
 	/** The UTC hour a daily job's period starts. */
 	at?: number;
-	/** The most D1 queries (a batch is one) plus fetches one run spends. */
+	/** The most D1 queries (a batch is one) one run spends. */
 	budget: number;
+	/** The most fetches one run spends; none when left out. */
+	fetches?: number;
 	run(env: Env, now: number): Promise<Ran>;
 };
 
@@ -86,13 +92,50 @@ export function perGame(
 	return job;
 }
 
-/** The registry. A small job that must run often goes first: in a tick it is started before a big one fills it. */
+/** An alert job (src/jobs/alerts.ts): checks the `cadence` alerts not checked in its current period, as many as its
+ *  budget and fetches cover. */
+function alertJob(
+	name: string,
+	cadence: "fast" | "daily",
+	every: number,
+	at: number | undefined,
+	budget: number,
+	fetches: number,
+): Job {
+	const job: Job = {
+		name,
+		every,
+		...(at === undefined ? {} : { at }),
+		budget,
+		fetches,
+		run: (env, now) => runAlerts(env, now, cadence, periodStart(job, now), budget, fetches),
+	};
+	return job;
+}
+
+/** The registry. A small job that must run often goes first: in a tick it is started before a big one fills it.
+ *  Together they fit one tick (the test checks it): 1 + (5+2) + (9+2) + (4+2) + (18+2) = 45 queries, and
+ *  6 + 12 + 0 + 3 = 21 fetches. */
 export const JOBS: Job[] = [
+	// 1 read of the due alerts, then the worst fast alert: a threshold over 1h (2), its state written with the
+	// deliveries' records (1) and the From address (1). 3 channels each for two alerts.
+	alertJob("alerts-fast", "fast", 5, undefined, 5, 6),
+	// 1 read, then the worst daily alert: a regressed error or a change (6), its state (1) and the From address (1).
+	// 3 channels each for four alerts.
+	alertJob("alerts-daily", "daily", 24 * 60, 1, 9, 12),
 	// Segment membership for config rules and experiment audiences: one read of the saved segments, one batch.
 	perGame("segment-members", 2, 2, async (env, game) => `${await refreshMembers(env, game)} memberships`),
-	// The experiment review: at worst 38 queries (the test measures it), and 2 more when it writes the live config
-	// again first.
-	perGame("experiment-review", 4, 40, async (env, game, now) => `${await reviewExperiments(env, game, now)} actions`),
+	// The experiment review: at worst 16 queries and a notice to 3 channels (src/jobs/experiments.ts; the test
+	// measures it).
+	{
+		...perGame(
+			"experiment-review",
+			4,
+			16,
+			async (env, game, now) => `${await reviewExperiments(env, game, now)} actions`,
+		),
+		fetches: 3,
+	},
 ];
 
 /** Starts each due job (or only the one named, due or not) as `now`, within the tick's budget and wall time. Returns
@@ -109,15 +152,17 @@ export async function runDue(
 	}>();
 	const lastRun = new Map(results.map((r) => [r.name, r.last_run]));
 	let left = TICK_BUDGET - 1;
+	let fetchesLeft = TICK_FETCHES;
 	const ran: { name: string; ok: boolean; outcome: string }[] = [];
 	for (const job of JOBS) {
 		const last = lastRun.get(job.name) ?? null;
 		if (only ? job.name !== only : !due(job, last, now)) continue;
 		if (Date.now() - started >= WALL_MS) break;
-		if (job.budget + PER_JOB > left) continue;
+		if (job.budget + PER_JOB > left || (job.fetches ?? 0) > fetchesLeft) continue;
 		left--;
 		if (!(await takeLease(env.DB, job.name, last, now))) continue;
 		left -= job.budget + 1;
+		fetchesLeft -= job.fetches ?? 0;
 		const begun = Date.now();
 		let result: { outcome: string; more: boolean; error?: string };
 		try {
@@ -171,6 +216,7 @@ export async function listJobs(db: D1Database, now: number) {
 			every: job.every,
 			at: job.at ?? null,
 			budget: job.budget,
+			fetches: job.fetches ?? 0,
 			last_run: row?.last_run ?? null,
 			last_ok: row?.last_ok ?? null,
 			last_error: row?.last_error ?? null,

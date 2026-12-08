@@ -3,7 +3,7 @@
 import { EVENT_TYPES, NAME, PERF_BOOT, PERF_MEMORY, TS_SDK_VERSION } from "../sdk/wire.ts";
 import { DIM_LABEL, type Dim, MAX_HOURLY_DAYS, METRIC, SEGMENTS, type Unit } from "./catalogue.ts";
 import type { Experiment } from "./config.ts";
-import { projectQuery, today } from "./db.ts";
+import { projectQueries, projectQuery, today } from "./db.ts";
 import type { ErrorGroup, ErrorGroupDetail, ErrorStack, ErrorVersion } from "./error-types.ts";
 import { defaultPlan, type ExperimentResults, explain, type Verdict } from "./explain.ts";
 import { ERROR_ID, legacyErrorId } from "./fingerprint.ts";
@@ -1750,15 +1750,20 @@ const SDK_ROWS = 20; // the SDK ids a report lists; the rest are counted
 // (project_id, type, ts), so the cost doesn't grow with the size of the game's history. The types are constants.
 export const LAST_EVENT_SQL = `SELECT ${EVENT_TYPES.map((t) => `(SELECT MAX(ts) FROM ev WHERE type = '${t}') AS ${t}`).join(", ")}`;
 
+/** How the game's batches fared from the day `since` on, by day and reason ("ok" and the refusals), oldest day first,
+ *  with each day's first sample. */
+export const healthCounts = (db: D1Database, id: string, since: string) =>
+	projectQuery<{ day: string; reason: string; n: number; sample: string | null }>(
+		db,
+		id,
+		"SELECT day, reason, n, sample FROM health WHERE day >= :since AND reason NOT LIKE 'sdk:%' ORDER BY day, reason",
+		{ since },
+	);
+
 export async function health(db: D1Database, id: string) {
 	const since = addDays(today(), -6);
 	const [counts, sdks, [sdkTotal], [last], events] = await Promise.all([
-		projectQuery<{ day: string; reason: string; n: number; sample: string | null }>(
-			db,
-			id,
-			"SELECT day, reason, n, sample FROM health WHERE day >= :since AND reason NOT LIKE 'sdk:%' ORDER BY day, reason",
-			{ since },
-		),
+		healthCounts(db, id, since),
 		projectQuery<{ sdk: string; n: number; last_day: string }>(
 			db,
 			id,
@@ -1796,22 +1801,33 @@ export type HealthReport = Awaited<ReturnType<typeof health>>;
 
 // --- A/B results: one row per variant
 
+/** What the A/B results read about an experiment. */
+type Judged = {
+	id: string;
+	goal: string | null;
+	variants: { name: string; weight: number }[];
+	stopped_at: number | null;
+	/** A draft has no installs yet: its rows of zeros need no query. */
+	status?: "draft" | "running" | "stopped";
+};
+type ResultRow = Record<string, number | string | null>;
+
 /** One row per variant, in the experiment's order (the first is the control), counting each install from the day it
  *  was assigned to the day the test stopped (the day of `now` while it runs). A variant no install was assigned to
  *  still gets its row of zeros. The sums and sums of squares feed the tests on means in src/explain.ts. */
 export async function experimentResults(
 	db: D1Database,
 	id: string,
-	experiment: {
-		id: string;
-		goal: string | null;
-		variants: { name: string; weight: number }[];
-		stopped_at: number | null;
-		/** A draft has no installs yet: its rows of zeros need no query. */
-		status?: "draft" | "running" | "stopped";
-	},
+	experiment: Judged,
 	now = Date.now(),
 ): Promise<ExperimentResults> {
+	const read = resultsRead(experiment, now);
+	return resultsOf(experiment, read ? await projectQuery<ResultRow>(db, id, read.sql, read.values) : []);
+}
+
+// The read behind experimentResults, or null for a draft.
+function resultsRead(experiment: Judged, now: number): { sql: string; values: Record<string, unknown> } | null {
+	if (experiment.status === "draft") return null;
 	const goal = experiment.goal;
 	const prefix = goal?.endsWith("*") ?? false;
 	const until = new Date(experiment.stopped_at ?? now).toISOString().slice(0, 10);
@@ -1820,13 +1836,8 @@ export async function experimentResults(
 	const running = experiment.stopped_at === null ? 1 : 0;
 	// Aliases no view has (arm, joined, sess, ...) keep each name in the outer query unambiguous. A session with an error
 	// or a critical error isn't error-free, as error_free_sessions counts it.
-	const rows =
-		experiment.status === "draft"
-			? []
-			: await projectQuery<Record<string, number | string | null>>(
-					db,
-					id,
-					`WITH a AS (SELECT install_id, variant, day FROM asg WHERE experiment = :experiment AND day <= :until),
+	return {
+		sql: `WITH a AS (SELECT install_id, variant, day FROM asg WHERE experiment = :experiment AND day <= :until),
        per AS (
          SELECT a.variant AS arm, a.day AS joined,
            COUNT(DISTINCT e.session_id) AS sess,
@@ -1844,15 +1855,19 @@ export async function experimentResults(
        SUM(sess) AS sess, SUM(bad) AS bad, SUM(rev) AS rev, SUM(rev * rev) AS rev_sq, SUM(paid) AS payers, SUM(hit) AS hit,
        SUM(done) AS done, SUM(done * done) AS done_sq
      FROM per GROUP BY 1`,
-					{
-						experiment: experiment.id,
-						until,
-						d1_by: addDays(until, -1 - running),
-						d7_by: addDays(until, -7 - running),
-						goal: goal ? (prefix ? goal.slice(0, -1) : goal) : null,
-						goal_is_prefix: prefix ? 1 : 0,
-					},
-				);
+		values: {
+			experiment: experiment.id,
+			until,
+			d1_by: addDays(until, -1 - running),
+			d7_by: addDays(until, -7 - running),
+			goal: goal ? (prefix ? goal.slice(0, -1) : goal) : null,
+			goal_is_prefix: prefix ? 1 : 0,
+		},
+	};
+}
+
+// The rows of one variant each, in the experiment's order, from what resultsRead read.
+function resultsOf(experiment: Judged, rows: ResultRow[]): ExperimentResults {
 	const byArm = new Map(rows.map((r) => [String(r.arm), r]));
 	const num = (v: number | string | null | undefined) => Number(v ?? 0);
 	const per = (sum: number, installs: number) => (installs ? Math.round((sum / installs) * 100) / 100 : 0);
@@ -1892,8 +1907,12 @@ export async function newInstallsPerDay(db: D1Database, id: string, now = Date.n
 	return installs.kind === "series" ? (installs.total ?? 0) / 30 : 0;
 }
 
+// The verdict on an experiment's results, under its saved plan (defaultPlan(goal) until it has one).
+const verdictOf = (e: Experiment, results: ExperimentResults, perDay: number) =>
+	explain(results, e.plan ?? defaultPlan(e.goal), perDay, e.traffic, e.goal, e.status === "stopped");
+
 /** An experiment's results and the verdict on them, under its saved plan (defaultPlan(goal) until it has one): what the
- *  Experiments page shows and what the daily review acts on. One query, none for a draft. */
+ *  Experiments page shows. One query, none for a draft. */
 export async function judgeExperiment(
 	db: D1Database,
 	id: string,
@@ -1902,6 +1921,28 @@ export async function judgeExperiment(
 	now = Date.now(),
 ): Promise<{ results: ExperimentResults; verdict: Verdict }> {
 	const results = await experimentResults(db, id, e, now);
-	const plan = e.plan ?? defaultPlan(e.goal);
-	return { results, verdict: explain(results, plan, newInstallsPerDay, e.traffic, e.goal, e.status === "stopped") };
+	return { results, verdict: verdictOf(e, results, newInstallsPerDay) };
+}
+
+/** judgeExperiment for several experiments of one game, read in one D1 batch: one query of a job's budget however many
+ *  experiments (none when every one is a draft). What the daily review acts on and the experiment alert watches. In
+ *  the order given. */
+export async function judgeExperiments(
+	db: D1Database,
+	id: string,
+	list: Experiment[],
+	newInstallsPerDay: number,
+	now = Date.now(),
+): Promise<{ e: Experiment; verdict: Verdict }[]> {
+	const reads = list.map((e) => resultsRead(e, now));
+	const rows = await projectQueries<ResultRow>(
+		db,
+		id,
+		reads.filter((r) => r !== null),
+	);
+	let next = 0;
+	return list.map((e, i) => ({
+		e,
+		verdict: verdictOf(e, resultsOf(e, reads[i] ? rows[next++] : []), newInstallsPerDay),
+	}));
 }

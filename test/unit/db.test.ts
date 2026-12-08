@@ -196,6 +196,11 @@ async function gameInEveryTable(name: string) {
 	await api(`/games/${id}/config`, { method: "PUT", body: { values: { x: 1 } } });
 	const def = { match: "all", rules: [{ kind: "first_seen", within_days: 7 }] };
 	await api(`/games/${id}/segments/new`, { method: "PUT", body: { name: "New", def } });
+	const alert = await api(`/games/${id}/alerts`, {
+		method: "POST",
+		body: { name: "Quiet", rule: { kind: "quiet", hours: 6 } },
+	});
+	assert.equal(alert.status, 201);
 	// Funnels, error groups and share links get their routes in later tasks; until then a row is put in directly.
 	await env.DB.batch([
 		env.DB.prepare("INSERT INTO funnels VALUES (?, 'f', 'F', '{}', 0)").bind(id),
@@ -239,10 +244,10 @@ test("deleting a game erases it from every table and key that holds its data", a
 	assert.equal(await env.KEYS.get(`cfg:${id}`), null);
 });
 
-test("resetting a game empties what was recorded and keeps its dashboards, segments, funnels and share links", async () => {
+test("resetting a game empties what was recorded and keeps its dashboards, segments, funnels, share links and alerts", async () => {
 	const { id, key, tables, rows } = await gameInEveryTable("Reset");
 	await eraseProject(env.DB, env.KEYS, id, { reset: true });
-	const kept = ["dashboards", "segments", "funnels", "shares"];
+	const kept = ["dashboards", "segments", "funnels", "shares", "alerts"];
 	for (const t of tables)
 		if (kept.includes(t)) assert.ok((await rows(t)) > 0, `${t} is kept`);
 		else assert.equal(await rows(t), 0, `${t} is emptied`);

@@ -15,54 +15,63 @@ import {
 	saveExperiment,
 } from "../config.ts";
 import type { Verdict } from "../explain.ts";
-import { judgeExperiment, newInstallsPerDay } from "../metrics.ts";
+import { judgeExperiments, newInstallsPerDay } from "../metrics.ts";
+import { notifyExperimentAlerts } from "./alerts.ts";
 
 /** Tells the people who look after a game's experiments that one needs them. */
 type Notify = (env: Env, projectId: string, text: string) => Promise<void>;
 
-// ponytail: there is no channel yet; phase 5 Task 2 passes the game's experiment channel. Until then the audit entry
-// experiment.needs_attention, which the job writes for every notice, is the notice.
-const auditOnly: Notify = async () => {};
-
-/** Rollouts and stops one run may make; the rest wait for the next day's run. A rollout costs about 9 statements and a
- *  game runs at most MAX_EXPERIMENTS (10) experiments, so two keep a run within D1's 50 statements per invocation:
- *  1 list + 1 live config check + 1 new installs + 10 results + 1 notices read + 2 × 9 + 8 notices = 40 at worst (the
- *  test measures it), and 2 more when the live config is written again.
- *  ponytail: a third clear answer on the same day waits a day; a cheaper rollout or the paid plan's 1000 lifts it. */
-const ACTS_PER_RUN = 2;
+/** Rollouts and stops one run may make, and notices it may give; the rest wait for the next day's run. The review
+ *  shares a tick with the other jobs (src/jobs.ts), so a run spends at most 16 D1 queries: 1 list + 1 new installs +
+ *  1 batch of every experiment's results + 1 notices read, then one rollout (8; a stop is 6, and writing a live config
+ *  left behind again, done only by a run that acts on nothing, 3), and one notice (4: the experiment alerts' channels,
+ *  the From address, the deliveries' records, the audit entry), sent to at most 3 channels.
+ *  ponytail: a second clear answer on the same day waits a day; the paid plan's 1000 queries a tick would lift it. */
+const ACTS_PER_RUN = 1;
+const NOTICES_PER_RUN = 1;
 
 /** Verdicts no one should act on unseen. */
 const ATTENTION: readonly Verdict["state"][] = ["guardrail", "broken_split"];
 
-/** Reviews the game's running experiments with auto set in their plan, as of `now`. First, a live config left behind D1
- *  by a failed KV write is written again. A winner is rolled out under "rollout" (version-guarded), to everyone, or to
- *  the test's audience as the rule exp:<id> when it had one, and stopped under "stop"; a loser or no difference is
- *  stopped under either, since rolling out the control changes nothing. A guardrail or a broken split is never acted
- *  on: `notify` is called once per experiment and state. One experiment failing leaves the others to run. Returns the
- *  number of actions taken: rollouts, stops and notices. */
+/** Reviews the game's running experiments with auto set in their plan, as of `now`. A run that acts on nothing writes a
+ *  live config a failed KV write left behind D1 again. A winner is rolled out under "rollout" (version-guarded), to
+ *  everyone, or to the test's audience as the rule exp:<id> when it had one, and stopped under "stop"; a loser or no
+ *  difference is stopped under either, since rolling out the control changes nothing. A guardrail or a broken split is
+ *  never acted on: `notify` (by default the channels of the game's experiment alerts) is called once per experiment and
+ *  state. One experiment failing leaves the others to run. Returns the number of actions taken: rollouts, stops and
+ *  notices. */
 export async function reviewExperiments(
 	env: Env,
 	projectId: string,
 	now: number,
-	notify: Notify = auditOnly,
+	notify: Notify = notifyExperimentAlerts,
 ): Promise<number> {
 	const all = await listExperiments(env.DB, projectId);
-	// A live config a failed KV write left behind D1 (after a rollout or a stop) is put right first.
+	const auto = all.filter((e) => e.status === "running" && e.plan && e.plan.auto !== "off");
+	const { actions, acts } = auto.length ? await review(env, projectId, auto, now, notify) : { actions: 0, acts: 0 };
+	// A live config a failed KV write left behind D1 (after a rollout or a stop) is put right, by a run that acted on
+	// nothing: one that did wrote the live config itself.
+	if (!acts)
+		try {
+			await healLive(env.DB, env.KEYS, projectId, all);
+		} catch (error) {
+			failed(projectId, null, error);
+		}
+	return actions;
+}
+
+async function review(
+	env: Env,
+	projectId: string,
+	auto: Experiment[],
+	now: number,
+	notify: Notify,
+): Promise<{ actions: number; acts: number }> {
+	let judged: { e: Experiment; verdict: Verdict }[] = [];
 	try {
-		await healLive(env.DB, env.KEYS, projectId, all);
+		judged = await judgeExperiments(env.DB, projectId, auto, await newInstallsPerDay(env.DB, projectId, now), now);
 	} catch (error) {
 		failed(projectId, null, error);
-	}
-	const auto = all.filter((e) => e.status === "running" && e.plan && e.plan.auto !== "off");
-	if (!auto.length) return 0;
-	const perDay = await newInstallsPerDay(env.DB, projectId, now);
-	const judged: { e: Experiment; verdict: Verdict }[] = [];
-	for (const e of auto) {
-		try {
-			judged.push({ e, verdict: (await judgeExperiment(env.DB, projectId, e, perDay, now)).verdict });
-		} catch (error) {
-			failed(projectId, e, error);
-		}
 	}
 	const needy = judged.filter((j) => ATTENTION.includes(j.verdict.state));
 	const told = needy.length
@@ -71,10 +80,12 @@ export async function reviewExperiments(
 
 	let actions = 0;
 	let acts = 0;
+	let notices = 0;
 	for (const { e, verdict } of judged) {
 		try {
 			if (ATTENTION.includes(verdict.state)) {
-				if (told.has(noticeKey(e.id, verdict.state))) continue;
+				if (told.has(noticeKey(e.id, verdict.state)) || notices >= NOTICES_PER_RUN) continue;
+				notices++;
 				const would = e.plan?.auto === "rollout" ? "roll out" : "stop";
 				await notify(env, projectId, `Experiment “${e.name}” (${e.id}) won't ${would} on its own: ${verdict.sentence}`);
 				await audit(env.DB, "system", "experiment.needs_attention", projectId, e.id, {
@@ -118,7 +129,7 @@ export async function reviewExperiments(
 			failed(projectId, e, error);
 		}
 	}
-	return actions;
+	return { actions, acts };
 }
 
 const noticeKey = (experiment: string, state: string) => `${experiment}\n${state}`;

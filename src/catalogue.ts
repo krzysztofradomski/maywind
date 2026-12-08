@@ -761,6 +761,32 @@ export const METRIC: Record<string, MetricDef> = Object.assign(
 	Object.fromEntries(METRICS.map((m) => [m.id, m])),
 );
 export const GROUPS = [...new Set(METRICS.map((m) => m.group))];
+/** What an alert watches (src/alerts.ts checks and evaluates it). Here, so the admin shares the shape. */
+export const ALERT_KINDS = [
+	"threshold",
+	"change",
+	"anomaly",
+	"quiet",
+	"new_error",
+	"regressed_error",
+	"refusals",
+	"experiment",
+] as const;
+export type AlertRule =
+	| { kind: "threshold"; metric: string; segment?: string; window: "1h" | "24h" | "7d"; op: ">" | "<"; value: number }
+	| { kind: "change"; metric: string; segment?: string; window: "24h" | "7d"; pct: number } // vs the previous window, in the metric's bad direction
+	| { kind: "anomaly"; metric: string; segment?: string; sd: number } // yesterday vs mean ± sd of the 28 days before
+	| { kind: "quiet"; hours: number } // no events for N hours
+	| { kind: "new_error" }
+	| { kind: "regressed_error" }
+	| { kind: "refusals"; min: number } // refused batches in 1h
+	| { kind: "experiment" }; // any running experiment reaches a verdict
+/** The channels one alert sends to, so one alert's deliveries are bounded. */
+export const MAX_ALERT_CHANNELS = 3;
+/** Whether an alert can watch the metric: one number a period, needing nothing more than a game (no funnel, field or
+ *  custom event name to choose). `hourly` asks whether it is also counted by the hour. */
+export const alertable = (m: MetricDef, hourly = false) =>
+	m.kind === "series" && !m.needs && m.event !== "custom" && (!hourly || !!m.hourly);
 export const DIM_LABEL: Record<Dim, string> = {
 	platform: "Platform",
 	runtime: "Runtime",

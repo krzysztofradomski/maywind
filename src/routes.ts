@@ -1,5 +1,6 @@
 // One table names every API route and the action needed before its handler runs.
 import { NAME } from "../sdk/wire.ts";
+import * as alerts from "./alerts.ts";
 import * as api from "./api.ts";
 import { audit, listAudit } from "./audit.ts";
 import { type Action, authenticate, authenticateShare, can, type Principal, SHARE_HEADER, seesGame } from "./auth.ts";
@@ -391,6 +392,67 @@ export const ROUTES: Route[] = [
 	},
 	{
 		method: "GET",
+		path: "/games/:game/alerts",
+		need: "analyse",
+		summary:
+			"List the game's alerts, each with its rule, channels, state (ok or firing), muted_until and what its last check saw, and the channels an alert can send to: id, name and kind.",
+		handler: (c) => alerts.list(c),
+	},
+	{
+		method: "POST",
+		path: "/games/:game/alerts",
+		body: {
+			name: "Text, up to 80 characters.",
+			rule: 'The rule, by kind: { kind: "threshold", metric, window: 1h|24h|7d, op: >|<, value } (1h only for a metric counted by the hour); { kind: "change", metric, window: 24h|7d, pct: 1 to 1000 } against the window before, in the direction that is bad news for the metric; { kind: "anomaly", metric, sd: 1 to 10, default 3 } yesterday against the 28 days before; { kind: "quiet", hours: 1 to 168 } with no events; { kind: "refusals", min } refused batches in an hour; { kind: "new_error" } first seen yesterday; { kind: "regressed_error" } a resolved error back; { kind: "experiment" } a running experiment with an answer. metric is a catalogue id with one number a period (dau, d1, errors); a metric rule may add segment, a saved segment\'s id.',
+			channels: "Optional list of up to 3 channel ids, from GET /games/:game/alerts.",
+		},
+		need: "analyse",
+		summary:
+			"Add an alert; at most 50 a game. It is checked every 5 minutes (thresholds over 1h, quiet, refusals) or daily from 01:00 UTC, and tells its channels when it starts firing, every 24 hours while it fires, and when it is back to normal.",
+		audit: "alert.create",
+		handler: (c) => alerts.create(c),
+	},
+	{
+		method: "PUT",
+		path: "/games/:game/alerts/:alert",
+		body: {
+			name: "Text, up to 80 characters.",
+			rule: 'The rule, by kind: { kind: "threshold", metric, window: 1h|24h|7d, op: >|<, value } (1h only for a metric counted by the hour); { kind: "change", metric, window: 24h|7d, pct: 1 to 1000 } against the window before, in the direction that is bad news for the metric; { kind: "anomaly", metric, sd: 1 to 10, default 3 } yesterday against the 28 days before; { kind: "quiet", hours: 1 to 168 } with no events; { kind: "refusals", min } refused batches in an hour; { kind: "new_error" } first seen yesterday; { kind: "regressed_error" } a resolved error back; { kind: "experiment" } a running experiment with an answer. metric is a catalogue id with one number a period (dau, d1, errors); a metric rule may add segment, a saved segment\'s id.',
+			channels: "Optional list of up to 3 channel ids, from GET /games/:game/alerts.",
+		},
+		need: "analyse",
+		summary: "Change an alert. A changed rule starts again from ok, unchecked.",
+		audit: "alert.update",
+		handler: (c) => alerts.update(c),
+	},
+	{
+		method: "DELETE",
+		path: "/games/:game/alerts/:alert",
+		need: "analyse",
+		summary: "Delete an alert.",
+		audit: "alert.delete",
+		handler: (c) => alerts.remove(c),
+	},
+	{
+		method: "POST",
+		path: "/games/:game/alerts/:alert/mute",
+		body: { hours: "Whole number of hours from 1 to 168 to mute for, or 0 to unmute." },
+		need: "analyse",
+		summary: "Mute an alert: it is still checked, and tells no one until the time is up.",
+		audit: "alert.mute",
+		handler: (c) => alerts.mute(c),
+	},
+	{
+		method: "POST",
+		path: "/games/:game/alerts/:alert/check",
+		need: "analyse",
+		summary:
+			"Check an alert now: answers { firing, value, sentence, url }, what it sees. Changes nothing and notifies no one.",
+		audit: "alert.check",
+		handler: (c) => alerts.check(c),
+	},
+	{
+		method: "GET",
 		path: "/templates",
 		// analyse, not read: a template carries the event names, fields and ids of the game it was saved in, and only
 		// those who make dashboards have a use for it.
@@ -659,7 +721,7 @@ function match(pattern: string, path: string): Record<string, string> | null {
 		if (!value) return null;
 		if (key === "game" && !/^[A-Za-z0-9_-]{1,64}$/.test(value)) return null;
 		if (
-			(key === "dashboard" || key === "share" || key === "template" || key === "channel") &&
+			(key === "dashboard" || key === "share" || key === "template" || key === "channel" || key === "alert") &&
 			!/^[A-Za-z0-9_-]{1,40}$/.test(value)
 		)
 			return null;
@@ -744,8 +806,8 @@ function shareAsked(metric: string, q: URLSearchParams, p: Principal): boolean {
 	return !!p.metrics?.includes(metric) && !!p.asks?.some((a) => SHARE_ASKS.every((k) => a[k] === sent(k)));
 }
 
-// Audited actions whose reply names what they made: a game for the first two, a member, token, share link or channel
-// for the rest.
+// Audited actions whose reply names what they made: a game for the first two, a member, token, share link, channel or
+// alert for the rest.
 const CREATIONS = new Set([
 	"game.create",
 	"demo.load",
@@ -753,6 +815,7 @@ const CREATIONS = new Set([
 	"token.create",
 	"share.create",
 	"channel.create",
+	"alert.create",
 ]);
 
 export async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
@@ -812,6 +875,7 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 			params.share ??
 			params.template ??
 			params.channel ??
+			params.alert ??
 			null;
 		// A creation has no id in its address: read it from the reply. The token or link itself is never stored.
 		if (CREATIONS.has(route.audit)) {

@@ -20,7 +20,7 @@ const SCOPE = [
 ].join(", ");
 // Every table keyed by project_id. The read guard and eraseProject both come from this list: add a new table here.
 // Deployment-wide tables users, invites, api_tokens, audit, dashboard_templates, job_runs, settings and channels are
-// refused by the read guard but not erased with a game.
+// refused by the read guard but not erased with a game. Alerts belong to a game: erased with it, kept by a reset.
 const PROJECT_TABLES = [
 	"events",
 	"install_log",
@@ -34,10 +34,11 @@ const PROJECT_TABLES = [
 	"error_groups",
 	"shares",
 	"segment_members",
+	"alerts",
 ] as const;
 // What a reset keeps: the game's own arrangements (dashboards, saved segments and funnels, the links that share a
-// dashboard). Everything recorded, and everything derived from it (error groups, segment membership), goes.
-const KEPT_ON_RESET: readonly string[] = ["dashboards", "segments", "funnels", "shares"];
+// dashboard, its alerts). Everything recorded, and everything derived from it (error groups, segment membership), goes.
+const KEPT_ON_RESET: readonly string[] = ["dashboards", "segments", "funnels", "shares", "alerts"];
 const FORBIDDEN = new RegExp(
 	`\\b(${PROJECT_TABLES.join("|")}|projects|users|invites|api_tokens|audit|dashboard_templates|job_runs|settings|channels|sqlite_\\w*|attach|pragma)\\b|;`,
 	"i",
@@ -60,19 +61,33 @@ function scoped(projectId: string, sql: string, values: Record<string, unknown>)
 	return { body, binds: [projectId, ...names.map((n) => values[n] ?? null)] };
 }
 
+// The statement for one read over one project's views.
+function viewQuery(db: D1Database, projectId: string, sql: string, values: Record<string, unknown>) {
+	const { body, binds } = scoped(projectId, sql, values);
+	const full = /^with\s/i.test(body) ? `WITH ${SCOPE}, ${body.slice(5)}` : `WITH ${SCOPE} ${body}`;
+	return db.prepare(full).bind(...binds);
+}
+
 export async function projectQuery<T = Record<string, unknown>>(
 	db: D1Database,
 	projectId: string,
 	sql: string,
 	values: Record<string, unknown> = {},
 ): Promise<T[]> {
-	const { body, binds } = scoped(projectId, sql, values);
-	const full = /^with\s/i.test(body) ? `WITH ${SCOPE}, ${body.slice(5)}` : `WITH ${SCOPE} ${body}`;
-	const { results } = await db
-		.prepare(full)
-		.bind(...binds)
-		.all<T>();
+	const { results } = await viewQuery(db, projectId, sql, values).all<T>();
 	return results;
+}
+
+/** Several reads over one project's views, each as projectQuery runs it, in one D1 batch: one query of the 50 a Worker
+ *  invocation may run on Workers Free, however many it holds. The rows of each, in order. */
+export async function projectQueries<T = Record<string, unknown>>(
+	db: D1Database,
+	projectId: string,
+	reads: { sql: string; values: Record<string, unknown> }[],
+): Promise<T[][]> {
+	if (!reads.length) return [];
+	const done = await db.batch<T>(reads.map((r) => viewQuery(db, projectId, r.sql, r.values)));
+	return done.map((r) => r.results);
 }
 
 // --- segment membership: which saved segments each recently active install is in, read on GET /v1/c through mem

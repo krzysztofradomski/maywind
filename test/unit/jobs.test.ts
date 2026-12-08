@@ -5,12 +5,23 @@
 // built from real events and assignments, so the verdicts are the ones the Experiments page shows.
 
 import assert from "node:assert/strict";
-import { mock, test } from "node:test";
+import { mock, type TestContext, test } from "node:test";
 import { MAX_EXPERIMENTS } from "../../sdk/wire.ts";
 import { type Assignment, append, type EventRow, liveConfigKey } from "../../src/db.ts";
 import worker from "../../src/index.ts";
 import { reviewExperiments } from "../../src/jobs/experiments.ts";
-import { due, getSetting, JOBS, type Job, perGame, putSetting, runDue } from "../../src/jobs.ts";
+import {
+	due,
+	getSetting,
+	JOBS,
+	type Job,
+	PER_JOB,
+	perGame,
+	putSetting,
+	runDue,
+	TICK_BUDGET,
+	TICK_FETCHES,
+} from "../../src/jobs.ts";
 import {
 	api,
 	type Created,
@@ -247,14 +258,20 @@ test(`${MAX_EXPERIMENTS} experiments stay within D1's 50 statements a run`, asyn
 		auto: "rollout",
 		values: { [`k${i}`]: i },
 	}));
-	// The most a run does: every experiment read and judged, two rolled out and the other eight noticed.
+	// The most a run does: every experiment read and judged, one rolled out and one of the other nine noticed.
 	const worst = await game(experiments, ...WINS);
-	for (const e of experiments.slice(2)) await breakSplit(worst, e.id);
+	for (const e of experiments.slice(1)) await breakSplit(worst, e.id);
 	const counted = countingStatements();
-	assert.equal(await reviewExperiments(counted.env, worst, Date.now()), MAX_EXPERIMENTS);
+	assert.equal(await reviewExperiments(counted.env, worst, Date.now()), 2);
 	assert.ok(counted.count() <= 50, `${counted.count()} statements`);
+	// The rest are noticed one a run, each once.
+	const noticed = [2];
+	for (let run = 0; run < MAX_EXPERIMENTS && noticed.reduce((a, n) => a + n, 0) < MAX_EXPERIMENTS; run++)
+		noticed.push(await reviewExperiments(env, worst, Date.now()));
+	assert.deepEqual(noticed, [2, 1, 1, 1, 1, 1, 1, 1, 1]);
+	assert.equal(await reviewExperiments(env, worst, Date.now()), 0);
 
-	// Ten winners at once: two a run, the rest wait for the next.
+	// Ten winners at once: one a run, the rest wait for the next.
 	const id = await game(experiments, ...WINS);
 	const rolled: number[] = [];
 	for (let run = 0; run < MAX_EXPERIMENTS && rolled.reduce((a, n) => a + n, 0) < MAX_EXPERIMENTS; run++) {
@@ -262,8 +279,64 @@ test(`${MAX_EXPERIMENTS} experiments stay within D1's 50 statements a run`, asyn
 		rolled.push(await reviewExperiments(again.env, id, Date.now()));
 		assert.ok(again.count() <= 50, `${again.count()} statements`);
 	}
-	assert.deepEqual(rolled, [2, 2, 2, 2, 2]);
+	assert.deepEqual(rolled, Array(MAX_EXPERIMENTS).fill(1));
 	assert.equal((await configOf(id)).version, 1 + MAX_EXPERIMENTS);
+});
+
+// A webhook channel, and an alert of kind experiment on `game` that sends to it (and to `more`).
+async function experimentAlert(game: string, target: string, more: string[] = []) {
+	const channel = await api<{ id: string }>("/channels", {
+		method: "POST",
+		body: { name: target.slice(-40), kind: "webhook", target },
+	});
+	assert.equal(channel.status, 201);
+	const made = await api(`/games/${game}/alerts`, {
+		method: "POST",
+		body: { name: "Experiments", rule: { kind: "experiment" }, channels: [channel.body.id, ...more] },
+	});
+	assert.equal(made.status, 201);
+	return channel.body.id;
+}
+// What fetch was asked to post, while every address answers 200.
+function posted(t: TestContext) {
+	const calls: { url: string; body: string }[] = [];
+	const fake = mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init: RequestInit = {}) => {
+		calls.push({
+			url: input instanceof Request ? input.url : input.toString(),
+			body: typeof init.body === "string" ? init.body : "",
+		});
+		return new Response("ok");
+	});
+	t.after(() => fake.mock.restore());
+	return calls;
+}
+
+test("the review's notice goes to the channels of the game's experiment alerts", async (t) => {
+	const calls = posted(t);
+	const id = await game([{ id: "pace", auto: "rollout" }], WINS[0], { ...WINS[1], errors: true });
+	await experimentAlert(id, "https://hooks.example.com/experiments");
+	assert.equal(await reviewExperiments(env, id, Date.now()), 1);
+	assert.deepEqual(
+		calls.map((c) => c.url),
+		["https://hooks.example.com/experiments"],
+	);
+	const sent = JSON.parse(calls[0].body) as { text: string; event: string; url: string; game: string };
+	assert.match(sent.text, /Experiment “pace” \(pace\) won't roll out on its own: /);
+	assert.equal(sent.event, "experiment.needs_attention");
+	assert.equal(sent.game, id);
+	assert.match(sent.url, new RegExp(`/#/g/${id}/tests$`));
+	assert.deepEqual(
+		(await auditOf(id)).map((e) => e.action),
+		["experiment.needs_attention"],
+	);
+	// Muted, the alert's channels hear nothing; the audit entry is still the notice.
+	const muted = await game([{ id: "pace", auto: "rollout" }], WINS[0], { ...WINS[1], errors: true });
+	await experimentAlert(muted, "https://hooks.example.com/muted-experiments");
+	const alert = (await api<{ alerts: { id: string }[] }>(`/games/${muted}/alerts`)).body.alerts[0].id;
+	await api(`/games/${muted}/alerts/${alert}/mute`, { method: "POST", body: { hours: 24 } });
+	calls.length = 0;
+	assert.equal(await reviewExperiments(env, muted, Date.now()), 1);
+	assert.deepEqual(calls, []);
 });
 
 test("an automatic rollout keeps an audience-limited test's winner to that audience", async () => {
@@ -548,26 +621,70 @@ test("settings hold a value per key, and null removes it", async () => {
 	assert.equal(await getSetting(env.DB, "mail.from"), null);
 });
 
-test("the segment membership refresh and the experiment review are registered, daily per game", () => {
+test("the alert jobs come first, then the segment membership refresh and the experiment review, daily per game", () => {
 	assert.deepEqual(
-		JOBS.map((j) => [j.name, j.every, j.at, j.budget]),
+		JOBS.map((j) => [j.name, j.every, j.at, j.budget, j.fetches ?? 0]),
 		[
-			["segment-members", 1440, 2, 4],
-			["experiment-review", 1440, 4, 42],
+			["alerts-fast", 5, undefined, 5, 6],
+			["alerts-daily", 1440, 1, 9, 12],
+			["segment-members", 1440, 2, 4, 0],
+			["experiment-review", 1440, 4, 18, 3],
 		],
 	);
 });
 
-test("the experiment review of the worst game fits one tick: 45 D1 queries with the runner's own", async () => {
+test("one tick can start every registered job: their queries and fetches together fit its budget", () => {
+	// The runner reads job_runs once, and spends PER_JOB on each job it starts besides the job's own budget.
+	const queries = 1 + JOBS.reduce((n, j) => n + j.budget + PER_JOB, 0);
+	assert.ok(queries <= TICK_BUDGET, `${queries} queries for a tick of ${TICK_BUDGET}`);
+	const fetches = JOBS.reduce((n, j) => n + (j.fetches ?? 0), 0);
+	assert.ok(fetches <= TICK_FETCHES, `${fetches} fetches for a tick of ${TICK_FETCHES}`);
+});
+
+test("when every job is due, one tick starts them all", async (t) => {
+	posted(t);
+	// Years on, every job is due again.
+	const ran = await runDue(env, Date.parse("2030-01-05T05:00Z"));
+	assert.deepEqual(
+		ran.map((r) => r.name),
+		JOBS.map((j) => j.name),
+	);
+});
+
+test("the experiment review of the worst game stays within its budget", async (t) => {
+	posted(t);
+	const sent: unknown[] = [];
+	const EMAIL: SendEmail = {
+		send: async (m) => {
+			sent.push(m);
+			return { messageId: "m" };
+		},
+	};
+	Object.assign(env, { EMAIL });
+	await putSetting(env.DB, "mail:from", "review@game.example");
+	t.after(async () => {
+		Reflect.deleteProperty(env, "EMAIL");
+		await putSetting(env.DB, "mail:from", null);
+	});
 	const experiments = Array.from({ length: MAX_EXPERIMENTS }, (_, i) => ({
 		id: `exp${i}`,
 		auto: "rollout",
 		values: { [`k${i}`]: i },
 	}));
-	// Two rolled out, eight noticed, and the live config written again first.
+	// Every experiment read and judged, one rolled out and one noticed, to three channels, one of them email (which
+	// reads the From address). The live config is behind, but the rollout writes it, so it isn't written twice.
 	const worst = await game(experiments, ...WINS);
-	for (const e of experiments.slice(2)) await breakSplit(worst, e.id);
+	for (const e of experiments.slice(1)) await breakSplit(worst, e.id);
 	await env.KEYS.delete(liveConfigKey(worst));
+	const mail = await api<{ id: string }>("/channels", {
+		method: "POST",
+		body: { name: "Review mail", kind: "email", target: "ops@example.com" },
+	});
+	const second = await api<{ id: string }>("/channels", {
+		method: "POST",
+		body: { name: "Second hook", kind: "webhook", target: "https://hooks.example.com/second" },
+	});
+	await experimentAlert(worst, "https://hooks.example.com/worst", [mail.body.id, second.body.id]);
 	const at = Date.now();
 	// The walk is at the game before this one, in the review's period (it starts at 04:00 UTC).
 	const day = new Date(at - 4 * HOUR).toISOString().slice(0, 10);
@@ -577,7 +694,8 @@ test("the experiment review of the worst game fits one tick: 45 D1 queries with 
 	await putSetting(env.DB, "cursor:experiment-review", before?.id ? `${day}:${before.id}` : null);
 	const counted = countingQueries();
 	const ran = await runDue(counted.env, at, "experiment-review");
-	assert.deepEqual(ran, [{ name: "experiment-review", ok: true, outcome: `${worst}: ${MAX_EXPERIMENTS} actions` }]);
+	assert.deepEqual(ran, [{ name: "experiment-review", ok: true, outcome: `${worst}: 2 actions` }]);
+	assert.equal(sent.length, 1, "the notice went out by email too");
 	const budget = JOBS.find((j) => j.name === "experiment-review")?.budget ?? 0;
 	assert.ok(counted.count() <= budget + 3, `${counted.count()} queries for a budget of ${budget} and the runner's 3`);
 	assert.ok(counted.count() <= 45, `${counted.count()} queries`);
@@ -626,19 +744,26 @@ test("POST /api/jobs/run needs manage_team", async () => {
 	const unknown = await run(scheduler, { job: "nope" });
 	assert.deepEqual(
 		[unknown.status, unknown.body.error],
-		[400, "job is one of segment-members, experiment-review, or leave it out to run the jobs that are due."],
+		[
+			400,
+			"job is one of alerts-fast, alerts-daily, segment-members, experiment-review, or leave it out to run the jobs that are due.",
+		],
 	);
 	assert.equal((await run(scheduler, { part: 1 })).status, 400);
 	assert.equal((await run(scheduler, [1])).status, 400);
 
-	type Listed = { jobs: { name: string; every: number; at: number | null; budget: number; due: boolean }[] };
+	type Listed = {
+		jobs: { name: string; every: number; at: number | null; budget: number; fetches: number; due: boolean }[];
+	};
 	const listed = await api<Listed & Refusal>("/jobs", { token: scheduler });
 	assert.equal(listed.status, 200);
 	assert.deepEqual(
-		listed.body.jobs.map((j) => [j.name, j.every, j.at, j.budget]),
+		listed.body.jobs.map((j) => [j.name, j.every, j.at, j.budget, j.fetches]),
 		[
-			["segment-members", 1440, 2, 4],
-			["experiment-review", 1440, 4, 42],
+			["alerts-fast", 5, null, 5, 6],
+			["alerts-daily", 1440, 1, 9, 12],
+			["segment-members", 1440, 2, 4, 0],
+			["experiment-review", 1440, 4, 18, 3],
 		],
 	);
 	assert.equal((await api("/jobs", { token: await apiToken("jobs-viewer", "viewer", "*", false) })).status, 403);

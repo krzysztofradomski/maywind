@@ -425,7 +425,7 @@ test("a viewer sees no Config, A/B tests, Team or Audit in the navigation", asyn
 	await until(() => location.hash === "#/" && $(".shell"), "signed in at the games list");
 	location.hash = "#/g/demo/overview";
 	await loaded("Daily active installs");
-	for (const label of ["Remote config", "A/B tests", "Team", "Audit", "Settings"])
+	for (const label of ["Remote config", "A/B tests", "Alerts", "Team", "Audit", "Settings"])
 		assert.equal(control(label, $(".side")), undefined, label);
 	assert.ok(control("Tokens", $(".side")));
 	location.hash = "#/g/demo/setup";
@@ -525,6 +525,50 @@ test("a channel is added with its secret shown once, tested, and deleted", async
 	await click("Confirm delete", $(".channel-list", card()));
 	await until(() => /No channels yet/.test(text(card())), "the channel gone");
 	assert.ok(lastRequest("DELETE /api/channels/"));
+});
+
+// --- alerts
+
+test("an alert is added with only its kind's fields, checked now, edited, muted and deleted", async () => {
+	const hook = await server<{ id: string }>("/api/channels", {
+		method: "POST",
+		body: { name: "Alerts hook", kind: "webhook", target: "https://hooks.example.com/alerts" },
+	});
+	await open("#/g/demo/overview");
+	await click("Alerts", $(".side"));
+	const list = () => $(".alert-list");
+	await until(() => /No alerts yet/.test(text(list())), "the empty list");
+	await settled();
+	// A threshold asks for a metric, a window, a direction and a number; a quiet game for hours only.
+	await type("Kind", "threshold");
+	for (const label of ["Metric", "Window", "Fires when", "Value"]) assert.ok(field(label), label);
+	assert.equal(field("Hours without events"), undefined);
+	await type("Kind", "quiet");
+	assert.equal(field("Metric"), undefined);
+	await type("Name", "Demo gone quiet");
+	await type("Hours without events", "6");
+	(await until(() => field("Alerts hook"), "the channel to pick")).click();
+	await tick();
+	await click("Add alert");
+	await until(() => /Demo gone quiet/.test(text(list())), "the alert listed");
+	assert.match(text(list()), /OK/);
+	assert.match(text(list()), /Alerts hook/);
+	await click("Check now", list());
+	await until(() => /The last event arrived|No events for/.test(text(list())), "what the check saw");
+	await click("Edit", list());
+	await settled();
+	await type("Name", "Demo very quiet");
+	await click("Save alert");
+	await until(() => /Demo very quiet/.test(text(list())), "the alert renamed");
+	await click("Mute for 24 h", list());
+	await until(() => /Muted until/.test(text(list())), "muted");
+	await click("Unmute", list());
+	await until(() => control("Mute for 24 h", list()), "unmuted");
+	await click("Delete", list());
+	await click("Confirm delete", list());
+	await until(() => /No alerts yet/.test(text(list())), "the alert gone");
+	assert.ok(lastRequest("DELETE /api/games/demo/alerts/"));
+	await server(`/api/channels/${hook.id}`, { method: "DELETE" });
 });
 
 test("signing in with email and password opens the account", async () => {

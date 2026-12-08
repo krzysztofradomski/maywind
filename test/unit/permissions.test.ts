@@ -117,6 +117,9 @@ for (const route of ROUTES) {
 				"/templates/:template",
 				"/channels/:channel",
 				"/channels/:channel/test",
+				"/games/:game/alerts/:alert",
+				"/games/:game/alerts/:alert/check",
+				"/games/:game/alerts/:alert/mute",
 			].includes(route.path);
 			assert.ok(
 				allowed ? !(missingTeamTarget ? [401, 403] : [401, 403, 404]).includes(onA.status) : onA.status === 403,

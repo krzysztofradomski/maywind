@@ -100,55 +100,84 @@ function suggestFrom(host: string): string | null {
 
 /** Sends `msg` to the channel and records the outcome on it (last_ok, or last_error with last_fix). Never throws. */
 export async function deliver(env: MailEnv, db: D1Database, ch: Channel, msg: Message): Promise<Delivery> {
-	let result: Delivery;
+	const result = await send(env, ch, msg, () => getSetting(db, MAIL_FROM));
 	try {
-		result =
-			ch.kind === "email"
-				? await sendMail(
-						env,
-						db,
-						ch.target.split(",").map((a) => a.trim()),
-						msg,
-					)
-				: await post(ch, msg);
-	} catch (error) {
-		// Only a bug gets here (sendMail and post turn what they expect into a result). The message is not stored: it
-		// could hold the address.
-		console.error(JSON.stringify({ message: "delivery failed", channel: ch.id, error: String(error) }));
-		result = { ok: false, error: "The delivery failed on the server. The Worker log has the details.", fix: null };
-	}
-	try {
-		await (result.ok
-			? db
-					.prepare("UPDATE channels SET last_ok = ?, last_error = NULL, last_fix = NULL WHERE id = ?")
-					.bind(Date.now(), ch.id)
-			: db
-					.prepare("UPDATE channels SET last_error = ?, last_fix = ? WHERE id = ?")
-					.bind(result.error, result.fix, ch.id)
-		).run();
+		await recorded(db, ch.id, result).run();
 	} catch (error) {
 		console.error(JSON.stringify({ message: "delivery not recorded", channel: ch.id, error: String(error) }));
 	}
 	return result;
 }
 
-/** Sends `msg` to each channel in turn. One failing (Email Service refusing, a webhook down) never stops the rest. */
+/** Sends `msg` to each channel in turn. One failing (Email Service refusing, a webhook down) never stops the rest.
+ *  The From address is read once, and the outcomes are recorded in one batch with `also` (what the caller writes
+ *  with them, like an alert's new state): at most two D1 queries however many channels, one when none is email, and
+ *  one fetch (or Email Service send) per channel. Throws only when that batch fails and it held `also`. */
 export async function deliverAll(
 	env: MailEnv,
 	db: D1Database,
 	channels: Channel[],
 	msg: Message,
+	also: D1PreparedStatement[] = [],
 ): Promise<(Delivery & { id: string })[]> {
+	let from: Promise<string | null> | undefined;
+	const fromOnce = () => {
+		from ??= getSetting(db, MAIL_FROM);
+		return from;
+	};
 	const results: (Delivery & { id: string })[] = [];
-	for (const ch of channels) results.push({ id: ch.id, ...(await deliver(env, db, ch, msg)) });
+	for (const ch of channels) results.push({ id: ch.id, ...(await send(env, ch, msg, fromOnce)) });
+	const writes = [...results.map((r) => recorded(db, r.id, r)), ...also];
+	if (writes.length)
+		try {
+			await db.batch(writes);
+		} catch (error) {
+			console.error(JSON.stringify({ message: "deliveries not recorded", error: String(error) }));
+			if (also.length) throw error;
+		}
 	return results;
 }
 
+// Sends `msg` to one channel. Never throws: only a bug gets to the catch, as sendMail and post turn what they expect
+// into a result. `from` reads the From address, for an email channel.
+async function send(env: MailEnv, ch: Channel, msg: Message, from: () => Promise<string | null>): Promise<Delivery> {
+	try {
+		return ch.kind === "email"
+			? await mailFrom(
+					env,
+					from,
+					ch.target.split(",").map((a) => a.trim()),
+					msg,
+				)
+			: await post(ch, msg);
+	} catch (error) {
+		// The message is not stored: it could hold the address.
+		console.error(JSON.stringify({ message: "delivery failed", channel: ch.id, error: String(error) }));
+		return { ok: false, error: "The delivery failed on the server. The Worker log has the details.", fix: null };
+	}
+}
+
+// The write that records a delivery's outcome on its channel.
+const recorded = (db: D1Database, id: string, result: Delivery) =>
+	result.ok
+		? db
+				.prepare("UPDATE channels SET last_ok = ?, last_error = NULL, last_fix = NULL WHERE id = ?")
+				.bind(Date.now(), id)
+		: db.prepare("UPDATE channels SET last_error = ?, last_fix = ? WHERE id = ?").bind(result.error, result.fix, id);
+
 /** Sends one email through Email Service from the From address in Settings. Never throws. Outside a channel (a test
  *  send, an invite) nothing is recorded. */
-export async function sendMail(env: MailEnv, db: D1Database, to: string[], msg: Message): Promise<Delivery> {
+export const sendMail = (env: MailEnv, db: D1Database, to: string[], msg: Message): Promise<Delivery> =>
+	mailFrom(env, () => getSetting(db, MAIL_FROM), to, msg);
+
+async function mailFrom(
+	env: MailEnv,
+	fromOf: () => Promise<string | null>,
+	to: string[],
+	msg: Message,
+): Promise<Delivery> {
 	if (!env.EMAIL) return { ok: false, error: NO_BINDING, fix: BINDING_FIX };
-	const from = await getSetting(db, MAIL_FROM);
+	const from = await fromOf();
 	if (!from)
 		return {
 			ok: false,
