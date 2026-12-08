@@ -25,9 +25,7 @@ links to the admin page that shows them.
 
 ## MCP
 
-The MCP server lives at `/mcp`, behind an API token. It has eight tools, one per job: `get_game_report`,
-`search_errors`, `get_metric`, `list_games`, `get_game_config`, `get_experiment`, `update_game_config` and
-`set_up_game`. Each tool says when not to use it, and each error says how to fix the call.
+The MCP server lives at `/mcp`, behind an API token. It has {{fact:mcp_tools}} tools, one per job: {{fact:mcp_tool_names}}. Each tool says when not to use it, and each error says how to fix the call.
 
 ```bash
 claude mcp add --transport http maywind https://your-maywind.example/mcp --header "Authorization: Bearer mw_…"

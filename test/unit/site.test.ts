@@ -12,17 +12,22 @@ import { type HTMLElement as PageElement, Window } from "happy-dom";
 import {
 	buildSite,
 	checkLinks,
+	codeFacts,
+	mcpToolTable,
 	metricsPage,
 	navigation,
 	type Page,
+	REPO_DOCS,
 	readPage,
 	render,
+	repoDoc,
 	zip,
 } from "../../scripts/site.ts";
 import {
 	EVENT_TYPES,
 	MAX_DETAIL,
 	MAX_EVENTS,
+	MAX_EXPERIMENTS,
 	MAX_FIELD_TEXT,
 	MAX_FIELDS,
 	MAX_MESSAGE,
@@ -32,6 +37,7 @@ import {
 } from "../../sdk/wire.ts";
 import { GROUPS, METRICS } from "../../src/catalogue.ts";
 import { needsEveryGame, ROUTES, refusesTokens } from "../../src/routes.ts";
+import { TOOLS } from "../../src/tools.ts";
 
 // The build has run before the tests (pnpm test builds first); this builds the site again for its result.
 const result = await buildSite();
@@ -49,6 +55,11 @@ const built = (dir = "site", at = "/"): Map<string, string> => {
 	return out;
 };
 const pages = built();
+/** Every Markdown file under a folder. */
+const walkMd = (dir: string): string[] =>
+	readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+		e.isDirectory() ? walkMd(join(dir, e.name)) : e.name.endsWith(".md") ? [join(dir, e.name)] : [],
+	);
 const fake = (body: string, more: Partial<Page> = {}): Page => ({
 	path: "/docs/test/",
 	title: "A test page",
@@ -191,7 +202,7 @@ test("a comparison page needs the date it was checked and its sources", () => {
 
 test("no page calls Maywind open source", () => {
 	// Maywind is source-available (FSL-1.1-MIT). The words may describe someone else's project, each named here.
-	const allowed = ["celld , Deno's open-source runtime for Workers apps"];
+	const allowed = ["celld , Deno's open-source runtime for Workers apps", "celld is an open-source daemon from Deno"];
 	for (const [path, h] of pages) {
 		let t = text(h);
 		for (const a of allowed) t = t.replaceAll(a, "");
@@ -478,6 +489,84 @@ test("the FAQ has its questions in nine groups, as FAQPage data", () => {
 	);
 	assert.ok(data.mainEntity.length >= 45, `${data.mainEntity.length} questions`);
 	assert.equal(h.match(/<h2 id=/g)?.length, 9, "nine groups");
+});
+
+// --- Facts and pages from the code and the repository's own docs: a change there is a change on the site
+
+test("facts from the code are merged over facts.json, and a changed source changes the page", () => {
+	const code = codeFacts();
+	assert.equal(code.metric_count, METRICS.length);
+	assert.equal(code.mcp_tools, TOOLS.length);
+	assert.equal(code.max_events, MAX_EVENTS);
+	assert.equal(code.max_fields, MAX_FIELDS);
+	assert.equal(code.max_queue, MAX_QUEUE);
+	const page = fake("{{fact:metric_count}} metrics, {{fact:mcp_tools}} tools: {{fact:mcp_tool_names}}.");
+	const more = codeFacts(
+		[...METRICS, { ...METRICS[0], id: "brand_new" }],
+		[...TOOLS, { ...TOOLS[0], name: "new_tool" }],
+	);
+	const out = text(render(page, layout, nav, { ...facts, ...more }));
+	assert.ok(out.includes(`${METRICS.length + 1} metrics, ${TOOLS.length + 1} tools`), out);
+	assert.ok(out.includes("new_tool"), "the tool names follow TOOLS");
+	// No page copies these numbers by hand any more.
+	for (const f of walkMd("content")) {
+		const md = readFileSync(f, "utf8");
+		assert.doesNotMatch(md, /\beight (MCP )?tools\b|\bthere are eight\b/i, `${f}: write {{fact:mcp_tools}}`);
+		assert.doesNotMatch(md, new RegExp(`\\b${METRICS.length}\\b (game )?metric`), `${f}: write {{fact:metric_count}}`);
+	}
+	for (const path of ["/faq/", "/press/", "/product/analytics/", "/docs/analysis/dashboards/", "/compare/firebase/"])
+		assert.ok(text(pages.get(path) ?? "").includes(`${METRICS.length}`), `${path} gives the metric count`);
+});
+
+test("the MCP page's tool table is made from TOOLS", () => {
+	const h = pages.get("/docs/ai/mcp/") ?? "";
+	const tools = part(h, "the-tools");
+	for (const t of TOOLS) {
+		assert.ok(tools.includes(`<code>${t.name}</code>`), t.name);
+		assert.ok(text(tools).includes(t.title), `${t.name}: ${t.title}`);
+	}
+	assert.match(
+		mcpToolTable([...TOOLS, { ...TOOLS[0], name: "new_tool", title: "A new tool" }]),
+		/`new_tool` \| A new tool/,
+	);
+});
+
+test("the limits page's table of what a game may send is made from sdk/wire.ts", () => {
+	const t = text(part(pages.get("/docs/self-hosting/limits/") ?? "", "what-a-game-may-send"));
+	for (const n of [MAX_EVENTS, MAX_FIELDS, MAX_FIELD_TEXT, MAX_QUEUE, MAX_EXPERIMENTS])
+		assert.ok(t.includes(String(n)), `the limit ${n}`);
+	assert.ok(t.includes("4 MiB") && t.includes("64 KiB"), "request bodies, with and without the key");
+});
+
+test("the glossary, celld and warehouse pages are made from GLOSSARY.md, doc/celld.md and doc/data.md", () => {
+	const glossary = readFileSync("GLOSSARY.md", "utf8");
+	const shown = glossary.slice(0, glossary.indexOf("### How it is built"));
+	const h = headed(pages.get("/docs/glossary/") ?? "");
+	for (const [, term] of shown.matchAll(/^\*\*(.+)\*\*:$/gm)) assert.ok(h.has(term), `the glossary defines ${term}`);
+	for (const [, group] of shown.matchAll(/^### (.+)$/gm)) assert.ok(h.has(group), `the glossary has ${group}`);
+	for (const [path, file] of [
+		["/docs/self-hosting/celld/", "doc/celld.md"],
+		["/docs/data/warehouse/", "doc/data.md"],
+	]) {
+		const page = headed(pages.get(path) ?? "");
+		// Headings, not shell comments inside code blocks.
+		const md = readFileSync(file, "utf8").replace(/```[\s\S]*?```/g, "");
+		for (const [, heading] of md.matchAll(/^#{2,3} (.+)$/gm)) assert.ok(page.has(heading.replace(/`/g, "")), heading);
+	}
+	for (const f of ["content/docs/glossary.md", "content/docs/self-hosting/celld.md", "content/docs/data/warehouse.md"])
+		assert.ok(!existsSync(f), `${f} is made from the repository's own doc now`);
+	// A change to the source is a change to the page.
+	for (const doc of REPO_DOCS.filter((d) => d.file !== "GLOSSARY.md")) {
+		const src = readFileSync(doc.file, "utf8");
+		const before = repoDoc(doc, src, String(facts.repository));
+		const after = repoDoc(doc, `${src}\n\n## A section added later\n\nNew words.\n`, String(facts.repository));
+		assert.doesNotMatch(before.body, /A section added later/);
+		assert.match(after.body, /A section added later/, doc.file);
+	}
+	const g = REPO_DOCS.find((d) => d.file === "GLOSSARY.md");
+	assert.ok(g);
+	const changed = repoDoc(g, glossary.replace("**Install**:", "**Copy**:"), String(facts.repository));
+	assert.match(changed.body, /^### Copy$/m);
 });
 
 test("the limits page counts the rows an event writes from the events indexes in the migrations", () => {

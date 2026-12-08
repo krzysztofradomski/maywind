@@ -39,7 +39,7 @@ On a finding or a chart, **Ask about this** opens the [agent](/docs/ai/agent/) w
 
 Every other page of a game's analysis:
 
-- [x] [Dashboards](/docs/analysis/dashboards/): nine built-in ones, and your own
+- [x] [Dashboards](/docs/analysis/dashboards/): {{fact:dashboard_count}} built-in ones, and your own
 - [x] [Explore](/docs/analysis/explore/): any metric, any question
 - [x] [Segments and cohorts](/docs/analysis/segments/): saved rules that pick installs
 - [x] [Funnels](/docs/analysis/funnels/): where installs drop out of a series of steps

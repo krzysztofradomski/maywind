@@ -1,7 +1,7 @@
 ---
 
 title: Game analytics
-description: 67 game metrics on nine dashboards, an overview that says what changed, funnels, retention, errors and a live view. No personal data stored.
+description: {{fact:metric_count}} game metrics on {{fact:dashboard_count}} dashboards, an overview that says what changed, funnels, retention, errors and a live view. No personal data stored.
 section: Product
 order: 1
 ---
@@ -17,7 +17,7 @@ and what breaks. The first screen is a few plain sentences, not a wall of charts
 
 - **An overview that reads the numbers for you.** It says what changed against the period before, where installs quit
   and what broke, and links each finding to the chart behind it.
-- **67 metrics on nine dashboards.** Engagement, retention, progression, monetization, economy, custom events, quality,
+- **{{fact:metric_count}} metrics on {{fact:dashboard_count}} dashboards.** Engagement, retention, progression, monetization, economy, custom events, quality,
   performance and audience. Every metric has its definition one click away, and the full list is in the
   [metrics reference](/docs/metrics/).
 - **Funnels.** The funnel by stage, and your own funnels of 2 to 10 steps with a time window.

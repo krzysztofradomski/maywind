@@ -101,7 +101,7 @@ No. The licence forbids offering Maywind as a competing product or hosted servic
 
 ### What does Maywind measure?
 
-67 metrics in nine groups: engagement, retention, progression, monetization, economy, custom events, quality,
+{{fact:metric_count}} metrics in {{fact:metric_groups}} groups: engagement, retention, progression, monetization, economy, custom events, quality,
 performance and audience. The [metrics reference](/docs/metrics/) lists each one with its definition.
 
 ### Does it count players?

@@ -28,7 +28,7 @@ screenshots of the admin.
 | Licence    | {{fact:licence}}. Source-available, and not an OSI-approved licence. You may use, change and self-host it, but not resell it as a competing service |
 | Price      | Free to self-host, with every feature. The customer pays Cloudflare for what they use. Hosted plans: {{fact:hosted_plans}}                          |
 | SDKs       | TypeScript (web, itch.io, Capacitor, Electron, Tauri), Rust, Swift, Godot, C and C++                                                                |
-| Metrics    | 67 on nine dashboards                                                                                                                               |
+| Metrics    | {{fact:metric_count}} on {{fact:dashboard_count}} dashboards                                                                                        |
 | AI         | An agent in the admin on Workers AI, and an MCP server for Claude, Cursor and other clients                                                         |
 | Privacy    | No IP addresses or user agents stored. Installs are random ids, not people                                                                          |
 | Source     | [{{fact:repository}}]({{fact:repository}})                                                                                                          |
@@ -49,7 +49,7 @@ Maywind is game analytics, remote config and A/B tests in one Cloudflare Worker 
 It is made for indie developers and small teams who need to know whether players come back, where they stop and what
 broke, without handing their players' data to someone else.
 
-The overview says in plain sentences what changed. Funnels, retention, errors, a live view and 67 metrics are there when
+The overview says in plain sentences what changed. Funnels, retention, errors, a live view and {{fact:metric_count}} metrics are there when
 you want them. Config changes and A/B tests reach players without a new build, and each test ends in a clear verdict. An
 agent answers questions about a game, and an MCP server lets other AI tools do the same.
 

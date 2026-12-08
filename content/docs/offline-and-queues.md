@@ -11,9 +11,9 @@ A game cannot count on a network. The SDKs save events first and send them when 
 ## The queue
 
 - Events go into a queue saved on the device: `localStorage` in a browser, files in the app's data folder in a native game.
-- The queue keeps up to 500 events and 1,000,000 bytes. When it is full, the oldest events go first.
+- The queue keeps up to {{fact:max_queue}} events and {{fact:max_queue_bytes}} bytes. When it is full, the oldest events go first.
 - Events are sent every 10 seconds, and when the page is hidden or closed. A native game also flushes when it pauses or quits.
-- A batch holds one session and one version, up to 100 events and about 60,000 bytes of JSON.
+- A batch holds one session and one version, up to {{fact:max_events}} events and about {{fact:max_batch_bytes}} bytes of JSON.
 
 ## When sending fails
 

@@ -10,7 +10,7 @@ order: 2
 
 ## What you can do
 
-- Pick a **metric** from the list. There are 67, in nine groups. See the [Metrics reference](/docs/metrics/).
+- Pick a **metric** from the list. There are {{fact:metric_count}}, in {{fact:metric_groups}} groups. See the [Metrics reference](/docs/metrics/).
 - **Split** it by a breakdown: platform, runtime, version, country and, where the metric allows it, name, status, item or an
   event field.
 - **Filter** it by platform, runtime, version or country.

@@ -32,7 +32,7 @@ formats (JSON, NDJSON, MCP and signed webhooks) rather than through a marketplac
 ChatGPT can't connect directly today: it offers OAuth or no authentication, and the MCP server takes a bearer token. The
 [MCP setup](/docs/ai/mcp/#chatgpt) says more.
 
-See [AI agent and MCP](/product/ai/) for the eight tools.
+See [AI agent and MCP](/product/ai/) for the {{fact:mcp_tools}} tools.
 
 ## Data
 

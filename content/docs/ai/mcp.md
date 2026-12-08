@@ -1,7 +1,7 @@
 ---
 
 title: MCP server
-description: Connect Claude, Cursor and other MCP clients to your Maywind to ask about a game and tune its config, with the eight tools and setup for each client.
+description: Connect Claude, Cursor and other MCP clients to your Maywind to ask about a game and tune its config, with its {{fact:mcp_tools}} tools and setup for each client.
 section: AI
 order: 2
 ---
@@ -28,20 +28,14 @@ Give an MCP client the least role it needs. A client does publish when you tell 
 
 ## The tools
 
-There are eight, one per job.
+There are {{fact:mcp_tools}}, one per job. The table comes from the tools' definitions in the code. Your client reads their full
+descriptions, which also say when not to use each one.
 
-| Tool                 | The question it answers                                                                                                                                                                           |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_game_report`    | How is my game doing? Where do players quit? Did the new version help?                                                                                                                            |
-| `search_errors`      | What's crashing, and is it fixed in the latest version?                                                                                                                                           |
-| `get_metric`         | How is one number changing? Any of the 67 metrics, by day or hour, with a breakdown (platform, version, country and, where it applies, name, status, item or event field) and an optional segment |
-| `list_games`         | Which games are there?                                                                                                                                                                            |
-| `get_game_config`    | What are the game's live settings, rules and experiments, with each one's audience and traffic?                                                                                                   |
-| `get_experiment`     | Did the test work? An experiment's plan, results and verdict, the same as the admin shows.                                                                                                        |
-| `update_game_config` | Change settings, or replace the config's rules, without a new build. Needs the version you read, so two editors cannot overwrite each other.                                                      |
-| `set_up_game`        | Add Maywind to a new game. Safe to retry with the same `idempotency_key`.                                                                                                                         |
+{{tools}}
 
-The [metrics reference](/docs/metrics/) says which metric id to give `get_metric`.
+`get_metric` reads any of the {{fact:metric_count}} metrics, by day or hour, with a breakdown and an optional segment.
+`update_game_config` needs the config version you read, so two editors cannot overwrite each other, and `set_up_game` is
+safe to retry with the same `idempotency_key`. The [metrics reference](/docs/metrics/) says which metric id to give `get_metric`.
 
 ## Set up a client
 

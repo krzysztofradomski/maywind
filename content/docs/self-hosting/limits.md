@@ -53,16 +53,20 @@ read a growing table whole, and a test checks it.
 
 ## Maywind's own limits
 
+### What a game may send
+
+Made from `sdk/wire.ts`, the rules the SDKs and the Worker share, as in the [event reference](/docs/events/#limits).
+
+{{wire_limits}}
+
+### What the deployment allows
+
 | What                  | Limit                                                                         |
 | --------------------- | ----------------------------------------------------------------------------- |
-| Events per batch      | 100, and about 60,000 bytes of JSON from the SDK                              |
-| Request body          | 4 MiB with `?k=<key>`, 64 KiB without                                         |
 | Event age             | 30 days                                                                       |
 | Event rate            | 1000 requests per 10 seconds per game key                                     |
-| Fields per event      | 16, text cut to 100 characters                                                |
-| Queue on the device   | 500 events and 1,000,000 bytes                                                |
 | Remote config         | 32 KB, up to 20 rules                                                         |
-| Experiments           | 10 at once per game, 2 to 6 variants each                                     |
+| Experiment variants   | 2 to 6 each                                                                   |
 | Alerts                | 50 per game, 5 checked every 5 minutes, up to 3 channels each                 |
 | Reports and channels  | 20 reports and 20 channels per deployment                                     |
 | Portfolio report      | 10 games                                                                      |

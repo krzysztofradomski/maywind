@@ -15,7 +15,7 @@ maywind.error("Boss fight crashed", "critical", { stage: 3 }, err.stack);
 ```
 
 The severity is `info`, `warning`, `error` (the default) or `critical`. Fields and a stack are optional. The stack goes in
-the event's **detail**, up to 4000 characters. The message is cut to 300.
+the event's **detail**, up to {{fact:max_detail}} characters. The message is cut to {{fact:max_message}}.
 
 An empty message is dropped by the SDK, with a console warning.
 

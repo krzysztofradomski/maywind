@@ -21,7 +21,7 @@ An experiment is a draft until you start it. In a draft you set:
 - **Plan**: what the test is judged on.
 
 The variants, the goal, the audience, the traffic and the plan's metric and effect can change only while the test is a draft. The plan's `auto` can change at any time. To test something else, stop it and save a new
-experiment. A game can run up to 10 at once.
+experiment. A game can run up to {{fact:max_experiments}} at once.
 
 ### The plan
 

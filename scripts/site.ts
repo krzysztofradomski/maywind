@@ -10,9 +10,11 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, st
 import { basename, dirname, join, posix, relative } from "node:path";
 import { crc32 } from "node:zlib";
 import { Marked, type MarkedToken, Parser, TextRenderer, type Token } from "marked";
+import { PRESETS } from "../admin/src/presets.ts";
 import {
 	EVENT_TYPES,
 	FLUSH_INTERVAL_MS,
+	LEGACY_BODY_BYTES,
 	MAX_BATCH_BYTES,
 	MAX_BODY_BYTES,
 	MAX_DETAIL,
@@ -425,9 +427,13 @@ function check(page: Page) {
 	}
 }
 
-/** A page's body with the facts written in and its list of pages ({{pages}}) filled. */
+/** A page's body with the facts written in, and the tables made from the code in its slots: the pages below it
+ *  ({{pages}}), the MCP tools ({{tools}}) and what a game may send ({{wire_limits}}). */
 const resolve = (page: Page, nav: Nav, facts: Record<string, unknown>) =>
-	withFacts(page.body, facts, page.path).replace("{{pages}}", () => children(page, nav.pages));
+	withFacts(page.body, facts, page.path)
+		.replace("{{pages}}", () => children(page, nav.pages))
+		.replace("{{tools}}", () => mcpToolTable())
+		.replace("{{wire_limits}}", () => wireLimitsTable());
 
 /** Where a page's Markdown copy is served: /docs/metrics/ has /docs/metrics.md. */
 const mdPath = (path: string) => (path === "/" ? "/index.md" : `${path.slice(0, -1)}.md`);
@@ -644,6 +650,78 @@ function apiPage(): Page {
 	};
 }
 
+/** A size in bytes as people read it: 4 MiB, 64 KiB, or 60,000. */
+const bytes = (n: number) =>
+	n % 1_048_576 === 0 ? `${n / 1_048_576} MiB` : n % 1024 === 0 ? `${n / 1024} KiB` : n.toLocaleString("en-US");
+
+/** What a game may send, from sdk/wire.ts: the events reference and the self-hosting limits show the same table.
+ *  The explanations are Markdown. */
+const WIRE_LIMITS: [string, string | number, string][] = [
+	["Events per batch", MAX_EVENTS, "The most events one batch may carry."],
+	["Bytes per batch", bytes(MAX_BATCH_BYTES), "Encoded JSON; browsers refuse a keepalive request over 64 KiB."],
+	[
+		"Bytes per request",
+		bytes(MAX_BODY_BYTES),
+		`The most the event endpoint reads from \`${PATHS.events}?k=<key>\`; ${bytes(LEGACY_BODY_BYTES)} without the key in the address.`,
+	],
+	["Fields per event", MAX_FIELDS, "Named values on one event."],
+	["Field text", MAX_FIELD_TEXT, "Characters a field's string keeps."],
+	["Error message", MAX_MESSAGE, "Characters an error's message keeps."],
+	["Error detail", MAX_DETAIL, "Characters of stack an error keeps."],
+	[
+		"Queue",
+		MAX_QUEUE,
+		`Events an SDK keeps while offline (and at most ${bytes(MAX_QUEUE_BYTES)} bytes); the oldest go first.`,
+	],
+	["Send interval", `${FLUSH_INTERVAL_MS / 1000} s`, "How often an SDK sends what it has queued."],
+	[
+		"New session after",
+		`${NEW_SESSION_AFTER_MS / 60_000} min`,
+		"In the background this long, a game starts a new session.",
+	],
+	["Running experiments", MAX_EXPERIMENTS, "The most experiments a game may run at once."],
+];
+
+const wireLimitsTable = () =>
+	`| Limit | Value | What it means |\n| --- | --- | --- |\n${WIRE_LIMITS.map(([what, value, why]) => `| ${what} | ${value} | ${why} |`).join("\n")}`;
+
+/** The MCP tools, from src/tools.ts: each one's name, the question it answers, and whether it changes anything. */
+type ToolInfo = { name: string; title: string; annotations: { readOnlyHint: boolean; idempotentHint: boolean } };
+export const mcpToolTable = (tools: readonly ToolInfo[] = TOOLS) =>
+	`| Tool | What it is for | Reads or changes |\n| --- | --- | --- |\n${tools
+		.map(
+			(t) =>
+				`| \`${t.name}\` | ${literal(t.title)} | ${t.annotations.readOnlyHint ? "Reads" : t.annotations.idempotentHint ? "Changes; safe to retry" : "Changes"} |`,
+		)
+		.join("\n")}`;
+
+/** Facts the code knows, written {{fact:name}} like the owner's and merged over content/facts.json, so no page copies
+ *  a count or a limit by hand. */
+export function codeFacts(
+	metrics: readonly MetricDef[] = METRICS,
+	tools: readonly { name: string }[] = TOOLS,
+): Record<string, string | number> {
+	const names = tools.map((t) => `\`${t.name}\``);
+	return {
+		metric_count: metrics.length,
+		metric_groups: new Set(metrics.map((m) => m.group)).size,
+		dashboard_count: PRESETS.length,
+		mcp_tools: tools.length,
+		mcp_tool_names: names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names.join(""),
+		max_events: MAX_EVENTS,
+		max_batch_bytes: bytes(MAX_BATCH_BYTES),
+		max_body: bytes(MAX_BODY_BYTES),
+		legacy_body: bytes(LEGACY_BODY_BYTES),
+		max_fields: MAX_FIELDS,
+		max_field_text: MAX_FIELD_TEXT,
+		max_message: MAX_MESSAGE,
+		max_detail: MAX_DETAIL,
+		max_queue: MAX_QUEUE,
+		max_queue_bytes: bytes(MAX_QUEUE_BYTES),
+		max_experiments: MAX_EXPERIMENTS,
+	};
+}
+
 /** The events reference: the wire format from sdk/wire.ts, and every refusal problem() gives. */
 function eventsPage(): Page {
 	const contract: { problem?: { event?: unknown }[] } = JSON.parse(readFileSync("sdk/contract.json", "utf8"));
@@ -661,27 +739,6 @@ function eventsPage(): Page {
 		session_end: "none",
 		error: "the message, cut to MAX_MESSAGE characters",
 	};
-	const limits: [string, string | number, string][] = [
-		["Events per batch", MAX_EVENTS, "The most events one batch may carry."],
-		["Bytes per batch", MAX_BATCH_BYTES, "Encoded JSON; browsers refuse a keepalive request over 64 KiB."],
-		["Bytes per request", MAX_BODY_BYTES, `The most the event endpoint reads from \`${PATHS.events}?k=<key>\`.`],
-		["Fields per event", MAX_FIELDS, "Named values on one event."],
-		["Field text", MAX_FIELD_TEXT, "Characters a field's string keeps."],
-		["Error message", MAX_MESSAGE, "Characters an error's message keeps."],
-		["Error detail", MAX_DETAIL, "Characters of stack an error keeps."],
-		[
-			"Queue",
-			MAX_QUEUE,
-			`Events an SDK keeps while offline (and at most ${MAX_QUEUE_BYTES} bytes); the oldest go first.`,
-		],
-		["Send interval", `${FLUSH_INTERVAL_MS / 1000} s`, "How often an SDK sends what it has queued."],
-		[
-			"New session after",
-			`${NEW_SESSION_AFTER_MS / 60_000} min`,
-			"In the background this long, a game starts a new session.",
-		],
-		["Running experiments", MAX_EXPERIMENTS, "The most experiments a game may run at once."],
-	];
 	return {
 		path: "/docs/events/",
 		title: "Event reference",
@@ -701,7 +758,7 @@ function eventsPage(): Page {
 			"## Where it runs",
 			`Each install reports its platform, one of ${PLATFORMS.map((p) => `\`${p}\``).join(", ")}, and its runtime: ${RUNTIMES.map((r) => `\`${r}\``).join(" or ")}. The SDKs detect both.`,
 			"## Limits",
-			`| Limit | Value | What it means |\n| --- | --- | --- |\n${limits.map(([what, value, why]) => `| ${what} | ${value} | ${literal(why)} |`).join("\n")}`,
+			wireLimitsTable(),
 			"## Why an event is refused",
 			"An SDK checks each event before it queues it and drops one the Worker would refuse, because one refused event takes its whole batch with it. Both ask the same function, `problem()` in `sdk/wire.ts`. These are its answers, with an event that gets each one:",
 			`| Answer | For example |\n| --- | --- |\n${[...examples]
@@ -709,6 +766,24 @@ function eventsPage(): Page {
 				.join("\n")}`,
 		].join("\n\n"),
 	};
+}
+
+/** A repository Markdown file's relative links, made to work on the website: to the page a file is now (and a link
+ *  that reads as its own file name reads as that page), or else to the file in the repository. */
+function relink(
+	src: string,
+	file: string,
+	repository: string,
+	pageOf: (path: string) => { href: string; label: string } | undefined = () => undefined,
+): string {
+	return src.replace(/\[([^\]]*)\]\(([^)\s]+)\)/g, (all, label: string, target: string) => {
+		if (/^([a-z][a-z0-9+.-]*:|#|\/)/i.test(target)) return all;
+		const [name, anchor] = target.split("#");
+		const path = posix.normalize(posix.join(posix.dirname(file), name));
+		const page = pageOf(path);
+		const to = page ? page.href : `${repository}/blob/main/${path}`;
+		return `[${page && label === target ? page.label : label}](${to}${anchor ? `#${anchor}` : ""})`;
+	});
 }
 
 /** The SDK READMEs as docs pages. A link to another README goes to its page; any other file, to the repository. */
@@ -738,18 +813,10 @@ const SDKS = [
 function sdkPages(repository: string): Page[] {
 	const pages = SDKS.map((s, i): Page => {
 		const src = readFileSync(s.file, "utf8");
-		const body = src
-			.replace(/^# .+\n+/, "")
-			.replace(/\[([^\]]*)\]\(([^)\s]+)\)/g, (all, label: string, target: string) => {
-				if (/^([a-z][a-z0-9+.-]*:|#|\/)/i.test(target)) return all;
-				const [file, anchor] = target.split("#");
-				const path = posix.normalize(posix.join(posix.dirname(s.file), file));
-				const page = SDKS.find((other) => other.file === path);
-				const to = page ? `/docs/sdks/${page.name}/` : `${repository}/blob/main/${path}`;
-				// A link that reads as its own file name reads as the page it now goes to.
-				const text = page && label === target ? `the ${page.title} SDK` : label;
-				return `[${text}](${to}${anchor ? `#${anchor}` : ""})`;
-			});
+		const body = relink(src.replace(/^# .+\n+/, ""), s.file, repository, (path) => {
+			const page = SDKS.find((other) => other.file === path);
+			return page && { href: `/docs/sdks/${page.name}/`, label: `the ${page.title} SDK` };
+		});
 		return {
 			path: `/docs/sdks/${s.name}/`,
 			// sdk/README.md opens with the overview of all five, which /docs/sdks/ is here: its page is the TypeScript SDK's.
@@ -786,12 +853,90 @@ function changelogPage(): Page {
 	};
 }
 
+/** A page made from one of the repository's own docs, as the SDK pages are from their READMEs, so the two never
+ *  drift. Its title, description and place are the page's; the text is the file's, with what reads as the repository
+ *  rather than the website swapped (each swap must still find its text, so a changed doc fails the build instead). */
+export type RepoDoc = Omit<Page, "body"> & {
+	file: string;
+	intro?: string;
+	swap?: [string, string][];
+	/** Turns the file into the page's Markdown when its layout is not a page's. */
+	shape?: (src: string) => string;
+};
+
+/** GLOSSARY.md's language as a page: each group a section and each term a heading with its definition. The words to
+ *  avoid and how the code is built are for the people writing it, so they stay in the file. */
+function glossaryShape(src: string): string {
+	const from = src.indexOf("## Language"),
+		to = src.indexOf("### How it is built");
+	if (from < 0 || to < 0) throw new Error("GLOSSARY.md: the site reads its ## Language up to ### How it is built");
+	return src
+		.slice(from, to)
+		.replace(/^## Language\n+/, "")
+		.replace(/^### /gm, "## ")
+		.replace(/^\*\*(.+)\*\*:\n/gm, "### $1\n\n")
+		.replace(/^_Avoid_:.*\n?/gm, "");
+}
+
+export const REPO_DOCS: RepoDoc[] = [
+	{
+		file: "GLOSSARY.md",
+		path: "/docs/glossary/",
+		title: "Glossary",
+		description: "The words Maywind uses for games, installs, events, metrics, experiments and members, in one list.",
+		section: "Getting started",
+		order: 4,
+		intro:
+			"These are the words the admin, the API and these docs share. An **install** is one copy of a game on one device, and it is what Maywind counts. It is never called a user or a player in a number.",
+		shape: glossaryShape,
+	},
+	{
+		file: "doc/celld.md",
+		path: "/docs/self-hosting/celld/",
+		title: "celld",
+		description:
+			"Run Maywind on your own machines with celld, with the database replicated to your own S3, R2, Google Cloud Storage or Azure bucket.",
+		section: "Self-hosting",
+		order: 4,
+		swap: [
+			["in this project (gitignored)", "in the checkout (gitignored)"],
+			["This project has esbuild", "Maywind has esbuild"],
+			["From this project, on a machine", "From a checkout of Maywind, on a machine"],
+		],
+	},
+	{
+		file: "doc/data.md",
+		path: "/docs/data/warehouse/",
+		title: "Warehouse recipes",
+		description:
+			"The files and schema of the daily export, and how to load them into BigQuery, DuckDB, ClickHouse and Metabase.",
+		section: "Data",
+		order: 3,
+		swap: [
+			["This guide describes", "This page describes"],
+			["[Data in the README](../README.md#data)", "[Exports](/docs/data/exports/)"],
+			["see the known limits in the README.", "see [Exports](/docs/data/exports/#limits)."],
+		],
+	},
+];
+
+export function repoDoc(doc: RepoDoc, src: string, repository: string): Page {
+	const { file, intro, swap = [], shape = (s: string) => s.replace(/^# .+\n+/, ""), ...page } = doc;
+	let body = shape(src);
+	for (const [from, to] of swap) {
+		if (!body.includes(from)) throw new Error(`${file}: the site swaps "${from}", which is no longer there`);
+		body = body.replace(from, () => to);
+	}
+	return { ...page, body: `${intro ? `${intro}\n\n` : ""}${relink(body, file, repository)}` };
+}
+
 /** Every page made from the code rather than written in content/. */
 const generated = (facts: Record<string, unknown>): Page[] => [
 	metricsPage(),
 	apiPage(),
 	eventsPage(),
 	...sdkPages(str(facts.repository)),
+	...REPO_DOCS.map((d) => repoDoc(d, readFileSync(d.file, "utf8"), str(facts.repository))),
 	changelogPage(),
 ];
 
@@ -962,7 +1107,10 @@ function clean() {
 
 /** Every page of content/, the files the site serves besides them, and the link check over all of it. */
 export async function buildSite(now = new Date()): Promise<{ pages: number; broken: string[] }> {
-	const facts: Record<string, unknown> = JSON.parse(readFileSync(`${CONTENT}/facts.json`, "utf8"));
+	const facts: Record<string, unknown> = {
+		...JSON.parse(readFileSync(`${CONTENT}/facts.json`, "utf8")),
+		...codeFacts(),
+	};
 	const layout = readFileSync(`${CONTENT}/_layout.html`, "utf8");
 	const pages = [
 		...walk(CONTENT)

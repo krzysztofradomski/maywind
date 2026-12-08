@@ -15,7 +15,7 @@ roles and the same game limits as the rest of the admin.
 ## In this section
 
 - [x] [The agent](/docs/ai/agent/): the chat in the admin, what it can and cannot do
-- [x] [MCP server](/docs/ai/mcp/): the eight tools, and setup for Claude, Cursor and other clients (ChatGPT can't connect directly yet)
+- [x] [MCP server](/docs/ai/mcp/): the {{fact:mcp_tools}} tools, and setup for Claude, Cursor and other clients (ChatGPT can't connect directly yet)
 - [x] [Costs](/docs/ai/costs/): neurons, daily limits and what they cost
 
 ## The rule both share

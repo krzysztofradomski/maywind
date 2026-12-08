@@ -1,7 +1,7 @@
 ---
 
 title: Dashboards
-description: Nine default dashboards ship with every game, and you can build your own from any of the metrics, then share or save it as a template.
+description: {{fact:dashboard_count}} default dashboards ship with every game, and you can build your own from any of the metrics, then share or save it as a template.
 section: Analysis
 order: 1
 ---
@@ -9,7 +9,7 @@ order: 1
 A **dashboard** is a saved arrangement of metric charts for one game. Default dashboards ship with Maywind. Custom ones
 belong to the game.
 
-## The nine default dashboards
+## The default dashboards
 
 | Dashboard     | What it answers                                                                                                          |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------ |
@@ -42,7 +42,7 @@ event field) and narrowed by a [segment](/docs/analysis/segments/). A breakdown 
 Editors and above can save and delete custom dashboards.
 
 1. Press **New dashboard**, or choose **Duplicate** on a default one. Default dashboards are not edited in place.
-2. Add charts from the 67 metrics. Each has a breakdown, a visualisation and a width.
+2. Add charts from the {{fact:metric_count}} metrics. Each has a breakdown, a visualisation and a width.
 3. Name it and save.
 
 Or build a chart on the [Explore](/docs/analysis/explore/) page and press **Add to dashboard**.

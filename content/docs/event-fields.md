@@ -19,9 +19,9 @@ maywind.design("shop:open", undefined, { hero: "mage", stage: 3, boss: false });
 
 ## The rules
 
-- An event carries up to 16 fields.
+- An event carries up to {{fact:max_fields}} fields.
 - A field name follows the event-name rule: 1 to 64 characters from letters, digits and `_ . : / -`.
-- A value is text, a finite number or true/false. Text is cut to 100 characters.
+- A value is text, a finite number or true/false. Text is cut to {{fact:max_field_text}} characters.
 - The SDK drops an event whose fields break these rules, and warns in the console. The Worker refuses a batch that holds one,
   so the SDK checks first.
 

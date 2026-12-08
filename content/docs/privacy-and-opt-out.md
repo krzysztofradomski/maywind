@@ -39,7 +39,7 @@ Error text comes from the game, so the SDK cleans it and the Worker cleans it ag
 - Credentials in a URL, the part before an `@` in its host, are dropped.
 - Home-folder names become `~`: `/Users/ana/game.ts` becomes `~/game.ts`. The same goes for `/home/` and `C:\Users\ana\`.
 - Control characters are removed. A stack trace keeps its newlines and tabs.
-- A message is cut to 300 characters and the detail to 4000.
+- A message is cut to {{fact:max_message}} characters and the detail to {{fact:max_detail}}.
 
 It does not cover URLs without `scheme://`, percent-encoded delimiters, or a password that holds a `/` or a space.
 [Errors and stacks](/docs/errors-and-stacks/) has the full list.
