@@ -113,7 +113,7 @@ pnpm test
 pnpm run dev
 ```
 
-`pnpm run dev` builds the admin, applies migrations, starts the Worker and loads a demo game ("Paper Kites": 90 days of players, purchases, errors and an A/B test).
+`pnpm run dev` builds the admin, applies migrations, starts the Worker and loads a demo game ("Paper Kites": 90 days of players, purchases, errors and an A/B test). It needs no Cloudflare login, so the agent can't answer there (Workers AI only runs on Cloudflare); `pnpm run dev -- --ai` connects it to your account (wrangler asks you to sign in).
 
 |                  |                                                       |
 | ---------------- | ----------------------------------------------------- |
