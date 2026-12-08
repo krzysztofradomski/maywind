@@ -234,13 +234,18 @@ export function configAsk(url: URL, req: Request): ConfigAsk {
 // read of the install's own rows, by the key's leading columns.
 async function membership(env: Env, projectId: string, live: LiveDoc, ask: ConfigAsk): Promise<Set<string>> {
 	if (ask.install === null || !segmentsOf(live).length) return new Set();
-	const rows = await projectQuery<{ segment: string }>(
-		env.DB,
-		projectId,
-		"SELECT segment FROM mem WHERE install_id = :i",
-		{ i: ask.install },
-	);
-	return new Set(rows.map((r) => r.segment));
+	try {
+		const rows = await projectQuery<{ segment: string }>(
+			env.DB,
+			projectId,
+			"SELECT segment FROM mem WHERE install_id = :i",
+			{ i: ask.install },
+		);
+		return new Set(rows.map((r) => r.segment));
+	} catch {
+		// A game launching gets its config either way: with D1 down it is in no segment, so it gets the base values.
+		return new Set();
+	}
 }
 
 async function config(req: Request, url: URL, env: Env): Promise<Response> {

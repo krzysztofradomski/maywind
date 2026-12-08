@@ -464,6 +464,30 @@ test("no segment rules means no D1 read on /v1/c", async () => {
 	assert.match(one[0], /SELECT segment FROM mem WHERE install_id = \?2$/);
 });
 
+test("a failed membership read gives the base values, not an error", async () => {
+	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Membership down" } })).body;
+	const payers = { match: "all", conditions: [{ segment: "payers" }] };
+	await api(`/games/${id}/config`, {
+		method: "PUT",
+		body: { values: { price: 2 }, rules: [{ id: "r", audience: payers, rollout: 100, values: { price: 1 } }] },
+	});
+	// D1 refuses the membership read; the project key lookup goes to KV.
+	const DB = new Proxy(env.DB, {
+		get(target, prop) {
+			if (prop === "prepare")
+				return (text: string) => {
+					if (/\bmem\b/.test(text)) throw new Error("D1 is unavailable");
+					return target.prepare(text);
+				};
+			const value: unknown = Reflect.get(target, prop);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+	const res = await handle(new Request(`http://x/v1/c?k=${key}&i=install-down&p=ios`), { ...env, DB });
+	assert.equal(res.status, 200);
+	assert.equal(((await res.json()) as { values: { price: number } }).values.price, 2, "as if in no segment");
+});
+
 test("a live document written before rules existed is served as it was, to every install, publicly", async () => {
 	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Old document" } })).body;
 	const variants = [
