@@ -1,8 +1,8 @@
 // Daily segment membership: which saved segments each recently active install is in, so a config rule or experiment
 // can be for a saved segment (a condition { segment: id }). Working a segment out on each GET /v1/c would read the
 // game's events on every launch; instead this job writes the answer once a day and /v1/c reads one install's rows.
-// ponytail: called from tests only until phase 5's job runner registers it (every: 1440); a segment edited or a rule
-// added waits for the next run, as the Config page will say.
+// The job runner (src/jobs.ts) runs it daily from 02:00 UTC, one game per tick.
+// ponytail: a segment edited or a rule added waits for the next run, as the Config page will say.
 
 import { liveConfig } from "../config.ts";
 import { replaceMembers, today } from "../db.ts";

@@ -384,6 +384,7 @@ Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm r
 | `segments.test.ts`                              | Segment rules: refused definitions, SQL with no value text, every metric narrowed, a segment matching nobody                      |
 | `saved.test.ts`                                 | Saved segments and funnels: stored checked, per game only, refused with a fix                                                     |
 | `members.test.ts`                               | Daily segment membership: active installs only, read back by GET /v1/c, nobody in a deleted segment                               |
+| `jobs.test.ts`                                  | The job runner (due times, the lease, the tick's query budget, one game per tick) and the daily experiment review                 |
 | `errors.test.ts`                                | Error statuses: a status change read and cleaned, statuses per game, regressions                                                  |
 | `wind.test.ts`                                  | The wind field on the admin's Live page: streaks, falls, bursts and breezes                                                       |
 | `config.test.ts`                                | Remote config and A/B tests                                                                                                       |

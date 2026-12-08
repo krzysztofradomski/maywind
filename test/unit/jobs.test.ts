@@ -1,13 +1,28 @@
-// The daily experiment review (src/jobs/experiments.ts): an experiment whose plan says auto stop or rollout acts on its
-// own once the verdict is clear, and asks for a person (never acts) when a guardrail is hurt or the split is broken.
-// The games here are built from real events and assignments, so the verdicts are the ones the Experiments page shows.
+// The job runner (src/jobs.ts): one cron trigger every 5 minutes, or POST /api/jobs/run where there is no cron, starts
+// each job that is due, one run at a time per job, within a tick's 45 D1 queries and 20 s. And the daily experiment
+// review (src/jobs/experiments.ts): an experiment whose plan says auto stop or rollout acts on its own once the verdict
+// is clear, and asks for a person (never acts) when a guardrail is hurt or the split is broken. The games here are
+// built from real events and assignments, so the verdicts are the ones the Experiments page shows.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { MAX_EXPERIMENTS } from "../../sdk/wire.ts";
 import { type Assignment, append, type EventRow, liveConfigKey } from "../../src/db.ts";
+import worker from "../../src/index.ts";
 import { reviewExperiments } from "../../src/jobs/experiments.ts";
-import { api, type Created, countingStatements, env, now, today, useWorker } from "../worker.ts";
+import { due, getSetting, JOBS, type Job, perGame, putSetting, runDue } from "../../src/jobs.ts";
+import {
+	api,
+	type Created,
+	countingQueries,
+	countingStatements,
+	env,
+	now,
+	oneRow,
+	type Refusal,
+	today,
+	useWorker,
+} from "../worker.ts";
 
 useWorker();
 
@@ -310,4 +325,321 @@ test("a live config a failed KV write left behind is republished by the next run
 	assert.deepEqual([healed.v, healed.experiments], [2, []]);
 	await reviewExperiments(kv.env, id, Date.now());
 	assert.equal(kv.state.puts, 1, "a live config in step with D1 isn't written again");
+});
+
+// --- the job runner
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+// Runs fn with the registry holding only `jobs`, then puts the registered jobs back.
+async function withJobs<T>(jobs: Job[], fn: () => Promise<T>): Promise<T> {
+	const registered = JOBS.splice(0, JOBS.length, ...jobs);
+	try {
+		return await fn();
+	} finally {
+		JOBS.splice(0, JOBS.length, ...registered);
+	}
+}
+// A job that records when it ran. Each test names its own, since job_runs lasts the whole file.
+function counter(name: string, over: Partial<Job> = {}) {
+	const runs: number[] = [];
+	const job: Job = {
+		name,
+		every: 60,
+		budget: 1,
+		run: async (_env, at) => {
+			runs.push(at);
+			return "counted";
+		},
+		...over,
+	};
+	return { job, runs };
+}
+// One firing of the cron trigger, as the runtime calls the Worker's scheduled handler.
+const tick = (scheduledTime: number) => worker.scheduled({ scheduledTime, cron: "*/5 * * * *", noRetry() {} }, env);
+type JobRun = {
+	last_run: number | null;
+	last_ok: number | null;
+	last_error: string | null;
+	running_since: number | null;
+};
+const runOf = (name: string) =>
+	oneRow<JobRun>("SELECT last_run, last_ok, last_error, running_since FROM job_runs WHERE name = ?", name);
+
+test("a 60-minute job runs once in an hour of 5-minute ticks", async () => {
+	const { job, runs } = counter("hourly");
+	const ten = Date.parse("2026-12-03T10:00Z");
+	await withJobs([job], async () => {
+		for (let t = ten; t < ten + HOUR; t += 5 * MINUTE) await tick(t);
+		assert.deepEqual(runs, [ten]);
+		await tick(ten + HOUR);
+		assert.deepEqual(runs, [ten, ten + HOUR]);
+	});
+	assert.deepEqual(await runOf("hourly"), {
+		last_run: ten + HOUR,
+		last_ok: ten + HOUR,
+		last_error: null,
+		running_since: null,
+	});
+});
+
+test("a daily job with at: 6 runs on the first tick at or after 06:00 UTC", () => {
+	const daily6: Job = { name: "daily6", every: 1440, at: 6, budget: 1, run: async () => "" };
+	assert.equal(due(daily6, Date.parse("2026-12-02T06:00Z"), Date.parse("2026-12-03T05:55Z")), false);
+	assert.equal(due(daily6, Date.parse("2026-12-02T06:00Z"), Date.parse("2026-12-03T06:00Z")), true);
+	assert.equal(due(daily6, Date.parse("2026-12-03T06:00Z"), Date.parse("2026-12-04T05:59Z")), false);
+	assert.equal(due(daily6, null, Date.parse("2026-12-03T05:55Z")), true, "a job that never ran is due at once");
+	// A run started by hand a few seconds after a boundary doesn't push the next one back by a tick.
+	const hourly: Job = { name: "hourly", every: 60, budget: 1, run: async () => "" };
+	assert.equal(due(hourly, Date.parse("2026-12-03T10:00:03Z"), Date.parse("2026-12-03T11:00Z")), true);
+	assert.equal(due(hourly, Date.parse("2026-12-03T10:00:03Z"), Date.parse("2026-12-03T10:55Z")), false);
+});
+
+test("a job holding the lease is skipped; an expired lease is taken over", async () => {
+	const { job, runs } = counter("leased", { every: 5 });
+	const noon = Date.parse("2026-12-03T12:00Z");
+	// A run that started 9 minutes ago may still be going.
+	await env.DB.prepare("INSERT INTO job_runs (name, running_since) VALUES ('leased', ?)")
+		.bind(noon - 9 * MINUTE)
+		.run();
+	await withJobs([job], async () => {
+		assert.deepEqual(await runDue(env, noon), []);
+		assert.deepEqual(runs, []);
+		// Five minutes on it is 14 minutes old: that run died, and the next tick takes the job over.
+		assert.deepEqual(await runDue(env, noon + 5 * MINUTE), [{ name: "leased", ok: true, outcome: "counted" }]);
+		assert.deepEqual(runs, [noon + 5 * MINUTE]);
+	});
+	assert.equal((await runOf("leased")).running_since, null);
+
+	// Two runners at once (cron fires while a run started by hand is still going): the job runs once.
+	let started = 0;
+	const slow: Job = {
+		name: "slow",
+		every: 5,
+		budget: 1,
+		run: async () => {
+			started++;
+			await new Promise((r) => setTimeout(r, 50));
+			return "slow";
+		},
+	};
+	await withJobs([slow], async () => {
+		const both = await Promise.all([runDue(env, noon), runDue(env, noon)]);
+		assert.equal(started, 1);
+		assert.deepEqual(
+			both.flat().map((r) => r.name),
+			["slow"],
+		);
+	});
+	assert.equal((await runOf("slow")).running_since, null);
+});
+
+test("one failing job doesn't stop the others and records its error", async () => {
+	const broken: Job = {
+		name: "broken",
+		every: 60,
+		budget: 1,
+		run: async () => {
+			throw new Error("D1 is down");
+		},
+	};
+	const { job, runs } = counter("after-broken");
+	const ten = Date.parse("2026-12-03T10:00Z");
+	await withJobs([broken, job], async () => {
+		assert.deepEqual(await runDue(env, ten), [
+			{ name: "broken", ok: false, outcome: "Error: D1 is down" },
+			{ name: "after-broken", ok: true, outcome: "counted" },
+		]);
+		assert.deepEqual(runs, [ten]);
+		// It tries again in its next period, not on every tick.
+		assert.deepEqual(await runDue(env, ten + 5 * MINUTE), []);
+	});
+	assert.deepEqual(await runOf("broken"), {
+		last_run: ten,
+		last_ok: null,
+		last_error: "Error: D1 is down",
+		running_since: null,
+	});
+});
+
+test("a job whose budget doesn't fit the tick waits for the next one", async () => {
+	// The tick has 45 D1 queries: 1 to read job_runs, then each job's budget plus 2 (its lease and its record).
+	const big = counter("big", { budget: 40 });
+	const small = counter("small", { budget: 3 });
+	const ten = Date.parse("2026-12-03T10:00Z");
+	await withJobs([big.job, small.job], async () => {
+		assert.deepEqual(
+			(await runDue(env, ten)).map((r) => r.name),
+			["big"],
+			"1 + 42 leaves 2, and small needs 5",
+		);
+		assert.deepEqual(
+			(await runDue(env, ten + 5 * MINUTE)).map((r) => r.name),
+			["small"],
+		);
+	});
+	assert.deepEqual([big.runs, small.runs], [[ten], [ten + 5 * MINUTE]]);
+});
+
+test("a tick starts no job after 20 s of wall time; the job left runs on the next tick", async () => {
+	mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-03T10:00Z") });
+	try {
+		const slow = counter("takes-21s", {
+			run: async () => {
+				mock.timers.tick(21_000);
+				return "took 21 s";
+			},
+		});
+		const next = counter("after-21s");
+		const ten = Date.parse("2026-12-03T10:00Z");
+		await withJobs([slow.job, next.job], async () => {
+			assert.deepEqual(
+				(await runDue(env, ten)).map((r) => r.name),
+				["takes-21s"],
+			);
+			assert.deepEqual(
+				(await runDue(env, ten + 5 * MINUTE)).map((r) => r.name),
+				["after-21s"],
+			);
+		});
+	} finally {
+		mock.timers.reset();
+	}
+});
+
+test("a daily per-game job visits each game once a day, one game a tick", async () => {
+	const games = (await env.DB.prepare("SELECT id FROM projects ORDER BY id").all<{ id: string }>()).results.map(
+		(r) => r.id,
+	);
+	assert.ok(games.length >= 3);
+	const visits: string[] = [];
+	const job = perGame("visit", 6, 1, async (_env, game) => {
+		visits.push(game);
+		if (game === games[1]) throw new Error("bad game");
+		return "visited";
+	});
+	assert.equal(job.budget, 3, "the work's own budget, and 2 to find the next game and move the cursor");
+	const six = Date.parse("2026-12-03T06:00Z");
+	await withJobs([job], async () => {
+		assert.deepEqual(await runDue(env, six), [{ name: "visit", ok: true, outcome: `${games[0]}: visited` }]);
+		// One game failing leaves the walk going.
+		assert.deepEqual(await runDue(env, six + 5 * MINUTE), [
+			{ name: "visit", ok: false, outcome: `${games[1]}: Error: bad game` },
+		]);
+		for (let i = 2; i < games.length + 3; i++) await tick(six + i * 5 * MINUTE);
+		assert.deepEqual(visits, games, "each game once, in id order, then done for the day");
+		assert.equal((await runOf("visit")).last_run, six + (games.length - 1) * 5 * MINUTE);
+		await tick(Date.parse("2026-12-04T05:55Z"));
+		assert.equal(visits.length, games.length);
+		// The next day's walk starts again from the first game.
+		await tick(Date.parse("2026-12-04T06:00Z"));
+		assert.deepEqual(visits.slice(games.length), [games[0]]);
+	});
+	assert.equal(await getSetting(env.DB, "cursor:visit"), `2026-12-04:${games[0]}`);
+});
+
+test("settings hold a value per key, and null removes it", async () => {
+	assert.equal(await getSetting(env.DB, "mail.from"), null);
+	await putSetting(env.DB, "mail.from", "a@example.com");
+	await putSetting(env.DB, "mail.from", "b@example.com");
+	assert.equal(await getSetting(env.DB, "mail.from"), "b@example.com");
+	await putSetting(env.DB, "mail.from", null);
+	assert.equal(await getSetting(env.DB, "mail.from"), null);
+});
+
+test("the segment membership refresh and the experiment review are registered, daily per game", () => {
+	assert.deepEqual(
+		JOBS.map((j) => [j.name, j.every, j.at, j.budget]),
+		[
+			["segment-members", 1440, 2, 4],
+			["experiment-review", 1440, 4, 42],
+		],
+	);
+});
+
+test("the experiment review of the worst game fits one tick: 45 D1 queries with the runner's own", async () => {
+	const experiments = Array.from({ length: MAX_EXPERIMENTS }, (_, i) => ({
+		id: `exp${i}`,
+		auto: "rollout",
+		values: { [`k${i}`]: i },
+	}));
+	// Two rolled out, eight noticed, and the live config written again first.
+	const worst = await game(experiments, ...WINS);
+	for (const e of experiments.slice(2)) await breakSplit(worst, e.id);
+	await env.KEYS.delete(liveConfigKey(worst));
+	const at = Date.now();
+	// The walk is at the game before this one, in the review's period (it starts at 04:00 UTC).
+	const day = new Date(at - 4 * HOUR).toISOString().slice(0, 10);
+	const before = await env.DB.prepare("SELECT MAX(id) AS id FROM projects WHERE id < ?")
+		.bind(worst)
+		.first<{ id: string | null }>();
+	await putSetting(env.DB, "cursor:experiment-review", before?.id ? `${day}:${before.id}` : null);
+	const counted = countingQueries();
+	const ran = await runDue(counted.env, at, "experiment-review");
+	assert.deepEqual(ran, [{ name: "experiment-review", ok: true, outcome: `${worst}: ${MAX_EXPERIMENTS} actions` }]);
+	const budget = JOBS.find((j) => j.name === "experiment-review")?.budget ?? 0;
+	assert.ok(counted.count() <= budget + 3, `${counted.count()} queries for a budget of ${budget} and the runner's 3`);
+	assert.ok(counted.count() <= 45, `${counted.count()} queries`);
+});
+
+// Adds an API token with this role, games and write flag; returns its secret.
+async function apiToken(id: string, role: string, games: "*" | string[], write: boolean) {
+	const secret = `mw_${id}_secret`;
+	const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret))).toString("hex");
+	await env.DB.prepare(
+		"INSERT INTO api_tokens (id, hash, name, role, games, write, created_at) VALUES (?, ?, ?, ?, ?, ?, 0)",
+	)
+		.bind(id, hash, id, role, games === "*" ? "*" : JSON.stringify(games), write ? 1 : 0)
+		.run();
+	return secret;
+}
+
+type Ran = { ran: { name: string; ok: boolean; outcome: string }[] };
+
+test("POST /api/jobs/run needs manage_team", async () => {
+	const run = (token: string | null, body?: unknown) =>
+		api<Ran & Refusal>("/jobs/run", { method: "POST", token, body });
+	assert.equal((await run(null)).status, 401);
+	for (const [id, role, write] of [
+		["jobs-editor", "editor", true],
+		["jobs-owner-ro", "owner", false],
+	] as const) {
+		const refused = await run(await apiToken(id, role, "*", write));
+		assert.deepEqual([refused.status, refused.body.error], [403, "Your role can't do that."], id);
+	}
+	// Jobs work across games: an admin of some games may not run them.
+	const some = await run(await apiToken("jobs-admin-a", "admin", ["A"], true));
+	assert.deepEqual([some.status, some.body.error], [403, "Only members with access to every game can run jobs."]);
+	// An external scheduler calls it with an owner's API token (this route manages no one).
+	const scheduler = await apiToken("jobs-scheduler", "owner", "*", true);
+	const ran = await run(scheduler);
+	assert.equal(ran.status, 200);
+	assert.ok(Array.isArray(ran.body.ran));
+	// One job, by name, now.
+	const one = await run(scheduler, { job: "segment-members" });
+	assert.equal(one.status, 200);
+	assert.deepEqual(
+		one.body.ran.map((r) => [r.name, r.ok]),
+		[["segment-members", true]],
+	);
+	const unknown = await run(scheduler, { job: "nope" });
+	assert.deepEqual(
+		[unknown.status, unknown.body.error],
+		[400, "job is one of segment-members, experiment-review, or leave it out to run the jobs that are due."],
+	);
+	assert.equal((await run(scheduler, { part: 1 })).status, 400);
+	assert.equal((await run(scheduler, [1])).status, 400);
+
+	type Listed = { jobs: { name: string; every: number; at: number | null; budget: number; due: boolean }[] };
+	const listed = await api<Listed & Refusal>("/jobs", { token: scheduler });
+	assert.equal(listed.status, 200);
+	assert.deepEqual(
+		listed.body.jobs.map((j) => [j.name, j.every, j.at, j.budget]),
+		[
+			["segment-members", 1440, 2, 4],
+			["experiment-review", 1440, 4, 42],
+		],
+	);
+	assert.equal((await api("/jobs", { token: await apiToken("jobs-viewer", "viewer", "*", false) })).status, 403);
 });

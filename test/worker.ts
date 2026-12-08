@@ -63,6 +63,32 @@ export function countingStatements(): { env: Env; count: () => number; sql: stri
 	return { env: { ...env, DB }, count: () => sql.length, sql };
 }
 
+// The bindings with a D1 that counts the queries run on it, as the job runner's budget does (src/jobs.ts): each
+// statement run on its own is one, and a batch is one however many statements it holds.
+export function countingQueries(): { env: Env; count: () => number } {
+	let queries = 0;
+	const RUNS = new Set<PropertyKey>(["first", "all", "run", "raw"]);
+	const counted = (statement: D1PreparedStatement): D1PreparedStatement =>
+		new Proxy(statement, {
+			get(target, key) {
+				const value: unknown = Reflect.get(target, key);
+				if (typeof value !== "function") return value;
+				if (key === "bind") return (...values: unknown[]) => counted(target.bind(...values));
+				if (RUNS.has(key)) queries++;
+				return value.bind(target);
+			},
+		});
+	const DB = new Proxy(env.DB, {
+		get(target, key) {
+			if (key === "prepare") return (text: string) => counted(target.prepare(text));
+			if (key === "batch") queries++;
+			const value: unknown = Reflect.get(target, key);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+	return { env: { ...env, DB }, count: () => queries };
+}
+
 type Init = { method?: string; body?: unknown; token?: string | null; headers?: Record<string, string> };
 // The admin API as the token holder. T is the shape of the JSON the test goes on to read.
 export const api = async <T = unknown>(

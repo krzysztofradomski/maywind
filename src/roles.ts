@@ -47,6 +47,12 @@ export function canEditTemplates(p: Principal): boolean {
 	return p.kind !== "share" && can(p, "analyse") && (p.role === "owner" || (p.role === "admin" && p.games === "*"));
 }
 
+// Background jobs work across every game and their errors may name one, so running or listing them needs manage_team
+// on every game: an owner, or an admin with access to all of them.
+export function canRunJobs(p: Principal): boolean {
+	return can(p, "manage_team") && (p.role === "owner" || p.games === "*");
+}
+
 const rank: Record<Role, number> = { owner: 4, admin: 3, editor: 2, viewer: 1 };
 
 export function contains(caller: Principal, target: { role: Role; games: "*" | string[] }): boolean {

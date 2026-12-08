@@ -165,6 +165,38 @@ Export the D1 database with `pnpm exec wrangler d1 export maywind --remote --out
 each game's key and live config; `celld kv bulk put` takes Wrangler's bulk JSON format. Then move the hostnames.
 Games keep sending to the same address, so nothing changes for them. This path has not been tried end to end yet.
 
+### Background jobs
+
+On Cloudflare one cron trigger (`triggers` in `wrangler.jsonc`, every 5 minutes) runs Maywind's background jobs: the
+daily segment membership and experiment review, one game per tick. celld 0.6.3 accepts `triggers`, so
+`scripts/celld.ts` passes it on unchanged: `celld deploy --dry-run` takes the config with it, and the 0.6.3 binary has a
+cron scheduler of its own (it refuses `triggers.crons` without a `main` to call). We have not yet seen it fire a tick on
+a fleet, and `celld dev` is not known to fire one.
+
+So until `GET /api/jobs` shows the jobs running (each one's last run and last error), and on any host without cron,
+run `POST /api/jobs/run` every 5 minutes from cron or a systemd timer. Doing both is safe: a job never runs twice at
+once, nor twice in one period. The call needs an API token of an owner (or of an admin with every game) that can
+write. Keep the header in a file only that user can read, so the token stays out of the crontab and the process list:
+
+```bash
+printf 'Authorization: Bearer %s\n' 'mw_…your token…' > ~/.maywind-jobs && chmod 600 ~/.maywind-jobs
+```
+
+```bash
+curl -fsS -X POST -H @"$HOME/.maywind-jobs" https://maywind.example.com/api/jobs/run
+```
+
+In `crontab -e`:
+
+```
+*/5 * * * * curl -fsS -X POST -H @"$HOME/.maywind-jobs" https://maywind.example.com/api/jobs/run > /dev/null
+```
+
+Or a systemd timer, `maywind-jobs.timer` with `OnCalendar=*:0/5` beside a `maywind-jobs.service` whose `ExecStart`
+runs the same `curl`. The reply lists what ran: `{"ran":[{"name":"segment-members","ok":true,"outcome":"…"}]}`, or
+`{"ran":[]}` when nothing was due. Each call is an entry in the audit log (`jobs.run`). Send `{"job":"<name>"}` to run
+one job now, due or not.
+
 ## What is tested
 
 - Unit: the fallback limiter and the caller's address (`test/unit/limit.test.ts`), the country header
@@ -176,4 +208,4 @@ Games keep sending to the same address, so nothing changes for them. This path h
   checked) and there the test must run; pushes to `main` skip it.
 - Not tested: a deploy to a real bucket and a fleet of nodes (the config passes `celld deploy --dry-run`), the
   `Secure` cookie behind a proxy (`celld dev` ignores `CELLD_TRUST_FORWARDED_HEADERS`), limits across several nodes,
-  and the move from Cloudflare.
+  a cron tick fired by celld, and the move from Cloudflare.

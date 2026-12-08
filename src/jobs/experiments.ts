@@ -2,7 +2,7 @@
 // verdict is clear, so a finished test doesn't keep half the players on the worse variant until someone looks. It never
 // acts when the answer can't be trusted as it stands (a guardrail hurt, a broken split): it asks for a person instead,
 // once per experiment and state. Every action is audited with the actor "system".
-// ponytail: called from tests only until phase 5's job runner registers it (daily).
+// The job runner (src/jobs.ts) runs it daily from 04:00 UTC, one game per tick.
 
 import { audit } from "../audit.ts";
 import {

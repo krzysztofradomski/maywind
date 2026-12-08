@@ -47,6 +47,14 @@ test("celld gets wrangler.jsonc without the keys it refuses, and nothing else ch
 	assert.equal(out.main, "src/index.ts");
 });
 
+// celld 0.6.3 takes triggers (a `celld deploy --dry-run` with the cron passes), so the 5-minute tick goes with it.
+test("the job runner's cron trigger goes to celld as it is", () => {
+	const cron = { crons: ["*/5 * * * *"] };
+	assert.deepEqual(rawConfig.triggers, cron);
+	assert.deepEqual(rawConfig.env?.hosted?.triggers, cron, "and the hosted deployment has it too");
+	assert.deepEqual(celldConfig(rawConfig).triggers, cron);
+});
+
 test("the admin token goes into vars and the entry can be swapped, without touching the input", () => {
 	const out = celldConfig(rawConfig, { main: "scripts/celld-dev.ts", vars: { ADMIN_TOKEN: "t0ken" } });
 	assert.equal(out.main, "scripts/celld-dev.ts");

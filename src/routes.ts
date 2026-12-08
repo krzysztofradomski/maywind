@@ -6,8 +6,9 @@ import { type Action, authenticate, authenticateShare, can, type Principal, SHAR
 import { getProject, type Project } from "./db.ts";
 import { ERROR_ID } from "./fingerprint.ts";
 import { HttpError } from "./http.ts";
+import { JOBS, listJobs, runDue } from "./jobs.ts";
 import { openapi } from "./openapi.ts";
-import { SHARE_ASKS } from "./roles.ts";
+import { canRunJobs, SHARE_ASKS } from "./roles.ts";
 import * as team from "./team.ts";
 
 export type PublicCtx = {
@@ -78,6 +79,33 @@ export const ROUTES: Route[] = [
 					limit: c.url.searchParams.get("limit"),
 				}),
 			),
+	},
+	{
+		method: "GET",
+		path: "/jobs",
+		need: "manage_team",
+		summary:
+			"List the background jobs: each one's schedule, query budget, last run and last error, and whether it is due. Needs access to every game.",
+		handler: async (c) => {
+			mayRunJobs(c.p);
+			return api.json({ jobs: await listJobs(c.env.DB, Date.now()) });
+		},
+	},
+	{
+		method: "POST",
+		path: "/jobs/run",
+		body: {
+			job: "Optional job name from GET /jobs: runs that job now, due or not. Left out, runs the jobs that are due.",
+		},
+		need: "manage_team",
+		summary:
+			"Run the background jobs that are due, or one job now. Where no cron trigger runs, call this every 5 minutes. Needs access to every game.",
+		// ponytail: an external scheduler writes one entry every 5 minutes; the cron trigger writes none.
+		audit: "jobs.run",
+		handler: async (c) => {
+			mayRunJobs(c.p);
+			return api.json({ ran: await runDue(c.env, Date.now(), await jobAsked(c.req)) });
+		},
 	},
 	{ method: "GET", path: "/users", need: "manage_team", summary: "List team members.", handler: team.users },
 	{
@@ -573,6 +601,33 @@ function match(pattern: string, path: string): Record<string, string> | null {
 	return parts.length === template.length ? params : null;
 }
 
+function mayRunJobs(p: Principal) {
+	if (!canRunJobs(p)) throw new HttpError(403, "Only members with access to every game can run jobs.");
+}
+
+// The job a POST /jobs/run names, if any: the body is empty, or { job } and nothing else.
+async function jobAsked(req: Request): Promise<string | undefined> {
+	const text = await req.text();
+	if (!text.trim()) return undefined;
+	const names = JOBS.map((j) => j.name);
+	const usage = `job is one of ${names.join(", ")}, or leave it out to run the jobs that are due.`;
+	let sent: unknown;
+	try {
+		sent = JSON.parse(text);
+	} catch {
+		throw new HttpError(400, usage);
+	}
+	if (!sent || typeof sent !== "object" || Array.isArray(sent)) throw new HttpError(400, usage);
+	const { job, ...rest } = sent as Record<string, unknown>;
+	if (Object.keys(rest).length || (job !== undefined && (typeof job !== "string" || !names.includes(job))))
+		throw new HttpError(400, usage);
+	return job;
+}
+
+// manage_team routes an API token may call though they change something: running the jobs manages no one, and an
+// external scheduler (doc/celld.md) calls it with a token rather than the admin password.
+const TOKEN_MAY_CALL = new Set(["POST /jobs/run"]);
+
 // False when the principal may not change members or tokens: only members and the admin token do.
 export function managesTeamWhileSignedIn(p: Principal, need: Action | "public", method: string): boolean {
 	return need !== "manage_team" || method === "GET" || p.kind === "user" || p.kind === "admin_token";
@@ -647,7 +702,8 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 		if (!game) throw new HttpError(404, "No such game.");
 	}
 	// Only a signed-in member or the admin token manages members: links and accounts would outlive a token or share.
-	if (!managesTeamWhileSignedIn(p, route.need, req.method)) throw new HttpError(403, "Manage members while signed in.");
+	if (!TOKEN_MAY_CALL.has(`${route.method} ${route.path}`) && !managesTeamWhileSignedIn(p, route.need, req.method))
+		throw new HttpError(403, "Manage members while signed in.");
 	if (!sharesWhileSignedIn(p, route)) throw new HttpError(403, "Create share links while signed in.");
 	if (!shareMayUse(route, params, url, p))
 		throw new HttpError(403, "A share link shows its own dashboard's charts only, as they are drawn there.");
