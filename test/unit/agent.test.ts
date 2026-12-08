@@ -506,6 +506,8 @@ test("a Workers AI error is explained and not charged to the budget", async (t) 
 		[new Error("3040: Out of capacity"), 503, /busy/],
 		[new Error("5007: No such model @cf/some/other"), 502, /AI_MODEL/],
 		[new Error("network fell over"), 502, /Workers AI failed: network fell over/],
+		// Local dev without --ai has a binding that only says it needs Cloudflare.
+		[new Error("Binding AI needs to be run remotely"), 503, /pnpm run dev -- --ai/],
 	];
 	for (const [error, status, message] of cases) {
 		const ai = script([error]);

@@ -254,6 +254,12 @@ export function binding(env: Env): AiRunner | null {
 function aiFailure(e: unknown, model: string): HttpError {
 	const said = (e instanceof Error ? e.message : String(e)).slice(0, 300);
 	const free = "Nothing was counted against today's messages.";
+	// wrangler dev without --ai: its local stand-in for the binding only says it needs Cloudflare.
+	if (/needs to be run remotely/i.test(said))
+		return new HttpError(
+			503,
+			`Workers AI only runs on Cloudflare, and this local Worker isn't connected to it. Start it with pnpm run dev -- --ai to use your account's Workers AI (it spends its neurons). ${free}`,
+		);
 	if (/\b3036\b|neurons/i.test(said))
 		return new HttpError(
 			503,
