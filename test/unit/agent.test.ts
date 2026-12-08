@@ -537,6 +537,40 @@ test("a chat that fails after the model has run gives its message back but keeps
 	assert.deepEqual({ ...(await usage("*")) }, { messages: 0, input: 1000, output: 20 });
 });
 
+test("a give-back that fails is logged, and the chat's own error is the answer", async (t) => {
+	await resetBudget();
+	t.after(resetBudget);
+	// Once the model has failed, the database fails too.
+	let failing = false;
+	const DB = new Proxy(env.DB, {
+		get(target, key) {
+			if (key === "batch" && failing) return () => Promise.reject(new Error("D1 is down"));
+			const value: unknown = Reflect.get(target, key);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+	const run = async () => {
+		failing = true;
+		throw new Error("3040: Out of capacity");
+	};
+	const logged: unknown[] = [];
+	t.mock.method(console, "error", (...args: unknown[]) => logged.push(...args));
+	const res = await handle(
+		new Request("http://x/api/games/A/agent", {
+			method: "POST",
+			headers: { authorization: "Bearer s3cret" },
+			body: JSON.stringify({ messages: user("Hi") }),
+		}),
+		Object.assign({ ...env, DB }, { AI: { run } }),
+	);
+	assert.equal(res.status, 503);
+	assert.match((await res.json<Refusal>()).error, /busy/);
+	assert.ok(
+		logged.some((l) => /give back/.test(String(l)) && /D1 is down/.test(String(l))),
+		JSON.stringify(logged),
+	);
+});
+
 test("a share link can't chat", async (t) => {
 	const ai = script([says("Fine.")]);
 	bind(t, ai);

@@ -638,7 +638,12 @@ export async function agentRoute(c: RouteCtx): Promise<Response> {
 	try {
 		reply = await chat(c.env, c.p, c.params.game, turns, c.url.origin, spent);
 	} catch (e) {
-		await giveBack();
+		// The chat's own error is the answer: one from giving back goes to the Worker log.
+		try {
+			await giveBack();
+		} catch (g) {
+			console.error(JSON.stringify({ message: "agent couldn't give back a message", day, error: String(g) }));
+		}
 		throw e;
 	}
 	const tokens = reply.usage;
