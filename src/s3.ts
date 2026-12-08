@@ -149,4 +149,4 @@ const FIXES: Record<string, string> = {
 };
 
 /** What to do about an S3 error code, for the codes a wrong setting causes; null for the others. */
-export const s3Fix = (code: string): string | null => FIXES[code] ?? null;
+export const s3Fix = (code: string): string | null => (Object.hasOwn(FIXES, code) ? FIXES[code] : null);

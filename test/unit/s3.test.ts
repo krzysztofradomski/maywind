@@ -126,6 +126,8 @@ test("an S3 error body's Code and Message become the thrown error, with a fix fo
 	for (const code of ["AccessDenied", "NoSuchBucket", "SignatureDoesNotMatch", "InvalidAccessKeyId"])
 		assert.ok(s3Fix(code), code);
 	assert.equal(s3Fix("SlowDown"), null);
+	// The code is the bucket's text: one that names a property every object has is no code of ours.
+	for (const code of ["constructor", "toString", "__proto__", "hasOwnProperty"]) assert.equal(s3Fix(code), null, code);
 	// Entities are read back and control characters dropped.
 	reply = xmlError("NoSuchBucket", "The specified bucket &amp; key\u0007 do not exist", 404);
 	await assert.rejects(s3Delete(TARGET, "k"), { message: "NoSuchBucket: The specified bucket & key do not exist" });
