@@ -1824,7 +1824,8 @@ table.data tr[aria-current="true"] td {
 .agent .diff li.removed {
 	border-left-color: var(--down);
 }
-.agent .diff li.changed {
+.agent .diff li.changed,
+.agent .diff li.reordered {
 	border-left-color: var(--sun);
 }
 .agent .proposal .ok {

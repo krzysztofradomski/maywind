@@ -620,3 +620,27 @@ test("a proposal's diff treats every key as its own, and never shortens a value"
 		[["Removed", "constructor"]],
 	);
 });
+
+test("a proposal that only reorders the rules shows the new order as its own row", () => {
+	const a = { id: "a", name: "Alpha", rollout: 50 };
+	const b = { id: "b", name: "Beta", rollout: 10 };
+	const c = { id: "c", name: "Gamma", rollout: 5 };
+	const live = { version: 2, values: {}, rules: [a, b] };
+	assert.deepEqual(
+		proposalDiff(live, { values: {}, rules: [b, a] }).map((r) => [r.kind, r.name, r.detail]),
+		[["Reordered", "rules", "a, b → b, a"]],
+	);
+	assert.deepEqual(proposalDiff(live, { values: {}, rules: [a, b] }), [], "the same order is no change");
+	// A rule added or removed isn't a reorder by itself: only the order of the rules on both sides counts.
+	assert.deepEqual(
+		proposalDiff(live, { values: {}, rules: [a, c, b] }).map((r) => r.kind),
+		["Added"],
+	);
+	assert.deepEqual(
+		proposalDiff({ ...live, rules: [a, b, c] }, { values: {}, rules: [c, a] }).map((r) => [r.kind, r.detail]),
+		[
+			["Removed", JSON.stringify(b)],
+			["Reordered", "a, c → c, a"],
+		],
+	);
+});

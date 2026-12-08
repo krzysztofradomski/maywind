@@ -4,7 +4,7 @@
 
 export type Rule = { id: string; name?: string; rollout?: number; [more: string]: unknown };
 export type Live = { version: number; values: Record<string, unknown>; rules: Rule[] };
-export type Row = { kind: "Added" | "Changed" | "Removed"; name: string; detail: string };
+export type Row = { kind: "Added" | "Changed" | "Removed" | "Reordered"; name: string; detail: string };
 
 const show = (v: unknown) => JSON.stringify(v) ?? "undefined";
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -28,6 +28,12 @@ export function proposalDiff(live: Live, p: { values: Record<string, unknown>; r
 			else if (!same(old, r)) rows.push({ kind: "Changed", name: label(r), detail: `${show(old)} → ${show(r)}` });
 		}
 		for (const r of live.rules) if (!now.has(r.id)) rows.push({ kind: "Removed", name: label(r), detail: show(r) });
+		// Rules apply in order and a later one wins a key, so a new order is a change of its own. Only the rules on both
+		// sides are compared: one added or removed doesn't move the others.
+		const before = live.rules.filter((r) => now.has(r.id)).map((r) => r.id);
+		const after = p.rules.filter((r) => was.has(r.id)).map((r) => r.id);
+		if (!same(before, after))
+			rows.push({ kind: "Reordered", name: "rules", detail: `${before.join(", ")} → ${after.join(", ")}` });
 	}
 	return rows;
 }
