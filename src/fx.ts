@@ -92,10 +92,20 @@ export async function storeRates(db: D1Database, days: EcbDay[]): Promise<number
 }
 
 /** Fetches the ECB's rates (its 90-day history, or the day's) and stores them, with FX_HISTORY once the history is
- *  stored: one fetch and one batch. Says what it stored; throws what went wrong, with the ECB's status. */
-export async function refreshRates(db: D1Database, history: boolean): Promise<string> {
+ *  stored: one fetch and one batch, the fetch given up after timeoutMs. Says what it stored; throws what went wrong, with
+ *  the ECB's status. */
+export async function refreshRates(db: D1Database, history: boolean, timeoutMs = 10_000): Promise<string> {
 	const url = history ? ECB_90_DAYS : ECB_DAILY;
-	const res = await fetch(url, { headers: { accept: "application/xml, text/xml" } });
+	const res = await fetch(url, {
+		headers: { accept: "application/xml, text/xml" },
+		signal: AbortSignal.timeout(timeoutMs),
+	}).catch((error: unknown) => {
+		if (error instanceof Error && error.name === "TimeoutError")
+			throw new Error(
+				`The ECB didn't answer within ${timeoutMs / 1000} s for ${url}. The rates are fetched again on the next run.`,
+			);
+		throw error;
+	});
 	if (!res.ok)
 		throw new Error(`The ECB answered ${res.status} for ${url}. The rates are fetched again on the next run.`);
 	const days = parseEcb(await res.text());

@@ -14,6 +14,7 @@ import {
 	FX_HISTORY,
 	loadRates,
 	parseEcb,
+	refreshRates,
 	storeRates,
 } from "../../src/fx.ts";
 import { FX_AT, FX_BUDGET } from "../../src/jobs/fx.ts";
@@ -188,4 +189,19 @@ test("an ECB failure is the fx job's error, and the next day tries again", async
 	assert.match(ran.outcome, /The ECB answered 503/);
 	const left = await env.DB.prepare("SELECT COUNT(*) AS n FROM fx_rates").first<{ n: number }>();
 	assert.equal(left?.n, 0);
+});
+
+test("an ECB that never answers is given up on after the timeout, as an error the next run retries", async (t) => {
+	await clearRates(t);
+	const fake = mock.method(
+		globalThis,
+		"fetch",
+		(_input: RequestInfo | URL, init: RequestInit = {}) =>
+			new Promise<Response>((_, fail) => {
+				// Never answers: only the request's signal ends it.
+				init.signal?.addEventListener("abort", () => fail(init.signal?.reason));
+			}),
+	);
+	t.after(() => fake.mock.restore());
+	await assert.rejects(refreshRates(env.DB, false, 20), /The ECB didn't answer within/);
 });
