@@ -446,12 +446,13 @@ export async function dashboards(c: RouteCtx): Promise<Response> {
 const DASHBOARD_ID = /^[A-Za-z0-9_-]{1,40}$/;
 const MAX_SHARE_DAYS = 365;
 
+// The live links only: a revoked or expired one no longer opens anything.
 export async function shares(c: RouteCtx): Promise<Response> {
 	const { results } = await c.env.DB.prepare(
 		`SELECT id, dashboard, created_by, created_at, expires_at FROM shares
-		 WHERE project_id = ? AND revoked_at IS NULL ORDER BY created_at DESC`,
+		 WHERE project_id = ?1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?2) ORDER BY created_at DESC`,
 	)
-		.bind(c.params.game)
+		.bind(c.params.game, Date.now())
 		.all<{ id: string; dashboard: string; created_by: string; created_at: number; expires_at: number | null }>();
 	return json({ shares: results });
 }
@@ -469,24 +470,23 @@ export async function createShare(c: RouteCtx): Promise<Response> {
 	const dashboard = b.dashboard;
 	if (typeof dashboard !== "string" || !DASHBOARD_ID.test(dashboard))
 		throw new HttpError(400, "dashboard must be the id of a custom dashboard of this game.");
-	const found = await env.DB.prepare("SELECT id FROM dashboards WHERE project_id = ? AND id = ?")
-		.bind(game, dashboard)
-		.first();
-	if (!found)
-		throw new HttpError(
-			404,
-			`No custom dashboard "${dashboard}" in this game. A built-in dashboard is shared once it is duplicated.`,
-		);
 	// The token is shown once, in the link's hash (which browsers never send to a server), and stored as its hash.
 	const token = `mws_${randomHex(32)}`;
 	const id = `s_${randomHex(8)}`;
 	const expires_at = days === null ? null : Date.now() + days * 86400000;
-	await env.DB.prepare(
+	// Checking the dashboard and writing the link are one statement, so a dashboard deleted in between is not shared.
+	const made = await env.DB.prepare(
 		`INSERT INTO shares (project_id, id, token_hash, dashboard, created_by, created_at, expires_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+		 WHERE EXISTS (SELECT 1 FROM dashboards WHERE project_id = ?1 AND id = ?4)`,
 	)
 		.bind(game, id, await digest(token), dashboard, sharedBy(c.p), Date.now(), expires_at)
 		.run();
+	if (!made.meta.changes)
+		throw new HttpError(
+			404,
+			`No custom dashboard "${dashboard}" in this game. A built-in dashboard is shared once it is duplicated.`,
+		);
 	return json({ id, dashboard, expires_at, link: `${c.url.origin}/#/s/${token}` }, { status: 201 });
 }
 
@@ -527,7 +527,9 @@ export async function saveTemplate(c: RouteCtx): Promise<Response> {
 
 export async function deleteTemplate(c: RouteCtx): Promise<Response> {
 	if (!canEditTemplates(c.p)) throw new HttpError(403, TEMPLATE_OWNERS);
-	await c.env.DB.prepare("DELETE FROM dashboard_templates WHERE id = ?").bind(c.params.template).run();
+	const done = await c.env.DB.prepare("DELETE FROM dashboard_templates WHERE id = ?").bind(c.params.template).run();
+	// Not found answers 404, which the audit log doesn't record: nothing was deleted.
+	if (!done.meta.changes) throw new HttpError(404, "No template with that id.");
 	return json({ ok: true });
 }
 

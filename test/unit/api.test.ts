@@ -1305,6 +1305,10 @@ test("revoked or expired share gives 404", async () => {
 		.bind(Date.now() - 1, old.id)
 		.run();
 	assert.equal((await asShare(old.token, "/me")).status, 404);
+	assert.ok(
+		!(await api<{ shares: ShareRow[] }>("/games/A/shares")).body.shares.some((x) => x.id === old.id),
+		"an expired link is not listed as live",
+	);
 	assert.equal((await asShare(`mws_${"0".repeat(64)}`, "/me")).status, 404, "an unknown link");
 	assert.equal((await asShare("", "/me")).status, 404);
 
@@ -1324,6 +1328,29 @@ test("revoked or expired share gives 404", async () => {
 		"a dashboard this game hasn't saved",
 	);
 	assert.equal((await api("/games/B/shares", { method: "POST", body: { dashboard: "share_expire" } })).status, 404);
+	// Checking the dashboard and writing the link are one statement, so a dashboard deleted in between can't be shared.
+	for (const [dashboard, status] of [
+		["share_expire", 201],
+		["share_missing", 404],
+	] as const) {
+		const counted = countingStatements();
+		const res = await handle(
+			new Request("http://x/api/games/A/shares", {
+				method: "POST",
+				headers: { authorization: "Bearer s3cret" },
+				body: JSON.stringify({ dashboard }),
+			}),
+			counted.env,
+		);
+		assert.equal(res.status, status, dashboard);
+		const touching = counted.sql.filter((s) => /\bdashboards\b/.test(s) && !/\baudit\b/.test(s));
+		assert.equal(touching.length, 1, touching.join("\n"));
+		assert.match(touching[0], /INSERT INTO shares[\s\S]*WHERE EXISTS/);
+	}
+	const missing = await env.DB.prepare("SELECT COUNT(*) AS n FROM shares WHERE dashboard = 'share_missing'").first<{
+		n: number;
+	}>();
+	assert.equal(missing?.n, 0, "nothing written for a dashboard that isn't there");
 
 	// Creating and revoking are audited, and the audit keeps no token.
 	const actions = (
@@ -1533,10 +1560,14 @@ test("a template saved in game A creates the same layout in game B", async () =>
 	assert.equal((await put(await tokenFor("tpl_admin_a", "admin", '["A"]'))).status, 403);
 	assert.equal((await put(await tokenFor("tpl_admin", "admin", "*"))).status, 200);
 	const viewer = await tokenFor("tpl_viewer", "viewer", '["A"]');
-	assert.equal((await api("/templates", { token: viewer })).status, 200, "anyone signed in lists them");
+	assert.equal((await api("/templates", { token: viewer })).status, 403, "a viewer doesn't read other games' names");
+	assert.equal((await api("/templates", { token: await tokenFor("tpl_editor_a", "editor", '["A"]') })).status, 200);
 	assert.equal((await api("/templates/tpl_one", { method: "DELETE", token: viewer })).status, 403);
 	assert.equal((await api("/templates/tpl_one", { method: "DELETE" })).status, 200);
 	assert.ok(!(await api<{ templates: { id: string }[] }>("/templates")).body.templates.some((x) => x.id === "tpl_one"));
+	// A template that isn't there is not found, and nothing is audited for it.
+	const again = await api<Refusal>("/templates/tpl_one", { method: "DELETE" });
+	assert.deepEqual([again.status, again.body.error], [404, "No template with that id."]);
 	const audited = (
 		await env.DB.prepare("SELECT action FROM audit WHERE target = 'tpl_one' ORDER BY id").all<{ action: string }>()
 	).results.map((a) => a.action);

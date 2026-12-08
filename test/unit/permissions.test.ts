@@ -103,13 +103,15 @@ for (const route of ROUTES) {
 							? canEditTemplates(principal)
 							: can(principal, need, route.path === "/demo" ? DEMO_ID : "A");
 			// Team handlers resolve these placeholder ids after the dispatcher grants access.
-			// An error group with no events also answers 404, once the dispatcher has let the caller in.
+			// An error group with no events, and a template that isn't there, also answer 404 once the dispatcher has let
+			// the caller in.
 			const missingTeamTarget = [
 				"/users/:user",
 				"/users/:user/reset",
 				"/tokens/:token",
 				"/games/:game/errors/:fp",
 				"/games/:game/shares/:share",
+				"/templates/:template",
 			].includes(route.path);
 			assert.ok(
 				allowed ? !(missingTeamTarget ? [401, 403] : [401, 403, 404]).includes(onA.status) : onA.status === 403,

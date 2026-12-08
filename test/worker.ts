@@ -46,20 +46,21 @@ export async function oneRow<T = Record<string, unknown>>(sql: string, ...values
 
 // The bindings with a D1 that counts the statements prepared on it, for a query budget: D1 runs at most 50 queries
 // per Worker invocation on Workers Free (1000 on Paid), and each statement of a batch counts.
-export function countingStatements(): { env: Env; count: () => number } {
-	let n = 0;
+// sql holds each statement's text, in order.
+export function countingStatements(): { env: Env; count: () => number; sql: string[] } {
+	const sql: string[] = [];
 	const DB = new Proxy(env.DB, {
 		get(target, key) {
 			if (key === "prepare")
-				return (sql: string) => {
-					n++;
-					return target.prepare(sql);
+				return (text: string) => {
+					sql.push(text);
+					return target.prepare(text);
 				};
 			const value: unknown = Reflect.get(target, key);
 			return typeof value === "function" ? value.bind(target) : value;
 		},
 	});
-	return { env: { ...env, DB }, count: () => n };
+	return { env: { ...env, DB }, count: () => sql.length, sql };
 }
 
 type Init = { method?: string; body?: unknown; token?: string | null; headers?: Record<string, string> };
