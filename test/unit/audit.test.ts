@@ -19,9 +19,13 @@ type Entry = {
 };
 type Page = { entries: Entry[]; next: number | null };
 
+// POSTs that change nothing. The agent's chat only counts today's messages (ai_usage, shown in Settings → AI), and its
+// body is a conversation, which the audit log (it keeps the request body as detail) must not copy.
+const READS = new Set(["POST /games/:game/agent"]);
+
 test("every non-GET, non-public route has an audit label", () => {
 	for (const route of ROUTES)
-		if (route.method !== "GET" && route.need !== "public")
+		if (route.method !== "GET" && route.need !== "public" && !READS.has(`${route.method} ${route.path}`))
 			assert.ok(route.audit, `${route.method} ${route.path} needs an audit label`);
 });
 
