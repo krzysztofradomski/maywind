@@ -481,6 +481,19 @@ test("a Workers AI error is explained and not charged to the budget", async (t) 
 	assert.match(none.body.error, /Workers AI isn't connected/);
 });
 
+test("a chat that fails after the model has run gives its message back but keeps the tokens it spent", async (t) => {
+	await resetBudget();
+	t.after(resetBudget);
+	const ai = script([asks({ name: "get_game_config", args: {} }), new Error("network fell over")]);
+	bind(t, ai);
+	const r = await ask(user("Hi"));
+	assert.equal(r.status, 502);
+	assert.equal(ai.calls.length, 2);
+	// The first round's tokens were spent: they stay counted, for the caller and the deployment, without a message.
+	assert.deepEqual({ ...(await usage("admin_token")) }, { messages: 0, input: 1000, output: 20 });
+	assert.deepEqual({ ...(await usage("*")) }, { messages: 0, input: 1000, output: 20 });
+});
+
 test("a share link can't chat", async (t) => {
 	const ai = script([says("Fine.")]);
 	bind(t, ai);

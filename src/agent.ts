@@ -402,13 +402,15 @@ async function propose(env: Env, p: Principal, gameId: string, args: Record<stri
 }
 
 /** Answers the last question of a conversation about one game, as the principal. Throws an HttpError when Workers
- *  AI is missing or fails. */
+ *  AI is missing or fails. Each round's tokens are added to `tokens` as they are spent, so a chat that fails partway
+ *  still says what it used. */
 export async function chat(
 	env: Env,
 	p: Principal,
 	gameId: string,
 	messages: Turn[],
 	origin: string,
+	tokens = { input: 0, output: 0 },
 ): Promise<AgentReply> {
 	const ai = binding(env);
 	if (!ai) throw new HttpError(503, NO_AI);
@@ -423,7 +425,6 @@ export async function chat(
 	const seen = new Set<string>();
 	let reserved = 0;
 	// The tokens of every round, when the model says how many it used.
-	const tokens = { input: 0, output: 0 };
 	let counted = false;
 	const usage = () => (counted ? { ...tokens } : null);
 
@@ -554,7 +555,7 @@ export async function limit(db: D1Database, key: string, fallback: number): Prom
 // a later one only while its count is below it. Two chats racing for the last message can't both get it.
 const RESERVE =
 	"INSERT INTO ai_usage (day, principal, messages, input, output) SELECT ?1, ?2, 1, 0, 0 WHERE ?3 > 0 ON CONFLICT (day, principal) DO UPDATE SET messages = messages + 1 WHERE messages < ?3";
-// A reserved message given back, and the row gone if that leaves it empty.
+// A reserved message given back, and the row gone if that leaves it empty (it keeps any tokens a failed chat spent).
 const GIVE_BACK = [
 	"UPDATE ai_usage SET messages = messages - 1 WHERE day = ? AND principal = ?",
 	"DELETE FROM ai_usage WHERE day = ? AND principal = ? AND messages = 0 AND input = 0 AND output = 0",
@@ -562,9 +563,9 @@ const GIVE_BACK = [
 const ADD_TOKENS = "UPDATE ai_usage SET input = input + ?, output = output + ? WHERE day = ? AND principal = ?";
 
 /** The chat route. One message is reserved for the principal (a member with the tokens they made, a token no member
- *  made, or the admin token: budgetPrincipal) and for the
- *  deployment before the model runs, in one batch, each only while under its daily limit; a chat that gets no answer
- *  gives it back. The answer's tokens are added after. */
+ *  made, or the admin token: budgetPrincipal) and for the deployment before the model runs, in one batch, each only
+ *  while under its daily limit; a chat that gets no answer gives it back, keeping the tokens it spent. The answer's
+ *  tokens are added after. */
 export async function agentRoute(c: RouteCtx): Promise<Response> {
 	const turns = checkTurns(await c.req.json().catch(() => null));
 	if (!binding(c.env)) throw new HttpError(503, NO_AI);
@@ -582,7 +583,16 @@ export async function agentRoute(c: RouteCtx): Promise<Response> {
 	];
 	const taken = await db.batch(rows.map(([k, max]) => db.prepare(RESERVE).bind(day, k, max)));
 	const reserved = rows.filter((_, i) => taken[i].meta.changes > 0).map(([k]) => k);
-	const giveBack = () => db.batch(reserved.flatMap((k) => GIVE_BACK.map((sql) => db.prepare(sql).bind(day, k))));
+	// The reserved messages given back, with the tokens a failed chat spent before it failed added first: those were
+	// used, and a row that holds them stays.
+	const spent = { input: 0, output: 0 };
+	const giveBack = () =>
+		db.batch(
+			reserved.flatMap((k) => [
+				...(spent.input || spent.output ? [db.prepare(ADD_TOKENS).bind(spent.input, spent.output, day, k)] : []),
+				...GIVE_BACK.map((sql) => db.prepare(sql).bind(day, k)),
+			]),
+		);
 	if (reserved.length < rows.length) {
 		if (reserved.length) await giveBack();
 		const again = "An owner or admin can raise it in Settings → AI; the count starts again at 00:00 UTC.";
@@ -595,7 +605,7 @@ export async function agentRoute(c: RouteCtx): Promise<Response> {
 	}
 	let reply: AgentReply;
 	try {
-		reply = await chat(c.env, c.p, c.params.game, turns, c.url.origin);
+		reply = await chat(c.env, c.p, c.params.game, turns, c.url.origin, spent);
 	} catch (e) {
 		await giveBack();
 		throw e;
