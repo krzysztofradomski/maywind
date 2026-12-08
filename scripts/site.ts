@@ -1095,6 +1095,26 @@ export function checkPages(pages: Map<string, string>): string[] {
 	return problems;
 }
 
+/** The files of site/ that are served: those site/.assetsignore (gitignore's syntax) doesn't drop. A path starts
+ *  with /. */
+export function served(paths: string[], assetsignore: string): string[] {
+	const rules = assetsignore
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => line && !line.startsWith("#"))
+		.map((pattern) => {
+			const dir = pattern.endsWith("/");
+			const p = pattern.replace(/\/$/, "");
+			const glob = p
+				.replace(/^\//, "")
+				.replace(/[.+^${}()|[\]\\]/g, "\\$&")
+				.replace(/\*/g, "[^/]*")
+				.replace(/\?/g, "[^/]");
+			return new RegExp(`${p.includes("/") ? "^/" : "(^|/)"}${glob}${dir ? "/" : "(/|$)"}`);
+		});
+	return paths.filter((path) => !rules.some((r) => r.test(path)));
+}
+
 // --- Zip, for the press kit
 
 /** A zip of the files as they are (stored, not compressed: images are compressed already). */
@@ -1226,11 +1246,18 @@ export async function buildSite(now = new Date()): Promise<{ pages: number; brok
 	}
 	writeFileSync(MANIFEST, JSON.stringify(written));
 
-	// Everything else in site/ (the stylesheet, the scripts, fonts and screenshots) is a file a page may link to.
+	// Everything else in site/ that is served (the stylesheet, the scripts, fonts and screenshots) is a file a page may
+	// link to; a source or note that .assetsignore keeps out of the deploy is not.
 	const all = new Map<string, string>();
 	for (const [path, data] of out) all.set(path, typeof data === "string" ? data : "");
-	for (const f of walk(OUT)) {
-		const path = `/${relative(OUT, f)}`.replace(/\/index\.html$/, "/");
+	// Wrangler never serves its own files: the ignore list, the headers and the redirects.
+	const own = existsSync(`${OUT}/.assetsignore`) ? readFileSync(`${OUT}/.assetsignore`, "utf8") : "";
+	const ignore = `/.assetsignore\n/_headers\n/_redirects\n${own}`;
+	for (const file of served(
+		walk(OUT).map((f) => `/${relative(OUT, f)}`),
+		ignore,
+	)) {
+		const path = file.replace(/\/index\.html$/, "/");
 		if (!all.has(path)) all.set(path, "");
 	}
 	return { pages: [...out.keys()].filter(isPage).length, broken: checkLinks(all) };

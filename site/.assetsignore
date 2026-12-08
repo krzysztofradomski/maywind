@@ -1,3 +1,5 @@
 # Sources and build notes that sit in site/ but are not part of the website.
 *.ts
 .built
+# macOS folder notes
+.DS_Store

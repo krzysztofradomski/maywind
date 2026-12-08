@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -22,6 +22,7 @@ import {
 	readPage,
 	render,
 	repoDoc,
+	served,
 	zip,
 } from "../../scripts/site.ts";
 import {
@@ -122,6 +123,37 @@ test("no internal link or anchor is broken", () => {
 		]),
 	);
 	assert.deepEqual(broken, ["/ → /nope/", "/docs/ → /#there", "/docs/ → /missing.webp"]);
+});
+
+test("a page removed from content/ is gone from site/ after the next build", async () => {
+	const source = "content/docs/zz-stale-output-test.md";
+	const built = "site/docs/zz-stale-output-test/index.html";
+	writeFileSync(
+		source,
+		"---\ntitle: Stale output\ndescription: A page made for a test, and removed by it.\nsection: Data\n---\n\nHi.\n",
+	);
+	try {
+		await buildSite();
+		assert.ok(existsSync(built), "the page is built");
+		assert.ok(existsSync("site/docs/zz-stale-output-test.md"), "with its Markdown copy");
+	} finally {
+		rmSync(source, { force: true });
+	}
+	await buildSite();
+	assert.ok(!existsSync(built), "the page is gone");
+	assert.ok(!existsSync("site/docs/zz-stale-output-test.md"), "and its Markdown copy");
+	assert.ok(!existsSync("site/docs/zz-stale-output-test"), "and its folder");
+	assert.ok(existsSync("site/site.css") && existsSync("site/hero.ts"), "while the files the build didn't write stay");
+});
+
+test("the link check counts only files the site serves: what .assetsignore drops is not there to link to", () => {
+	const ignore = readFileSync("site/.assetsignore", "utf8");
+	assert.match(ignore, /^\.DS_Store$/m, "macOS folder notes are never served");
+	assert.deepEqual(
+		served(["/site.ts", "/site.css", "/.built", "/.DS_Store", "/shots/.DS_Store", "/hero.js", "/shots/a.webp"], ignore),
+		["/site.css", "/hero.js", "/shots/a.webp"],
+	);
+	assert.deepEqual(served(["/a/b.txt", "/b.txt", "/c/d.txt"], "# a note\n/b.txt\nc/\n"), ["/a/b.txt"]);
 });
 
 test("an unresolved or empty fact fails the build, and a known one is written in", () => {
