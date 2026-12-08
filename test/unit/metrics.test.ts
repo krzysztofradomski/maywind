@@ -744,20 +744,38 @@ test("retention from 'tutorial_done' counts returns doing any session_start, day
 	assert.equal(curve[1], 25);
 	assert.equal(curve[2], 0, "nobody returned on day 2");
 	assert.equal(curve[3], 10, "exactly the third day after, not 'by' it");
-	// Installs whose first start event came in a period that has not reached day N yet don't count towards day N.
+	// Installs too young for day N don't count towards it: the cohort is 10 days old today, so day 10 has a value and
+	// day 11 has none yet.
+	assert.ok(curve[10] !== null && curve[11] === null, `day 10: ${curve[10]}, day 11: ${curve[11]}`);
 	const recent = await retentionOf(id, TUTORIAL, LAUNCH, { f: { from: addDays(today, -9), to: today } });
 	assert.deepEqual(recent.series, [], "no install started the tutorial in the last 9 days");
 	// A different return event: nobody bought anything.
 	assert.equal((await retentionOf(id, TUTORIAL, { type: "business" })).series[0].values[1], 0);
-	// A segment narrows it like any metric, and a breakdown splits it.
-	const ios = await retentionOf(id, TUTORIAL, LAUNCH, {
-		segment: { match: "all", rules: [{ kind: "attr", attr: "platform", op: "is", values: ["ios"] }] },
+	// A segment narrows it like any metric, and a breakdown splits it. 15 installs on iOS finish the tutorial on the
+	// same day, and 3 of them launch the next day.
+	for (let i = 0; i < 15; i++)
+		await play(
+			key,
+			`install-rt-ios${i}`,
+			[{ type: "design", name: "tutorial_done", ts: t }, ...(i < 3 ? [{ type: "session_start", ts: t + DAY_MS }] : [])],
+			"ios",
+		);
+	const only = (platform: string): SegmentDef => ({
+		match: "all",
+		rules: [{ kind: "attr", attr: "platform", op: "is", values: [platform] }],
 	});
-	assert.deepEqual(ios.series, []);
+	const ios = await retentionOf(id, TUTORIAL, LAUNCH, { segment: only("ios") });
+	assert.deepEqual([ios.series[0].values[1], ios.series[0].values[3]], [20, 0], "only the iOS installs' returns");
+	const windows = await retentionOf(id, TUTORIAL, LAUNCH, { segment: only("windows") });
+	assert.deepEqual([windows.series[0].values[1], windows.series[0].values[3]], [25, 10], "only Windows'");
+	assert.equal((await retentionOf(id, TUTORIAL, LAUNCH)).series[0].values[1], Math.round((8 / 35) * 10000) / 100);
 	const byPlatform = await retentionOf(id, TUTORIAL, LAUNCH, { dim: "platform" });
 	assert.deepEqual(
-		byPlatform.series.map((s) => [s.key, s.values[1]]),
-		[["windows", 25]],
+		byPlatform.series.map((s) => [s.key, s.values[1]]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+		[
+			["ios", 20],
+			["windows", 25],
+		],
 	);
 });
 
@@ -1209,6 +1227,32 @@ test("a histogram sorts at most HISTOGRAM_ROW_LIMIT values and says so", async (
 	assert.match(cut.note ?? "", /first 10 of 30 values/);
 });
 
+test("values below the 1st percentile fall in the first bin and above the 99th in the last, which start and end there", async () => {
+	const g = await newGame("Edge bins");
+	const t = now - HOUR;
+	// 200 values, so the nearest-rank 1st percentile is the second smallest: -1000 lies below it, 1198 and 1199 above
+	// the 99th (1197).
+	const values = [-1000, ...Array.from({ length: 199 }, (_, i) => 1001 + i)];
+	for (let at = 0; at < values.length; at += 100)
+		await play(
+			g.key,
+			`install-edge${at}`,
+			values.slice(at, at + 100).map((v) => ({ type: "design", name: "tick", value: v, ts: t })),
+		);
+	const c = { db: env.DB, id: g.id, f: month };
+	const h = await histogram(
+		c,
+		"number",
+		"SELECT value AS v FROM f WHERE type = 'design' AND value IS NOT NULL AND day BETWEEN :from AND :to",
+	);
+	assert.equal(h.scale, "linear");
+	assert.equal(h.bins.length, 20);
+	assert.equal(sum(h), 200, "every value is in a bin");
+	// The bins run from p1 to p99 (width 9.8): the first holds 1001..1010 and -1000; the last 1188..1197, 1198 and 1199.
+	assert.deepEqual(h.bins[0], { from: 1001, to: 1011, n: 11 });
+	assert.deepEqual(h.bins[19], { from: 1187, to: 1197, n: 12 });
+});
+
 test("every value equal gives one bin", async () => {
 	const g = await newGame("Same");
 	const t = now - HOUR;
@@ -1536,6 +1580,41 @@ test("a field with 500 distinct values returns at most days x 8 rows, and the to
 	assert.equal(split.series.at(-1)?.key, "Other", "Other is last, whatever its size");
 });
 
+test("win rate by field folds the same values into Other in both of its halves", async () => {
+	const g = await newGame("Win rate halves");
+	const t = now - HOUR;
+	const stage = (status: string, diff: string) => ({
+		type: "progress",
+		name: "level-1",
+		status,
+		ts: t,
+		fields: { diff },
+	});
+	// Seven difficulties are only ever failed (10 times each); five are won 3 times each. Ranked by its own rows, the
+	// completions would keep the five; ranked as the attempts are, they fold into Other with the attempts they won.
+	await play(
+		g.key,
+		"install-hard",
+		Array.from({ length: 70 }, (_, i) => stage("fail", `hard${i % 7}`)),
+	);
+	await play(
+		g.key,
+		"install-easy",
+		Array.from({ length: 15 }, (_, i) => stage("complete", `easy${i % 5}`)),
+	);
+	const run = (dim: Dim | null) =>
+		runMetric({ db: env.DB, id: g.id, f: month, dim, field: "diff" }, "win_rate") as Promise<SeriesResult>;
+	const split = await run("field");
+	const at = (key: string) => split.series.find((s) => s.key === key)?.values.find((v) => v !== null);
+	assert.deepEqual(split.series.map((s) => s.key).sort(), [
+		"Other",
+		...Array.from({ length: 7 }, (_, i) => `hard${i}`),
+	]);
+	assert.equal(at("Other"), 100, "the five won difficulties: won and attempted in the same group");
+	assert.equal(at("hard0"), 0);
+	assert.equal(split.total, (await run(null)).total, "and overall as without the split");
+});
+
 test("a field breakdown keeps the values with the largest total, not the most rows", async () => {
 	const g = await newGame("Whale");
 	const t = now - HOUR;
@@ -1652,6 +1731,23 @@ test("two messages with one fingerprint are one group", async () => {
 	const detail = await errorGroup({ db: env.DB, id: g.id, f: month }, boss.id);
 	assert.equal(detail?.stacks.length, 3);
 	assert.equal(detail?.stacks[0].detail, "at spawn (game.js:1:2)");
+});
+
+test("a group's first version is the earliest it was seen in, even past the 20 versions it lists", async () => {
+	const g = await newGame("Many versions");
+	const t = now - HOUR;
+	// 21 versions, oldest first: the list keeps the 20 seen last, which leaves out 1.0.0.
+	for (let i = 0; i <= 20; i++)
+		await post(
+			batch(
+				{ key: g.key, install: "install-1", session: `session-v${i}`, version: `1.0.${i}` },
+				{ ...failure("Boom", t + i * 1000), status: undefined },
+			),
+		);
+	const [group] = await errorGroups({ db: env.DB, id: g.id, f: month });
+	assert.equal(group.versions.length, 20);
+	assert.ok(!group.versions.some((v) => v.version === "1.0.0"));
+	assert.deepEqual([group.first_version, group.last_version], ["1.0.0", "1.0.20"]);
 });
 
 test("every read of one group is a range on its own index, bounded in time", async () => {

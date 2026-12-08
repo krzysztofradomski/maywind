@@ -1257,11 +1257,13 @@ async function errorRows(c: Ctx, only: Only | null, keys: ErrorPick = BUSIEST): 
         FROM eg WHERE k IN (SELECT k FROM pick) GROUP BY 1 ORDER BY hits DESC, 1`,
 			values,
 		),
-		q<{ k: string; version: string; hits: number; first_ts: number; last_ts: number }>(
+		// first_version is the group's earliest version of all, worked out before only the 20 seen last are kept.
+		q<{ k: string; version: string; hits: number; first_ts: number; last_ts: number; first_version: string }>(
 			c,
-			`${base} SELECT k, version, hits, first_ts, last_ts FROM (
+			`${base} SELECT k, version, hits, first_ts, last_ts, first_version FROM (
           SELECT k, version, COUNT(*) AS hits, MIN(ts) AS first_ts, MAX(ts) AS last_ts,
-            ROW_NUMBER() OVER (PARTITION BY k ORDER BY MAX(ts) DESC, version) AS r
+            ROW_NUMBER() OVER (PARTITION BY k ORDER BY MAX(ts) DESC, version) AS r,
+            FIRST_VALUE(version) OVER (PARTITION BY k ORDER BY MIN(ts), version) AS first_version
           FROM eg WHERE k IN (SELECT k FROM pick) GROUP BY 1, 2) WHERE r <= ${MAX_ERROR_VERSIONS} ORDER BY k, r`,
 			values,
 		),
@@ -1308,8 +1310,7 @@ async function errorRows(c: Ctx, only: Only | null, keys: ErrorPick = BUSIEST): 
 				sessions: Number(h.sessions),
 				first_ts: Number(h.first_ts),
 				last_ts: Number(h.last_ts),
-				first_version:
-					vs.reduce<ErrorVersion | null>((a, v) => (!a || v.first_ts < a.first_ts ? v : a), null)?.version ?? null,
+				first_version: vers.get(h.k)?.[0]?.first_version ?? null,
 				last_version: vs[0]?.version ?? null,
 				platforms: (h.platforms ?? "").split(",").filter(Boolean).sort(),
 				versions: vs,

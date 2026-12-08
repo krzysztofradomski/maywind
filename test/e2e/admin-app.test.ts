@@ -21,7 +21,7 @@ import { MAX_EVENTS, MAX_EXPERIMENTS, STATUS } from "../../sdk/wire.ts";
 import { METRIC, type Unit } from "../../src/catalogue.ts";
 import type { Experiment } from "../../src/config.ts";
 import { DEMO_PARTS } from "../../src/demo.ts";
-import type { Insight, SeriesResult, Summary } from "../../src/metrics.ts";
+import type { HistogramResult, Insight, SeriesResult, Summary } from "../../src/metrics.ts";
 import { EVENTS_RATE, MAX_AGE_MS, MAX_SKEW_MS, NAME_MAX, REFUSAL_REASONS } from "../../src/refusals.ts";
 import { type Created, handle, type Served } from "../worker.ts";
 
@@ -889,6 +889,30 @@ test("a chart's tooltip lists every series, and the arrow keys move it", async (
 	assert.equal(text($(".tip h4", w)), label(days[1]));
 	await key("ArrowLeft");
 	assert.equal(text($(".tip h4", w)), label(days[0]));
+	await key("Escape");
+	assert.equal($(".tip", w), null);
+});
+
+test("a distribution draws a bar per bin with values, marks the median, and its tooltip gives the bin's share", async () => {
+	await open("#/g/demo/d/engagement");
+	const w = await loaded("Session length spread");
+	const svg = $(".wbody svg", w);
+	assert.ok(svg);
+	assert.equal(svg.getAttribute("role"), "img");
+	const answer = await server<HistogramResult>("/api/games/demo/metrics/session_length_dist");
+	assert.ok(answer.bins.length > 1 && answer.median !== null);
+	assert.equal($$("path", svg).length, answer.bins.filter((b) => b.n > 0).length, "a bar for each bin with values");
+	assert.match(text($(".flag text", svg)), /^median /);
+	const key = (k: string) => {
+		svg.dispatchEvent(new win.KeyboardEvent("keydown", { key: k, bubbles: true }));
+		return tick();
+	};
+	await key("ArrowRight");
+	assert.match(text($(".tip h4", w)), / to /);
+	const shown = answer.bins.reduce((n, b) => n + b.n, 0);
+	const share = `${Math.round((answer.bins[0].n / shown) * 1000) / 10}%`;
+	assert.match(text($(".tip", w)), new RegExp(`Count.*\\(${share.replace(".", "\\.")}\\)`));
+	assert.deepEqual($$(".tip em", w).map(text), ["Count", "Median", "90th percentile"]);
 	await key("Escape");
 	assert.equal($(".tip", w), null);
 });

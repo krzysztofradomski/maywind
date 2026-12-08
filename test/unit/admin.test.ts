@@ -16,7 +16,9 @@ import {
 	exploreWidget,
 	type Filters,
 	fmt,
+	type Game,
 	hourlyGrain,
+	nameChoices,
 	type PortfolioRow,
 	portfolioTotals,
 	quadrant,
@@ -111,14 +113,29 @@ test("every built-in dashboard widget names a real metric, a breakdown it suppor
 		...PRESETS.map((p): [string, typeof OVERVIEW] => [p.id, p.layout]),
 	];
 	assert.equal(new Set(PRESETS.map((p) => p.id)).size, PRESETS.length, "preset ids are unique");
+	// A custom-event chart blends every event unless it names one: a series may split by name instead; a distribution
+	// of events' values or fields must name one (C11). The stage distribution counts each stage once without one.
+	const unnarrowed = (w: WidgetSpec) => {
+		const def = METRIC[w.metric];
+		if (def?.event !== "custom" || w.event) return false;
+		if (def.kind === "series") return w.dim !== "name";
+		return def.kind === "histogram" && def.group === "Custom events";
+	};
+	assert.ok(unnarrowed({ metric: "event_value_dist" }) && unnarrowed({ metric: "field_value_dist", field: "score" }));
+	assert.ok(unnarrowed({ metric: "event_count" }) && !unnarrowed({ metric: "event_count", dim: "name" }));
+	assert.ok(
+		!unnarrowed({ metric: "event_value_dist", event: "shop:*" }) && !unnarrowed({ metric: "attempts_per_stage_dist" }),
+	);
 	for (const [id, layout] of layouts) {
 		assert.ok(layout.length > 0, id);
 		for (const w of layout) {
 			const def = METRIC[w.metric];
 			assert.ok(def, `${id}: unknown metric ${w.metric}`);
 			if (w.dim) assert.ok(def.dims?.includes(w.dim), `${id}: ${w.metric} cannot be broken down by ${w.dim}`);
-			if (def.event === "custom" && def.kind === "series")
-				assert.ok(w.event || w.dim === "name", `${id}: ${w.metric} needs an event, or a split by name`);
+			assert.ok(
+				!unnarrowed(w),
+				`${id}: ${w.metric} needs an event${def.kind === "series" ? ", or a split by name" : ""}`,
+			);
 			if (w.w !== undefined) assert.ok(Number.isInteger(w.w) && w.w >= 3 && w.w <= 12, `${id}: width ${w.w}`);
 		}
 	}
@@ -384,6 +401,20 @@ test("the public demo's Explore offers only charts it has answers for", () => {
 	assert.deepEqual(charts.get("custom_funnel"), [null, "platform", "runtime", "version", "country"]);
 	assert.deepEqual(charts.get("event_count"), ["name"], "split by name: its chart always is");
 	assert.equal(charts.has("field_value_dist"), false, "the demo game sends no fields");
+});
+
+test("the name a chart asks for is suggested from what it reads: stages, events, money or currencies", () => {
+	const meta = {
+		events: ["shop:open"],
+		stages: ["level-1", "level-2"],
+		money: ["USD"],
+		currencies: ["gold"],
+	} satisfies Partial<Game["meta"]>;
+	assert.deepEqual(nameChoices(METRIC.attempts_per_stage_dist, meta), ["level-1", "level-2"], "C7: stages");
+	assert.deepEqual(nameChoices(METRIC.event_count, meta), ["shop:open"]);
+	assert.deepEqual(nameChoices(METRIC.revenue, meta), ["USD"]);
+	assert.deepEqual(nameChoices(METRIC.resource_earned, meta), ["gold"]);
+	assert.deepEqual(nameChoices(METRIC.top_errors, meta), [], "error text is searched, never suggested");
 });
 
 test("a breakdown's label is read safely: a stored dim nobody knows shows as it is, never a prototype's", () => {

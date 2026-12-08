@@ -274,6 +274,17 @@ export type Game = {
 		installs: number;
 	};
 };
+/** The names to suggest for a chart's event= (the "Only this event" box): the stages for a progression chart (which
+ *  reads progress events), the custom events, the currencies money is paid in, or the in-game currencies. Error text is
+ *  searched, never suggested. */
+export function nameChoices(
+	def: MetricDef,
+	meta: Pick<Game["meta"], "events" | "stages" | "money" | "currencies">,
+): string[] {
+	if (def.event === "custom") return def.group === "Progression" ? meta.stages : meta.events;
+	if (def.event === "text") return [];
+	return def.unit === "money" ? meta.money : meta.currencies;
+}
 /** GET /games/<id>/health (src/metrics.ts `health`; a test checks the two agree). */
 export type HealthReport = {
 	counts: { day: string; reason: string; n: number; sample: string | null }[];

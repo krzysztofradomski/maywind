@@ -17,6 +17,7 @@ import {
 	type Game,
 	hourlyGrain,
 	MAX_COMPARED,
+	nameChoices,
 	platformColor,
 	principal,
 	query,
@@ -383,14 +384,7 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 								placeholder={def.event === "custom" ? "shop:buy" : def.event === "text" ? "WebGL" : "coins"}
 							/>
 							<datalist id="mw-names">
-								{(def.event === "custom"
-									? game?.meta.events
-									: def.event === "text"
-										? []
-										: def.unit === "money"
-											? game?.meta.money
-											: game?.meta.currencies
-								)?.map((n) => (
+								{(game ? nameChoices(def, game.meta) : []).map((n) => (
 									<option key={n} value={n} />
 								))}
 							</datalist>

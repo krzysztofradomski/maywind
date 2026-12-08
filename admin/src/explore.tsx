@@ -17,6 +17,7 @@ import {
 	exploreWidget,
 	type Filters,
 	type Game,
+	nameChoices,
 	principal,
 	readExplore,
 	type SavedFunnel,
@@ -180,14 +181,7 @@ function Settings({
 						}}
 					/>
 					<datalist id="mw-explore-names">
-						{(def.event === "custom"
-							? game.meta.events
-							: def.event === "text"
-								? []
-								: def.unit === "money"
-									? game.meta.money
-									: game.meta.currencies
-						).map((n) => (
+						{nameChoices(def, game.meta).map((n) => (
 							<option key={n} value={n} />
 						))}
 					</datalist>
