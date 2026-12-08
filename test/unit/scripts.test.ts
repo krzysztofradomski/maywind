@@ -84,8 +84,11 @@ test("the project's own code is TypeScript: no JavaScript files, no scripts writ
 });
 
 test("deploy:site runs the whole build, whose site checks fail it, before it deploys", () => {
-	const pkg: { scripts: Record<string, string> } = JSON.parse(readFileSync("package.json", "utf8"));
+	const pkg: { scripts: Record<string, string>; c8: { include: string[] } } = JSON.parse(
+		readFileSync("package.json", "utf8"),
+	);
 	assert.equal(pkg.scripts["deploy:site"], "pnpm run build && wrangler deploy -c wrangler.site.jsonc");
+	assert.ok(pkg.c8.include.includes("scripts/site.ts"), "coverage measures the site builder");
 	assert.match(pkg.scripts.build, /^node scripts\/build\.ts && /, "the build runs scripts/build.ts first");
 	const build = readFileSync("scripts/build.ts", "utf8");
 	// buildSite throws on a page that breaks the site's rules (checkPages); a broken link fails the build here.

@@ -95,7 +95,8 @@
 			"sdk/wire.ts",
 			"public/sdk/maywind.js",
 			"test/.build/app.mjs",
-			"scripts/create-project.ts"
+			"scripts/create-project.ts",
+			"scripts/site.ts"
 		],
 		"exclude": [
 			"**/*.d.ts"
