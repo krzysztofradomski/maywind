@@ -2200,16 +2200,16 @@ export async function judgeExperiment(
 	return { results, verdict: verdictOf(e, results, newInstallsPerDay) };
 }
 
-/** judgeExperiment for several experiments of one game, read in one D1 batch: one query of a job's budget however many
- *  experiments (none when every one is a draft). What the daily review acts on and the experiment alert watches. In
- *  the order given. */
+/** judgeExperiment for several experiments of one game, read in one D1 batch after the read of the conversion their
+ *  revenue needs: two queries however many experiments (none for the results when every one is a draft). What the
+ *  experiments list shows, the daily review acts on and the experiment alert watches. In the order given. */
 export async function judgeExperiments(
 	db: D1Database,
 	id: string,
 	list: Experiment[],
 	newInstallsPerDay: number,
 	now = Date.now(),
-): Promise<{ e: Experiment; verdict: Verdict }[]> {
+): Promise<{ e: Experiment; results: ExperimentResults; verdict: Verdict }[]> {
 	const money = await experimentMoney(db, list, now);
 	const reads = list.map((e) => resultsRead(e, now, money));
 	const rows = await projectQueries<ResultRow>(
@@ -2218,8 +2218,8 @@ export async function judgeExperiments(
 		reads.filter((r) => r !== null),
 	);
 	let next = 0;
-	return list.map((e, i) => ({
-		e,
-		verdict: verdictOf(e, resultsOf(e, reads[i] ? rows[next++] : []), newInstallsPerDay),
-	}));
+	return list.map((e, i) => {
+		const results = resultsOf(e, reads[i] ? rows[next++] : []);
+		return { e, results, verdict: verdictOf(e, results, newInstallsPerDay) };
+	});
 }

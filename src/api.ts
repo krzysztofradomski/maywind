@@ -34,7 +34,7 @@ import {
 	type Grain,
 	health,
 	insights,
-	judgeExperiment,
+	judgeExperiments,
 	live,
 	MetricError,
 	meta,
@@ -686,8 +686,9 @@ export async function experiments(c: RouteCtx): Promise<Response> {
 	const list = await listExperiments(env.DB, id);
 	if (!list.length) return json({ experiments: [] });
 	const perDay = await newInstallsPerDay(env.DB, id);
-	// Judging a test costs a D1 query, and D1 allows 50 per invocation on Workers Free: running tests and drafts (which
-	// need no query) are judged, and of the stopped ones only the most recent. The rest come without results.
+	// Judging a test reads its results, all in one D1 batch, but each is a statement of D1's limits all the same: running
+	// tests and drafts (which need no read) are judged, and of the stopped ones only the most recent. The rest come
+	// without results.
 	const recent = new Set(
 		list
 			.filter((e) => e.status === "stopped")
@@ -695,14 +696,21 @@ export async function experiments(c: RouteCtx): Promise<Response> {
 			.slice(0, JUDGED_STOPPED)
 			.map((e) => e.id),
 	);
+	const judged = new Map(
+		(
+			await judgeExperiments(
+				env.DB,
+				id,
+				list.filter((e) => e.status !== "stopped" || recent.has(e.id)),
+				perDay,
+			)
+		).map((j) => [j.e.id, j]),
+	);
 	return json({
-		experiments: await Promise.all(
-			list.map(async (e) =>
-				e.status === "stopped" && !recent.has(e.id)
-					? { ...e, results: null, verdict: null }
-					: { ...e, ...(await judgeExperiment(env.DB, id, e, perDay)) },
-			),
-		),
+		experiments: list.map((e) => {
+			const j = judged.get(e.id);
+			return j ? { ...e, results: j.results, verdict: j.verdict } : { ...e, results: null, verdict: null };
+		}),
 	});
 }
 
