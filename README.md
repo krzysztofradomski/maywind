@@ -538,6 +538,7 @@ The jobs: `status` (every 5 minutes), `alerts-fast` (every 5 minutes), `alerts-d
 | `src/mcp.ts`                                | The MCP server: the JSON-RPC transport for the tools in `src/tools.ts`                                                                                                         |
 | `src/tools.ts`                              | The tools AI agents call, over MCP and in the admin: an adapter over the same metric engine the admin uses                                                                     |
 | `src/agent.ts`                              | The admin's agent: a tool-calling loop on Workers AI over those tools, for one game, that proposes config changes and never makes them                                         |
+| `scripts/agent-eval.ts`                     | The agent eval that chose its default model: ten questions on real Workers AI models, scored on tools and grounded numbers ([doc/agent.md](doc/agent.md))                      |
 | `src/demo.ts`                               | The demo game generator                                                                                                                                                        |
 | `admin/`                                    | The admin app (Preact, hand-drawn SVG charts, no chart library). `admin/public/_headers` sets its content policy: scripts only from the deployment itself                      |
 | `admin/src/explore.tsx`, `segments.tsx`     | The Explore page (any metric, any question, kept in the address) and the Segments page with its rule builder                                                                   |
@@ -577,6 +578,7 @@ Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm r
 | `config.test.ts`                                | Remote config and A/B tests                                                                                                       |
 | `api.test.ts`, `mcp.test.ts`, `tools.test.ts`   | The admin API and sign-in; the MCP server; the tools it shares with the agent                                                     |
 | `agent.test.ts`                                 | The agent, on a fake Workers AI: tools, proposals, rounds, the daily limits and its D1 queries                                    |
+| `agent-eval.test.ts`                            | The agent eval's scorer: what counts as a number, grounding after rounding, each case's check, neurons per answer                 |
 | `auth.test.ts`                                  | Passwords, sessions and API token authentication, including changes to member access                                              |
 | `roles.test.ts`                                 | The four roles, game limits and contained access                                                                                  |
 | `permissions.test.ts`                           | Every admin route's access rules and token limits                                                                                 |
