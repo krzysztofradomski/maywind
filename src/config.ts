@@ -203,6 +203,12 @@ export async function saveExperiment(
 		throw new ConfigError(
 			"The audience and traffic of an experiment can change only while it is a draft. Stop it and save a new experiment to test another audience.",
 		);
+	// So are its goal and its groups: a new weight moves installs between variants, and a new goal re-judges the test.
+	const groups = (list: Variant[]) => JSON.stringify(list.map((v) => [v.name, v.weight]));
+	if (saved && saved.status !== "draft" && (goal !== saved.goal || groups(variants) !== groups(saved.variants)))
+		throw new ConfigError(
+			"An experiment's goal and variants (their names, order and weights) can change only while it is a draft. Stop it and save a new experiment to test something else.",
+		);
 	// Likewise what it is judged on, or a test could be re-judged until it wins; what happens on its own may change.
 	// A kept plan is checked again: one judged on the goal still needs it.
 	const given = input.plan === undefined ? (saved?.plan ?? null) : input.plan;

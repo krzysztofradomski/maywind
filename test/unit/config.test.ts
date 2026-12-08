@@ -494,3 +494,30 @@ test("an experiment saves its plan, checks it, and only changes what happens on 
 		400,
 	);
 });
+
+test("the goal, variants and weights are fixed once an experiment starts", async () => {
+	const { id } = (await api<Created>("/games", { method: "POST", body: { name: "Fixed" } })).body;
+	const exp = { id: "fixed", goal: "shop:buy", variants: pace.variants };
+	const save = (body: Record<string, unknown>) =>
+		api<Refusal>(`/games/${id}/experiments`, { method: "PUT", body: { ...exp, ...body } });
+	// A draft may change anything.
+	assert.equal((await save({ goal: "shop:sell" })).status, 200);
+	assert.equal((await save({ status: "running" })).status, 200);
+	assert.equal((await save({ status: "running" })).status, 200, "unchanged is fine");
+	const [slow, fast] = pace.variants;
+	for (const [what, change] of [
+		["goal", { goal: "shop:sell" }],
+		["no goal", { goal: null }],
+		["a weight", { variants: [slow, { ...fast, weight: 2 }] }],
+		["a variant more", { variants: [slow, fast, { name: "faster", weight: 1, values: {} }] }],
+		["a renamed variant", { variants: [slow, { ...fast, name: "quick" }] }],
+		["the order", { variants: [fast, slow] }],
+	] as const)
+		for (const status of ["running", "stopped"]) {
+			const refused = await save({ status, ...change });
+			assert.equal(refused.status, 400, `${what} while ${status}`);
+			assert.match(refused.body.error, /goal and variants .* only while .* draft/, what);
+		}
+	assert.equal(await statusOf(id, "fixed"), "running", "a refusal writes nothing");
+	assert.equal((await save({ status: "stopped" })).status, 200);
+});
