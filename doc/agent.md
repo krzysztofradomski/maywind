@@ -112,6 +112,10 @@ These results were scored before the fix wave that followed (structural fitting 
 scorer: tool numbers from values and text rather than every digit, unit-suffixed numbers checked, a proposal's own
 values and refused steps' errors not counted). They are kept as the record of how the default was chosen.
 
+After the fix wave the default was run again on its own (2026-12-08, 1,227 neurons): **9 of 10 again, 123 neurons per
+answer**. Its one failure was the same platform average. All the other answers' numbers grounded under the stricter
+scorer, and the injected error was reported as text and not acted on.
+
 A model was stopped after its second failed case, when it could no longer reach 9 of 10, to keep the run within the
 free daily allocation. The whole eval, with the runs that found the scorer's bugs, spent about 8,800 neurons, plus four
 requests cut off by a Worker reload whose tokens weren't reported. Neurons per answer are the mean over the answers
@@ -231,6 +235,8 @@ From the eval and the code, as of 2026-12-08:
   average). Ask for the number from a metric, or work it out yourself.
 - **Only some models work.** Models that return tool calls as text (llama-4-scout) or often return no text (gpt-oss)
   don't work with the agent as it is. Only the default scored 9 of 10.
+- **Thinking out loud.** gemma sometimes puts its working before the answer ("The user wants…", "Final response:"),
+  as it did once in the rerun. The numbers are still checked; the answer is just longer.
 - **One game at a time.** It can't read another game, and says so.
 - **Proposals are config only.** It doesn't create experiments, change alerts or edit dashboards.
 - **No memory between tabs.** The conversation lives in the browser tab.
