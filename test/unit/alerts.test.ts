@@ -59,13 +59,21 @@ async function playedDaily(name: string, days: number, perDay: (n: number) => nu
 
 test("transition fires once, reminds after 24h, resolves once", () => {
 	const t0 = Date.parse("2026-12-03T10:00Z");
-	assert.equal(transition({ state: "ok", last_notified: null }, true, t0, null), "notify_fire");
-	assert.equal(transition({ state: "firing", last_notified: t0 }, true, t0 + 3600e3, null), "none");
-	assert.equal(transition({ state: "firing", last_notified: t0 }, true, t0 + 24 * 3600e3, null), "notify_reminder");
-	assert.equal(transition({ state: "firing", last_notified: t0 }, false, t0 + 60e3, null), "notify_resolve");
-	assert.equal(transition({ state: "ok", last_notified: t0 }, false, t0 + 60e3, null), "none");
+	const told = (state: string, last_notified: number | null) => ({ state, told: state, last_notified });
+	assert.equal(transition(told("ok", null), true, t0, null), "notify_fire");
+	assert.equal(transition(told("firing", t0), true, t0 + 3600e3, null), "none");
+	assert.equal(transition(told("firing", t0), true, t0 + 24 * 3600e3, null), "notify_reminder");
+	assert.equal(transition(told("firing", t0), false, t0 + 60e3, null), "notify_resolve");
+	assert.equal(transition(told("ok", t0), false, t0 + 60e3, null), "none");
 	// Muted while it started: nothing was said, so the first check after the mute says it.
-	assert.equal(transition({ state: "firing", last_notified: null }, true, t0, null), "notify_reminder");
+	assert.equal(transition({ state: "firing", told: "ok", last_notified: null }, true, t0, null), "notify_reminder");
+	// Got better while muted after its firing was told: the first check after the mute says it is over.
+	assert.equal(
+		transition({ state: "ok", told: "firing", last_notified: t0 }, false, t0 + 3600e3, null),
+		"notify_resolve",
+	);
+	// Muted through both its firing and its end: nothing to take back.
+	assert.equal(transition({ state: "ok", told: "ok", last_notified: null }, false, t0, null), "none");
 });
 
 test("a daily alert reminds at its first check of each new daily period, whatever the time of that check", () => {
@@ -73,7 +81,7 @@ test("a daily alert reminds at its first check of each new daily period, whateve
 	const at = (iso: string) => Date.parse(iso);
 	const period = (iso: string) => at(`${iso.slice(0, 10)}T01:00Z`);
 	const step = (last: string, now: string) =>
-		transition({ state: "firing", last_notified: at(last) }, true, at(now), period(now));
+		transition({ state: "firing", told: "firing", last_notified: at(last) }, true, at(now), period(now));
 	// Told at 01:20; the next day's check comes earlier, at 01:05, under 24 hours later: still a new day's reminder.
 	assert.equal(step("2026-12-03T01:20Z", "2026-12-04T01:05Z"), "notify_reminder");
 	// And the day after, at 01:10.
@@ -82,7 +90,12 @@ test("a daily alert reminds at its first check of each new daily period, whateve
 	assert.equal(step("2026-12-04T01:05Z", "2026-12-04T09:00Z"), "none");
 	// A fast alert keeps 24 hours between reminders.
 	assert.equal(
-		transition({ state: "firing", last_notified: at("2026-12-03T01:20Z") }, true, at("2026-12-04T01:05Z"), null),
+		transition(
+			{ state: "firing", told: "firing", last_notified: at("2026-12-03T01:20Z") },
+			true,
+			at("2026-12-04T01:05Z"),
+			null,
+		),
 		"none",
 	);
 });
@@ -685,6 +698,45 @@ test("muted alerts evaluate but don't notify", async (t) => {
 	const sent = JSON.parse(calls[0].body) as { text: string; url: string; game: string };
 	assert.match(sent.text, /^No events for 7 hours/);
 	assert.equal(sent.game, id);
+});
+
+test("an alert that got better while muted says Back to normal once the mute ends, if its firing was told", async (t) => {
+	const calls = posted(t);
+	const now = Math.floor(Date.now() / (5 * MINUTE)) * 5 * MINUTE;
+	const id = await scratchGame(t, "Quiet then muted");
+	await append(env.DB, id, [event("r1", now - 7 * HOUR)]);
+	const ch = await hook("Resolve hook", "https://hooks.example.com/resolve");
+	const made = async (name: string) =>
+		(
+			await api<{ id: string }>(`/games/${id}/alerts`, {
+				method: "POST",
+				body: { name, rule: { kind: "quiet", hours: 6 }, channels: [ch] },
+			})
+		).body.id;
+	const told = await made("Told");
+	const silent = await made("Never told");
+	const mute = (alert: string, hours: number) =>
+		api(`/games/${id}/alerts/${alert}/mute`, { method: "POST", body: { hours } });
+	// A run checks one of these at a time (its budget): two ticks check both.
+	const ticks = async (from: number) => {
+		await runDue(env, from, "alerts-fast");
+		await runDue(env, from + 5 * MINUTE, "alerts-fast");
+		return calls.splice(0).map((c) => c.event);
+	};
+	// "Never told" is muted before it fires: nobody hears of the firing.
+	await mute(silent, 24);
+	assert.deepEqual(await ticks(now), ["alert.firing"]);
+	assert.deepEqual([(await alertRow(id, told)).state, (await alertRow(id, silent)).state], ["firing", "firing"]);
+	// Both muted, and the game sends again: both are back to normal, and nobody is told yet.
+	await mute(told, 24);
+	await append(env.DB, id, [event("r1", now + 11 * MINUTE)]);
+	assert.deepEqual(await ticks(now + 15 * MINUTE), []);
+	assert.deepEqual([(await alertRow(id, told)).state, (await alertRow(id, silent)).state], ["ok", "ok"]);
+	// The mutes end: the one whose firing was told says it is over; the other has nothing to take back.
+	await mute(told, 0);
+	await mute(silent, 0);
+	assert.deepEqual(await ticks(now + 25 * MINUTE), ["alert.resolved"]);
+	assert.deepEqual(await ticks(now + 35 * MINUTE), [], "said once");
 });
 
 test("alerts-daily stays due with more when more alerts are due than fit a run", async (t) => {

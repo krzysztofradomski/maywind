@@ -363,7 +363,7 @@ Metric rules (`threshold`, `change`, `anomaly`) take any metric that is one numb
 
 **Whose it is.** An alert is checked only while the member who set it up (or last edited it) can still analyse the game, and an alert set up with the admin token only while the deployment has one. Otherwise nothing is checked or sent and the alert says why: edit it to make it yours, or delete it. Alerts are set up while signed in (or with the admin token), not with an API token.
 
-**Mute.** A muted alert is still checked (its state and last sentence stay current) and tells no one, for 1 to 168 hours (the admin's button mutes for 24; send 0 hours to the API to unmute). A firing hidden by a mute is not lost: the first check after the mute ends counts as a reminder. **Check now** shows what the rule sees at this moment and changes and sends nothing.
+**Mute.** A muted alert is still checked (its state and last sentence stay current) and tells no one, for 1 to 168 hours (the admin's button mutes for 24; send 0 hours to the API to unmute). A firing hidden by a mute is not lost: the first check after the mute ends counts as a reminder. Nor is an end: an alert whose firing was told and that got better while muted says "Back to normal" at the first check after the mute. **Check now** shows what the rule sees at this moment and changes and sends nothing.
 
 ### Reports
 

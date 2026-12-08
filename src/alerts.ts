@@ -174,18 +174,21 @@ export function checkAlertRule(rule: unknown): AlertRule {
 
 // --- when to notify
 
-/** What a check means for the people the alert tells: the first check that fires is news, the first that doesn't
- *  after one that did says it is over, and while it keeps firing there is a reminder (and so is the first check after
- *  a mute that hid the news). A daily alert reminds at its first check in each daily period after the one it last
- *  told in (`dailyPeriod` is when the current one started), so at the same check of each day whatever time the job
- *  gets to it; a fast alert (`dailyPeriod` null) reminds 24 hours after it last told. */
+/** What a check means for the people the alert tells, from its state and what they last heard (`told`, which a mute
+ *  can leave behind): the first check that fires is news, and the first that doesn't, once they heard it fire, says
+ *  it is over (also when it got better while muted: at the first check after the mute). While it keeps firing there
+ *  is a reminder, and the first check after a mute that hid the news is one. A daily alert reminds at its first check
+ *  in each daily period after the one it last told in (`dailyPeriod` is when the current one started), so at the same
+ *  check of each day whatever time the job gets to it; a fast alert (`dailyPeriod` null) reminds 24 hours after it
+ *  last told. */
 export function transition(
-	prev: { state: string; last_notified: number | null },
+	prev: { state: string; told: string; last_notified: number | null },
 	firing: boolean,
 	now: number,
 	dailyPeriod: number | null,
 ): "notify_fire" | "notify_reminder" | "notify_resolve" | "none" {
-	if (!firing) return prev.state === "firing" ? "notify_resolve" : "none";
+	if (!firing) return prev.told === "firing" ? "notify_resolve" : "none";
+	if (prev.told !== "firing") return prev.state === "firing" ? "notify_reminder" : "notify_fire";
 	if (prev.state !== "firing") return "notify_fire";
 	if (prev.last_notified === null) return "notify_reminder";
 	const remind = dailyPeriod === null ? now - prev.last_notified >= DAY : prev.last_notified < dailyPeriod;
@@ -659,7 +662,8 @@ export async function update(c: RouteCtx) {
 	const { meta } = await c.env.DB.prepare(
 		`UPDATE alerts SET name = ?3, channels = ?5, origin = ?7, created_by = ?8,
 			state = CASE WHEN rule = ?4 THEN state ELSE 'ok' END, since = CASE WHEN rule = ?4 THEN since END,
-			last_notified = CASE WHEN rule = ?4 THEN last_notified END, last_checked = CASE WHEN rule = ?4 THEN last_checked END,
+			last_notified = CASE WHEN rule = ?4 THEN last_notified END, told = CASE WHEN rule = ?4 THEN told ELSE 'ok' END,
+			last_checked = CASE WHEN rule = ?4 THEN last_checked END,
 			last_value = CASE WHEN rule = ?4 THEN last_value END, last_sentence = CASE WHEN rule = ?4 THEN last_sentence END,
 			memo = CASE WHEN rule = ?4 THEN memo END, rule = ?4, cadence = ?6
 		WHERE project_id = ?1 AND id = ?2`,

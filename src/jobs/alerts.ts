@@ -19,6 +19,7 @@ type Due = MakerRow & {
 	state: string;
 	since: number | null;
 	last_notified: number | null;
+	told: string;
 	muted_until: number | null;
 	memo: string | null;
 	origin: string;
@@ -51,7 +52,7 @@ export async function runAlerts(
 	// lead with project_id, so this read walks the alerts due in order and stops at the limit, never the whole table.
 	// (NULL sorts first, so the never-checked come first.)
 	const { results } = await env.DB.prepare(
-		`SELECT a.project_id, a.id, a.name, a.rule, a.state, a.since, a.last_notified, a.muted_until, a.memo, a.origin, a.created_by,
+		`SELECT a.project_id, a.id, a.name, a.rule, a.state, a.since, a.last_notified, a.told, a.muted_until, a.memo, a.origin, a.created_by,
 			p.name AS game_name, s.name AS segment_name, s.def AS segment_def, ${MAKER_COLUMNS}, ${channelRowsOf()}
 		FROM alerts AS a JOIN projects AS p ON p.id = a.project_id ${makerJoin("a")}
 		LEFT JOIN segments AS s ON s.project_id = a.project_id AND s.id = json_extract(a.rule, '$.segment')
@@ -156,13 +157,13 @@ async function checkOne(
 	const step = transition(row, seen.firing, now, dailyPeriod);
 	const muted = row.muted_until !== null && row.muted_until > now;
 	const tell = step !== "none" && !muted;
-	// A first firing hidden by a mute leaves last_notified empty, so the first check after the mute is a reminder.
-	const lastNotified = tell ? now : step === "notify_fire" ? null : row.last_notified;
+	// What a mute hides stays untold (told and last_notified unchanged), so the first check after it says it.
 	await record(
-		"state = ?, since = ?, last_notified = ?, last_value = ?, last_sentence = ?, memo = ?",
+		"state = ?, since = ?, last_notified = ?, told = ?, last_value = ?, last_sentence = ?, memo = ?",
 		seen.firing ? "firing" : "ok",
 		seen.firing ? (row.state === "firing" ? row.since : now) : null,
-		lastNotified,
+		tell ? now : row.last_notified,
+		tell ? (seen.firing ? "firing" : "ok") : row.told,
 		seen.value,
 		seen.sentence,
 		seen.memo ?? row.memo,
