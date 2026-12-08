@@ -3,7 +3,8 @@
 //   eraseProject   removes a project everywhere     setUpGame     creates one
 //
 // Reading. Each query sees pre-filtered views of ONE project:
-//   ev      = its events          inst    = its installs (first-seen day, platform, runtime, version, country)
+//   ev      = its events, each with its rid (the row's id, which grows as events are written: src/export.ts pages by it)
+//   inst    = its installs (first-seen day, platform, runtime, version, country)
 //   asg     = its A/B assignments project = its row     health  = its integration health (day, reason, n, sample)
 //   mem     = which saved segments each install is in (refreshed daily)
 // and may not name the real tables, so a query cannot read another tenant's rows even if it forgets a WHERE.
@@ -11,7 +12,7 @@
 // counts them and two helpers can't claim the same one. A name with no value is an error; a value nobody names is ignored.
 
 const SCOPE = [
-	"ev AS (SELECT * FROM events WHERE project_id = ?1)",
+	"ev AS (SELECT rowid AS rid, * FROM events WHERE project_id = ?1)",
 	"inst AS (SELECT * FROM install_log WHERE project_id = ?1)",
 	"asg AS (SELECT * FROM assignments WHERE project_id = ?1)",
 	"project AS (SELECT * FROM projects WHERE id = ?1)",

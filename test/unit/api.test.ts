@@ -8,6 +8,7 @@ import type { Dashboard } from "../../admin/src/lib.ts";
 import { hashPassword, userSession } from "../../src/auth.ts";
 import type { Experiment } from "../../src/config.ts";
 import { append, type EventRow } from "../../src/db.ts";
+import type { RawEvent } from "../../src/export.ts";
 import { putSetting } from "../../src/jobs.ts";
 import { SHARE_REQUESTS } from "../../src/limit.ts";
 import {
@@ -24,6 +25,7 @@ import {
 	type Refusal,
 	type Rpc,
 	send,
+	today,
 	useWorker,
 } from "../worker.ts";
 
@@ -2012,4 +2014,83 @@ test("testing a webhook channel posts a signed test message that links to the ad
 	const sent = JSON.parse(bodies[0]) as { event: string; url: string };
 	assert.equal(sent.event, "test");
 	assert.equal(sent.url, "http://x/#/settings");
+});
+
+// --- raw events out
+
+type EventPage = { events: RawEvent[]; next: number | null };
+type InstallPage = { installs: { install: string }[]; next: string | null };
+
+test("raw events page as JSON over a range of days, and installs by id", async () => {
+	await post(batch({ install: "raw-install-1" }, { type: "design", name: "raw-tap" }));
+	const page = await api<EventPage>(`/games/A/events?from=${today}&to=${today}&types=design&limit=1`);
+	assert.equal(page.status, 200);
+	// A page reads one of the game's events here, so it holds that one or none (the game's first today is a level).
+	assert.deepEqual(page.body.events, []);
+	assert.equal(typeof page.body.next, "number");
+	let after = page.body.next;
+	const seen: RawEvent[] = [];
+	while (after !== null) {
+		const more = await api<EventPage>(`/games/A/events?from=${today}&to=${today}&types=design&after=${after}`);
+		assert.equal(more.status, 200);
+		seen.push(...more.body.events);
+		after = more.body.next;
+	}
+	assert.ok(seen.some((e) => e.install === "raw-install-1" && e.name === "raw-tap"));
+	assert.ok(!seen.some((e) => e.name === "b-secret"), "another game's events never");
+	const installs = await api<InstallPage>("/games/A/installs?limit=10000");
+	assert.equal(installs.status, 200);
+	assert.equal(installs.body.next, null);
+	assert.ok(installs.body.installs.some((i) => i.install === "raw-install-1"));
+	assert.ok(!installs.body.installs.some((i) => i.install === "install-000b"));
+});
+
+test("raw events answer 400 for a missing or bad range, an unknown type, a bad cursor or limit", async () => {
+	const day = "2026-11-01";
+	for (const [query, error] of [
+		["", /from and to/],
+		[`from=${day}`, /from and to/],
+		[`to=${day}`, /from and to/],
+		["from=2026-11-02&to=2026-11-01", /from and to/],
+		["from=2026-02-30&to=2026-03-01", /from and to/],
+		["from=2026-01-01&to=2026-04-04", /92 days/],
+		[`from=${day}&to=${day}&types=design,bogus`, /types/],
+		[`from=${day}&to=${day}&after=-1`, /after/],
+		[`from=${day}&to=${day}&after=1.5`, /after/],
+		[`from=${day}&to=${day}&after=x`, /after/],
+		[`from=${day}&to=${day}&limit=0`, /limit/],
+		[`from=${day}&to=${day}&limit=10001`, /limit/],
+		[`from=${day}&to=${day}&limit=ten`, /limit/],
+	] as const) {
+		const res = await api<Refusal>(`/games/A/events?${query}`);
+		assert.equal(res.status, 400, query);
+		assert.match(res.body.error, error, query);
+	}
+	// 92 days apart is the longest range.
+	assert.equal((await api("/games/A/events?from=2026-01-01&to=2026-04-03")).status, 200);
+	for (const [query, error] of [
+		["limit=0", /limit/],
+		["limit=10001", /limit/],
+		[`after=${"x".repeat(201)}`, /after/],
+	] as const) {
+		const res = await api<Refusal>(`/games/A/installs?${query}`);
+		assert.equal(res.status, 400, query);
+		assert.match(res.body.error, error, query);
+	}
+});
+
+test("viewer can't page raw events, nor can a share link", async () => {
+	const token = "mw_raw_viewer_secret";
+	await env.DB.prepare(
+		"INSERT INTO api_tokens (id, hash, name, role, games, write, created_at) VALUES ('raw_viewer', ?, 'v', 'viewer', '[\"A\"]', 0, 0)",
+	)
+		.bind(await hashOf(token))
+		.run();
+	const s = await shared("A", "raw_share", [{ metric: "dau" }]);
+	for (const path of [`/games/A/events?from=${today}&to=${today}`, "/games/A/installs"]) {
+		const viewer = await api<Refusal>(path, { token });
+		assert.equal(viewer.status, 403, path);
+		assert.equal(viewer.body.error, "Your role can't do that.");
+		assert.equal((await asShare(s.token, path)).status, 403, path);
+	}
 });

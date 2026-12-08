@@ -180,3 +180,40 @@ test("no statement the 5-minute jobs or the public status page run reads a growi
 			if (!(table in SMALL)) problems.push(`${table}: ${sql.replace(/\s+/g, " ").slice(0, 300)}`);
 	assert.deepEqual(problems, []);
 });
+
+// Paging raw events isn't a job, but a download runs it once per page, thousands of times for a big game: each page
+// must seek to its cursor, not read the range (or the game) again.
+test("a raw events page seeks by rid and an installs page by id, without reading the range again", async () => {
+	const game = (await api<Created>("/games", { method: "POST", body: { name: "Paged" } })).body.id;
+	const day = new Date().toISOString().slice(0, 10);
+	await append(env.DB, game, [event("q1", Date.now()), event("q2", Date.now())]);
+	const recorded = recording();
+	for (const path of [
+		`/games/${game}/events?from=${day}&to=${day}&limit=1`,
+		`/games/${game}/events?from=${day}&to=${day}&types=progress,error&after=1&limit=1`,
+		`/games/${game}/installs?limit=1`,
+		`/games/${game}/installs?after=q1&limit=1`,
+	]) {
+		const res = await handle(
+			new Request(`http://x/api${path}`, { headers: { authorization: "Bearer s3cret" } }),
+			recorded.env,
+		);
+		assert.equal(res.status, 200, path);
+	}
+	const pages = [...recorded.sql].filter((s) => /\bwin\b|FROM inst\b/.test(s));
+	// The two installs pages are one statement with other values.
+	assert.equal(pages.length, 3, pages.join("\n"));
+	for (const sql of pages) {
+		assert.deepEqual(scans(sql), [], sql);
+		const plan = (schema.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[]).map((r) => r.detail);
+		assert.ok(!plan.some((d) => /TEMP B-TREE/.test(d)), `sorted again: ${plan.join(" | ")}`);
+		assert.ok(
+			plan.some((d) =>
+				/SEARCH (events USING COVERING INDEX events_in_order \(project_id=\? AND rowid>\?\)|install_log USING PRIMARY KEY \(project_id=\? AND install_id>\?\))/.test(
+					d,
+				),
+			),
+			plan.join(" | "),
+		);
+	}
+});

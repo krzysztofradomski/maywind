@@ -15,6 +15,7 @@ import {
 import { eraseProject, listProjects, projectQuery, randomHex, renameProject, setUpGame } from "./db.ts";
 import { DEMO_ID, DEMO_PARTS, seedDemo, simulateLive } from "./demo.ts";
 import { changeStatus, type ErrorStatus, errorDetail, isStatus, listErrors, readChange, STATUSES } from "./errors.ts";
+import { eventPage, eventQuery, installPage, installQuery } from "./export.ts";
 import { HttpError, SIGN_IN_OFF } from "./http.ts";
 import { allowed, clientAddress, SIGN_IN } from "./limit.ts";
 import {
@@ -718,6 +719,16 @@ export async function metric(c: RouteCtx): Promise<Response> {
 			c.params.metric,
 		),
 	);
+}
+
+// --- raw events out (src/export.ts)
+
+export async function rawEvents(c: RouteCtx): Promise<Response> {
+	return json(await eventPage(c.env.DB, c.params.game, eventQuery(c.url.searchParams)));
+}
+
+export async function rawInstalls(c: RouteCtx): Promise<Response> {
+	return json(await installPage(c.env.DB, c.params.game, installQuery(c.url.searchParams)));
 }
 
 export async function gameLive(c: RouteCtx): Promise<Response> {

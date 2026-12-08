@@ -1,10 +1,11 @@
 // One table names every API route and the action needed before its handler runs.
-import { NAME } from "../sdk/wire.ts";
+import { EVENT_TYPES, NAME } from "../sdk/wire.ts";
 import * as alerts from "./alerts.ts";
 import * as api from "./api.ts";
 import { audit, listAudit } from "./audit.ts";
 import { type Action, authenticate, authenticateShare, can, type Principal, SHARE_HEADER, seesGame } from "./auth.ts";
 import { getProject, type Project } from "./db.ts";
+import { MAX_PAGE, MAX_RANGE_DAYS, PAGE } from "./export-files.ts";
 import { ERROR_ID } from "./fingerprint.ts";
 import { HttpError } from "./http.ts";
 import { JOBS, listJobs, runDue } from "./jobs.ts";
@@ -798,6 +799,33 @@ export const ROUTES: Route[] = [
 		need: "read",
 		summary: "Read live events.",
 		handler: (c) => api.gameLive(c),
+	},
+	{
+		method: "GET",
+		path: "/games/:game/events",
+		query: {
+			from: "First day, YYYY-MM-DD (UTC, the day of the event's own time). Required.",
+			to: `Last day, YYYY-MM-DD. Required; at most ${MAX_RANGE_DAYS} days after from. Send the same range with every page.`,
+			types: `Only these event types, comma-separated: ${EVENT_TYPES.join(", ")}. Left out, every type.`,
+			after: "The previous page's next; 0 or left out for the first page.",
+			limit: `How many of the game's events one page reads, 1 to ${MAX_PAGE}; defaults to ${PAGE}. A page holds the ones in the range and types, so it can hold fewer, even none, while next is set.`,
+		},
+		need: "analyse",
+		summary:
+			"Read a game's raw events, a page at a time in the order they arrived: { events, next }. Ask again with after=next until next is null. An event that arrives while you page through a range comes once, on a later page.",
+		handler: (c) => api.rawEvents(c),
+	},
+	{
+		method: "GET",
+		path: "/games/:game/installs",
+		query: {
+			after: "The previous page's next (an install id); left out for the first page.",
+			limit: `Installs per page, 1 to ${MAX_PAGE}; defaults to ${PAGE}.`,
+		},
+		need: "analyse",
+		summary:
+			"Read a game's installs by install id, a page at a time: { installs, next }, each with its first day, platform, runtime, version and country. Ask again with after=next until next is null.",
+		handler: (c) => api.rawInstalls(c),
 	},
 	{
 		method: "GET",

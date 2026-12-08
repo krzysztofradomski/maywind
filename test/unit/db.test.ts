@@ -52,6 +52,21 @@ test("projectQuery only sees the given project's rows", async () => {
 	assert.equal(p.id, "A");
 });
 
+test("each event in ev carries its rid, which grows with every event written", async () => {
+	await post(batch({ install: "rid-install-1" }));
+	await post(batch({ install: "rid-install-2" }));
+	const rows = await projectQuery<{ rid: number; install_id: string }>(
+		env.DB,
+		"A",
+		"SELECT rid, install_id FROM ev WHERE install_id IN ('rid-install-1', 'rid-install-2') ORDER BY rid",
+	);
+	assert.deepEqual(
+		rows.map((r) => r.install_id),
+		["rid-install-1", "rid-install-2"],
+	);
+	assert.ok(Number.isInteger(rows[0].rid) && rows[1].rid > rows[0].rid);
+});
+
 for (const table of [
 	"users",
 	"audit",

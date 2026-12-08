@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "preact/hooks";
 import "./styles.css";
 import { METRICS } from "../../src/catalogue.ts";
 import { AlertsPage } from "./alerts.tsx";
+import { DataPage } from "./data.tsx";
 import { ErrorsPage } from "./errors.tsx";
 import { ExplorePage } from "./explore.tsx";
 import { FunnelsPage } from "./funnels.tsx";
@@ -237,6 +238,7 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 							? [
 									{ label: "Alerts", hint: "Page", run: () => go(g("alerts")) },
 									{ label: "Reports", hint: "Page", run: () => go(g("reports")) },
+									{ label: "Data", hint: "Page", run: () => go(g("data")) },
 								]
 							: []),
 						...(!tune
@@ -344,6 +346,8 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 			<AlertsPage />
 		) : page === "reports" && analyse ? (
 			<ReportsPage />
+		) : page === "data" && analyse ? (
+			<DataPage />
 		) : page === "config" && tune ? (
 			<ConfigPage />
 		) : page === "tests" && tune ? (
@@ -459,6 +463,11 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 											</>
 										)}
 										<div class="navgroup">Game</div>
+										{analyse && (
+											<Nav to="data" icon="download">
+												Data
+											</Nav>
+										)}
 										<Nav to="setup" icon="gear">
 											Setup
 										</Nav>

@@ -24,3 +24,6 @@ CREATE TABLE events (
 CREATE INDEX events_by_day ON events (project_id, day, install_id);
 CREATE INDEX events_by_name ON events (project_id, type, name);
 CREATE INDEX events_by_session ON events (project_id, session_id, ts);
+-- A game's events in the order they were written (an index holds the rowid after its columns): raw events are paged
+-- by rowid from a cursor, so each page seeks to it instead of reading its range again.
+CREATE INDEX events_in_order ON events (project_id);

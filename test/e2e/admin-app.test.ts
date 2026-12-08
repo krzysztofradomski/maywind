@@ -23,6 +23,7 @@ import type { Experiment } from "../../src/config.ts";
 import { type Assignment, append, type EventRow } from "../../src/db.ts";
 import { DEMO_PARTS } from "../../src/demo.ts";
 import type { Plan } from "../../src/explain.ts";
+import type { RawEvent } from "../../src/export.ts";
 import type { HistogramResult, Insight, SeriesResult, Summary } from "../../src/metrics.ts";
 import { EVENTS_RATE, MAX_AGE_MS, MAX_SKEW_MS, NAME_MAX, REFUSAL_REASONS } from "../../src/refusals.ts";
 import type { Audience, ConfigRule } from "../../src/resolve.ts";
@@ -414,7 +415,7 @@ test("an owner invites an editor limited to one game, who signs in and sees only
 	assert.match(text($(".account")), /Limited editor.*editor/);
 });
 
-test("a viewer sees no Config, A/B tests, Team or Audit in the navigation", async () => {
+test("a viewer sees no Config, A/B tests, Data, Team or Audit in the navigation", async () => {
 	const { link } = await server<{ link: string }>("/api/users", {
 		method: "POST",
 		body: { email: "viewer@example.com", name: "Reader", role: "viewer", games: ["demo"] },
@@ -425,7 +426,7 @@ test("a viewer sees no Config, A/B tests, Team or Audit in the navigation", asyn
 	await until(() => location.hash === "#/" && $(".shell"), "signed in at the games list");
 	location.hash = "#/g/demo/overview";
 	await loaded("Daily active installs");
-	for (const label of ["Remote config", "A/B tests", "Alerts", "Reports", "Team", "Audit", "Settings"])
+	for (const label of ["Remote config", "A/B tests", "Alerts", "Reports", "Data", "Team", "Audit", "Settings"])
 		assert.equal(control(label, $(".side")), undefined, label);
 	assert.ok(control("Tokens", $(".side")));
 	location.hash = "#/g/demo/setup";
@@ -435,7 +436,7 @@ test("a viewer sees no Config, A/B tests, Team or Audit in the navigation", asyn
 	win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }));
 	const palette = await until(() => $(".palette"), "the command palette");
 	const offered = $$("[role=option]", palette).map(text);
-	for (const label of ["Remote config", "A/B tests", "Team", "Audit"])
+	for (const label of ["Remote config", "A/B tests", "Data", "Team", "Audit"])
 		assert.ok(!offered.some((option) => option.startsWith(label)), label);
 	assert.ok(offered.includes("Set up the SDKGame"));
 	await type("Go to a dashboard, a game, a metric…", "Tokens", palette);
@@ -593,6 +594,126 @@ test("an alert is added with only its kind's fields, checked now, edited, muted 
 	await until(() => /No alerts yet/.test(text(list())), "the alert gone");
 	assert.ok(lastRequest("DELETE /api/games/demo/alerts/"));
 	await server(`/api/channels/${hook.id}`, { method: "DELETE" });
+});
+
+// --- raw data out
+
+type EventPage = { events: RawEvent[]; next: number | null };
+// What the Worker has for a range, page by page, as the admin token holder: what a download must hold.
+async function eventsOf(game: string, from: string, to: string, types = "") {
+	const all: RawEvent[] = [];
+	let after = 0;
+	for (;;) {
+		const page = await server<EventPage>(
+			`/api/games/${game}/events?from=${from}&to=${to}&types=${types}&limit=10000&after=${after}`,
+		);
+		all.push(...page.events);
+		if (page.next === null) return all;
+		after = page.next;
+	}
+}
+
+test("the Data page downloads a range of events as CSV, page by page, when the browser has no save picker", async (t) => {
+	const day = addDays(today, -1);
+	// An error message is free text, so it can start like a formula.
+	const sent = await ingest("pk_demo", "data-csv-install", [
+		{ type: "error", name: "=HYPERLINK(1)", ts: Date.parse(`${day}T10:00:00Z`) },
+	]);
+	assert.ok(sent.ok, `${sent.status}`);
+	const blobs = downloadedFiles(t);
+	await open("#/g/demo/overview");
+	await click("Data", $(".side"));
+	await until(() => field("From"), "the form");
+	await settled();
+	await type("From", day);
+	await type("To", day);
+	await click("Download");
+	await until(() => /Saved/.test(text($("[role=status]"))), "the download to finish");
+	assert.deepEqual(downloads, [`demo-events-${day}-to-${day}.csv`]);
+	const lines = (await blobs[0].text()).split("\r\n");
+	assert.equal(
+		lines[0],
+		"rid,install,session,platform,runtime,version,country,type,name,status,value,item,currency,fields,detail,ts,day",
+	);
+	const expected = await eventsOf("demo", day, day);
+	assert.ok(expected.length > 0);
+	assert.equal(lines.length, expected.length + 2, "a header, a line per event and the last line's end");
+	assert.ok(
+		lines.some((l) => l.includes("'=HYPERLINK(1)")),
+		"a formula is neutralised",
+	);
+	assert.match(text($("[role=status]")), new RegExp(`Saved ${expected.length.toLocaleString()} events`));
+	const asked = requests.filter((r) => r.startsWith(`GET /api/games/demo/events?from=${day}&to=${day}&limit=10000`));
+	assert.ok(asked.length > 1, `${asked.length} pages`);
+	assert.ok(!asked[0].includes("after="), "the first page starts at the range");
+	assert.ok(
+		asked.slice(1).every((r) => /&after=\d+$/.test(r)),
+		"each next page from the last one's next",
+	);
+});
+
+test("the Data page writes NDJSON of the chosen types through the save picker, and Cancel stops a download", async () => {
+	const day = addDays(today, -2);
+	await open("#/g/demo/data");
+	await until(() => field("From"), "the form");
+	await settled();
+	// A save picker whose file takes what is written, and can be held mid-write.
+	let hold: Promise<void> | null = null;
+	let release = () => {};
+	const file = { name: "", chunks: [] as string[], closed: false, aborted: false };
+	Object.assign(win, {
+		showSaveFilePicker: async (o: { suggestedName: string }) => {
+			file.name = o.suggestedName;
+			return {
+				createWritable: async () => ({
+					write: async (chunk: string) => {
+						file.chunks.push(chunk);
+						if (hold) await hold;
+					},
+					close: async () => {
+						file.closed = true;
+					},
+					abort: async () => {
+						file.aborted = true;
+					},
+				}),
+			};
+		},
+	});
+	await type("From", day);
+	await type("To", day);
+	await type("Format", "ndjson");
+	for (const kind of ["session_start", "session_end", "progress", "design", "business", "resource", "ad", "perf"])
+		(await until(() => field(kind), kind)).click();
+	await tick();
+	assert.ok(field("error")?.checked, "only errors left");
+
+	hold = new Promise((r) => {
+		release = r;
+	});
+	await click("Download");
+	await until(() => file.chunks.length, "the first page written");
+	await click("Cancel");
+	release();
+	await until(() => /Cancelled/.test(text($("[role=status]"))), "the download cancelled");
+	assert.deepEqual([file.aborted, file.closed], [true, false]);
+
+	hold = null;
+	file.chunks = [];
+	file.aborted = false;
+	await click("Download");
+	await until(() => /Saved/.test(text($("[role=status]"))), "the download to finish");
+	assert.equal(file.name, `demo-events-${day}-to-${day}.ndjson`);
+	assert.deepEqual([file.aborted, file.closed], [false, true]);
+	const rows = file.chunks
+		.join("")
+		.split("\n")
+		.filter(Boolean)
+		.map((l) => JSON.parse(l) as RawEvent);
+	const expected = await eventsOf("demo", day, day, "error");
+	assert.ok(expected.length > 0);
+	assert.deepEqual(rows, expected);
+	assert.ok(lastRequest(`GET /api/games/demo/events?from=${day}&to=${day}&types=error&limit=10000`));
 });
 
 // --- reports

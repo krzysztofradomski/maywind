@@ -478,6 +478,8 @@ The jobs: `status` (every 5 minutes), `alerts-fast` (every 5 minutes), `alerts-d
 | `admin/src/alerts.tsx`                      | The Alerts page: a game's alerts with their state, a form per kind, check now, mute and delete                                                                                 |
 | `src/reports.ts`, `src/jobs/reports.ts`     | Scheduled reports: a game's or the portfolio's figures, findings, experiments and errors as plain HTML and text, sent by a job as the member who set them up                   |
 | `admin/src/reports.tsx`                     | The Reports page (a game's, and the portfolio's from the Portfolio page): schedule, content, channels, a sandboxed preview, send now                                           |
+| `src/export.ts`, `src/export-files.ts`      | Raw events out: a game's events a page at a time by `rid` over a range of days, its installs by id, and the CSV and NDJSON files                                               |
+| `admin/src/data.tsx`                        | The Data page: a range, types and format, then Download pages through the raw events API into a file (the save picker, or a Blob)                                              |
 | `src/limit.ts`                              | Rate limits: Cloudflare's bindings, or a counter per isolate where there are none (celld)                                                                                      |
 | `src/mcp.ts`                                | The MCP server: an adapter over the same metric engine the admin uses                                                                                                          |
 | `src/demo.ts`                               | The demo game generator                                                                                                                                                        |
@@ -507,11 +509,12 @@ Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm r
 | `saved.test.ts`                                 | Saved segments and funnels: stored checked, per game only, refused with a fix                                                     |
 | `members.test.ts`                               | Daily segment membership: active installs only, read back by GET /v1/c, nobody in a deleted segment                               |
 | `notify.test.ts`                                | Channels: Email Service's refusals turned into fixes, refused webhook addresses, signed bodies, escaped game text                 |
-| `plans.test.ts`                                 | No statement the 5-minute jobs or the public status page run reads a growing table whole (SQLite's query plans)                   |
+| `plans.test.ts`                                 | No statement the 5-minute jobs, the status page or a raw events page run reads a growing table whole (SQLite's query plans)       |
 | `jobs.test.ts`                                  | The job runner (due times, the lease, the tick's query budget, the rotation, one game per tick) and the daily experiment review   |
 | `alerts.test.ts`                                | Alerts: every kind's sentence and its D1 queries, refused rules, the routes, notify once, remind, resolve, mute                   |
 | `reports.test.ts`                               | Reports: what they say, escaped game text, erased games, the queries a report costs, once per slot, lost access, the routes       |
 | `errors.test.ts`                                | Error statuses: a status change read and cleaned, statuses per game, regressions                                                  |
+| `export.test.ts`                                | Raw events out: every event of a range once while more arrive, short pages for sparse ranges, installs, CSV and NDJSON            |
 | `wind.test.ts`                                  | The wind field on the admin's Live page: streaks, falls, bursts and breezes                                                       |
 | `config.test.ts`                                | Remote config and A/B tests                                                                                                       |
 | `api.test.ts`, `mcp.test.ts`                    | The admin API and sign-in; the MCP server                                                                                         |
