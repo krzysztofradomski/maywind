@@ -662,7 +662,7 @@ test("the registry: the status heartbeat, the alert jobs, the segment membership
 			["experiment-review", 1440, 4, 19, 3],
 			["reports", 5, undefined, 23, 6],
 			["prune", 1440, 3, 20, 0],
-			["export", 1440, 2, 18, 10],
+			["export", 1440, 2, 19, 10],
 			["fx", 1440, 16.5, 2, 1],
 		],
 	);
@@ -875,7 +875,7 @@ test("POST /api/jobs/run needs manage_team", async () => {
 			["experiment-review", 1440, 4, 19, 3],
 			["reports", 5, null, 23, 6],
 			["prune", 1440, 3, 20, 0],
-			["export", 1440, 2, 18, 10],
+			["export", 1440, 2, 19, 10],
 			["fx", 1440, 16.5, 2, 1],
 		],
 	);
@@ -1241,7 +1241,7 @@ test("an S3 error is stored with its code and fix, the other jobs run, and the n
 		);
 		assert.match(last?.fix ?? "", /permission/);
 		assert.match((await runOf("export")).last_error ?? "", /AccessDenied/);
-		// The next day the job is due again, and with the key fixed it writes that day.
+		// The next day the job is due again, and with the key fixed it finishes the failed day, then that day.
 		denied = false;
 		const next = Date.parse("2031-03-03T02:00Z");
 		await walkTo(game, next);
@@ -1253,11 +1253,14 @@ test("an S3 error is stored with its code and fix, the other jobs run, and the n
 				["export", true],
 			],
 		);
+		const after = (await runDue(env, next + 5 * MINUTE)).find((r) => r.name === "export");
+		assert.equal(after?.ok, true, JSON.stringify(after));
 	});
-	assert.ok(
-		sent.includes(`PUT https://s3.example.com/studio-exports/maywind/${game}/events/2031/03/02-0001.ndjson.gz`),
-		sent.join("\n"),
-	);
+	for (const day of ["01", "02"])
+		assert.ok(
+			sent.includes(`PUT https://s3.example.com/studio-exports/maywind/${game}/events/2031/03/${day}-0001.ndjson.gz`),
+			sent.join("\n"),
+		);
 	const last = await lastRun();
 	assert.deepEqual([last?.day, last?.error, last?.fix], ["2031-03-02", null, null]);
 	const stored = await env.DB.prepare("SELECT key, value FROM settings").all();
@@ -1334,4 +1337,72 @@ test("the last-run record counts every game's files for the day, and keeps a gam
 	await exportGame(env, settings, failing, at);
 	last = await lastRun();
 	assert.deepEqual([last?.day, last?.files, last?.error], [day, 4, null]);
+});
+
+// An R2 binding that keeps each key written (never one twice), and fails the put calls numbered in `failAt`.
+function keptBucket(t: TestContext, failAt: number[] = []) {
+	const keys: string[] = [];
+	let calls = 0;
+	const EXPORTS = {
+		put: async (key: string) => {
+			if (failAt.includes(++calls)) throw new Error("the bucket went away");
+			assert.ok(!keys.includes(key), `${key} written twice`);
+			keys.push(key);
+			return null;
+		},
+		delete: async () => {},
+	};
+	Object.assign(env, { EXPORTS });
+	t.after(() => Reflect.deleteProperty(env, "EXPORTS"));
+	return keys;
+}
+const R2_ON: ExportSettings = { ...S3_ON, target: "r2", endpoint: null, bucket: null, region: null, prefix: "" };
+
+test("a day whose export failed is finished by the next day's run before that day, its parts never overlapping", async (t) => {
+	const game = await newGame("Export retried");
+	const [d1, d2] = ["2031-05-01", "2031-05-02"];
+	await append(env.DB, game, [dayEvent("r1", d1, 0), dayEvent("r1", d1, 1), dayEvent("r1", d1, 2)]);
+	await append(env.DB, game, [dayEvent("r1", d2, 0)]);
+	const settings: ExportSettings = { ...R2_ON, games: [game] };
+	await exportOn(t, settings);
+	// One event a part: the first part of d1 is written, the second fails.
+	const keys = keptBucket(t, [2]);
+	const sizes = { page: 1, part: 1 };
+	await assert.rejects(exportGame(env, settings, game, Date.parse("2031-05-02T02:00Z"), sizes), /went away/);
+	assert.deepEqual(keys, [`${game}/events/2031/05/01-0001.ndjson.gz`]);
+	// The next day's run finishes d1 first, from the part after the last one written, then goes on to d2.
+	const next = Date.parse("2031-05-03T02:00Z");
+	assert.deepEqual(await exportGame(env, settings, game, next, sizes), {
+		outcome: `${d1}: 3 files written, the day is done`,
+		more: true,
+	});
+	assert.equal(await exportGame(env, settings, game, next, sizes), `${d2}: 1 files written, the day is done`);
+	assert.deepEqual(keys, [
+		`${game}/events/2031/05/01-0001.ndjson.gz`,
+		`${game}/events/2031/05/01-0002.ndjson.gz`,
+		`${game}/events/2031/05/01-0003.ndjson.gz`,
+		`${game}/installs/2031/05/01-0001.ndjson.gz`,
+		`${game}/events/2031/05/02-0001.ndjson.gz`,
+	]);
+	assert.equal(await getSetting(env.DB, `export:${game}:${d1}`), null, "d1's cursor is gone with its day");
+});
+
+test("a missing bucket leaves the day to be tried again, and a day more than 7 days back is given up and said so", async (t) => {
+	const game = await newGame("Export given up");
+	const day = "2031-06-01";
+	await append(env.DB, game, [dayEvent("g1", day, 0)]);
+	const settings: ExportSettings = { ...R2_ON, games: [game] };
+	await exportOn(t, settings);
+	// No EXPORTS binding: the day can't be written, but it is remembered.
+	await assert.rejects(exportGame(env, settings, game, Date.parse("2031-06-02T02:00Z")), /EXPORTS/);
+	assert.ok(await getSetting(env.DB, `export:${game}:${day}`), "the day is left to try again");
+	// Nine days on it is too old to try: dropped, and the record says which day was given up.
+	keptBucket(t);
+	const late = Date.parse("2031-06-10T02:00Z");
+	assert.equal(await exportGame(env, settings, game, late), "2031-06-09: 0 files written, the day is done");
+	assert.equal(await getSetting(env.DB, `export:${game}:${day}`), null);
+	const last = await lastRun();
+	assert.deepEqual([last?.game, last?.day], [game, "2031-06-09"]);
+	assert.match(last?.error ?? "", /Gave up on 2031-06-01 after 7 days/);
+	assert.match(last?.fix ?? "", /Data page/);
 });

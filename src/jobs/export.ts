@@ -12,9 +12,10 @@
 // last rid or install id read, the next part's number), and the walker (perGame) brings the next run back to the same
 // game until the day is done. The day's last rid is fixed when it starts, so pages stop there rather than reading the
 // days after it. A failed upload leaves the cursor at the last part written: the next run writes the same part number
-// from the same place, so parts never overlap. A finished day removes its cursor, and with it any older one of that
-// game's that a failure left behind: a day that failed is not tried again (its error is on the last-run record, and
-// the admin's download covers it), the next day is.
+// from the same place, so parts never overlap. A day that failed keeps its cursor, and a game's run finishes its oldest
+// unfinished day before the day after (up to RETRY_DAYS back; yesterday waits behind it with a cursor of "null"). A
+// cursor older than that is given up, and the last-run record says so (the admin's download covers the day). A
+// finished day removes its cursor.
 // ponytail: Workers Free allows 10 ms of CPU per invocation, which gzipping a page of 10,000 events can exceed: a
 // bucket export beyond small games needs Workers Paid. Events that arrive for a day after its export ran stay out.
 
@@ -78,9 +79,12 @@ const PART_EVENTS = 50_000;
 /** The most pages one run reads, and so the most files it writes (a file takes a page at least). */
 export const RUN_PAGES = 10;
 const TIME_MS = 10_000;
-/** D1 queries a game's run spends: exportDay's cursor read, the day's first and last rid, RUN_PAGES pages and the
- *  cursor's write; the last-run record; the walker's write that keeps it on the game. */
-export const WORK_BUDGET = 1 + 1 + RUN_PAGES + 1 + 1 + 1;
+/** How many days back a day whose export didn't finish is tried again; an older one is given up. */
+const RETRY_DAYS = 7;
+/** D1 queries a game's run spends: the batch that finds its oldest unfinished day, exportDay's cursor read, the day's
+ *  first and last rid, RUN_PAGES pages and the cursor's write; the last-run record; the walker's write that keeps it
+ *  on the game. */
+export const WORK_BUDGET = 1 + 1 + 1 + RUN_PAGES + 1 + 1 + 1;
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -143,8 +147,10 @@ export async function exportDay(
 	const timeLeft = () => Date.now() - started < budgetMs;
 	const key = `export:${projectId}:${day}`;
 	const saved = await getSetting(env.DB, key);
-	if (saved === null && !timeLeft()) return { done: false, parts: 0 };
-	let committed: Cursor | "done" = saved === null ? await start(env.DB, projectId, day) : (JSON.parse(saved) as Cursor);
+	// A day queued behind an older one that failed holds "null" until it starts.
+	const resumed = saved === null ? null : (JSON.parse(saved) as Cursor | null);
+	if (resumed === null && !timeLeft()) return { done: false, parts: 0 };
+	let committed: Cursor | "done" = resumed ?? (await start(env.DB, projectId, day));
 	let read = 0;
 	let parts = 0;
 	try {
@@ -282,8 +288,37 @@ async function record(db: D1Database, run: ExportRun) {
 		.run();
 }
 
-/** One game's turn of the export job: yesterday's files, as many as a run may write. `more` while the day isn't
- *  done. An error is recorded with its fix, then thrown for the walker to record. */
+// The day a game's run exports: its oldest unfinished day (one with a cursor) within RETRY_DAYS before `yesterday`, or
+// yesterday. One batch: the cursors of days older than that are removed (given up, and returned to be said so), and
+// when an older day is to be finished first, yesterday is queued behind it (a cursor of "null"), so a day that fails
+// again and again never leaves the days after it unexported.
+async function dayToExport(
+	db: D1Database,
+	game: string,
+	yesterday: string,
+): Promise<{ day: string; givenUp: string[] }> {
+	const prefix = `export:${game}:`;
+	const oldest = `${prefix}${new Date(Date.parse(yesterday) - RETRY_DAYS * DAY).toISOString().slice(0, 10)}`;
+	const last = `${prefix}${yesterday}`;
+	const [gone, , left] = await db.batch<{ key: string }>([
+		db.prepare("DELETE FROM settings WHERE key > ?1 AND key < ?2 RETURNING key").bind(prefix, oldest),
+		db
+			.prepare(
+				"INSERT INTO settings (key, value) SELECT ?1, 'null' WHERE EXISTS (SELECT 1 FROM settings WHERE key >= ?2 AND key < ?1) ON CONFLICT (key) DO NOTHING",
+			)
+			.bind(last, oldest),
+		db.prepare("SELECT key FROM settings WHERE key >= ?1 AND key < ?2 ORDER BY key LIMIT 1").bind(oldest, last),
+	]);
+	const dayOf = (key: string) => key.slice(prefix.length);
+	return {
+		day: left.results[0] ? dayOf(left.results[0].key) : yesterday,
+		givenUp: gone.results.map((r) => dayOf(r.key)),
+	};
+}
+
+/** One game's turn of the export job: its oldest day whose export didn't finish (up to RETRY_DAYS back), then
+ *  yesterday, as many files as a run may write. `more` while a day is left. An error is recorded with its fix, then
+ *  thrown for the walker to record; so are the days given up for being too old. */
 export async function exportGame(
 	env: ExportEnv,
 	s: ExportSettings,
@@ -292,21 +327,31 @@ export async function exportGame(
 	sizes: Sizes = {},
 ): Promise<string | { outcome: string; more: true }> {
 	if (s.games !== "*" && !s.games.includes(game)) return "not selected";
-	const day = exportDayOf(now);
+	const yesterday = exportDayOf(now);
+	let day = yesterday;
+	let givenUp: string[] = [];
 	let files = 0;
+	const gaveUp = () =>
+		givenUp.length ? `Gave up on ${givenUp.join(", ")} after ${RETRY_DAYS} days of trying again.` : null;
 	try {
-		const bucket = exportBucket(env, s);
+		({ day, givenUp } = await dayToExport(env.DB, game, yesterday));
+		// The bucket is checked when there is a file to write, so a day that can't be written keeps its cursor.
+		let bucket: ReturnType<typeof exportBucket> | null = null;
 		const put = async (key: string, body: Uint8Array<ArrayBuffer>) => {
+			bucket ??= exportBucket(env, s);
 			await bucket.put(key, body);
 			files++;
 		};
 		const { done } = await exportDay(env, game, day, put, TIME_MS, sizes);
-		await record(env.DB, { at: now, day, game, files, error: null, fix: null });
-		const outcome = `${day}: ${files} files written`;
-		return done ? `${outcome}, the day is done` : { outcome, more: true };
+		const error = gaveUp();
+		await record(env.DB, { at: now, day, game, files, error, fix: error && GAVE_UP_FIX });
+		const outcome = `${day}: ${files} files written${done ? ", the day is done" : ""}`;
+		return done && day === yesterday ? outcome : { outcome, more: true };
 	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
+		const message = [error instanceof Error ? error.message : String(error), gaveUp()].filter(Boolean).join(" ");
 		await record(env.DB, { at: now, day, game, files, error: message, fix: exportFix(error) });
 		throw error;
 	}
 }
+
+const GAVE_UP_FIX = "Download the days given up from the game's Data page: it reads any range of days.";
