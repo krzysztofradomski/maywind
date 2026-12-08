@@ -5,9 +5,11 @@
 // fetches, two separate limits. It spends at most TICK_BUDGET queries, its own job_runs queries included, and
 // TICK_FETCHES fetches: a job starts only while what is left of both covers its budget and its fetches, and one that
 // doesn't fit stays due for the next tick. Nor does a tick start a job after 20 s.
-// The jobs no longer fit one tick together, so each tick starts with a different one: the job its 5-minute period
-// number points at (the period mod the number of jobs), then the others in registry order, wrapping around. Every job
-// fits a tick alone (the test checks it), so with every job due each one starts within JOBS.length ticks.
+// The jobs don't fit one tick together. The pinned ones (the status heartbeat, then the fast alerts) start first on
+// every tick, as a missed heartbeat reads as down and a fast alert promises 5 minutes. The rest take turns: each tick
+// goes on with the unpinned job its 5-minute period number points at (the period mod their number), then the others in
+// registry order, wrapping around. Every unpinned job fits a tick after the pinned ones (the test checks it), so with
+// every job due each one starts within JOBS.length ticks.
 // A job never runs twice at once: job_runs.running_since is a lease, taken in one statement, that expires after
 // 10 minutes. A failed run is recorded with its error and tried again in the job's next period.
 
@@ -45,6 +47,8 @@ export type Job = {
 	budget: number;
 	/** The most fetches one run spends; none when left out. */
 	fetches?: number;
+	/** Starts first on every tick, before the rotation (in registry order). */
+	pinned?: true;
 	run(env: Env, now: number): Promise<Ran>;
 };
 
@@ -119,16 +123,16 @@ function alertJob(
 	return job;
 }
 
-/** The registry, in the order a tick goes through it from the job its rotation starts with. Each job fits a tick on
- *  its own (the test checks it): its budget, PER_JOB and the read of job_runs within TICK_BUDGET. */
+/** The registry: the pinned jobs first, then the rotation's, in the order a tick goes through them from the one it
+ *  starts with. Each unpinned job fits a tick after the pinned ones (the test checks it): their budgets, PER_JOB for
+ *  each and the read of job_runs within TICK_BUDGET. */
 export const JOBS: Job[] = [
 	// The status heartbeat (src/jobs/status.ts): the probes' SELECT 1 (1) and job_runs write (1), then one batch of the
-	// rows (1). KV: a put and a get. First in the registry, so in a tick that doesn't start with it, it still comes
-	// before the jobs that would use up the budget; and it needs 3 + PER_JOB, little enough to fit after most of them.
-	{ name: "status", every: 5, budget: 3, run: runStatus },
+	// rows (1). KV: a get, and a put at most hourly. Pinned: a missed slot reads as down on the status page.
+	{ name: "status", every: 5, budget: 3, pinned: true, run: runStatus },
 	// 1 read of the due alerts, then the worst fast alert: a threshold over 1h (2), its state written with the
 	// deliveries' records (1) and the From address (1). 3 channels each for two alerts.
-	alertJob("alerts-fast", "fast", 5, undefined, 5, 6),
+	{ ...alertJob("alerts-fast", "fast", 5, undefined, 5, 6), pinned: true },
 	// 1 read, then the worst daily alert: a regressed error or a change (6), its state (1) and the From address (1).
 	// 3 channels each for four alerts.
 	alertJob("alerts-daily", "daily", 24 * 60, 1, 9, 12),
@@ -145,18 +149,20 @@ export const JOBS: Job[] = [
 		),
 		fetches: 3,
 	},
-	// Reports (src/jobs/reports.ts): 1 read of every report, then three at most, each reserving its rendering (8, the
-	// test measures it), the batch that records it with its deliveries (1) and the From address (1): 1 + 3 * 10 = 31.
-	// 3 channels each for three reports: 9 fetches.
-	{ name: "reports", every: 5, budget: 31, fetches: 9, run: (env, now) => runReports(env, now, 31, 9) },
-	// Housekeeping (src/jobs/prune.ts): chunked deletes of old rows, 12 queries at most; `more` while a chunk was full.
+	// Reports (src/jobs/reports.ts): 1 read of every report, then two at most, each reserving its rendering (8, the
+	// test measures it), the batch that records it with its deliveries (1) and the From address (1): 1 + 2 * 10 = 21,
+	// so it fits after the pinned jobs. 3 channels each for two reports: 6 fetches.
+	{ name: "reports", every: 5, budget: 21, fetches: 6, run: (env, now) => runReports(env, now, 21, 6) },
+	// Housekeeping (src/jobs/prune.ts): chunked deletes of old rows, 13 queries at most; `more` while a chunk was full.
 	{ name: "prune", every: 24 * 60, at: 3, budget: PRUNE_BUDGET, run: runPrune },
 ];
 
-/** A tick's order: from the job its 5-minute period points at, then the rest in registry order, wrapping around. */
+/** A tick's order: the pinned jobs, then from the unpinned job its 5-minute period points at, the rest in registry
+ *  order, wrapping around. */
 function rotation(now: number): Job[] {
-	const first = Math.floor(now / (5 * MINUTE)) % JOBS.length;
-	return [...JOBS.slice(first), ...JOBS.slice(0, first)];
+	const turns = JOBS.filter((j) => !j.pinned);
+	const first = turns.length ? Math.floor(now / (5 * MINUTE)) % turns.length : 0;
+	return [...JOBS.filter((j) => j.pinned), ...turns.slice(first), ...turns.slice(0, first)];
 }
 
 /** Starts each due job (or only the one named, due or not) as `now`, within the tick's budget and wall time. Returns

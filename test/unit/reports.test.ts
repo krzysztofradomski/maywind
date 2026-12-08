@@ -363,7 +363,7 @@ test("a run sends what fits its budget and says more are due; the rest go on the
 	const calls = posted(t);
 	const id = await playedDaily("Busy Monday", 7, () => 2);
 	const ch = await hook("Busy hook", "https://hooks.example.com/busy");
-	// Two channels each: the first three reports take 6 of the run's fetches.
+	// Two channels each: the first two reports take 4 of the run's 6 fetches.
 	for (let i = 0; i < 4; i++) {
 		const second = await hook(`Second ${i}`, `https://hooks.example.com/second-${i}`);
 		await api(`/games/${id}/reports`, {
@@ -373,17 +373,17 @@ test("a run sends what fits its budget and says more are due; the rest go on the
 	}
 	const job = JOBS.find((j) => j.name === "reports");
 	assert.ok(job);
-	// Its budget: the read of every report, then three, each its rendering, its record and the From address.
-	assert.equal(job.budget, 1 + 3 * (REPORT_QUERIES + 2));
-	assert.equal(job.fetches, 3 * 3);
+	// Its budget: the read of every report, then two, each its rendering, its record and the From address.
+	assert.equal(job.budget, 1 + 2 * (REPORT_QUERIES + 2));
+	assert.equal(job.fetches, 2 * 3);
 	const at = slotStart(WEEKLY, Date.now() + 7 * DAY) + MINUTE;
 	const counted = countingQueries();
 	const [first] = await runDue(counted.env, at, "reports");
-	assert.equal(first.outcome, "3 sent, more due");
+	assert.equal(first.outcome, "2 sent, more due");
 	assert.ok(counted.count() <= job.budget + 3, `${counted.count()} queries for a budget of ${job.budget} and 3`);
 	assert.ok(calls.length <= (job.fetches ?? 0), `${calls.length} fetches`);
-	// Still due: the next tick sends the fourth.
-	assert.deepEqual(await runDue(env, at + 5 * MINUTE, "reports"), [{ name: "reports", ok: true, outcome: "1 sent" }]);
+	// Still due: the next tick sends the other two.
+	assert.deepEqual(await runDue(env, at + 5 * MINUTE, "reports"), [{ name: "reports", ok: true, outcome: "2 sent" }]);
 	assert.equal(calls.length, 8);
 	await api(`/games/${id}`, { method: "DELETE", body: { confirm: "Busy Monday" } });
 });

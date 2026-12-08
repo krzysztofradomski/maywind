@@ -630,19 +630,26 @@ test("the registry: the status heartbeat, the alert jobs, the segment membership
 			["alerts-daily", 1440, 1, 9, 12],
 			["segment-members", 1440, 2, 4, 0],
 			["experiment-review", 1440, 4, 18, 3],
-			["reports", 5, undefined, 31, 9],
+			["reports", 5, undefined, 21, 6],
 			["prune", 1440, 3, 13, 0],
 		],
 	);
 });
 
-// The registered jobs no longer fit one tick together (the reports job made it 1 + 7 + 11 + 6 + 20 + 33 = 78 queries):
-// each must fit a tick on its own, and the runner rotates which job a tick offers its budget to first.
-test("each job alone fits a tick: its budget, the runner's queries for it, and its fetches", () => {
-	for (const job of JOBS) {
-		// The runner reads job_runs once, and spends PER_JOB on the job besides its own budget.
-		assert.ok(job.budget + PER_JOB + 1 <= TICK_BUDGET, `${job.name}: ${job.budget} queries`);
-		assert.ok((job.fetches ?? 0) <= TICK_FETCHES, `${job.name}: ${job.fetches} fetches`);
+// The registered jobs don't fit one tick together: status and alerts-fast are pinned first on every tick, and each
+// other job must fit a tick after them, while the runner rotates which of the others a tick offers the rest to first.
+test("the pinned jobs start every tick, and each other job fits a tick after them", () => {
+	assert.deepEqual(
+		JOBS.filter((j) => j.pinned).map((j) => j.name),
+		["status", "alerts-fast"],
+	);
+	const pinned = JOBS.filter((j) => j.pinned);
+	// The runner reads job_runs once, and spends PER_JOB on each job besides its own budget.
+	const queries = 1 + pinned.reduce((n, j) => n + j.budget + PER_JOB, 0);
+	const fetches = pinned.reduce((n, j) => n + (j.fetches ?? 0), 0);
+	for (const job of JOBS.filter((j) => !j.pinned)) {
+		assert.ok(queries + job.budget + PER_JOB <= TICK_BUDGET, `${job.name}: ${job.budget} queries`);
+		assert.ok(fetches + (job.fetches ?? 0) <= TICK_FETCHES, `${job.name}: ${job.fetches} fetches`);
 	}
 });
 
@@ -673,6 +680,42 @@ test("a tick starts with the job its 5-minute period points at, so each due job 
 		for (let i = 0; i < 2; i++) ran.push(...(await runDue(env, later + i * 5 * MINUTE)).map((r) => r.name));
 		assert.ok(ran.includes("big-first") && ran.includes("small-second"), ran.join());
 	});
+});
+
+test("a day of ticks: status and alerts-fast run first on every one, every other job at least once per JOBS.length ticks", async () => {
+	// The registered jobs with their real schedules and budgets, each run spending its whole budget (counted here
+	// rather than sent to D1, to keep the day quick). The daily ones always say `more`, so they stay due all day: the
+	// worst case for the jobs that share the rotation.
+	let spent = 0;
+	const fakes: Job[] = JOBS.map((job) => ({
+		...job,
+		run: async () => {
+			spent += job.budget;
+			return job.every === 5 ? "done" : { outcome: "more to do", more: true };
+		},
+	}));
+	const midnight = Date.parse("2029-06-01T00:00Z");
+	const ticks: string[][] = [];
+	await withJobs(fakes, async () => {
+		for (let i = 0; i < 288; i++) {
+			const counted = countingQueries();
+			spent = 0;
+			const ran = await runDue(counted.env, midnight + i * 5 * MINUTE);
+			assert.ok(counted.count() + spent <= TICK_BUDGET, `tick ${i}: ${counted.count() + spent} queries`);
+			assert.ok(
+				ran.every((r) => r.ok),
+				JSON.stringify(ran),
+			);
+			ticks.push(ran.map((r) => r.name));
+		}
+	});
+	for (const [i, names] of ticks.entries())
+		assert.deepEqual(names.slice(0, 2), ["status", "alerts-fast"], `tick ${i}: ${names.join()}`);
+	for (const job of JOBS) {
+		const at = ticks.flatMap((names, i) => (names.includes(job.name) ? [i] : []));
+		const gaps = [at[0] + 1, ...at.slice(1).map((i, k) => i - at[k]), 288 - (at.at(-1) ?? 0)];
+		assert.ok(Math.max(...gaps) <= JOBS.length, `${job.name} ran at ticks ${at.join()}`);
+	}
 });
 
 test("when every registered job is due, each starts within JOBS.length ticks", async (t) => {
@@ -798,7 +841,7 @@ test("POST /api/jobs/run needs manage_team", async () => {
 			["alerts-daily", 1440, 1, 9, 12],
 			["segment-members", 1440, 2, 4, 0],
 			["experiment-review", 1440, 4, 18, 3],
-			["reports", 5, null, 31, 9],
+			["reports", 5, null, 21, 6],
 			["prune", 1440, 3, 13, 0],
 		],
 	);
