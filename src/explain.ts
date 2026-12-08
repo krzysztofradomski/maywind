@@ -267,14 +267,15 @@ function title(primary: Primary, goal: string | null): string {
 }
 
 const whole = (n: number) => new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(n);
+const decimal = (n: number) => new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(n);
 // A share as a whole percentage, never "-0%".
 const pct = (x: number) => `${Math.round(Math.abs(x) * 100) + 0}%`;
 const name = (v: string) => `“${v}”`;
 const and = (parts: string[]) =>
 	parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
 const up = (c: Comparison) => (c.chanceBetter ?? 0.5) > 0.5;
-const better = (c: Comparison) => c.p !== null && c.p < ALPHA && up(c);
-const worse = (c: Comparison) => c.p !== null && c.p < ALPHA && (c.chanceBetter ?? 0.5) < 0.5;
+const better = (c: Comparison, alpha = ALPHA) => c.p !== null && c.p < alpha && up(c);
+const worse = (c: Comparison, alpha = ALPHA) => c.p !== null && c.p < alpha && (c.chanceBetter ?? 0.5) < 0.5;
 
 // "raises Day 1 retention by 20% (between 12% and 28%)"; with a control at 0, "raises Day 1 retention from 0% to 1%".
 function change(c: Comparison, metric: string, from: string | null, to: string | null, interval = true): string {
@@ -286,9 +287,11 @@ function change(c: Comparison, metric: string, from: string | null, to: string |
 }
 
 /** The verdict on an experiment's results, under its plan, with the next step and how many days are left. The rules,
- *  in order: a broken split; too few installs (fewer than 30, or than planned with no p < 0.001); a guardrail the best
- *  variant hurts; a winner or a loser at p < 0.05; no difference once the planned sample is in and the interval lies
- *  within ±mde; else still collecting. `goal` names the experiment's goal event in sentences. A `stopped` test that
+ *  in order: a broken split; too few installs (fewer than 30, or than planned with no p < 0.001); a winner, the best
+ *  significant variant whose guardrails hold (a guardrail verdict when every significant one hurts one); with no
+ *  winner, a guardrail the best variant hurts; a loser; no difference once the planned sample is in and the interval
+ *  lies within ±mde; else still collecting. Winners and losers are called at p < 0.05 once the planned sample is in,
+ *  and before it only on their own p < 0.001. `goal` names the experiment's goal event in sentences. A `stopped` test that
  *  was still collecting says it stopped before the answer was clear, and asks for nothing.
  *  ponytail: each variant is tested against the control at 0.05 with no correction for several variants, which the
  *  six-variant cap keeps modest. */
@@ -314,7 +317,9 @@ export function explain(
 		const m = measure(r);
 		return m.of ? m.n / m.of : 0;
 	};
-	const shown = (r: Row) => pct(value(r));
+	// A rate as a percentage; a per-install average as a number (revenue to the cent).
+	const shown = (r: Row) =>
+		p === "revenue_per_install" ? value(r).toFixed(2) : sums ? decimal(value(r)) : pct(value(r));
 
 	const [control, ...others] = results;
 	const rows: Verdict["rows"] = results.map((r, i) => ({
@@ -390,31 +395,35 @@ export function explain(
 		return collecting(need, left, days);
 	}
 
-	// 3. Guardrails: the best variant on the primary metric must not cost players on day 1 or stability.
-	const best = results.reduce((a, r) => (value(r) > value(a) ? r : a));
-	if (best !== control) {
-		const row = rows[results.indexOf(best)];
+	// Before the planned sample is in, a variant is called a winner or a loser only on its own p < 0.001: one decisive
+	// variant doesn't let the others be judged at 0.05.
+	const alpha = reached ? ALPHA : EARLY_P;
+	// The guardrail a variant hurts, if any: it must not cost players on day 1 or stability.
+	const hurts = (r: Row) => {
+		const row = rows[results.indexOf(r)];
 		const guards = [
 			[row.guardrails.d1, METRIC.d1.title],
 			[row.guardrails.error_free, METRIC.error_free_sessions.title],
 		] as const;
-		const hurt = guards.find(([c]) => worse(c));
-		if (hurt) {
-			const lead =
-				row.primary.lift === null ? `does best on ${metric}` : change(row.primary, metric, null, null, false);
-			return verdict(
-				"guardrail",
-				"investigate",
-				`${name(best.variant)} ${lead}, but ${change(hurt[0], hurt[1], null, null)}. Find out why before rolling it out.`,
-				best.variant,
-			);
-		}
-	}
+		return guards.find(([c]) => worse(c));
+	};
+	const guardrail = (r: Row, hurt: NonNullable<ReturnType<typeof hurts>>) => {
+		const c = rows[results.indexOf(r)].primary;
+		const lead = c.lift === null ? `does best on ${metric}` : change(c, metric, null, null, false);
+		return verdict(
+			"guardrail",
+			"investigate",
+			`${name(r.variant)} ${lead}, but ${change(hurt[0], hurt[1], null, null)}. Find out why before rolling it out.`,
+			r.variant,
+		);
+	};
 
-	// 4. A winner, or a loser
-	const winners = others.filter((_, i) => better(rows[i + 1].primary));
+	// 3. A winner: the best significant variant whose guardrails hold. If every one hurts a guardrail, the best of them
+	// is reported as a guardrail, not a win.
+	const winners = others.filter((_, i) => better(rows[i + 1].primary, alpha)).sort((a, b) => value(b) - value(a));
 	if (winners.length) {
-		const w = winners.reduce((a, r) => (value(r) > value(a) ? r : a));
+		const w = winners.find((r) => !hurts(r));
+		if (!w) return guardrail(winners[0], hurts(winners[0])!);
 		const c = rows[results.indexOf(w)].primary;
 		return verdict(
 			"winner",
@@ -423,7 +432,14 @@ export function explain(
 			w.variant,
 		);
 	}
-	const losers = others.filter((_, i) => worse(rows[i + 1].primary));
+
+	// 4. No winner, but the best variant on the primary metric hurts a guardrail: worth a look before anything stops.
+	const best = results.reduce((a, r) => (value(r) > value(a) ? r : a));
+	const hurt = best !== control ? hurts(best) : undefined;
+	if (hurt) return guardrail(best, hurt);
+
+	// 5. A loser
+	const losers = others.filter((_, i) => worse(rows[i + 1].primary, alpha));
 	if (losers.length) {
 		const l = losers.reduce((a, r) => (value(r) < value(a) ? r : a));
 		const c = rows[results.indexOf(l)].primary;
@@ -435,7 +451,7 @@ export function explain(
 		);
 	}
 
-	// 5. No difference worth having
+	// 6. No difference worth having
 	const inside = (c: Comparison) => c.low !== null && c.high !== null && c.low > -plan.mde && c.high < plan.mde;
 	if (reached && rows.slice(1).every((r) => inside(r.primary)))
 		return verdict(
@@ -444,7 +460,7 @@ export function explain(
 			`No variant changes ${metric} by ${pct(plan.mde)} or more. Stop the test and keep ${name(control.variant)}.`,
 		);
 
-	// 6. Enough installs for the plan, but the answer sits too close to the smallest change worth finding.
+	// 7. Enough installs for the plan, but the answer sits too close to the smallest change worth finding.
 	return collecting(
 		`no clear difference in ${metric}${stopped ? "" : " yet"}, but a ${pct(plan.mde)} change isn't ruled out.`,
 		" Keep it running.",

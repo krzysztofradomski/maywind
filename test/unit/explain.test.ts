@@ -312,3 +312,72 @@ test("explain compares means for revenue and stages per install, and names a goa
 	const g = explain([goal("a", 300), goal("b", 450)], { primary: "goal", mde: 0.1, auto: "off" }, 10, 100, "shop:buy");
 	assert.match(g.sentence, /^“b” raises “shop:buy” by 50%/);
 });
+
+// The guardrails are checked on the variant that would be rolled out, not on the one with the highest raw value.
+// Weights 2:1:2; "a" is highest but not significant (p = 0.069), "b" is significant (p = 0.045) but costs error-free
+// sessions (97% against 99%).
+test("explain checks the guardrails of the winner it names, not of the highest variant", () => {
+	const goal = (variant: string, weight: number, n: number, of: number, clean: number, sessions: number) =>
+		result(variant, { weight, installs: of, goal: count(n, of), error_free: count(clean, sessions) });
+	const GOAL: Plan = { primary: "goal", mde: 0.1, auto: "off" };
+	const v = explain(
+		[
+			goal("control", 2, 2400, 6000, 9900, 10000),
+			goal("a", 1, 1260, 3000, 4950, 5000),
+			goal("b", 2, 2508, 6000, 9700, 10000),
+		],
+		GOAL,
+		100,
+		100,
+		"win",
+	);
+	assert.ok(v.rows[1].primary.p! > 0.05 && v.rows[2].primary.p! < 0.05, "a isn't significant, b is");
+	assert.deepEqual([v.state, v.variant, v.action], ["guardrail", "b", "investigate"]);
+	assert.match(v.sentence, /^“b” raises “win” by 4%, but lowers Error-free sessions by 2%/);
+
+	// A clean significant winner is named over a higher one that hurts a guardrail.
+	const clean = explain(
+		[
+			goal("control", 2, 2400, 6000, 9900, 10000),
+			goal("a", 1, 1320, 3000, 4850, 5000),
+			goal("b", 2, 2508, 6000, 9900, 10000),
+		],
+		GOAL,
+		100,
+		100,
+		"win",
+	);
+	assert.deepEqual([clean.state, clean.variant, clean.action], ["winner", "b", "rollout"]);
+});
+
+// Before the planned sample is in, only a variant whose own p is below 0.001 is called: one decisive variant doesn't
+// let the others be judged at 0.05. 2,389 installs each are planned; 500 are in.
+test("explain calls only the decisive variant before the planned sample is in", () => {
+	const v = explain([d1("control", 200, 500), d1("a", 130, 500), d1("b", 232, 500)], D1, 100, 100);
+	assert.ok(v.rows[1].primary.p! < 1e-5, "a loses decisively");
+	assert.ok(v.rows[2].primary.p! > 0.001 && v.rows[2].primary.p! < 0.05, "b wins at 0.05 only");
+	assert.notEqual(v.state, "winner");
+	assert.deepEqual([v.state, v.variant, v.action], ["loser", "a", "stop"]);
+});
+
+test("explain shows a per-install average as a number, not a percentage", () => {
+	const money = (variant: string, sum: number, sq: number) =>
+		result(variant, { installs: 1000, revenue: sum, revenue_sq: sq, error_free: count(100, 100) });
+	const v = explain(
+		[money("control", 0, 0), money("pricier", 1500, 4500)],
+		{ primary: "revenue_per_install", mde: 0.1, auto: "off" },
+		100,
+		100,
+	);
+	assert.deepEqual([v.state, v.variant], ["winner", "pricier"]);
+	assert.equal(v.sentence, "“pricier” raises Revenue per install from 0.00 to 1.50. Roll it out.");
+	const stages = (variant: string, sum: number, sq: number) =>
+		result(variant, { installs: 1000, completes: sum, completes_sq: sq, error_free: count(100, 100) });
+	const s = explain(
+		[stages("control", 0, 0), stages("longer", 2500, 9000)],
+		{ primary: "stages_per_install", mde: 0.1, auto: "off" },
+		100,
+		100,
+	);
+	assert.equal(s.sentence, "“longer” raises Stages completed per install from 0 to 2.5. Roll it out.");
+});
