@@ -14,6 +14,7 @@ import {
 	checkLinks,
 	checkPages,
 	codeFacts,
+	landing,
 	mcpToolTable,
 	metricsPage,
 	navigation,
@@ -164,6 +165,17 @@ test("an unresolved or empty fact fails the build, and a known one is written in
 		render(fake("Write to {{fact:contact_general}}."), layout, nav, facts),
 		/Write to <a href="mailto:hello@maywind\.app">hello@maywind\.app<\/a>\./,
 	);
+});
+
+test("a fact written into HTML is escaped: in the layout, the landing page and a page's text", () => {
+	const odd = { ...facts, maintainer: '<b class="x">Kim</b> & co' };
+	const shown = "&lt;b class=&quot;x&quot;&gt;Kim&lt;/b&gt; &amp; co";
+	const withSlot = layout.replace("</main>", "<p>By {{fact:maintainer}}</p></main>");
+	assert.ok(render(fake("x"), withSlot, nav, odd).includes(`<p>By ${shown}</p>`), "in the layout");
+	const home = landing(`<!--#header--><p>By {{fact:maintainer}}</p><!--#footer-->`, layout, nav, odd);
+	assert.ok(home.includes(`<p>By ${shown}</p>`), "on the landing page");
+	const body = render(fake("By {{fact:maintainer}}."), layout, nav, odd);
+	assert.doesNotMatch(body, /<b class="x">/, "in a page's text");
 });
 
 test("no external scripts, no cookies, no inline scripts except ld+json: the build checks every page", () => {

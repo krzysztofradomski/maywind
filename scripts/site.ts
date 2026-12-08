@@ -409,13 +409,14 @@ function faqData(body: string): string {
 	return `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, "\\u003c")}</script>`;
 }
 
-/** Writes in the owner's facts. One that is unknown or empty throws, naming it. */
-function withFacts(s: string, facts: Record<string, unknown>, where: string): string {
+/** Writes in the owner's facts, escaped where they go straight into HTML (the layout, the landing page; a page's
+ *  Markdown escapes its own). One that is unknown or empty throws, naming it. */
+function withFacts(s: string, facts: Record<string, unknown>, where: string, html = false): string {
 	const out = s.replace(/\{\{fact:([\w-]+)\}\}/g, (_, name: string) => {
 		const v = facts[name];
 		const text = typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? String(v) : "";
 		if (!text.trim()) throw new Error(`${where}: {{fact:${name}}} is not in content/facts.json, or is empty`);
-		return text;
+		return html ? esc(text) : text;
 	});
 	const left = out.match(/\{\{\s*facts?\b[^}]*\}\}/);
 	if (left) throw new Error(`${where}: ${left[0]} is not a fact; write {{fact:name}}`);
@@ -501,13 +502,14 @@ export function render(page: Page, layout: string, nav: Nav, facts: Record<strin
 		}),
 		facts,
 		"content/_layout.html",
+		true,
 	);
 }
 
 /** The landing page: its own body, with the shared header and footer in its slots. */
-function landing(source: string, layout: string, nav: Nav, facts: Record<string, unknown>): string {
+export function landing(source: string, layout: string, nav: Nav, facts: Record<string, unknown>): string {
 	const chrome = render({ path: "/", title: "x", description: "x", section: "", body: "" }, layout, nav, facts);
-	let out = withFacts(source, facts, "content/index.html");
+	let out = withFacts(source, facts, "content/index.html", true);
 	for (const tag of ["header", "footer"]) {
 		const part = chrome.match(new RegExp(`<${tag} class="site-${tag}"[\\s\\S]*?</${tag}>`))?.[0];
 		if (!part) throw new Error(`content/_layout.html: no <${tag} class="site-${tag}">`);
