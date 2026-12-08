@@ -244,7 +244,7 @@ test("the demo game loads through the API and an AI agent can ask about it over 
 	assert.equal((await get("/mcp", { method: "POST", body: "{}" })).status, 401);
 	const hello = await rpc<{ serverInfo: { name: string } }>("initialize", { protocolVersion: "2025-06-18" });
 	assert.equal(hello.result.serverInfo.name, "maywind");
-	assert.equal((await rpc<{ tools: unknown[] }>("tools/list")).result.tools.length, 7);
+	assert.equal((await rpc<{ tools: unknown[] }>("tools/list")).result.tools.length, 8);
 	type Report = { totals: Summary["current"]; funnel: unknown[]; findings: unknown[] };
 	const report = (
 		await rpc<ToolResult<Report>>("tools/call", { name: "get_game_report", arguments: { game: "demo", days: 30 } })
