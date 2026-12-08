@@ -11,6 +11,7 @@ import {
 	AI_DAILY_PER_MEMBER,
 	chat,
 	DEFAULT_MODEL,
+	fit,
 	MAX_HISTORY,
 	MAX_ROUNDS,
 	MAX_TURN,
@@ -143,6 +144,66 @@ test("a question runs the tool the model asks for and returns its answer", async
 	assert.ok(result.startsWith(`{"untrusted_text":${JSON.stringify(UNTRUSTED)}`));
 	assert.ok(result.length <= 6000);
 	assert.equal(r.usage, null, "the flat shape reported no usage");
+});
+
+test("fit keeps a tool result valid JSON under its size: strings clipped, the summary first, long lists halved", () => {
+	const data = {
+		game: { id: "A", name: "Game A" },
+		events: Array.from({ length: 300 }, (_, i) => ({ name: `event_${i}`, count: i })),
+		platforms: Array.from({ length: 40 }, (_, i) => ({ segment: `p${i}`, installs: i })),
+		totals: { installs: 12, note: "y".repeat(500) },
+		range: { from: "2026-11-01", to: "2026-11-30" },
+	};
+	const text = fit(data, 6000);
+	assert.ok(text.length <= 6000, `${text.length}`);
+	const back: {
+		totals: { note: string };
+		events: unknown[];
+		events_shown?: string;
+		platforms: unknown[];
+		platforms_shown?: string;
+	} = JSON.parse(text);
+	// The summary comes first, in its order, then the rest as they were.
+	assert.deepEqual(Object.keys(back).slice(0, 4), ["range", "totals", "platforms", "game"]);
+	// A string is clipped, and says so.
+	assert.ok(back.totals.note.length <= 201 && back.totals.note.endsWith("…"), back.totals.note);
+	// The longest list lost its tail, with a note of how much is shown; the summary's lists stayed whole.
+	assert.ok(back.events.length < 300);
+	assert.deepEqual(back.events[0], { name: "event_0", count: 0 });
+	assert.equal(back.events_shown, `${back.events.length} of 300`);
+	assert.equal(back.platforms.length, 40);
+	assert.equal(back.platforms_shown, undefined);
+	// What fits is left alone, but for its strings.
+	assert.equal(fit({ a: [1, 2, 3], b: "x" }, 6000), '{"a":[1,2,3],"b":"x"}');
+	// A key that is a prototype's name is a key like any other.
+	assert.equal(fit(JSON.parse('{"__proto__": [1, 2]}'), 6000), '{"__proto__":[1,2]}');
+	// Even when only a summary is left to cut, the result is JSON.
+	const huge = fit({ findings: Array.from({ length: 2000 }, (_, i) => `finding ${i}`) }, 6000);
+	assert.ok(huge.length <= 6000);
+	assert.match(JSON.parse(huge).findings_shown, /^\d+ of 2000$/);
+});
+
+test("a report with long error messages from many versions still reaches the model as JSON with its platforms", async () => {
+	const versions = Array.from({ length: 30 }, (_, i) => `2.${i}.0`);
+	for (const [n, version] of versions.entries()) {
+		const events = Array.from({ length: 10 }, (_, k) => ({
+			type: "error",
+			name: `E${k} ${"overflow in the physics step ".repeat(10)}`.slice(0, 300),
+			ts: Date.now() - n * 1000,
+		}));
+		assert.equal((await post(batch({ install: `install-fit-${n}`, version }, {}))).status, 204);
+		assert.equal((await post({ ...batch({ install: `install-fit-${n}`, version }), events })).status, 204);
+	}
+	const ai = script([asks({ name: "get_game_report", args: { days: 7 } }), says("Done.")]);
+	await chat(withAi(ai), owner, "A", user("What's breaking?"), "http://x");
+	const [result] = toolMessages(ai.calls[1]);
+	assert.ok(result.length <= 6000, `${result.length}`);
+	const report: { platforms: unknown[]; top_errors: { message: string; versions: string }[] } = JSON.parse(result);
+	assert.ok(report.platforms.length > 0);
+	const top = report.top_errors[0];
+	assert.ok(top.message.length <= 201);
+	// A group's versions are the first five and how many more.
+	assert.match(top.versions, /^(?:[\d.]+, ){5}and \d+ more$/);
 });
 
 test("the model id comes from AI_MODEL, or the default in wrangler.jsonc", async () => {

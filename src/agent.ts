@@ -41,7 +41,7 @@ export const MAX_HISTORY = 8;
 /** One turn's text, at most. */
 export const MAX_TURN = 4000;
 /** A tool result the model reads, at most, in characters. */
-const MAX_RESULT = 6000;
+export const MAX_RESULT = 6000;
 
 // The daily limits: settings rows, with these defaults. A message is one answered question.
 export const AI_DAILY_MESSAGES = "ai_daily_messages";
@@ -248,11 +248,83 @@ function aiFailure(e: unknown, model: string): HttpError {
 const QUERY_BUDGET_USED =
 	"The query budget for this question is used up. Answer with what the tools returned so far, and say what you couldn't look at.";
 
-const cut = (text: string) => {
-	if (text.length <= MAX_RESULT) return text;
-	const note = " [cut at 6,000 characters: ask for fewer days, a filter, or a breakdown with fewer groups]";
-	return text.slice(0, MAX_RESULT - note.length) + note;
+// --- a tool result, made to fit what the model reads
+
+/** The longest string a tool result keeps whole: longer text (an error message, a name) is clipped. */
+const MAX_STRING = 200;
+/** A game report's parts the model reads first and that are cut last. */
+const SUMMARY = ["range", "totals", "previous", "findings", "platforms"];
+
+type Obj = Record<string, unknown>;
+// Sets a key as an own property, whatever its name: "__proto__" is a key like any other.
+const put = (o: Obj, k: string, value: unknown) =>
+	Object.defineProperty(o, k, { value, enumerable: true, writable: true, configurable: true });
+const clip = (v: unknown): unknown => {
+	if (typeof v === "string") return v.length > MAX_STRING ? `${v.slice(0, MAX_STRING)}…` : v;
+	if (Array.isArray(v)) return v.map(clip);
+	const o = record(v);
+	return o ? Object.fromEntries(Object.entries(o).map(([k, x]) => [k, clip(x)])) : v;
 };
+
+/** A tool result as JSON of at most `max` characters (when it can be cut that far), always whole: every string is clipped to
+ *  MAX_STRING, the summary's keys come first (after the untrusted-text note), and while it is too long the longest
+ *  list or object loses its second half, a "<key>_shown": "N of M" beside it saying how much is left. The summary's
+ *  parts are cut only when nothing else is left to cut. The eval (scripts/agent-eval.ts) reads results through it too. */
+export function fit(data: Json, max: number): string {
+	const clipped = record(clip(data)) ?? {};
+	const first = ["untrusted_text", ...SUMMARY].filter((k) => Object.hasOwn(clipped, k));
+	const top: Obj = Object.fromEntries([
+		...first.map((k) => [k, clipped[k]]),
+		...Object.entries(clipped).filter(([k]) => !first.includes(k)),
+	]);
+	// How many entries each cut list or object had before its first cut.
+	const totals = new Map<Obj, Map<string, number>>();
+	for (let text = JSON.stringify(top); ; text = JSON.stringify(top)) {
+		if (text.length <= max) return text;
+		// Every list or object held by a key, with two entries or more, and its size.
+		const found: { parent: Obj; key: string; size: number; summary: boolean }[] = [];
+		const walk = (o: Obj) => {
+			for (const [key, v] of Object.entries(o)) {
+				const r = record(v);
+				const entries = Array.isArray(v) ? v.length : r ? Object.keys(r).length : 0;
+				if (entries >= 2)
+					found.push({ parent: o, key, size: JSON.stringify(v).length, summary: o === top && SUMMARY.includes(key) });
+				for (const x of Array.isArray(v) ? v : [v]) {
+					const inner = record(x);
+					if (inner) walk(inner);
+				}
+			}
+		};
+		walk(top);
+		const pick = (summary: boolean) =>
+			found
+				.filter((f) => f.summary === summary)
+				.sort((a, b) => b.size - a.size)
+				.at(0);
+		const longest = pick(false) ?? pick(true);
+		// Nothing left to cut: lists of one, and the top level, which is never cut.
+		if (!longest) return text;
+		const { parent, key } = longest;
+		const v = parent[key];
+		const half = (n: number) => Math.floor(n / 2);
+		let kept: number, had: number;
+		if (Array.isArray(v)) {
+			had = v.length;
+			kept = half(had);
+			put(parent, key, v.slice(0, kept));
+		} else {
+			const entries = Object.entries(record(v) ?? {});
+			had = entries.length;
+			kept = half(had);
+			put(parent, key, Object.fromEntries(entries.slice(0, kept)));
+		}
+		const seen = totals.get(parent) ?? new Map<string, number>();
+		totals.set(parent, seen);
+		const total = seen.get(key) ?? had;
+		seen.set(key, total);
+		put(parent, `${key}_shown`, `${kept} of ${total}`);
+	}
+}
 
 // What a step did, for the person: "Looked at Day-1 retention by platform, last 30 days". The model's arguments are
 // its own and may echo game text: the admin renders this as text.
@@ -377,7 +449,7 @@ export async function chat(
 				};
 			} else data = await callTool(tools, p, name, { ...args, game: gameId }, origin);
 			steps.push({ tool: name, args, summary });
-			return cut(JSON.stringify({ untrusted_text: UNTRUSTED, ...data }));
+			return fit({ untrusted_text: UNTRUSTED, ...data }, MAX_RESULT);
 		} catch (e) {
 			let error: string;
 			if (e instanceof ToolError) error = e.message;

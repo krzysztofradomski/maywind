@@ -20,7 +20,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { cpSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import type { AgentReply } from "../src/agent.ts";
+import { type AgentReply, fit, MAX_RESULT } from "../src/agent.ts";
 import { UNTRUSTED } from "../src/tools.ts";
 import { wrangler } from "./create-project.ts";
 
@@ -291,8 +291,8 @@ async function prepare({ api, mcp }: Client) {
 	}
 }
 
-// What the model read from each step, again: the same tool with the same arguments, through MCP, serialised and cut
-// as src/agent.ts gives it to the model (MAX_RESULT, 6,000 characters). A step that failed gave the model its error;
+// What the model read from each step, again: the same tool with the same arguments, through MCP, made to fit
+// as src/agent.ts gives it to the model (fit, MAX_RESULT). A step that failed gave the model its error;
 // a proposal is grounded by the proposal itself.
 async function outputsOf({ mcp }: Client, game: string, reply: AgentReply): Promise<string[]> {
 	const out: string[] = [];
@@ -301,11 +301,7 @@ async function outputsOf({ mcp }: Client, game: string, reply: AgentReply): Prom
 		else if (s.tool !== "propose_config_change") {
 			const r = await mcp(s.tool, { ...s.args, game });
 			const data = r.result?.structuredContent;
-			out.push(
-				data
-					? JSON.stringify({ untrusted_text: UNTRUSTED, ...data }).slice(0, 6000)
-					: JSON.stringify(r.result ?? r.error),
-			);
+			out.push(data ? fit({ untrusted_text: UNTRUSTED, ...data }, MAX_RESULT) : JSON.stringify(r.result ?? r.error));
 		}
 	}
 	if (reply.proposals.length) out.push(JSON.stringify(reply.proposals));

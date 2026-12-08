@@ -491,6 +491,13 @@ const readable = (g: StatusGroup) => ({
 	note: g.note,
 });
 const rows = async (c: Ctx, metric: string) => ((await runMetric(c, metric)) as TableResult).rows;
+// A list as top_errors writes it ("1.0.0, 1.0.1, ..."), cut to its first five and how many more.
+const FEW = 5;
+function firstFew(list: unknown): unknown {
+	if (typeof list !== "string") return list;
+	const all = list.split(", ");
+	return all.length <= FEW ? list : `${all.slice(0, FEW).join(", ")}, and ${all.length - FEW} more`;
+}
 
 async function resolveGame(env: Env, args: Json, principal: Principal): Promise<{ id: string; name: string }> {
 	const game = str(args, "game", { required: true })!;
@@ -568,7 +575,11 @@ async function run(env: Env, principal: Principal, name: string, args: Json, ori
 				findings,
 				funnel,
 				top_events: events.slice(0, 20),
-				top_errors: errors.slice(0, 10),
+				// A message's versions and platforms come from games: one that sends a new version every event would
+				// otherwise fill the report.
+				top_errors: errors
+					.slice(0, 10)
+					.map((e) => ({ ...e, versions: firstFew(e.versions), platforms: firstFew(e.platforms) })),
 				platforms,
 				...(s.current.events === 0
 					? {
