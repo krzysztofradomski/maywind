@@ -1815,6 +1815,9 @@ export async function experimentResults(
 	const goal = experiment.goal;
 	const prefix = goal?.endsWith("*") ?? false;
 	const until = new Date(experiment.stopped_at ?? now).toISOString().slice(0, 10);
+	// The last day an install may have joined to count for day 1 or day 7: that day must be over. While the test runs,
+	// today isn't, so one day earlier; a stopped test counts its stop day, with events up to the stop.
+	const running = experiment.stopped_at === null ? 1 : 0;
 	// Aliases no view has (arm, joined, sess, ...) keep each name in the outer query unambiguous. A session with an error
 	// or a critical error isn't error-free, as error_free_sessions counts it.
 	const rows =
@@ -1836,14 +1839,16 @@ export async function experimentResults(
          FROM a LEFT JOIN ev e ON e.install_id = a.install_id AND e.day >= a.day AND e.day <= :until
          GROUP BY 1, a.install_id)
      SELECT arm, COUNT(*) AS installs,
-       SUM(joined <= date(:until, '-1 day')) AS d1_eligible, SUM(CASE WHEN joined <= date(:until, '-1 day') THEN back1 ELSE 0 END) AS d1,
-       SUM(joined <= date(:until, '-7 day')) AS d7_eligible, SUM(CASE WHEN joined <= date(:until, '-7 day') THEN back7 ELSE 0 END) AS d7,
+       SUM(joined <= :d1_by) AS d1_eligible, SUM(CASE WHEN joined <= :d1_by THEN back1 ELSE 0 END) AS d1,
+       SUM(joined <= :d7_by) AS d7_eligible, SUM(CASE WHEN joined <= :d7_by THEN back7 ELSE 0 END) AS d7,
        SUM(sess) AS sess, SUM(bad) AS bad, SUM(rev) AS rev, SUM(rev * rev) AS rev_sq, SUM(paid) AS payers, SUM(hit) AS hit,
        SUM(done) AS done, SUM(done * done) AS done_sq
      FROM per GROUP BY 1`,
 					{
 						experiment: experiment.id,
 						until,
+						d1_by: addDays(until, -1 - running),
+						d7_by: addDays(until, -7 - running),
 						goal: goal ? (prefix ? goal.slice(0, -1) : goal) : null,
 						goal_is_prefix: prefix ? 1 : 0,
 					},

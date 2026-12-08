@@ -1946,3 +1946,58 @@ test("experiment results count each variant's installs from assignment to the da
 	assert.deepEqual([running.revenue, running.revenue_sq, running.error_free], [102, 10404, { n: 3, of: 4 }]);
 	await api(`/games/${id}`, { method: "DELETE", body: { confirm: "Split" } });
 });
+
+// An install's day 1 is the day after it joined: while the test runs, yesterday's installs are still in their day 1
+// (today), so they aren't counted yet. Day 7 likewise. A stopped test counts up to the day it stopped.
+test("a running experiment counts day 1 and day 7 only for installs whose day is over", async () => {
+	const { id } = (await api<Created>("/games", { method: "POST", body: { name: "Day One" } })).body;
+	const ev = (install: string, day: string): EventRow => ({
+		install_id: install,
+		session_id: `${install}-${day}`,
+		platform: "web",
+		runtime: "browser",
+		version: "1.0.0",
+		type: "session_start",
+		name: null,
+		status: null,
+		value: null,
+		item: null,
+		currency: null,
+		fields: null,
+		detail: null,
+		fp: null,
+		country: null,
+		ts: Date.parse(day) + 1000,
+		day,
+	});
+	// Each joined, and came back on its day 1 or 7 if that day is over.
+	const joined: [string, number][] = [
+		["day1-over", -2],
+		["day1-today", -1],
+		["day7-over", -8],
+		["day7-today", -7],
+	];
+	await append(
+		env.DB,
+		id,
+		[
+			...joined.map(([install, ago]) => ev(install, addDays(today, ago))),
+			ev("day1-over", addDays(today, -1)),
+			ev("day7-over", addDays(today, -1)),
+		],
+		joined.map(([install, ago]) => ({
+			experiment: "late",
+			install_id: install,
+			variant: "a",
+			day: addDays(today, ago),
+		})),
+	);
+	const experiment = { id: "late", goal: null, variants: [{ name: "a", weight: 1 }], stopped_at: null };
+	const [running] = await experimentResults(env.DB, id, experiment);
+	assert.deepEqual(running.d1, { n: 1, of: 3 }, "day1-today isn't counted yet");
+	assert.deepEqual(running.d7, { n: 1, of: 1 }, "nor day7-today");
+	const [stopped] = await experimentResults(env.DB, id, { ...experiment, stopped_at: Date.parse(today) + 3600000 });
+	assert.deepEqual(stopped.d1, { n: 1, of: 4 }, "a stopped test counts up to its stop day");
+	assert.deepEqual(stopped.d7, { n: 1, of: 2 });
+	await api(`/games/${id}`, { method: "DELETE", body: { confirm: "Day One" } });
+});
