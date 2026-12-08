@@ -255,3 +255,17 @@ test("checkRules keeps what a rule needs and refuses the rest with a message tha
 		/Rules are larger than 64 KB/,
 	);
 });
+
+test("a 10% traffic experiment reaches about 10% of installs", () => {
+	const live = doc({ experiments: [{ id: "tenth", variants: two, audience: null, traffic: 10 }] });
+	let got = 0;
+	for (let n = 0; n < 2000; n++) if (resolve(live, ask({ install: `install-${n}` }), none).experiments.length) got++;
+	assert.ok(got > 140 && got < 260, `${got} of 2000`);
+});
+
+test("an experiment for version >= 1.2 is not served to 1.1", () => {
+	const audience = aud({ attr: "version", op: ">=", values: ["1.2"] });
+	const live = doc({ experiments: [{ id: "new", variants: two, audience, traffic: 100 }] });
+	assert.equal(resolve(live, ask({ version: "1.1" }), none).experiments.length, 0);
+	assert.equal(resolve(live, ask({ version: "1.2" }), none).experiments.length, 1);
+});

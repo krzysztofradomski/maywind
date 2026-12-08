@@ -89,7 +89,7 @@ function checkCondition(c: unknown, where: string): Condition {
 	return { attr, op, values: clean };
 }
 
-function checkAudience(a: unknown, where: string): Audience | null {
+export function checkAudience(a: unknown, where: string): Audience | null {
 	if (a === null || a === undefined) return null;
 	const match = field(a, "match");
 	if (match !== "all" && match !== "any")

@@ -514,6 +514,10 @@ export const ROUTES: Route[] = [
 			goal: "Optional custom event name, or a prefix ending in *.",
 			variants:
 				"Array of 2 to 6 variants, each with a unique name, a weight above 0 and at most 1000, and a values object.",
+			audience:
+				"Optional { match: all|any, conditions } (1 to 10) of who is in the test; null or left out is everyone. Changes only while the experiment is a draft.",
+			traffic:
+				"Optional whole number 1 to 100, the percentage of the audience in the test; defaults to 100. Changes only while the experiment is a draft.",
 		},
 		need: "tune",
 		summary: "Save an experiment.",

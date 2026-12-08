@@ -2,7 +2,7 @@
 
 import { MAX_EXPERIMENTS, NAME } from "../sdk/wire.ts";
 import { liveConfigKey } from "./db.ts";
-import { type Audience, type ConfigRule, checkRules, type LiveDoc } from "./targeting.ts";
+import { type Audience, type ConfigRule, checkAudience, checkRules, type LiveDoc } from "./targeting.ts";
 import { asText } from "./validate.ts";
 
 export type Values = Record<string, string | number | boolean | null | object>;
@@ -137,6 +137,14 @@ function checkVariants(variants: unknown): Variant[] {
 	});
 }
 
+function checkTraffic(traffic: unknown): number {
+	if (traffic === 0)
+		throw new ConfigError("Traffic 0 reaches nobody. Stop the experiment instead, or give it 1 to 100 percent.");
+	if (typeof traffic !== "number" || !Number.isInteger(traffic) || traffic < 1 || traffic > 100)
+		throw new ConfigError("Traffic is a whole number from 1 to 100 (the percentage of installs in the test).");
+	return traffic;
+}
+
 export async function saveExperiment(
 	db: D1Database,
 	kv: KVNamespace,
@@ -153,6 +161,20 @@ export async function saveExperiment(
 	const goal = input.goal ? asText(input.goal) : null;
 	if (goal !== null && !NAME.test(goal.replace(/\*$/, ""))) throw new ConfigError("Goal must be a custom event name.");
 	const variants = checkVariants(input.variants);
+	// Who is in a test is fixed when it starts: moving the audience or the share mid-test mixes installs that saw
+	// different things into one result. Left out, they keep what is saved (a new experiment: everyone, 100%).
+	const saved = (await listExperiments(db, projectId)).find((e) => e.id === id);
+	const audience =
+		input.audience === undefined ? (saved?.audience ?? null) : checkAudience(input.audience, "Experiment audience");
+	const traffic = input.traffic === undefined ? (saved?.traffic ?? 100) : checkTraffic(input.traffic);
+	if (
+		saved &&
+		saved.status !== "draft" &&
+		(JSON.stringify(audience) !== JSON.stringify(saved.audience) || traffic !== saved.traffic)
+	)
+		throw new ConfigError(
+			"The audience and traffic of an experiment can change only while it is a draft. Stop it and save a new experiment to test another audience.",
+		);
 	if (status === "running") {
 		// A game reports every running experiment's variant in one batch, and a batch carries at most MAX_EXPERIMENTS.
 		const others = (await listExperiments(db, projectId)).filter((e) => e.status === "running" && e.id !== id).length;
@@ -162,13 +184,23 @@ export async function saveExperiment(
 	const now = Date.now();
 	await db
 		.prepare(
-			`INSERT INTO experiments (project_id, id, name, status, variants, goal, created_at, started_at, stopped_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, CASE WHEN ?4 = 'running' THEN ?7 END, NULL)
-     ON CONFLICT (project_id, id) DO UPDATE SET name = ?3, status = ?4, variants = ?5, goal = ?6,
+			`INSERT INTO experiments (project_id, id, name, status, variants, goal, audience, traffic, created_at, started_at, stopped_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?8, ?9, ?7, CASE WHEN ?4 = 'running' THEN ?7 END, NULL)
+     ON CONFLICT (project_id, id) DO UPDATE SET name = ?3, status = ?4, variants = ?5, goal = ?6, audience = ?8, traffic = ?9,
        started_at = CASE WHEN ?4 = 'running' THEN COALESCE(started_at, ?7) ELSE started_at END,
        stopped_at = CASE WHEN ?4 = 'stopped' THEN COALESCE(stopped_at, ?7) ELSE NULL END`,
 		)
-		.bind(projectId, id, name, status, JSON.stringify(variants), goal, now)
+		.bind(
+			projectId,
+			id,
+			name,
+			status,
+			JSON.stringify(variants),
+			goal,
+			now,
+			audience && JSON.stringify(audience),
+			traffic,
+		)
 		.run();
 	await publishLive(db, kv, projectId);
 	return listExperiments(db, projectId);

@@ -239,3 +239,49 @@ test("rules are published with a version, kept when a publish leaves them out, a
 	assert.equal((await api(`/games/${id}/config`, { method: "PUT", body: { values: {}, rules: "all" } })).status, 400);
 	assert.equal((await api<Config>(`/games/${id}/config`)).body.version, 5, "a refused publish writes nothing");
 });
+
+test("an experiment saves its audience and traffic, and refuses a bad one with a 400", async () => {
+	const exp = {
+		id: "aud_test",
+		status: "draft",
+		variants: [
+			{ name: "a", weight: 1, values: {} },
+			{ name: "b", weight: 1, values: {} },
+		],
+	};
+	const audience = { match: "all", conditions: [{ attr: "platform", op: "is", values: ["ios"] }] };
+	const save = (body: object) =>
+		api<{ experiments: Experiment[] } & Refusal>("/games/A/experiments", { method: "PUT", body });
+	const plain = await save(exp);
+	assert.equal(plain.status, 200);
+	assert.deepEqual([plain.body.experiments[0].audience, plain.body.experiments[0].traffic], [null, 100]);
+	const targeted = await save({ ...exp, audience, traffic: 25 });
+	assert.deepEqual([targeted.body.experiments[0].audience, targeted.body.experiments[0].traffic], [audience, 25]);
+	for (const traffic of [0, 101, 12.5, "50", null])
+		assert.equal((await save({ ...exp, traffic })).status, 400, String(traffic));
+	assert.match((await save({ ...exp, traffic: 0 })).body.error, /Stop the experiment instead/);
+	assert.equal((await save({ ...exp, audience: { match: "most", conditions: [] } })).status, 400);
+	// Omitted fields keep what is saved.
+	assert.equal((await save(exp)).body.experiments[0].traffic, 25);
+});
+
+test("audience and traffic are fixed once an experiment starts, so the people in it never change", async () => {
+	const exp = {
+		id: "locked",
+		variants: [
+			{ name: "a", weight: 1, values: {} },
+			{ name: "b", weight: 1, values: {} },
+		],
+		traffic: 50,
+	};
+	const save = (body: object) => api<Refusal>("/games/A/experiments", { method: "PUT", body });
+	assert.equal((await save({ ...exp, status: "running" })).status, 200);
+	assert.equal((await save({ ...exp, status: "running", traffic: 50 })).status, 200); // unchanged is fine
+	const moved = await save({ ...exp, status: "running", traffic: 80 });
+	assert.equal(moved.status, 400);
+	assert.match(moved.body.error, /draft/);
+	assert.equal((await save({ ...exp, status: "stopped", traffic: 80 })).status, 400);
+	const audience = { match: "any", conditions: [{ attr: "country", op: "is", values: ["PL"] }] };
+	assert.equal((await save({ ...exp, status: "running", audience })).status, 400);
+	assert.equal((await save({ ...exp, status: "stopped" })).status, 200);
+});
