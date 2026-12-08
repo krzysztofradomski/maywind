@@ -4,7 +4,9 @@
 
 import { METRIC } from "./catalogue.ts";
 
-type Primary = "goal" | "d1" | "d7" | "payers" | "revenue_per_install" | "stages_per_install";
+/** The metrics a test can be judged on. */
+export const PRIMARIES = ["goal", "d1", "d7", "payers", "revenue_per_install", "stages_per_install"] as const;
+type Primary = (typeof PRIMARIES)[number];
 /** What a test is for: the metric it is judged on, the smallest relative change worth finding (0.1 = 10%), and what
  *  may happen on its own once the answer is clear. */
 export type Plan = { primary: Primary; mde: number; auto: "off" | "stop" | "rollout" };
@@ -46,7 +48,8 @@ export type Verdict = {
 	/** The winner or loser named. */
 	variant: string | null;
 	sentence: string;
-	action: "wait" | "rollout" | "stop" | "investigate";
+	/** "none" when a test stopped before its answer was clear: there is nothing left to wait for. */
+	action: "wait" | "rollout" | "stop" | "investigate" | "none";
 	days_left: number | null;
 	rows: {
 		variant: string;
@@ -284,7 +287,8 @@ function change(c: Comparison, metric: string, from: string | null, to: string |
 /** The verdict on an experiment's results, under its plan, with the next step and how many days are left. The rules,
  *  in order: a broken split; too few installs (fewer than 30, or than planned with no p < 0.001); a guardrail the best
  *  variant hurts; a winner or a loser at p < 0.05; no difference once the planned sample is in and the interval lies
- *  within ±mde; else still collecting. `goal` names the experiment's goal event in sentences.
+ *  within ±mde; else still collecting. `goal` names the experiment's goal event in sentences. A `stopped` test that
+ *  was still collecting says it stopped before the answer was clear, and asks for nothing.
  *  ponytail: each variant is tested against the control at 0.05 with no correction for several variants, which the
  *  six-variant cap keeps modest. */
 export function explain(
@@ -293,6 +297,7 @@ export function explain(
 	newInstallsPerDay: number,
 	traffic: number,
 	goal: string | null = null,
+	stopped = false,
 ): Verdict {
 	const p = plan.primary;
 	const sums = p === "revenue_per_install" || p === "stages_per_install" ? SUMS[p] : null;
@@ -327,8 +332,13 @@ export function explain(
 		variant: string | null = null,
 		days_left: number | null = null,
 	): Verdict => ({ state, variant, sentence, action, days_left, rows });
+	// Still collecting: a running test waits (`more` says for how long), a stopped one never will.
+	const collecting = (detail: string, more = "", days: number | null = null) =>
+		stopped
+			? verdict("collecting", "none", `Stopped before the answer was clear: ${detail}`)
+			: verdict("collecting", "wait", `Still collecting: ${detail}${more}`, null, days);
 	if (!control || !others.length)
-		return verdict("collecting", "wait", "A test needs at least two variants to compare.");
+		return verdict("collecting", stopped ? "none" : "wait", "A test needs at least two variants to compare.");
 
 	// The installs each variant needs, from the control's baseline: never fewer than 30. Null when the control has no
 	// value yet to measure a change from.
@@ -376,7 +386,7 @@ export function explain(
 					? `each variant needs at least ${MIN_INSTALLS} installs before any verdict.`
 					: `${name(control.variant)} has no ${metric} yet to measure a change from.`;
 		const left = days ? ` About ${whole(days)} more ${days === 1 ? "day" : "days"}.` : "";
-		return verdict("collecting", "wait", `Still collecting: ${need}${left}`, null, days);
+		return collecting(need, left, days);
 	}
 
 	// 3. Guardrails: the best variant on the primary metric must not cost players on day 1 or stability.
@@ -434,9 +444,8 @@ export function explain(
 		);
 
 	// 6. Enough installs for the plan, but the answer sits too close to the smallest change worth finding.
-	return verdict(
-		"collecting",
-		"wait",
-		`Still collecting: no clear difference in ${metric} yet, but a ${pct(plan.mde)} change isn't ruled out. Keep it running.`,
+	return collecting(
+		`no clear difference in ${metric}${stopped ? "" : " yet"}, but a ${pct(plan.mde)} change isn't ruled out.`,
+		" Keep it running.",
 	);
 }

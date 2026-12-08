@@ -9,6 +9,7 @@ import {
 	type Created,
 	call,
 	env,
+	handle,
 	oneRow,
 	post,
 	type Refusal,
@@ -284,4 +285,212 @@ test("audience and traffic are fixed once an experiment starts, so the people in
 	const audience = { match: "any", conditions: [{ attr: "country", op: "is", values: ["PL"] }] };
 	assert.equal((await save({ ...exp, status: "running", audience })).status, 400);
 	assert.equal((await save({ ...exp, status: "stopped" })).status, 200);
+});
+
+// --- rolling out a winner
+
+type Rule = { id: string; name: string; audience: unknown; rollout: number; values: Record<string, unknown> };
+type Rolled = { config: number; experiment: Experiment };
+const pace = {
+	id: "pace",
+	name: "Pace",
+	status: "running",
+	variants: [
+		{ name: "slow", weight: 1, values: { speed: 1 } },
+		{ name: "fast", weight: 1, values: { speed: 3, bonus: true } },
+	],
+};
+// A new game at config version 1 ({ speed: 1, title: "Hi" }, with `rules`) running the pace test.
+async function racing(rules: unknown[] = []) {
+	const game = (await api<Created>("/games", { method: "POST", body: { name: "Rollout" } })).body;
+	await api(`/games/${game.id}/config`, {
+		method: "PUT",
+		body: { values: { speed: 1, title: "Hi" }, rules, expected_version: 0 },
+	});
+	assert.equal((await api(`/games/${game.id}/experiments`, { method: "PUT", body: pace })).status, 200);
+	return game;
+}
+const rollout = (game: string, body: Record<string, unknown>, experiment = "pace") =>
+	api<Rolled & Refusal>(`/games/${game}/experiments/${experiment}/rollout`, { method: "POST", body });
+const configOf = async (game: string) => (await api<Config & { rules: Rule[] }>(`/games/${game}/config`)).body;
+const statusOf = async (game: string, experiment = "pace") =>
+	(await oneRow<{ status: string }>("SELECT status FROM experiments WHERE project_id = ? AND id = ?", game, experiment))
+		.status;
+
+test("rollout at 100% publishes the variant's values and stops the experiment", async () => {
+	const { id, key } = await racing();
+	const done = await rollout(id, { variant: "fast", percent: 100, expected_version: 1 });
+	assert.equal(done.status, 200, done.body.error);
+	assert.equal(done.body.config, 2);
+	assert.equal(done.body.experiment.status, "stopped");
+	assert.ok(done.body.experiment.stopped_at);
+	assert.deepEqual(await served(key), { v: 2, values: { speed: 3, title: "Hi", bonus: true }, experiments: [] });
+	assert.match((await configOf(id)).history[0].note ?? "", /fast/);
+	const logged = await oneRow<{ target: string; detail: string }>(
+		"SELECT target, detail FROM audit WHERE game = ? AND action = 'experiment.rollout'",
+		id,
+	);
+	assert.equal(logged.target, "pace");
+	assert.match(logged.detail, /"percent":100/);
+
+	// Each refusal says what to fix, never a 500, and writes nothing.
+	const refused = async (body: Record<string, unknown>, experiment = "pace") => {
+		const res = await rollout(id, { variant: "fast", percent: 100, expected_version: 2, ...body }, experiment);
+		return [res.status, res.body.error] as const;
+	};
+	const [missing, missingText] = await refused({}, "no_such_test");
+	assert.equal(missing, 404);
+	assert.match(missingText, /No experiment "no_such_test"/);
+	const [unknown, unknownText] = await refused({ variant: "faster" });
+	assert.equal(unknown, 400);
+	assert.match(unknownText, /slow, fast/);
+	for (const percent of [0, 101, 12.5, "50", null])
+		assert.equal((await refused({ percent }))[0], 400, `percent ${String(percent)}`);
+	assert.match((await refused({ expected_version: "2" }))[1], /expected_version/);
+	await api(`/games/${id}/experiments`, { method: "PUT", body: { ...pace, id: "later", status: "draft" } });
+	assert.match((await refused({}, "later"))[1], /has not run/);
+	assert.equal((await configOf(id)).version, 2, "a refused rollout writes nothing");
+
+	// An experiment id may hold a slash: the address still ends in /rollout.
+	await api(`/games/${id}/experiments`, { method: "PUT", body: { ...pace, id: "menu/pace" } });
+	const slashed = await rollout(id, { variant: "slow", percent: 100, expected_version: 2 }, "menu/pace");
+	assert.deepEqual([slashed.status, slashed.body.experiment.id, slashed.body.config], [200, "menu/pace", 3]);
+});
+
+test("rollout at 20% adds a rule", async () => {
+	const ios = { id: "ios", name: "iOS", audience: null, rollout: 100, values: { title: "Hey" } };
+	const { id, key } = await racing([ios]);
+	const done = await rollout(id, { variant: "fast", percent: 20, expected_version: 1 });
+	assert.equal(done.status, 200, done.body.error);
+	assert.equal(done.body.experiment.status, "stopped");
+	const after = await configOf(id);
+	assert.deepEqual(after.values, { speed: 1, title: "Hi" }, "the base values stay");
+	assert.deepEqual(after.rules, [
+		ios,
+		{ id: "exp:pace", name: "Pace: fast", audience: null, rollout: 20, values: { speed: 3, bonus: true } },
+	]);
+	assert.deepEqual((await served(key)).experiments, []);
+
+	// Rolling the same winner out further replaces its rule; at 100% it moves into the base values and the rule goes.
+	await rollout(id, { variant: "fast", percent: 50, expected_version: 2 });
+	assert.deepEqual(
+		(await configOf(id)).rules.map((r) => [r.id, r.rollout]),
+		[
+			["ios", 100],
+			["exp:pace", 50],
+		],
+	);
+	await rollout(id, { variant: "fast", percent: 100, expected_version: 3 });
+	const all = await configOf(id);
+	assert.deepEqual([all.version, all.values, all.rules], [4, { speed: 3, title: "Hi", bonus: true }, [ios]]);
+
+	// A config holds 20 rules: a full one refuses a new rule, and says how to make room.
+	const full = await racing(Array.from({ length: 20 }, (_, i) => ({ ...ios, id: `r${i}` })));
+	const refused = await rollout(full.id, { variant: "fast", percent: 20, expected_version: 1 });
+	assert.equal(refused.status, 400);
+	assert.match(refused.body.error, /20 rules/);
+	assert.equal(await statusOf(full.id), "running");
+	// The rule's id is exp: and the experiment's, at most 64 characters: a longer one goes out only at 100%.
+	const long = "x".repeat(62);
+	await api(`/games/${full.id}/experiments`, { method: "PUT", body: { ...pace, id: long } });
+	const tooLong = await rollout(full.id, { variant: "fast", percent: 20, expected_version: 1 }, long);
+	assert.equal(tooLong.status, 400);
+	assert.match(tooLong.body.error, /100%/);
+});
+
+test("a retry after a failed stop doesn't publish twice", async () => {
+	const { id, key } = await racing();
+	// The config publish lands, then stopping the experiment fails.
+	const DB = new Proxy(env.DB, {
+		get(target, name) {
+			if (name === "prepare")
+				return (sql: string) => {
+					if (sql.startsWith("UPDATE experiments")) throw new Error("D1 went away");
+					return target.prepare(sql);
+				};
+			const value: unknown = Reflect.get(target, name);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+	const body = { variant: "fast", percent: 20, expected_version: 1 };
+	const failed = await handle(
+		new Request(`http://x/api/games/${id}/experiments/pace/rollout`, {
+			method: "POST",
+			body: JSON.stringify(body),
+			headers: { authorization: "Bearer s3cret" },
+		}),
+		{ ...env, DB },
+	);
+	assert.equal(failed.status, 500);
+	assert.deepEqual([(await configOf(id)).version, await statusOf(id)], [2, "running"]);
+
+	// The same request again: the rule is there, so it only stops the experiment.
+	const retried = await rollout(id, body);
+	assert.equal(retried.status, 200, retried.body.error);
+	assert.deepEqual([retried.body.config, retried.body.experiment.status], [2, "stopped"]);
+	const after = await configOf(id);
+	assert.deepEqual(
+		after.history.map((h) => h.version),
+		[2, 1],
+		"no second version",
+	);
+	assert.equal(after.rules.length, 1);
+	assert.deepEqual((await served(key)).experiments, []);
+	assert.equal((await rollout(id, body)).body.config, 2, "and again: still nothing to publish");
+});
+
+test("a stale expected_version is refused with the current one", async () => {
+	const { id } = await racing();
+	await api(`/games/${id}/config`, { method: "PUT", body: { values: { speed: 2, title: "Hi" }, expected_version: 1 } });
+	const stale = await rollout(id, { variant: "fast", percent: 100, expected_version: 1 });
+	// The same answer a stale publish gets on PUT /config.
+	assert.equal(stale.status, 400);
+	assert.match(stale.body.error, /version 2/);
+	assert.deepEqual([(await configOf(id)).version, await statusOf(id)], [2, "running"]);
+});
+
+// --- an experiment's plan
+
+test("an experiment saves its plan, checks it, and only changes what happens on its own once it runs", async () => {
+	const { id } = (await api<Created>("/games", { method: "POST", body: { name: "Plans" } })).body;
+	type Planned = Experiment & { plan: unknown };
+	const save = (body: Record<string, unknown>) =>
+		api<{ experiments: Planned[] } & Refusal>(`/games/${id}/experiments`, {
+			method: "PUT",
+			body: { id: "plan_test", variants: pace.variants, ...body },
+		});
+	const plan = { primary: "d7", mde: 0.05, auto: "stop" };
+	assert.equal((await save({})).body.experiments[0].plan, null, "no plan until one is saved");
+	assert.deepEqual((await save({ plan })).body.experiments[0].plan, plan);
+	assert.deepEqual((await save({})).body.experiments[0].plan, plan, "left out, it keeps the saved one");
+	for (const bad of [
+		"d1",
+		{ ...plan, primary: "dau" },
+		{ ...plan, mde: 0 },
+		{ ...plan, mde: 1.5 },
+		{ ...plan, mde: "0.1" },
+		{ ...plan, auto: "maybe" },
+		{ primary: "d1" },
+	])
+		assert.equal((await save({ plan: bad })).status, 400, JSON.stringify(bad));
+	assert.match((await save({ plan: { ...plan, primary: "dau" } })).body.error, /d1, d7/);
+	assert.match((await save({ plan: { ...plan, primary: "goal" } })).body.error, /goal/);
+	assert.equal((await save({ plan: { ...plan, primary: "goal" }, goal: "shop:buy" })).status, 200);
+
+	assert.equal((await save({ plan, status: "running" })).status, 200);
+	const auto = await save({ plan: { ...plan, auto: "rollout" }, status: "running" });
+	assert.equal(auto.status, 200, auto.body.error);
+	assert.deepEqual(auto.body.experiments[0].plan, { ...plan, auto: "rollout" });
+	const moved = await save({ plan: { ...plan, mde: 0.2, auto: "rollout" }, status: "running" });
+	assert.equal(moved.status, 400);
+	assert.match(moved.body.error, /draft/);
+
+	// One that started without a plan is judged by the default one: saving that plan, with auto, is no change.
+	await save({ id: "unplanned", status: "running" });
+	const adopted = await save({ id: "unplanned", status: "running", plan: { primary: "d1", mde: 0.1, auto: "stop" } });
+	assert.equal(adopted.status, 200, adopted.body.error);
+	assert.equal(
+		(await save({ id: "unplanned", status: "running", plan: { primary: "d7", mde: 0.1, auto: "stop" } })).status,
+		400,
+	);
 });

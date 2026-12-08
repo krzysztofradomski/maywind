@@ -23,7 +23,7 @@ export type LiveDoc = {
 	experiments: { id: string; variants: Variant[]; audience: Audience | null; traffic: number }[];
 };
 
-const MAX_RULES = 20;
+export const MAX_RULES = 20;
 const MAX_CONDITIONS = 10;
 const MAX_NAME = 80;
 // Each rule's values are held to 32 KB like the base values; together they stay small enough to read on every request.

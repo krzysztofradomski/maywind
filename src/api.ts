@@ -3,7 +3,15 @@
 import { isPlatform, isRuntime, NAME, PLATFORMS, RUNTIMES } from "../sdk/wire.ts";
 import { COOKIE, digest, same, seesGame, sessionResponse, sessionValue, sharedBy, signIn } from "./auth.ts";
 import { type Dim, METRIC } from "./catalogue.ts";
-import { ConfigError, deleteExperiment, getConfig, listExperiments, publishConfig, saveExperiment } from "./config.ts";
+import {
+	ConfigError,
+	deleteExperiment,
+	getConfig,
+	listExperiments,
+	publishConfig,
+	rolloutVariant,
+	saveExperiment,
+} from "./config.ts";
 import { eraseProject, listProjects, projectQuery, randomHex, renameProject, setUpGame } from "./db.ts";
 import { DEMO_ID, DEMO_PARTS, seedDemo, simulateLive } from "./demo.ts";
 import { changeStatus, type ErrorStatus, errorDetail, isStatus, listErrors, readChange, STATUSES } from "./errors.ts";
@@ -637,11 +645,27 @@ export async function experiments(c: RouteCtx): Promise<Response> {
 		experiments: await Promise.all(
 			list.map(async (e) => {
 				const results = await experimentResults(env.DB, id, e);
-				// ponytail: until the plan step saves a plan with the experiment, each is judged by the default one.
-				return { ...e, results, verdict: explain(results, defaultPlan(e.goal), perDay, e.traffic, e.goal) };
+				const plan = e.plan ?? defaultPlan(e.goal);
+				const verdict = explain(results, plan, perDay, e.traffic, e.goal, e.status === "stopped");
+				return { ...e, results, verdict };
 			}),
 		),
 	});
+}
+
+export async function rolloutGameExperiment(c: RouteCtx): Promise<Response> {
+	const b = await body(c.req);
+	return json(
+		await rolloutVariant(
+			c.env.DB,
+			c.env.KEYS,
+			c.params.game,
+			c.params.experiment,
+			b.variant,
+			b.percent,
+			b.expected_version,
+		),
+	);
 }
 
 export async function deleteGameExperiment(c: RouteCtx): Promise<Response> {

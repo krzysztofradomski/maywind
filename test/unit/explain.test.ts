@@ -208,6 +208,30 @@ test("explain says how many days are left from new installs per day", () => {
 	);
 });
 
+test("a test stopped before its answer was clear says so, and asks for nothing", () => {
+	const v = explain([d1("control", 200, 500), d1("easier", 205, 500)], D1, 100, 50, null, true);
+	assert.deepEqual([v.state, v.action, v.days_left], ["collecting", "none", null]);
+	assert.equal(
+		v.sentence,
+		"Stopped before the answer was clear: each variant needs about 2,389 installs to show a 10% change in Day 1 retention.",
+	);
+	const few = explain([d1("control", 0, 20), d1("easier", 20, 20)], D1, 10, 100, null, true);
+	assert.equal(
+		few.sentence,
+		"Stopped before the answer was clear: each variant needs at least 30 installs before any verdict.",
+	);
+	// Enough installs, but a change of the planned size isn't ruled out.
+	const close = explain([d1("control", 960, 2400), d1("easier", 1010, 2400)], D1, 100, 100, null, true);
+	assert.deepEqual([close.state, close.action], ["collecting", "none"]);
+	assert.equal(
+		close.sentence,
+		"Stopped before the answer was clear: no clear difference in Day 1 retention, but a 10% change isn't ruled out.",
+	);
+	// A clear answer stays what it is once the test stops.
+	const won = explain([d1("control", 800, 2000), d1("easier", 960, 2000)], D1, 100, 100, null, true);
+	assert.deepEqual([won.state, won.action], ["winner", "rollout"]);
+});
+
 test("explain waits for 30 installs per variant whatever the numbers say", () => {
 	const v = explain([d1("control", 0, 20), d1("easier", 20, 20)], D1, 10, 100);
 	assert.deepEqual([v.state, v.action], ["collecting", "wait"]);

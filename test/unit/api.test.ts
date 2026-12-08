@@ -1687,3 +1687,37 @@ test("the experiments list carries each test's verdict, from the same results it
 	assert.match(listed?.verdict.sentence ?? "", /at least 30 installs/);
 	await api("/games/A/experiments/verdict_check", { method: "DELETE" });
 });
+
+test("the verdict judges a test by its saved plan, and a stopped one says it stopped before the answer", async () => {
+	const exp = {
+		id: "plan_check",
+		status: "running",
+		goal: "shop:buy",
+		plan: { primary: "goal", mde: 0.05, auto: "off" },
+		variants: [
+			{ name: "a", weight: 1, values: {} },
+			{ name: "b", weight: 1, values: {} },
+		],
+	};
+	assert.equal((await api("/games/A/experiments", { method: "PUT", body: exp })).status, 200);
+	// Two installs in "a", one of which reached the goal: a baseline of 50% to plan a 5% change from.
+	await post(
+		batch(
+			{ install: "install-0101", session: "session-0101", ab: { plan_check: "a" } },
+			{ type: "design", name: "shop:buy" },
+		),
+	);
+	await post(batch({ install: "install-0102", session: "session-0102", ab: { plan_check: "a" } }));
+	type Listed = Experiment & { verdict: { action: string; sentence: string } };
+	const verdict = async () =>
+		(await api<{ experiments: Listed[] }>("/games/A/experiments")).body.experiments.find((e) => e.id === "plan_check")
+			?.verdict;
+	const running = await verdict();
+	assert.equal(running?.action, "wait");
+	assert.match(running?.sentence ?? "", /^Still collecting: .*5% change in “shop:buy”/);
+	await api("/games/A/experiments", { method: "PUT", body: { ...exp, status: "stopped" } });
+	const stopped = await verdict();
+	assert.equal(stopped?.action, "none");
+	assert.match(stopped?.sentence ?? "", /^Stopped before the answer was clear: .*5% change in “shop:buy”\.$/);
+	await api("/games/A/experiments/plan_check", { method: "DELETE" });
+});

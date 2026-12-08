@@ -418,6 +418,22 @@ export const ROUTES: Route[] = [
 		handler: (c) => api.deleteGameExperiment(c),
 	},
 	{
+		method: "POST",
+		path: "/games/:game/experiments/:experiment/rollout",
+		body: {
+			variant: "The name of the variant to roll out.",
+			percent:
+				'Whole number 1 to 100. At 100 the variant\'s values join the base values; below, a rule "exp:<experiment id>" gives them to that percentage of installs.',
+			expected_version:
+				"The config version you read. A different current version is refused (400, naming it) unless the rollout is already in the config, when only the stop is left to do.",
+		},
+		need: "tune",
+		summary:
+			"Roll an experiment's variant out to everyone or a percentage of installs, then stop the experiment. Retrying after a failure publishes no second version.",
+		audit: "experiment.rollout",
+		handler: (c) => api.rolloutGameExperiment(c),
+	},
+	{
 		method: "GET",
 		path: "/games/:game",
 		need: "read",
@@ -518,6 +534,7 @@ export const ROUTES: Route[] = [
 				"Optional { match: all|any, conditions } (1 to 10) of who is in the test; null or left out is everyone. Changes only while the experiment is a draft.",
 			traffic:
 				"Optional whole number 1 to 100, the percentage of the audience in the test; defaults to 100. Changes only while the experiment is a draft.",
+			plan: "Optional { primary, mde, auto } the test is judged by: primary is goal, d1, d7, payers, revenue_per_install or stages_per_install (goal needs a goal); mde the smallest relative change worth finding, above 0 and at most 1; auto off, stop or rollout. Left out keeps the saved plan; with none (null), the test is judged on its goal, else day 1 retention, at 10%. primary and mde change only while the experiment is a draft, auto at any time.",
 		},
 		need: "tune",
 		summary: "Save an experiment.",
@@ -527,7 +544,7 @@ export const ROUTES: Route[] = [
 ];
 
 function match(pattern: string, path: string): Record<string, string> | null {
-	const parts = path.split("/");
+	let parts = path.split("/");
 	const template = pattern.split("/");
 	const params: Record<string, string> = {};
 	for (let i = 0; i < template.length; i++) {
@@ -538,10 +555,11 @@ function match(pattern: string, path: string): Record<string, string> | null {
 		}
 		const key = segment.slice(1);
 		// Experiment, segment and funnel ids allow slashes (they are NAMEs); metric suffixes also reach the metric engine
-		// unchanged.
-		const tail =
-			i === template.length - 1 && (key === "experiment" || key === "metric" || key === "segment" || key === "funnel");
-		const value = tail ? parts.slice(i).join("/") : parts[i];
+		// unchanged. Such an id takes every part up to the fixed ones the pattern ends with (an experiment's /rollout).
+		const spans = key === "experiment" || key === "metric" || key === "segment" || key === "funnel";
+		const end = parts.length - (template.length - 1 - i);
+		if (spans && end > i) parts = [...parts.slice(0, i), parts.slice(i, end).join("/"), ...parts.slice(end)];
+		const value = parts[i];
 		if (!value) return null;
 		if (key === "game" && !/^[A-Za-z0-9_-]{1,64}$/.test(value)) return null;
 		if ((key === "dashboard" || key === "share" || key === "template") && !/^[A-Za-z0-9_-]{1,40}$/.test(value))
@@ -551,7 +569,6 @@ function match(pattern: string, path: string): Record<string, string> | null {
 		// An error group's id is a fingerprint (or n_ and a hash): anything else is not a route.
 		if (key === "fp" && !ERROR_ID.test(value)) return null;
 		params[key] = value;
-		if (tail) return params;
 	}
 	return parts.length === template.length ? params : null;
 }
