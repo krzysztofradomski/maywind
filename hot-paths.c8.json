@@ -13,6 +13,9 @@
 		"src/segments.ts",
 		"src/targeting.ts",
 		"src/resolve.ts",
+		"src/jobs.ts",
+		"src/notify.ts",
+		"src/status.ts",
 		"public/sdk/maywind.js"
 	],
 	"per-file": true,

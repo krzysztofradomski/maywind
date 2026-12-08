@@ -194,7 +194,8 @@ In `crontab -e`:
 ```
 
 Or a systemd timer, `maywind-jobs.timer` with `OnCalendar=*:0/5` beside a `maywind-jobs.service` whose `ExecStart`
-runs the same `curl`. The reply lists what ran: `{"ran":[{"name":"segment-members","ok":true,"outcome":"…"}]}`, or
+runs the same `curl`. Call on the 5-minute boundaries (`*/5`, or `*:0/5`), not every 5 minutes from whenever the
+scheduler started: the status page counts each 5-minute slot of the clock, and a slot with no call reads as down. The reply lists what ran: `{"ran":[{"name":"segment-members","ok":true,"outcome":"…"}]}`, or
 `{"ran":[]}` when nothing was due. Each call is an entry in the audit log (`jobs.run`). Send `{"job":"<name>"}` to run
 one job now, due or not.
 

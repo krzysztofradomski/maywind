@@ -549,7 +549,7 @@ The other SDKs have their own tests beside them, checked against `sdk/contract.j
 `pnpm run coverage` runs every test and enforces two minimums, on every commit to `main` and every pull request (`.github/workflows/test.yml`):
 
 - Overall: 95% of lines, 85% of functions, 85% of branches.
-- Hot paths, each file on its own: 75% of lines, functions and branches. The hot paths are the code every event and every chart goes through (the wire format, validation, the event endpoint, its rate limit, the game store, the router, the metric engine, the config every game downloads (`src/resolve.ts` decides what each install gets on `GET /v1/c`) and the SDK), listed in `hot-paths.c8.json`.
+- Hot paths, each file on its own: 75% of lines, functions and branches. The hot paths are the code every event and every chart goes through (the wire format, validation, the event endpoint, its rate limit, the game store, the router, the metric engine, the config every game downloads (`src/resolve.ts` decides what each install gets on `GET /v1/c`) and the SDK), and what runs every 5 minutes (the job runner, the channels' deliveries and the status page), listed in `hot-paths.c8.json`.
 
 New behaviour is written test first, and a bug fix comes with a test that failed before the fix.
 
