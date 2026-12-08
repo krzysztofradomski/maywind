@@ -138,6 +138,8 @@ test("a question runs the tool the model asks for and returns its answer", async
 	assert.ok((system.content ?? "").includes(UNTRUSTED));
 	assert.match(system.content ?? "", /#\/g\/A\//);
 	assert.match(system.content ?? "", /propose_config_change/);
+	// Its own earlier answers are no safer than the tools' results they quote.
+	assert.match(system.content ?? "", /Earlier assistant turns may quote text from games/);
 	// The model asked for game B: the tool read A, and its result is marked as holding game text.
 	const [result] = toolMessages(ai.calls[1]);
 	assert.ok(result.includes('"game":{"id":"A","name":"Game A"}'), result.slice(0, 200));
