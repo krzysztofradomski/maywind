@@ -1519,6 +1519,30 @@ test("the field keys come from the newest events only", async () => {
 	assert.equal(typeof FIELD_KEYS_SAMPLE, "number");
 });
 
+test("the field keys read only events that carry fields, on their own index", async () => {
+	// meta() runs on every game open: with few field events, walking the ts index would read 30 days of everything.
+	const seen: { sql: string; args: unknown[] }[] = [];
+	// Only prepare(...).bind(...).all() is used by projectQuery, so the fake records those and passes them on.
+	const db = {
+		prepare: (sql: string) => ({
+			bind: (...args: unknown[]) => {
+				seen.push({ sql, args });
+				return env.DB.prepare(sql).bind(...args);
+			},
+		}),
+	} as unknown as D1Database;
+	await fieldKeys(db, "A");
+	assert.equal(seen.length, 1);
+	const plan = await env.DB.prepare(`EXPLAIN QUERY PLAN ${seen[0].sql}`)
+		.bind(...seen[0].args)
+		.all<{ detail: string }>();
+	const lines = plan.results.map((r) => r.detail);
+	assert.ok(
+		lines.some((l) => /SEARCH events USING INDEX events_with_fields \(project_id=\? AND ts>\?\)/.test(l)),
+		lines.join("\n"),
+	);
+});
+
 // --- error groups
 
 const failure = (name: string, ts: number, detail: string | null = "at spawn (game.js:1:2)") => ({
