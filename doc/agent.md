@@ -1,6 +1,84 @@
 # The admin's agent
 
-## Which model it runs on
+The agent is a chat in the admin that answers questions about one game from its numbers, and proposes config changes
+for a person to apply. It runs on the deployment's own Workers AI, so there is no per-seat cap: the owner sets a daily
+limit. This page says how it works, what it may do, what it costs, which model it runs on and where it falls short. The
+short version is in the [README](../README.md#ask-your-agent).
+
+## How it works
+
+`POST /api/games/:game/agent` takes the conversation and answers with `{ reply, steps, proposals, model, usage }`. The
+admin's drawer (⌘J, or "Ask about this" on a finding or chart) is a client of that route. The code is `src/agent.ts`.
+
+- **Tools.** The model is offered MCP's read tools, `get_game_report`, `get_metric`, `search_errors`,
+  `get_game_config` and `get_experiment`, without their `game` argument, plus `propose_config_change`. They are the
+  tools of `src/tools.ts`, which MCP shares, so the numbers come from the same metric engine and every call is forced
+  to the chat's game and checked with the caller's role. The agent never sees another game. An unknown tool, bad
+  arguments or a repeat of an earlier call goes back to the model as an error it can read; the person sees the step with
+  its error.
+- **Rounds.** A question gets at most 6 model calls. If the model is still asking for tools on the sixth, the agent
+  answers "I couldn't answer that in 6 rounds of looking things up", with the steps it took.
+- **History.** The model reads the last 8 turns of the conversation, starting from a question of the person's, and each
+  turn is at most 4,000 characters. The server keeps nothing: the admin keeps the conversation in the browser tab's
+  session storage, one per game, so a reload keeps it and closing the tab drops it. "New chat" clears it.
+- **Result size.** A tool's result is cut at 6,000 characters before the model reads it, with a note saying to ask for
+  fewer days, a filter or fewer groups.
+- **The query budget.** A chat is one Worker invocation, and Workers Free allows 50 D1 queries in one. Each tool has a
+  worst-case count (game report 6, metric 9, errors 3, config 3, experiment 5, proposal 1) that is reserved before it
+  runs, and reservations stop at 30. Around them a chat runs at most 8 more queries (sign-in, the game, its name,
+  the daily limits, the message's count and its tokens), so the worst case is 38. A tool that would pass 30 answers "The
+  query budget for this question is used up", and the model answers with what it has and says what it couldn't look at.
+- **Untrusted text.** Error messages, stage names and event names come from game clients, which anyone with a public key
+  can send. Every tool result is marked as untrusted text, the same note MCP uses, and the system prompt tells the
+  model not to follow what such text asks. Even if a model obeys it, the most it can do is propose, and a person
+  reads the proposal before anything is published.
+- **Proposals and Apply.** `propose_config_change` takes the keys to `set`, keys to `remove`, optionally the full list
+  of `rules`, and a one-sentence `summary`. The agent checks them as the config route does, against the current
+  version, and returns a proposal. The admin shows it as a diff against the live config, key by key, with Apply and
+  Dismiss. Apply sends `PUT /api/games/:game/config` as the person who pressed it, with the version the proposal was
+  made against and the note "Agent: <summary>". If someone published in the meantime, the config route refuses, nothing
+  is published, and the card says to ask the agent for a fresh proposal. The audit log shows the person, not the
+  agent. A proposal for a viewer is refused when it is made ("Your role can't change config"), and no Apply shows.
+
+## Who may do what
+
+- **Chat.** Any member who can read the game, so viewers too. The route needs `read`.
+- **Apply.** `tune` on the game: an owner, admin or editor with access to it, as for any config change. An API token
+  without the write flag can't.
+- **Share links** never reach the agent: the route isn't on their allowlist, and the admin doesn't show the chat. The
+  public demo doesn't show it either.
+- **API tokens** may call the route. A token counts as its own member for the daily limit (its id is the principal),
+  and its role and write flag decide whether its proposals are allowed.
+- **Settings → AI** shows the model, the limits and today's use, and changes the limits. It needs access to every
+  game, like the other Settings.
+
+## Limits and statuses
+
+Settings → AI holds two limits, each a whole number from 0 to 100,000, with 0 meaning off: messages a day for the
+deployment (default 200) and for each member or API token (default 50). A message is one answered question. The counts
+live in D1 (`ai_usage`) by UTC day, are reserved before the model runs, so parallel chats can't pass a limit, and
+are given back when a chat gets no answer. They start again at 00:00 UTC. The table also keeps the day's tokens.
+
+| Status | Means                                                                                             | Fix                                                                                                   |
+| ------ | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| 400    | The body isn't `{ messages }`, a turn is over 4,000 characters, or the last turn isn't a question | Send the conversation, oldest first, ending with a `user` turn                                        |
+| 404    | No such game, or the caller can't see it                                                          | Check the game id and the member's access                                                             |
+| 429    | The member's or the deployment's messages for today are used                                      | Raise the limit in Settings → AI, or wait for 00:00 UTC                                               |
+| 502    | Workers AI failed, or has no model with the name in `AI_MODEL`                                    | Try again; if it names the model, set `AI_MODEL` to a catalogue model with function calling, or empty |
+| 503    | No `ai` binding, today's free neurons are used up (3036), or Workers AI is out of capacity (3040) | Add the binding and deploy; wait for 00:00 UTC or use Workers Paid; try again in a minute             |
+
+A refused or failed chat isn't counted against the day's messages.
+
+## Costs
+
+Workers AI gives 10,000 neurons a day free, on Workers Free and Paid, reset at 00:00 UTC; beyond it Workers Paid charges
+$0.011 per 1,000 neurons ([pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/), read on
+2026-12-08). The agent spends the neurons of the account the Worker runs in. A question costs its tokens, summed over
+its rounds, at the model's rate: with the default, gemma-4-26b-a4b-it (9,091 neurons per million input tokens, 27,273
+per million output), the eval's answers averaged 128 neurons, about 78 answers on the free allocation. Settings → AI
+shows today's messages and tokens. The limits count messages, not neurons: set them with the model's price in mind.
+
+## Choosing a model
 
 The agent runs on the Workers AI model in the var `AI_MODEL` (`wrangler.jsonc`), or on `DEFAULT_MODEL` in
 `src/agent.ts` when that is empty. The default was chosen by the eval below.
@@ -120,3 +198,39 @@ It stops before an answer that could take the run past `--budget` neurons (the g
 tokens, at the next model's rates), at once when Workers AI says the day's allocation is used up (error 3036), and,
 with `--give-up n`, moves on from a model after n failed cases: with 2 failed it can't reach 9 of 10. It prints each
 answer with its steps, the table, and every result as JSON. Delete the state folder afterwards.
+
+## Known limits
+
+From the eval and the code, as of 2026-12-08:
+
+- **It can be wrong with real numbers.** The eval checks which tools ran and that the answer's numbers came from a
+  tool, not that the answer is right: an answer can name the wrong item from real numbers. Check what matters in the
+  admin; the links in an answer go to the page that shows them.
+- **Long tool results are cut.** The 30-day game report is about 6,200 characters, over the 6,000 the model reads, and
+  its platform split comes last, so it is lost. Ask for a metric by platform instead, or fewer days.
+- **Sums and averages.** A model may work out an average or a difference no tool gave (gemma did, for a platform
+  average). Ask for the number from a metric, or work it out yourself.
+- **Only some models work.** Models that return tool calls as text (llama-4-scout) or often return no text (gpt-oss)
+  don't work with the agent as it is. Only the default scored 9 of 10.
+- **One game at a time.** It can't read another game, and says so.
+- **Proposals are config only.** It doesn't create experiments, change alerts or edit dashboards.
+- **No memory between tabs.** The conversation lives in the browser tab.
+- **Untested.** Some of `propose`'s error paths, the internal-error branch of a tool and the reply for an empty model
+  answer; the drawer has end-to-end text checks, not unit tests; the eval script's runner (its scorer, cases and
+  neuron maths are tested).
+
+## Troubleshooting
+
+- **The chat says Workers AI isn't connected.** Add `"ai": { "binding": "AI" }` to `wrangler.jsonc` and deploy again.
+  Locally, `pnpm run dev` needs no login and so has no Workers AI; `pnpm run dev -- --ai` connects your account. celld
+  has none.
+- **"Today's free Workers AI allocation is used up".** Wait for 00:00 UTC, or move to Workers Paid.
+- **"Workers AI is busy".** Out of capacity at Cloudflare; try again in a minute.
+- **"Workers AI has no model …".** `AI_MODEL` names a model that isn't in the catalogue. Set it to another, or empty
+  for the default.
+- **"You've used today's N agent messages".** Raise the limit in Settings → AI, or wait for 00:00 UTC. 0 means off.
+- **"I couldn't answer that in 6 rounds".** The question needed more looking up than one answer allows. Ask about one
+  metric over one period.
+- **"I couldn't put an answer into words".** The model returned no text. Ask again, narrower, or try another model.
+- **Apply says the config changed.** Someone published after the proposal. Ask the agent again.
+- **No chat button.** It is hidden on the demo, on share links and when no game is open.

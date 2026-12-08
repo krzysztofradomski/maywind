@@ -195,6 +195,14 @@ _Avoid_: secondary metric
 Installs split across variants differently from the weights asked for, by more than chance allows (a chi-square check). The split is broken, so no result is trusted.
 _Avoid_: SRM, bad split
 
+**Agent**:
+The chat in the admin that answers questions about one game from its numbers, on the deployment's own Workers AI. It reads with the same tools as MCP, never changes anything itself, and proposes changes instead.
+_Avoid_: assistant, bot, copilot
+
+**Proposal**:
+A config change the agent suggests, shown key by key against the live config with Apply and Dismiss. Nothing is published until a member who can tune the game applies it, and only if the config is still at the version the proposal was made against.
+_Avoid_: suggestion, draft, pending change
+
 ### Who uses the admin
 
 **Member**:

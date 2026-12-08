@@ -228,6 +228,22 @@ curl 'https://your-maywind.example/api/games/GAME_ID/metrics/dau?from=2026-12-01
 
 ## Ask your agent
 
+Two ways to ask: the chat built into the admin, and your own AI client over MCP. Both answer from the same metric engine, with the same roles and game limits.
+
+### The chat in the admin
+
+Press ⌘J (Ctrl+J elsewhere) on a game, or use the sidebar button. Ask "where do players quit?", "what changed this week?" or "is the A/B test done?". The agent reads the game's numbers with the same tools as MCP, shows the steps it took, and answers in a few lines with links to the admin page that shows them. On a finding or a chart, "Ask about this" opens the chat with the question filled in.
+
+It never changes anything. For "make level 6 easier" it proposes a config change: a proposal, shown as a diff, key by key. A member who can tune the game (an editor, admin or owner) presses Apply, which publishes it as that person through the same version-guarded route as the Config page. If the config changed in the meantime, nothing is published. Viewers can ask but get no Apply button.
+
+It runs on this deployment's own Workers AI, so there is no per-seat message cap: you set a daily limit in Settings → AI. It isn't on the public demo or on share links. How it works, its limits and how it was tested: [doc/agent.md](doc/agent.md).
+
+**Turn it on or off.** The agent needs the `ai` binding in `wrangler.jsonc` (`"ai": { "binding": "AI" }`, already there; deploy again after adding it). Without it the chat button explains how to enable it. `AI_MODEL` names the Workers AI model; empty uses the default, chosen by an eval. Settings → AI (owners and admins with access to every game) sets the daily limits: 200 messages for the deployment and 50 for each member or API token. A limit of 0 turns the agent off. celld has no Workers AI, so the agent isn't available there. Locally, `pnpm run dev` has no Cloudflare login, so the agent can't answer; `pnpm run dev -- --ai` connects it to your account.
+
+**Cost.** Workers AI gives 10,000 neurons a day free (on Workers Free and Paid), reset at 00:00 UTC; on Workers Paid, more costs $0.011 per 1,000 neurons ([pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)). With the default model an answer used 128 neurons on average in the eval, so the free allocation covers about 78 answers a day. Other models cost more: see the table in [doc/agent.md](doc/agent.md). When the allocation is used up the agent says so and answers again after 00:00 UTC.
+
+### MCP
+
 The MCP server is at `/mcp`, behind an API token or the admin token. Its tools follow the same role and game limits as the admin API. It has eight tools, one per job:
 
 | Tool                 | The question it answers                                                                                                                                                                           |
@@ -246,6 +262,8 @@ claude mcp add --transport http maywind http://localhost:8787/mcp --header "Auth
 ```
 
 It is stateless JSON over Streamable HTTP (protocol versions 2025-03-26 to 2025-11-25). Error messages and event names come from game clients, so tool results mark them as untrusted text and control characters are stripped when events arrive.
+
+The admin's chat offers the read tools and, instead of `update_game_config`, `propose_config_change`: a model never publishes by itself. Your own MCP client does publish when you tell it to, so give it a token with the role you want it to have.
 
 ## What it measures
 
