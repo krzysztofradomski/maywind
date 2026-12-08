@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ConfigError } from "../../src/config.ts";
-import type { ConfigAsk } from "../../src/ingest.ts";
+import type { ConfigAsk } from "../../src/resolve.ts";
 import {
 	type Audience,
 	type Condition,

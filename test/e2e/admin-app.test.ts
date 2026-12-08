@@ -20,10 +20,13 @@ import { type App, addDays, type Dashboard, fmt, type Game, type GameListItem } 
 import { MAX_EVENTS, MAX_EXPERIMENTS, STATUS } from "../../sdk/wire.ts";
 import { METRIC, type Unit } from "../../src/catalogue.ts";
 import type { Experiment } from "../../src/config.ts";
+import { type Assignment, append, type EventRow } from "../../src/db.ts";
 import { DEMO_PARTS } from "../../src/demo.ts";
+import type { Plan } from "../../src/explain.ts";
 import type { HistogramResult, Insight, SeriesResult, Summary } from "../../src/metrics.ts";
 import { EVENTS_RATE, MAX_AGE_MS, MAX_SKEW_MS, NAME_MAX, REFUSAL_REASONS } from "../../src/refusals.ts";
-import { type Created, handle, type Served } from "../worker.ts";
+import type { Audience, ConfigRule } from "../../src/resolve.ts";
+import { type Created, handle, now, type Served, today } from "../worker.ts";
 
 // What the tests read from the Worker's replies.
 type Games = { games: GameListItem[] };
@@ -671,6 +674,50 @@ test("sort the portfolio by revenue", async () => {
 	await until(() => asked(30).length >= names.length && $(".portfolio tfoot"), "the month's figures");
 });
 
+test("the Portfolio keeps its figures while another period loads, and shows a game that failed as failed", async () => {
+	const { id: broken } = await server<Created>("/api/games", { method: "POST", body: { name: "Breaks Often" } });
+	await open("#/");
+	const rows = () => $$(".portfolio tbody tr");
+	await until(() => rows().some((r) => text(r).includes("Breaks Often")), "its row");
+	await until(() => rows().every((r) => !/Loading/.test(text(r))) && $(".portfolio tfoot"), "the week's figures");
+	const before = rows().length;
+	const real = globalThis.fetch;
+	let release = () => {};
+	const held = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	// The month's figures are slow, and one game's fail.
+	Object.assign(globalThis, {
+		fetch: async (url: string | URL, init?: RequestInit) => {
+			const path = String(url);
+			if (!path.includes("/portfolio?") || !path.endsWith("days=30")) return real(url, init);
+			await held;
+			return path.includes(`/games/${broken}/`)
+				? new Response(JSON.stringify({ error: "the database is busy" }), { status: 500 })
+				: real(url, init);
+		},
+	});
+	try {
+		await click("30 days");
+		await tick(80);
+		assert.equal(rows().length, before, "the week's figures stay while the month's load");
+		assert.doesNotMatch(text($(".main") ?? undefined), /Loading…/);
+		release();
+		await until(
+			() => /Could not load this game’s figures: the database is busy/.test(text($(".portfolio"))),
+			"the failure",
+		);
+		const failed = rows().filter((r) => /Could not load/.test(text(r)));
+		assert.equal(failed.length, 1, "only that game's row fails");
+		assert.match(text(failed[0]), /Breaks Often/);
+		assert.equal(rows().length, before, "every other game still has its row");
+		assert.ok(rows().some((r) => /Paper Kites/.test(text(r)) && !/Could not load/.test(text(r))));
+	} finally {
+		release();
+		Object.assign(globalThis, { fetch: real });
+	}
+});
+
 test("the setup page's test event works when games send to another address than the admin's", async () => {
 	// As on a deployment with INGEST_URL set: the snippet names that address, but the page itself may only
 	// talk to its own, so the test event has to go there.
@@ -1172,7 +1219,7 @@ test("remote config: settings are added, checked, published, removed and restore
 	await settled();
 	assert.deepEqual(await live(), { wind_speed: 1.5 });
 
-	await click("Restore");
+	await click("Restore settings");
 	assert.equal(rows().length, 2, "version 1 is back in the editor");
 	assert.deepEqual(await live(), { wind_speed: 1.5 }, "but nothing changes for players until it is published");
 	await click("Discard");
@@ -1184,15 +1231,18 @@ test("A/B tests: results show per group, and a test is drafted, started, stopped
 	const demo = (await server<Tests>("/api/games/demo/experiments")).experiments[0];
 	const panel = await until(() => $$(".panel").find((p) => text($("h2", p)) === demo.name), "the demo's test");
 	assert.deepEqual(
-		$$("tbody tr td:first-child", panel).map(text),
+		$$("table:not([aria-label]) tbody tr td:first-child", panel).map(text),
 		demo.variants.map((v) => v.name),
 	);
-	assert.equal(text($$("tbody tr", panel)[0].children[2]), fmt(demo.results[0].installs, "count"));
+	assert.equal(
+		text($$("table:not([aria-label]) tbody tr", panel)[0].children[2]),
+		fmt(demo.results[0].installs, "count"),
+	);
 	assert.match(text(panel), /Running for/);
 	assert.ok(text(panel).includes(demo.verdict.sentence), "the server's verdict sits on top");
 	assert.doesNotMatch(text(panel), /NaN|Infinity/);
 	assert.match(
-		text($$("tbody tr", panel)[1].children[3]),
+		text($$("table:not([aria-label]) tbody tr", panel)[1].children[3]),
 		/[+-]\d+%|no clear difference yet|too few players yet/,
 		"the second group's day 1 is compared with the first",
 	);
@@ -1225,6 +1275,217 @@ test("A/B tests: results show per group, and a test is drafted, started, stopped
 		(await server<Tests>("/api/games/demo/experiments")).experiments.some((e) => e.id === "kite_size"),
 		false,
 	);
+});
+
+// --- rules, preview and the experiment plan
+
+// One event as the game would send it, today (the same shape the daily review's tests build their games from).
+const sent = (install: string, type: string, name: string, status: string | null = null): EventRow => ({
+	install_id: install,
+	session_id: `s-${install}`,
+	platform: "windows",
+	runtime: "browser",
+	version: "1.0.0",
+	type,
+	name,
+	status,
+	value: null,
+	item: null,
+	currency: null,
+	fields: null,
+	detail: null,
+	fp: null,
+	country: null,
+	ts: now,
+	day: today,
+});
+type ConfigReply = { version: number; values: Record<string, unknown>; rules: ConfigRule[] };
+
+test("plan an experiment and see days to result", async () => {
+	await server("/api/games/demo/segments/kite_fans", {
+		method: "PUT",
+		body: {
+			name: "Kite fans",
+			def: { match: "all", rules: [{ kind: "attr", attr: "platform", op: "is", values: ["ios"] }] },
+		},
+	});
+	await open("#/g/demo/tests");
+	await click("New test");
+	await type("Id, used in code", "kite_plan");
+	const estimate = () => text($("[aria-label=Estimate]") ?? undefined);
+	const first = await until(() => /Each group needs about/.test(estimate()) && estimate(), "the estimate");
+	assert.match(first, /that takes about \d+ days/, "the wait comes from the last 30 days' new installs");
+	await type("Smallest change worth finding", "40");
+	await until(() => estimate() !== first, "a bigger change needs fewer players");
+	await type("Share of players", "50");
+	await until(() => /50% of them in the test/.test(estimate()), "the share in the estimate");
+	await type("Primary metric", "d7");
+	await type("When the answer is clear", "stop");
+	await until(() => lastRequest("/segments"), "the saved segments to be asked for");
+	await settled();
+	await click("Limit to an audience");
+	await type("Value", "ios");
+	await click("Add a condition");
+	await type(
+		"Condition on",
+		"segment",
+		$$(".row")
+			.filter((r) => $("select[aria-label='Condition on']", r))
+			.at(-1),
+	);
+	assert.match(text(), /A new or edited segment takes effect after the next daily refresh/);
+	await click("Save as draft");
+	const mine = () => $$(".panel").find((p) => text($(".mono", p)) === "kite_plan");
+	await until(() => (mine() && /Draft/.test(text(mine()))) || text($(".note.bad")), "the draft");
+	const saved = (await server<Tests>("/api/games/demo/experiments")).experiments.find((e) => e.id === "kite_plan");
+	assert.ok(saved, `the draft was saved. On screen: ${text($(".note.bad"))}`);
+	const draft = saved as unknown as { plan: Plan; traffic: number; audience: Audience; status: string };
+	assert.deepEqual(draft.plan, { primary: "d7", mde: 0.4, auto: "stop" });
+	assert.equal(draft.traffic, 50);
+	assert.equal(draft.status, "draft");
+	assert.deepEqual(draft.audience.conditions[0], { attr: "platform", op: "is", values: ["ios"] });
+	await until(
+		() => mine() && /Judged on “Came back on day 7”, looking for a 40% change/.test(text(mine())),
+		"the plan line",
+	);
+	assert.match(text(mine()), /platform is ios/);
+	assert.ok(control("Edit plan", mine()), "a draft's plan can be edited");
+	assert.deepEqual(draft.audience.conditions[1], { segment: "kite_fans" });
+	await server("/api/games/demo/experiments/kite_plan", { method: "DELETE" });
+	await server("/api/games/demo/segments/kite_fans", { method: "DELETE" });
+});
+
+test("roll out the winner from the verdict card", async () => {
+	const { id } = await server<Created>("/api/games", { method: "POST", body: { name: "Rollout Card" } });
+	await server(`/api/games/${id}/config`, { method: "PUT", body: { values: { speed: 1 }, expected_version: 0 } });
+	await server(`/api/games/${id}/experiments`, {
+		method: "PUT",
+		body: {
+			id: "pace",
+			name: "Is it too slow?",
+			goal: "win",
+			status: "running",
+			variants: [
+				{ name: "control", weight: 1, values: {} },
+				{ name: "fast", weight: 1, values: { speed: 3 } },
+			],
+			plan: { primary: "goal", mde: 0.1, auto: "off" },
+		},
+	});
+	// fast reaches the goal six times as often: a clear winner well before the planned sample.
+	const events: EventRow[] = [];
+	const assignments: Assignment[] = [];
+	for (const [variant, installs, goal] of [
+		["control", 100, 10],
+		["fast", 100, 60],
+	] as const)
+		for (let i = 0; i < installs; i++) {
+			const install = `${variant}-${i}`;
+			events.push(sent(install, "progress", "level-1", "complete"));
+			if (i < goal) events.push(sent(install, "design", "win"));
+			assignments.push({ experiment: "pace", install_id: install, variant, day: today });
+		}
+	await append(env.DB, id, events, assignments);
+
+	await open(`#/g/${id}/tests`);
+	await until(() => /Roll it out/.test(text($(".verdict"))), "the winner's sentence");
+	assert.ok($("svg[aria-label^='Intervals']"), "the primary metric's intervals are drawn as bars");
+	assert.match(text($("svg[aria-label^='Intervals']")), /fast/);
+	const cells = $$("table.data:not([aria-label]) tbody tr")[1].children;
+	assert.match(text(cells[4]), /[+-]\d+%|no clear difference yet|too few players yet/, "day 7 is compared again");
+	assert.match(
+		text(cells[6]),
+		/[+-]\d+%|no clear difference yet|too few players yet|clearly different/,
+		"so are payers",
+	);
+	assert.match(text($("table[aria-label=Guardrails]")), /Error-free sessions/);
+	assert.ok(control("Keep running"), "the owner can leave it running");
+	await type("Roll out to", "50");
+	assert.match(text($("output", $("input[aria-label='Roll out to']")?.closest("label"))), /50%/, "the share is shown");
+	await click("Roll out fast");
+	await until(() => /Stopped/.test(text($(".panel .pill"))), "the experiment to stop");
+	const config = await server<ConfigReply>(`/api/games/${id}/config`);
+	assert.equal(config.version, 2);
+	assert.deepEqual(config.values, { speed: 1 }, "at 50% the values ride in a rule, not the base");
+	assert.deepEqual(
+		config.rules.map((r) => [r.id, r.rollout, r.values]),
+		[["exp:pace", 50, { speed: 3 }]],
+	);
+});
+
+test("preview config as iOS in DE, with rules edited, published and a deleted segment shown as broken", async () => {
+	const { id } = await server<Created>("/api/games", { method: "POST", body: { name: "Rules Page" } });
+	const rules: ConfigRule[] = [
+		{
+			id: "ios_speed",
+			name: "iOS speed",
+			audience: { match: "all", conditions: [{ attr: "platform", op: "is", values: ["ios"] }] },
+			rollout: 100,
+			values: { speed: 2 },
+		},
+		{
+			id: "germany",
+			name: "Germany",
+			audience: { match: "all", conditions: [{ attr: "country", op: "is", values: ["DE"] }] },
+			rollout: 100,
+			values: { speed: 3, greeting: "Hallo" },
+		},
+		{
+			id: "old_fans",
+			name: "Old fans",
+			audience: { match: "all", conditions: [{ segment: "gone" }] },
+			rollout: 100,
+			values: { badge: true },
+		},
+	];
+	await server(`/api/games/${id}/config`, {
+		method: "PUT",
+		body: { values: { speed: 1 }, rules, expected_version: 0 },
+	});
+	await open(`#/g/${id}/config`);
+	await until(() => /Version 1 is live/.test(text()), "the config");
+	await settled();
+	const resolved = () => text($("[aria-label='Resolved values']"));
+	const values = () =>
+		Object.fromEntries($$("[aria-label='Resolved values'] tr").map((r) => [text(r.children[0]), text(r.children[1])]));
+	assert.match(resolved(), /No rule applies/);
+	assert.deepEqual(values(), { speed: "1" });
+	const preview = () => $$(".panel").find((p) => text($("h2", p)) === "Preview as…");
+	await type("Platform", "ios", preview());
+	await type("Country", "de", preview());
+	await until(() => /Rules that apply: iOS speed, Germany/.test(resolved()), `both rules to apply: ${resolved()}`);
+	assert.deepEqual(values(), { speed: "3", greeting: '"Hallo"' }, "the later rule wins");
+	await type("Country", "", preview());
+	await until(() => values().speed === "2", "the German rule to stop applying");
+
+	assert.match(text(), /The segment “gone” was deleted, so this condition never matches/);
+	assert.match(text(), /A new or edited segment takes effect after the next daily refresh/);
+	assert.match(text(), /It keeps today's rules/, "restoring says what happens to the rules");
+	assert.ok(control("Restore settings") === undefined, "the live version has nothing to restore");
+
+	await click("Add a rule");
+	const card = () => $$("section[aria-label^='Rule ']").at(-1);
+	await type("Rule name", "Windows boost", card());
+	await click("Limit to an audience", card());
+	await type("Value", "windows", card());
+	await click("Add a value", card());
+	await type("Rule setting name", "speed", card());
+	await type("Rule value", "5", card());
+	await type("Rollout", "40", card());
+	assert.match(text($("output", card())), /40%/, "the slider shows its value");
+	await until(() => /1 change not published yet \(rules changed\)/.test(text()), "the unpublished change");
+	await click("Publish version 2");
+	await until(() => /Version 2 is live/.test(text()), "version 2");
+	const after = await server<ConfigReply>(`/api/games/${id}/config`);
+	assert.equal(after.rules.length, 4);
+	assert.deepEqual(after.rules[3], {
+		id: "windows_boost",
+		name: "Windows boost",
+		audience: { match: "all", conditions: [{ attr: "platform", op: "is", values: ["windows"] }] },
+		rollout: 40,
+		values: { speed: 5 },
+	});
+	assert.deepEqual(after.values, { speed: 1 }, "the base values are unchanged");
 });
 
 // --- live

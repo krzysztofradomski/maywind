@@ -817,6 +817,8 @@ td .delta {
 
 .tablewrap {
 	overflow: auto;
+	scrollbar-width: thin;
+	scrollbar-color: var(--line-2) var(--sunk);
 	max-height: 420px;
 	margin: 0 -18px -18px;
 }
@@ -1083,6 +1085,9 @@ table.data tr:hover td {
 .funnelresult {
 	display: grid;
 	gap: 12px;
+}
+.panel.refreshing {
+	opacity: 0.5;
 }
 .funnelresult.stale {
 	opacity: 0.5;

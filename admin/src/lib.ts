@@ -123,6 +123,32 @@ export function useApis<T>(paths: string[]) {
 	return { data: mine ? state.data : null, error: mine ? state.error : null, loading: !mine && paths.length > 0 };
 }
 
+/** One request's outcome: its answer, or why it failed. */
+export type Settled<T> = { data: T } | { error: string };
+
+// Fetches one path per id, together, and keeps each one's own outcome: a request that fails fails only its id. When
+// the paths change, the previous outcomes stay (stale) until the new ones arrive, so a table doesn't blink.
+export function useEach<T>(entries: { id: string; path: string }[]) {
+	const key = entries.map((e) => e.path).join("\n");
+	const [state, set] = useState<{ key: string; byId: Map<string, Settled<T>> } | null>(null);
+	useEffect(() => {
+		if (!entries.length) return;
+		let alive = true;
+		void Promise.all(
+			entries.map((e) =>
+				api<T>(e.path).then(
+					(data): Settled<T> => ({ data }),
+					(err: Error): Settled<T> => ({ error: err.message }),
+				),
+			),
+		).then((got) => alive && set({ key, byId: new Map(entries.map((e, i) => [e.id, got[i]])) }));
+		return () => {
+			alive = false;
+		};
+	}, [key]);
+	return { byId: state?.byId ?? null, stale: state !== null && state.key !== key };
+}
+
 export function useSize<T extends HTMLElement>() {
 	const ref = useRef<T>(null);
 	const [width, setWidth] = useState(0);

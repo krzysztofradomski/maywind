@@ -291,3 +291,22 @@ test("the demo answers the Errors page: groups with stacks, a regression first, 
 	for (const f of readdirSync(DIR))
 		assert.ok(statSync(`${DIR}/${f}`).size < 300_000, `${f} stays small enough to load at once`);
 });
+
+test("the demo answers the Config and A/B tests pages: its test shows a verdict, and nothing can be changed", async () => {
+	serveFiles();
+	const config = await demoApi<{ version: number; values: Record<string, unknown>; rules: unknown[] }>(
+		"/games/demo/config",
+	);
+	assert.ok(config.version > 0 && Object.keys(config.values).length > 0 && Array.isArray(config.rules));
+	const { experiments } = await demoApi<{
+		experiments: { id: string; verdict: { sentence: string; state: string; rows: unknown[] }; results: unknown[] }[];
+	}>("/games/demo/experiments");
+	assert.equal(experiments.length, 1, "the demo's one test");
+	assert.ok(experiments[0].verdict.sentence.length > 20, "it shows a verdict");
+	assert.equal(experiments[0].verdict.rows.length, 2);
+	await assert.rejects(
+		demoApi("/games/demo/experiments/level6_difficulty/rollout", "POST"),
+		/nothing here can be changed/,
+		"a visitor rolls nothing out",
+	);
+});

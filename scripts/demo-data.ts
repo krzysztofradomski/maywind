@@ -219,6 +219,9 @@ export async function buildDemoData(out: string) {
 		segments: (await ask(`${game}/segments`)) as DemoIndex["segments"],
 		funnels: (await ask(`${game}/funnels`)) as DemoIndex["funnels"],
 		errors,
+		// What the Config and A/B tests pages ask: the demo's test and the verdict the server gives it.
+		config: await ask(`${game}/config`),
+		experiments: await ask(`${game}/experiments`),
 		error_details: Object.fromEntries(
 			await Promise.all(
 				errors.groups.map(

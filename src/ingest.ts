@@ -16,8 +16,6 @@ import {
 	MAX_BODY_BYTES,
 	MAX_FIELD_TEXT,
 	PATHS,
-	type Platform,
-	type Runtime,
 	redact,
 } from "../sdk/wire.ts";
 import { liveConfig } from "./config.ts";
@@ -25,7 +23,8 @@ import { append, projectQuery, recordHealth } from "./db.ts";
 import { DEMO_ID } from "./demo.ts";
 import { fingerprint } from "./fingerprint.ts";
 import { allowed, EVENTS } from "./limit.ts";
-import { type LiveDoc, readLive, resolve, segmentsOf, targeted } from "./targeting.ts";
+import type { ConfigAsk, LiveDoc } from "./resolve.ts";
+import { readLive, resolve, segmentsOf, targeted } from "./targeting.ts";
 import { ID, VERSION, validate } from "./validate.ts";
 
 // Reads at most `limit` bytes so an oversized or endless body can't exhaust memory.
@@ -204,15 +203,6 @@ async function events(req: Request, env: Env, url: URL): Promise<Response> {
 	);
 	return reply(204);
 }
-
-/** Who is asking for config: each part checked with the batch rules, a bad one becomes null and never a refusal. */
-export type ConfigAsk = {
-	install: string | null;
-	platform: Platform | null;
-	runtime: Runtime | null;
-	version: string | null;
-	country: string | null;
-};
 
 export function configAsk(url: URL, req: Request): ConfigAsk {
 	const q = url.searchParams;

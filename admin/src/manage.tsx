@@ -2,8 +2,18 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { MAX_EVENTS, MAX_EXPERIMENTS, STATUS } from "../../sdk/wire.ts";
 import { METRIC, type Unit } from "../../src/catalogue.ts";
-import type { Comparison, Verdict } from "../../src/explain.ts";
+import {
+	type Comparison,
+	compare,
+	daysToSample,
+	defaultPlan,
+	type Plan,
+	PRIMARIES,
+	sampleSize,
+	type Verdict,
+} from "../../src/explain.ts";
 import { EVENTS_RATE, MAX_AGE_MS, MAX_SKEW_MS, NAME_MAX } from "../../src/refusals.ts";
+import type { Audience, ConfigRule } from "../../src/resolve.ts";
 import { Spark } from "./charts.tsx";
 import {
 	ago,
@@ -19,9 +29,21 @@ import {
 	portfolioTotals,
 	principal,
 	useApi,
-	useApis,
 	useApp,
+	useEach,
 } from "./lib.ts";
+import {
+	AudienceEditor,
+	audienceText,
+	cleanAudience,
+	fromDraft,
+	goneSegments,
+	Preview,
+	type RuleDraft,
+	RulesEditor,
+	SEGMENT_NOTE,
+	toDraft,
+} from "./targeting.tsx";
 import { Code, Icon } from "./widgets.tsx";
 import { wind } from "./wind.ts";
 
@@ -250,17 +272,22 @@ function Figure(p: { now: number | null; before: number | null; id: string; unit
 function PortfolioTable() {
 	const { games } = useApp();
 	const [days, setDays] = useState<7 | 30>(7);
-	const { data: figures, error } = useApis<PortfolioRow>(games.map((g) => `/games/${g.id}/portfolio?days=${days}`));
+	const { byId, stale } = useEach<PortfolioRow>(
+		games.map((g) => ({ id: g.id, path: `/games/${g.id}/portfolio?days=${days}` })),
+	);
 	const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
-	if (error)
-		return (
-			<p class="note bad" role="alert">
-				{error}
-			</p>
-		);
-	if (games.length && !figures) return <p class="muted">Loading…</p>;
+	if (games.length && !byId) return <p class="muted">Loading…</p>;
 	const week = new Map(games.map((g) => [g.id, g.week]));
-	const data = { games: figures ?? [], totals: portfolioTotals(figures ?? []) };
+	// A game whose figures didn't come is its own row, said so, and is left out of the totals.
+	const answered = games.flatMap((g) => {
+		const got = byId?.get(g.id);
+		return got && "data" in got ? [got.data] : [];
+	});
+	const failed = games.flatMap((g) => {
+		const got = byId?.get(g.id);
+		return got && "error" in got ? [{ id: g.id, name: g.name, error: got.error }] : [];
+	});
+	const data = { games: answered, totals: portfolioTotals(answered) };
 	const value = (g: PortfolioRow, key: string) => (key === "name" ? g.name : g.current[key]);
 	const rows = sort
 		? [...data.games].sort((a, b) => {
@@ -292,7 +319,7 @@ function PortfolioTable() {
 					</button>
 				))}
 			</div>
-			<div class="panel">
+			<div class={`panel${stale ? " refreshing" : ""}`} aria-busy={stale}>
 				<div class="tablewrap">
 					<table class="data portfolio" aria-label="Every game">
 						<thead>
@@ -321,6 +348,18 @@ function PortfolioTable() {
 									))}
 									<td>
 										<Spark values={week.get(g.id) ?? []} width={110} height={28} />
+									</td>
+								</tr>
+							))}
+							{failed.map((g) => (
+								<tr key={g.id}>
+									<td class="text">
+										<a href={`#/g/${g.id}/overview`}>{g.name}</a>
+									</td>
+									<td class="text" colSpan={PORTFOLIO_COLUMNS.length + 1} role="alert">
+										<span class="delta bad">
+											<i>Could not load this game’s figures: {g.error}</i>
+										</span>
 									</td>
 								</tr>
 							))}
@@ -370,6 +409,7 @@ type Value = string | number | boolean | null | object;
 type ConfigData = {
 	version: number;
 	values: Record<string, Value>;
+	rules: ConfigRule[];
 	history: { version: number; note: string | null; published_at: number; values: Record<string, Value> }[];
 };
 type Entry = { key: string; type: "number" | "text" | "switch" | "json"; raw: string };
@@ -400,14 +440,19 @@ function fromEntry(e: Entry): Value {
 }
 
 export function ConfigPage() {
-	const { game } = useApp();
+	const { game, viewer, segments: saved, segmentsLoaded } = useApp();
+	const segments = segmentsLoaded ? saved : null;
 	const { data, reload } = useApi<ConfigData>(game && `/games/${game.id}/config`);
 	const [rows, setRows] = useState<Entry[]>([]);
+	const [rules, setRules] = useState<RuleDraft[]>([]);
 	const [note, setNote] = useState("");
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
 	useEffect(() => {
-		if (data) setRows(Object.entries(data.values).map(([k, v]) => toEntry(k, v)));
+		if (data) {
+			setRows(Object.entries(data.values).map(([k, v]) => toEntry(k, v)));
+			setRules(data.rules.map(toDraft));
+		}
 	}, [data]);
 	if (!game || !data) return null;
 
@@ -420,7 +465,17 @@ export function ConfigPage() {
 		}
 	};
 	const removed = Object.keys(live).filter((k) => !rows.some((r) => r.key === k));
-	const dirty = rows.some(changed) || removed.length > 0;
+	// The rules as they would be published (throws while one can't be read yet).
+	const draftRules = (): ConfigRule[] => rules.map(fromDraft);
+	const rulesChanged = (() => {
+		try {
+			return JSON.stringify(draftRules()) !== JSON.stringify(data.rules);
+		} catch {
+			return true;
+		}
+	})();
+	const dirty = rows.some(changed) || removed.length > 0 || rulesChanged;
+	const changes = rows.filter(changed).length + removed.length + (rulesChanged ? 1 : 0);
 	const set = (i: number, patch: Partial<Entry>) => setRows(rows.map((r, k) => (k === i ? { ...r, ...patch } : r)));
 	const publish = async () => {
 		setError("");
@@ -433,7 +488,7 @@ export function ConfigPage() {
 			}
 			await api(`/games/${game.id}/config`, {
 				method: "PUT",
-				body: { values, note: note || null, expected_version: data.version },
+				body: { values, rules: draftRules(), note: note || null, expected_version: data.version },
 			});
 			setNote("");
 			reload();
@@ -555,9 +610,10 @@ export function ConfigPage() {
 					{dirty && (
 						<div class="stack" style={{ borderTop: "1px solid var(--line)", paddingTop: "14px" }}>
 							<p class="muted">
-								{rows.filter(changed).length + removed.length} change
-								{rows.filter(changed).length + removed.length === 1 ? "" : "s"} not published yet
-								{removed.length ? ` (removing ${removed.join(", ")})` : ""}.
+								{changes} change
+								{changes === 1 ? "" : "s"} not published yet
+								{removed.length ? ` (removing ${removed.join(", ")})` : ""}
+								{rulesChanged ? " (rules changed)" : ""}.
 							</p>
 							<div class="row">
 								<input
@@ -570,7 +626,10 @@ export function ConfigPage() {
 								<button
 									type="button"
 									class="btn quiet"
-									onClick={() => setRows(Object.entries(live).map(([k, v]) => toEntry(k, v)))}
+									onClick={() => {
+										setRows(Object.entries(live).map(([k, v]) => toEntry(k, v)));
+										setRules(data.rules.map(toDraft));
+									}}
 								>
 									Discard
 								</button>
@@ -599,7 +658,10 @@ export function ConfigPage() {
 					<div class="panel stack">
 						<div>
 							<h2>Earlier versions</h2>
-							<p>Restoring loads a version into the editor. Nothing changes for players until you publish.</p>
+							<p>
+								Restoring loads a version's settings into the editor. It keeps today's rules, and nothing changes for
+								players until you publish.
+							</p>
 						</div>
 						{data.history.map((h) => (
 							<div class="row" key={h.version}>
@@ -613,9 +675,10 @@ export function ConfigPage() {
 									<button
 										type="button"
 										class="btn small"
+										title="Restore this version's settings; today's rules stay as they are"
 										onClick={() => setRows(Object.entries(h.values).map(([k, v]) => toEntry(k, v)))}
 									>
-										Restore
+										Restore settings
 									</button>
 								)}
 							</div>
@@ -624,7 +687,45 @@ export function ConfigPage() {
 					</div>
 				</div>
 			</div>
+			{viewer ? (
+				<RulesSummary rules={data.rules} segments={segments} />
+			) : (
+				<div class="panel stack" style={{ marginTop: "18px" }}>
+					<RulesEditor rules={rules} segments={segments} onChange={setRules} />
+				</div>
+			)}
+			<div style={{ marginTop: "18px" }}>
+				<Preview base={baseValues(rows)} rules={draftRules} segments={segments} />
+			</div>
 		</>
+	);
+}
+
+// The settings in the editor as values; one that doesn't read yet is left out of the preview.
+function baseValues(rows: Entry[]): Record<string, Value> {
+	const out: Record<string, Value> = {};
+	for (const r of rows)
+		try {
+			if (r.key.trim()) out[r.key.trim()] = fromEntry(r);
+		} catch {
+			// not a value yet: the editor says so when it is published
+		}
+	return out;
+}
+
+// The rules a visitor can read and not change.
+function RulesSummary({ rules, segments }: { rules: ConfigRule[]; segments: { id: string; name: string }[] | null }) {
+	return (
+		<div class="panel stack" style={{ marginTop: "18px" }}>
+			<h2>Rules</h2>
+			{rules.map((r) => (
+				<p key={r.id}>
+					<b>{r.name}</b>: {Object.keys(r.values).join(", ") || "no values"} for {audienceText(r.audience, segments)},{" "}
+					{r.rollout}%
+				</p>
+			))}
+			{!rules.length && <p class="muted">No rules.</p>}
+		</div>
 	);
 }
 
@@ -649,62 +750,456 @@ type Experiment = {
 	goal: string | null;
 	started_at: number | null;
 	variants: { name: string; weight: number; values: Record<string, Value> }[];
+	audience: Audience | null;
+	traffic: number;
+	plan: Plan | null;
 	results: Result[];
 	verdict: Verdict;
 };
 
 const share = (x: number) => `${Math.round(x * 100) + 0}%`;
+const PRIMARY_TEXT: Record<Plan["primary"], string> = {
+	goal: "Reached the goal",
+	d1: "Came back next day",
+	d7: "Came back on day 7",
+	payers: "Bought something",
+	revenue_per_install: "Revenue per player",
+	stages_per_install: "Stages per player",
+};
+const AUTO_TEXT: Record<Plan["auto"], string> = {
+	off: "Nothing: I decide",
+	stop: "Stop the test",
+	rollout: "Roll out the winner, or stop",
+};
 
-// A rate, and for a group after the first the server's comparison with the first (src/explain.ts): the relative
-// change with its 95% interval once the difference is clear.
+// A comparison with the first group, in words: the relative change with its 95% interval once the difference is clear.
+function Delta({ c }: { c: Comparison }) {
+	const clear = c.p != null && c.p < 0.05;
+	return (
+		<div class="delta" style={{ justifyContent: "flex-end" }}>
+			{c.p === null ? (
+				"too few players yet"
+			) : clear && c.lift !== null ? (
+				<>
+					<i style={{ color: c.lift > 0 ? "var(--up)" : "var(--down)" }}>
+						{c.lift > 0 ? "+" : ""}
+						{share(c.lift)}
+					</i>
+					{c.low !== null && c.high !== null && (
+						<span>
+							{share(c.low)} to {share(c.high)}
+						</span>
+					)}
+				</>
+			) : clear ? (
+				"clearly different"
+			) : (
+				"no clear difference yet"
+			)}
+		</div>
+	);
+}
+
+// A rate, and for a group after the first its comparison with the first (compare() in src/explain.ts, the function the
+// server judges with).
 function Rate({ c, vs }: { c: Count; vs?: Comparison }) {
 	const rate = c.of ? (c.n / c.of) * 100 : null;
-	const clear = vs?.p != null && vs.p < 0.05;
 	return (
 		<td>
 			{fmt(rate, "percent")}{" "}
 			<span class="muted">
 				({c.n}/{c.of})
 			</span>
-			{vs && (
-				<div class="delta" style={{ justifyContent: "flex-end" }}>
-					{vs.p === null ? (
-						"too few players yet"
-					) : clear && vs.lift !== null ? (
-						<>
-							<i style={{ color: vs.lift > 0 ? "var(--up)" : "var(--down)" }}>
-								{vs.lift > 0 ? "+" : ""}
-								{share(vs.lift)}
-							</i>
-							{vs.low !== null && vs.high !== null && (
-								<span>
-									{share(vs.low)} to {share(vs.high)}
-								</span>
-							)}
-						</>
-					) : clear ? (
-						"clearly different"
-					) : (
-						"no clear difference yet"
-					)}
-				</div>
-			)}
+			{vs && <Delta c={vs} />}
 		</td>
 	);
 }
 
-const BLANK = {
+// The primary metric's change per variant against the control, each with its 95% interval as a bar on one shared axis.
+// ponytail: one fixed row height; with the six-variant cap the chart never grows past six rows.
+function IntervalBars({ rows, metric }: { rows: Verdict["rows"]; metric: string }) {
+	const drawn = rows.slice(1);
+	const reach = Math.max(0.1, ...drawn.flatMap((r) => [Math.abs(r.primary.low ?? 0), Math.abs(r.primary.high ?? 0)]));
+	const [W, LEFT, ROW] = [560, 120, 30];
+	const x = (v: number) => LEFT + ((v / reach + 1) / 2) * (W - LEFT - 16);
+	const said = drawn
+		.map((r) =>
+			r.primary.low === null || r.primary.high === null
+				? `${r.variant}: too few players yet`
+				: `${r.variant}: ${share(r.primary.low)} to ${share(r.primary.high)}`,
+		)
+		.join("; ");
+	return (
+		<figure style={{ margin: 0 }}>
+			<figcaption class="muted">Change in {metric} against the first group, with its 95% interval</figcaption>
+			<svg viewBox={`0 0 ${W} ${drawn.length * ROW + 26}`} role="img" aria-label={`Intervals. ${said}`} width="100%">
+				<line x1={x(0)} x2={x(0)} y1={0} y2={drawn.length * ROW} stroke="var(--axis)" />
+				{drawn.map((r, i) => {
+					const { low, high, lift } = r.primary;
+					const y = i * ROW + ROW / 2;
+					const tone =
+						low === null || high === null
+							? "var(--ink-3)"
+							: low > 0
+								? "var(--up)"
+								: high < 0
+									? "var(--down)"
+									: "var(--ink-3)";
+					return (
+						<g key={r.variant}>
+							<text x={LEFT - 8} y={y + 4} text-anchor="end" font-size="12" fill="var(--ink-2)">
+								{r.variant}
+							</text>
+							{low !== null && high !== null ? (
+								<>
+									<line x1={x(low)} x2={x(high)} y1={y} y2={y} stroke={tone} stroke-width="6" stroke-linecap="round">
+										<title>{`${r.variant}: ${share(low)} to ${share(high)}`}</title>
+									</line>
+									{lift !== null && (
+										<circle cx={x(lift)} cy={y} r="4" fill="var(--surface)" stroke={tone} stroke-width="2" />
+									)}
+								</>
+							) : (
+								<text x={x(0) + 8} y={y + 4} font-size="12" fill="var(--ink-3)">
+									too few players yet
+								</text>
+							)}
+						</g>
+					);
+				})}
+				<text x={x(-reach)} y={drawn.length * ROW + 16} font-size="11" fill="var(--ink-3)">
+					{share(-reach)}
+				</text>
+				<text x={x(0)} y={drawn.length * ROW + 16} font-size="11" fill="var(--ink-3)" text-anchor="middle">
+					0
+				</text>
+				<text x={x(reach)} y={drawn.length * ROW + 16} font-size="11" fill="var(--ink-3)" text-anchor="end">
+					+{share(reach)}
+				</text>
+			</svg>
+		</figure>
+	);
+}
+
+// What an experiment is saved with, as the form edits it: the share and the smallest change are text and numbers.
+type Draft = {
+	editing: boolean;
+	id: string;
+	name: string;
+	goal: string;
+	variants: string;
+	primary: Plan["primary"];
+	mde: number;
+	auto: Plan["auto"];
+	audience: Audience | null;
+	traffic: number;
+	baseline: string;
+};
+const BLANK: Draft = {
+	editing: false,
 	id: "",
 	name: "",
 	goal: "",
 	variants:
 		'[\n  { "name": "control", "weight": 1, "values": {} },\n  { "name": "variant_b", "weight": 1, "values": { "setting_name": 2 } }\n]',
+	primary: "d1",
+	mde: 10,
+	auto: "off",
+	audience: null,
+	traffic: 100,
+	baseline: "",
 };
+const draftOf = (x: Experiment): Draft => {
+	const plan = x.plan ?? defaultPlan(x.goal);
+	return {
+		editing: true,
+		id: x.id,
+		name: x.name,
+		goal: x.goal ?? "",
+		variants: JSON.stringify(x.variants, null, 2),
+		primary: plan.primary,
+		mde: Math.round(plan.mde * 100),
+		auto: plan.auto,
+		audience: x.audience,
+		traffic: x.traffic,
+		baseline: "",
+	};
+};
+// What the server takes for an experiment: everything it keeps, with the status the caller wants.
+const bodyOf = (x: Experiment, status: Experiment["status"], plan: Plan | null = x.plan) => ({
+	id: x.id,
+	name: x.name,
+	goal: x.goal,
+	status,
+	variants: x.variants,
+	audience: x.audience,
+	traffic: x.traffic,
+	plan,
+});
+
+// The installs each group needs and how long that takes, from the last 30 days' new installs and the primary
+// metric's rate today (the portfolio's day 1 or day 7; for the others the rate is typed in).
+function Estimate(p: { form: Draft; recent: PortfolioRow | null | undefined }) {
+	const { form, recent } = p;
+	if (form.primary === "revenue_per_install" || form.primary === "stages_per_install")
+		return (
+			<p class="muted">Days can’t be estimated for an average before the test has run: its spread is not known yet.</p>
+		);
+	const known = form.primary === "d1" || form.primary === "d7" ? recent?.current[form.primary] : undefined;
+	const rate = known ?? (form.baseline.trim() === "" ? null : Number(form.baseline));
+	if (recent === undefined) return <p class="muted">Counting new players…</p>;
+	if (rate === null || !Number.isFinite(rate) || rate <= 0 || rate >= 100)
+		return (
+			<p class="muted">Enter the rate you expect for “{PRIMARY_TEXT[form.primary]}” to see how long the test takes.</p>
+		);
+	const perVariant = Math.max(30, sampleSize(rate / 100, form.mde / 100));
+	if (!Number.isFinite(perVariant)) return <p class="muted">A change this size can’t be planned for from this rate.</p>;
+	const perDay = recent ? (recent.current.new_installs ?? 0) / recent.days : 0;
+	let weights: number[] = [1, 1];
+	try {
+		const parsedVariants: unknown = JSON.parse(form.variants);
+		if (Array.isArray(parsedVariants))
+			weights = parsedVariants.map((v: { weight?: unknown }) =>
+				typeof v?.weight === "number" && v.weight > 0 ? v.weight : 1,
+			);
+	} catch {
+		// the variants are checked when the draft is saved
+	}
+	const total = weights.reduce((a, b) => a + b, 0);
+	const days = daysToSample(perVariant, total / Math.min(...weights), perDay, form.traffic);
+	const lag = form.primary === "d1" ? 1 : form.primary === "d7" ? 7 : 0;
+	return (
+		<p role="status" aria-label="Estimate">
+			Each group needs about <b>{fmt(perVariant, "count")}</b> players to show a {form.mde}% change. With about{" "}
+			{fmt(Math.round(perDay), "count")} new players a day, {form.traffic}% of them in the test,{" "}
+			{days === null ? (
+				<b>there is no way to tell how long that takes: nobody new is arriving</b>
+			) : (
+				<>
+					that takes about <b>{days + lag} days</b>
+				</>
+			)}
+			.
+		</p>
+	);
+}
+
+function PlanFields(p: {
+	form: Draft;
+	setForm: (f: Draft) => void;
+	segments: { id: string; name: string }[] | null;
+	recent: PortfolioRow | null | undefined;
+}) {
+	const { form, setForm } = p;
+	return (
+		<div class="stack">
+			<h3>Plan</h3>
+			<div class="two">
+				<label class="field">
+					<span>Primary metric</span>
+					<select
+						class="select"
+						value={form.primary}
+						onChange={(e) => setForm({ ...form, primary: e.currentTarget.value as Plan["primary"] })}
+					>
+						{PRIMARIES.map((k) => (
+							<option key={k} value={k}>
+								{PRIMARY_TEXT[k]}
+							</option>
+						))}
+					</select>
+				</label>
+				<label class="field">
+					<span>Smallest change worth finding (%)</span>
+					<input
+						class="input"
+						type="number"
+						min={1}
+						max={100}
+						value={form.mde}
+						onInput={(e) => setForm({ ...form, mde: Number(e.currentTarget.value) })}
+					/>
+				</label>
+			</div>
+			{(form.primary === "goal" || form.primary === "payers") && (
+				<label class="field">
+					<span>Rate you expect today (%), to plan the size</span>
+					<input
+						class="input"
+						inputMode="decimal"
+						value={form.baseline}
+						onInput={(e) => setForm({ ...form, baseline: e.currentTarget.value })}
+					/>
+				</label>
+			)}
+			<label class="field">
+				<span>When the answer is clear</span>
+				<select
+					class="select"
+					value={form.auto}
+					onChange={(e) => setForm({ ...form, auto: e.currentTarget.value as Plan["auto"] })}
+				>
+					{(Object.keys(AUTO_TEXT) as Plan["auto"][]).map((k) => (
+						<option key={k} value={k}>
+							{AUTO_TEXT[k]}
+						</option>
+					))}
+				</select>
+			</label>
+			<h3>Who is in the test</h3>
+			<AudienceEditor
+				audience={form.audience}
+				segments={p.segments}
+				onChange={(audience) => setForm({ ...form, audience })}
+			/>
+			<label class="field">
+				<span>
+					Share of the players it reaches: <output>{form.traffic}%</output>
+				</span>
+				<input
+					type="range"
+					min={1}
+					max={100}
+					step={1}
+					aria-label="Share of players"
+					value={form.traffic}
+					onInput={(e) => setForm({ ...form, traffic: Number(e.currentTarget.value) })}
+				/>
+			</label>
+			<Estimate form={form} recent={p.recent} />
+		</div>
+	);
+}
+
+// What the plan and the audience say, in a line, and what is wrong with a segment they name.
+function PlanLine({ x, segments }: { x: Experiment; segments: { id: string; name: string }[] | null }) {
+	const plan = x.plan ?? defaultPlan(x.goal);
+	const named = x.audience?.conditions.some((c) => "segment" in c);
+	return (
+		<div class="stack">
+			<p class="muted">
+				Judged on “{PRIMARY_TEXT[plan.primary]}”, looking for a {Math.round(plan.mde * 100)}% change. For{" "}
+				{audienceText(x.audience, segments)}, {x.traffic}% of them. When the answer is clear: {AUTO_TEXT[plan.auto]}.
+				{named ? ` ${SEGMENT_NOTE}` : ""}
+			</p>
+			{goneSegments(x.audience, segments).map((id) => (
+				<p key={id} class="note bad" role="alert" style={{ margin: 0 }}>
+					The segment “{id}” was deleted, so nobody matches this audience any more.
+				</p>
+			))}
+		</div>
+	);
+}
+
+// The verdict: the server's sentence on top, the primary metric's intervals, the guardrails, and what to do next.
+function VerdictCard(p: {
+	x: Experiment;
+	game: string;
+	canAct: boolean;
+	onChanged: () => void;
+	onError: (m: string) => void;
+	stop: () => void;
+}) {
+	const { x } = p;
+	const v = x.verdict;
+	const [percent, setPercent] = useState(100);
+	const [kept, setKept] = useState(false);
+	const plan = x.plan ?? defaultPlan(x.goal);
+	const prompted = p.canAct && !kept && ((v.action === "rollout" && v.variant) || v.action === "stop");
+	const rollout = async () => {
+		if (!v.variant) return;
+		p.onError("");
+		try {
+			const { version } = await api<{ version: number }>(`/games/${p.game}/config`);
+			await api(`/games/${p.game}/experiments/${x.id}/rollout`, {
+				method: "POST",
+				body: { variant: v.variant, percent, expected_version: version },
+			});
+			p.onChanged();
+		} catch (err) {
+			p.onError((err as Error).message);
+		}
+	};
+	return (
+		<div class="stack">
+			<p
+				class={`note verdict${v.state === "broken_split" || v.state === "guardrail" ? " bad" : ""}`}
+				role="status"
+				style={{ margin: 0 }}
+			>
+				{v.state === "broken_split" && <b>The split is broken. </b>}
+				{v.state === "guardrail" && <b>A guardrail is hurt. </b>}
+				{v.sentence}
+			</p>
+			{v.rows.length > 1 && <IntervalBars rows={v.rows} metric={PRIMARY_TEXT[plan.primary]} />}
+			{v.rows.length > 1 && (
+				<table class="data" aria-label="Guardrails">
+					<thead>
+						<tr>
+							<th class="text">Guardrails</th>
+							<th>Came back next day</th>
+							<th>Error-free sessions</th>
+						</tr>
+					</thead>
+					<tbody>
+						{v.rows.slice(1).map((r) => (
+							<tr key={r.variant}>
+								<td class="text">{r.variant}</td>
+								<td>
+									<Delta c={r.guardrails.d1} />
+								</td>
+								<td>
+									<Delta c={r.guardrails.error_free} />
+								</td>
+							</tr>
+						))}
+					</tbody>
+				</table>
+			)}
+			{prompted && (
+				<div class="row">
+					{v.action === "rollout" && v.variant && (
+						<>
+							<label class="field">
+								<span>
+									Roll out to <output>{percent}%</output> of players
+								</span>
+								<input
+									type="range"
+									min={1}
+									max={100}
+									step={1}
+									aria-label="Roll out to"
+									value={percent}
+									onInput={(e) => setPercent(Number(e.currentTarget.value))}
+								/>
+							</label>
+							<button type="button" class="btn primary" onClick={rollout}>
+								Roll out {v.variant}
+							</button>
+						</>
+					)}
+					{x.status === "running" && (
+						<button type="button" class="btn" onClick={p.stop}>
+							Stop
+						</button>
+					)}
+					<button type="button" class="btn quiet" onClick={() => setKept(true)}>
+						Keep running
+					</button>
+				</div>
+			)}
+		</div>
+	);
+}
 
 export function ExperimentsPage() {
-	const { game } = useApp();
+	const { game, viewer, segments: saved, segmentsLoaded } = useApp();
+	const segments = segmentsLoaded ? saved : null;
 	const { data, reload } = useApi<{ experiments: Experiment[] }>(game && `/games/${game.id}/experiments`);
-	const [form, setForm] = useState<typeof BLANK | null>(null);
+	// The last 30 days' new installs and the day 1 and day 7 rates, which a plan's size and wait are worked out from.
+	const recent = useApi<PortfolioRow>(game && `/games/${game.id}/portfolio?days=30`);
+	const [form, setForm] = useState<Draft | null>(null);
 	const [error, setError] = useState("");
 	if (!game) return null;
 	const put = async (body: Record<string, unknown>) => {
@@ -719,17 +1214,25 @@ export function ExperimentsPage() {
 	};
 	const save = (e: Event) => {
 		e.preventDefault();
+		const f = form!;
+		let variants: unknown;
 		try {
-			void put({
-				id: form!.id,
-				name: form!.name || form!.id,
-				goal: form!.goal || null,
-				status: "draft",
-				variants: JSON.parse(form!.variants),
-			});
+			variants = JSON.parse(f.variants);
 		} catch {
 			setError("Variants must be valid JSON.");
+			return;
 		}
+		// What the server keeps on a draft; a saved audience's blank values are left out.
+		void put({
+			id: f.id,
+			name: f.name || f.id,
+			goal: f.goal || null,
+			status: "draft",
+			variants,
+			audience: cleanAudience(f.audience),
+			traffic: f.traffic,
+			plan: { primary: f.primary, mde: f.mde / 100, auto: f.auto },
+		});
 	};
 	return (
 		<>
@@ -741,23 +1244,30 @@ export function ExperimentsPage() {
 						more. Players are split inside the game, at random, and stay in their group.
 					</p>
 				</div>
-				<div class="actions">
-					<button type="button" class="btn primary" onClick={() => setForm(BLANK)}>
-						<Icon name="plus" />
-						New test
-					</button>
-				</div>
+				{!viewer && (
+					<div class="actions">
+						<button type="button" class="btn primary" onClick={() => setForm(BLANK)}>
+							<Icon name="plus" />
+							New test
+						</button>
+					</div>
+				)}
 			</div>
-			{error && <p class="note bad">{error}</p>}
+			{error && (
+				<p class="note bad" role="alert">
+					{error}
+				</p>
+			)}
 			{form && (
 				<form class="panel stack" style={{ marginBottom: "18px" }} onSubmit={save}>
-					<h2>New test</h2>
+					<h2>{form.editing ? "Edit the plan" : "New test"}</h2>
 					<div class="two">
 						<label class="field">
 							<span>Id, used in code: maywind.variant("…")</span>
 							<input
 								class="input mono"
 								required
+								readOnly={form.editing}
 								pattern="[A-Za-z0-9_.:/-]{1,64}"
 								placeholder="level6_difficulty"
 								value={form.id}
@@ -798,6 +1308,12 @@ export function ExperimentsPage() {
 							onInput={(e) => setForm({ ...form, variants: e.currentTarget.value })}
 						/>
 					</label>
+					<PlanFields
+						form={form}
+						setForm={setForm}
+						segments={segments}
+						recent={recent.loading ? undefined : recent.data}
+					/>
 					<div class="row">
 						<button type="submit" class="btn primary">
 							Save as draft
@@ -809,97 +1325,131 @@ export function ExperimentsPage() {
 				</form>
 			)}
 			<div class="stack">
-				{data?.experiments.map((x) => (
-					<div class="panel stack" key={x.id}>
-						<div class="row">
-							<div class="grow">
-								<h2>{x.name}</h2>
-								<span class="muted mono">{x.id}</span>
+				{data?.experiments.map((x) => {
+					const plan = x.plan ?? defaultPlan(x.goal);
+					const first = x.results.find((y) => y.variant === x.variants[0]?.name);
+					return (
+						<div class="panel stack" key={x.id}>
+							<div class="row">
+								<div class="grow">
+									<h2>{x.name}</h2>
+									<span class="muted mono">{x.id}</span>
+								</div>
+								<span class={`pill${x.status === "running" ? " live" : " off"}`}>
+									{x.status === "running" && <i class="pulse" />}
+									{x.status === "running"
+										? `Running for ${ago(x.started_at ?? Date.now())}`
+										: x.status === "draft"
+											? "Draft"
+											: "Stopped"}
+								</span>
+								{!viewer && x.status === "draft" && (
+									<button type="button" class="btn small quiet" onClick={() => setForm(draftOf(x))}>
+										Edit plan
+									</button>
+								)}
+								{!viewer && x.status !== "running" && (
+									<button type="button" class="btn small" onClick={() => put(bodyOf(x, "running"))}>
+										Start
+									</button>
+								)}
+								{!viewer && x.status === "running" && (
+									<button type="button" class="btn small" onClick={() => put(bodyOf(x, "stopped"))}>
+										Stop
+									</button>
+								)}
+								{!viewer && (
+									<button
+										type="button"
+										class="btn small quiet danger"
+										onClick={async () => {
+											if (confirm(`Delete the test “${x.name}” and its results?`)) {
+												await api(`/games/${game.id}/experiments/${x.id}`, { method: "DELETE" });
+												reload();
+											}
+										}}
+									>
+										Delete
+									</button>
+								)}
 							</div>
-							<span class={`pill${x.status === "running" ? " live" : " off"}`}>
-								{x.status === "running" && <i class="pulse" />}
-								{x.status === "running"
-									? `Running for ${ago(x.started_at ?? Date.now())}`
-									: x.status === "draft"
-										? "Draft"
-										: "Stopped"}
-							</span>
-							{x.status !== "running" && (
-								<button type="button" class="btn small" onClick={() => put({ ...x, status: "running" })}>
-									Start
-								</button>
+							<PlanLine x={x} segments={segments} />
+							{!viewer && x.status === "running" && (
+								<label class="field">
+									<span>When the answer is clear</span>
+									<select
+										class="select"
+										value={plan.auto}
+										onChange={(e) => put(bodyOf(x, x.status, { ...plan, auto: e.currentTarget.value as Plan["auto"] }))}
+									>
+										{(Object.keys(AUTO_TEXT) as Plan["auto"][]).map((k) => (
+											<option key={k} value={k}>
+												{AUTO_TEXT[k]}
+											</option>
+										))}
+									</select>
+								</label>
 							)}
-							{x.status === "running" && (
-								<button type="button" class="btn small" onClick={() => put({ ...x, status: "stopped" })}>
-									Stop
-								</button>
+							{x.status !== "draft" && (
+								<VerdictCard
+									x={x}
+									game={game.id}
+									canAct={!viewer}
+									onChanged={reload}
+									onError={setError}
+									stop={() => put(bodyOf(x, "stopped"))}
+								/>
 							)}
-							<button
-								type="button"
-								class="btn small quiet danger"
-								onClick={async () => {
-									if (confirm(`Delete the test “${x.name}” and its results?`)) {
-										await api(`/games/${game.id}/experiments/${x.id}`, { method: "DELETE" });
-										reload();
-									}
-								}}
-							>
-								Delete
-							</button>
+							<div class="tablewrap" style={{ margin: "0 -22px" }}>
+								<table class="data">
+									<thead>
+										<tr>
+											<th class="text">Group</th>
+											<th class="text">Gets</th>
+											<th>Players</th>
+											<th>Came back next day</th>
+											<th>Came back on day 7</th>
+											{x.goal && <th>Did {x.goal}</th>}
+											<th>Bought something</th>
+											<th>Sessions each</th>
+											<th>Revenue each</th>
+										</tr>
+									</thead>
+									<tbody>
+										{x.variants.map((v, i) => {
+											const r = x.results.find((y) => y.variant === v.name);
+											const none = { n: 0, of: 0 };
+											// The first group is what the others are compared with.
+											const vs = (pick: (y: Result) => Count) =>
+												i > 0 && r && first ? compare(pick(first), pick(r)) : undefined;
+											return (
+												<tr key={v.name}>
+													<td class="text">
+														<b>{v.name}</b>
+													</td>
+													<td class="text mono">
+														{Object.keys(v.values).length
+															? Object.entries(v.values)
+																	.map(([k, val]) => `${k} = ${JSON.stringify(val)}`)
+																	.join(", ")
+															: "the normal settings"}
+													</td>
+													<td>{fmt(r?.installs ?? 0, "count")}</td>
+													<Rate c={r?.d1 ?? none} vs={vs((y) => y.d1)} />
+													<Rate c={r?.d7 ?? none} vs={vs((y) => y.d7)} />
+													{x.goal && <Rate c={r?.goal ?? none} vs={vs((y) => y.goal)} />}
+													<Rate c={r?.payers ?? none} vs={vs((y) => y.payers)} />
+													<td>{fmt(r?.sessions_per_install ?? 0, "number")}</td>
+													<td>{fmt(r?.revenue_per_install ?? 0, "money", game.meta.money[0])}</td>
+												</tr>
+											);
+										})}
+									</tbody>
+								</table>
+							</div>
 						</div>
-						{x.status !== "draft" && (
-							<p class="note verdict" role="status">
-								{x.verdict.sentence}
-							</p>
-						)}
-						<div class="tablewrap" style={{ margin: "0 -22px" }}>
-							<table class="data">
-								<thead>
-									<tr>
-										<th class="text">Group</th>
-										<th class="text">Gets</th>
-										<th>Players</th>
-										<th>Came back next day</th>
-										<th>Came back on day 7</th>
-										{x.goal && <th>Did {x.goal}</th>}
-										<th>Bought something</th>
-										<th>Sessions each</th>
-										<th>Revenue each</th>
-									</tr>
-								</thead>
-								<tbody>
-									{x.variants.map((v, i) => {
-										const r = x.results.find((y) => y.variant === v.name);
-										// The first group is what the others are compared with.
-										const vs = i > 0 ? x.verdict.rows.find((y) => y.variant === v.name) : undefined;
-										const none = { n: 0, of: 0 };
-										return (
-											<tr key={v.name}>
-												<td class="text">
-													<b>{v.name}</b>
-												</td>
-												<td class="text mono">
-													{Object.keys(v.values).length
-														? Object.entries(v.values)
-																.map(([k, val]) => `${k} = ${JSON.stringify(val)}`)
-																.join(", ")
-														: "the normal settings"}
-												</td>
-												<td>{fmt(r?.installs ?? 0, "count")}</td>
-												<Rate c={r?.d1 ?? none} vs={vs?.guardrails.d1} />
-												<Rate c={r?.d7 ?? none} />
-												{x.goal && <Rate c={r?.goal ?? none} vs={vs?.primary} />}
-												<Rate c={r?.payers ?? none} />
-												<td>{fmt(r?.sessions_per_install ?? 0, "number")}</td>
-												<td>{fmt(r?.revenue_per_install ?? 0, "money", game.meta.money[0])}</td>
-											</tr>
-										);
-									})}
-								</tbody>
-							</table>
-						</div>
-					</div>
-				))}
+					);
+				})}
 				{data && !data.experiments.length && !form && (
 					<div class="panel">
 						<h2>No tests yet</h2>

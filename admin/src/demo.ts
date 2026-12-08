@@ -35,6 +35,8 @@ export type DemoIndex = {
 	funnels: { funnels: { id: string; name: string }[] }; // GET /games/<id>/funnels
 	errors: { groups: StatusGroup[] }; // GET /games/<id>/errors for the last 90 days; the status and version filters are applied here
 	error_details: Record<string, { group: StatusGroup; stacks: unknown[] }>; // GET /games/<id>/errors/<id>, by group id
+	config: unknown; // GET /games/<id>/config: the settings, the rules and the versions
+	experiments: unknown; // GET /games/<id>/experiments: each test with its results and verdict
 	reelMs: number; // how long the recording of live players runs before it repeats
 	reel: ReelEvent[];
 };
@@ -161,6 +163,8 @@ export async function demoApi<T>(path: string, method = "GET"): Promise<T> {
 	if (route === `${game}/dashboards`) return { dashboards: [] } as T;
 	if (route === `${game}/segments`) return moved(index.segments, shift) as T;
 	if (route === `${game}/funnels`) return moved(index.funnels, shift) as T;
+	if (route === `${game}/config`) return moved(index.config, shift) as T;
+	if (route === `${game}/experiments`) return moved(index.experiments, shift) as T;
 	// The id comes from the address: an own key only ("constructor" is not a segment).
 	const counted = new URLSearchParams(search).get("segment") ?? "";
 	if (route === `${game}/segment-count` && Object.hasOwn(index.segment_counts, counted))

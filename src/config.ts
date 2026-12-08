@@ -4,11 +4,11 @@ import { MAX_EXPERIMENTS, NAME } from "../sdk/wire.ts";
 import { liveConfigKey } from "./db.ts";
 import { defaultPlan, type Plan, PRIMARIES } from "./explain.ts";
 import { HttpError } from "./http.ts";
+import type { Values, Variant } from "./resolve.ts";
 import { type Audience, type ConfigRule, checkAudience, checkRules, type LiveDoc, MAX_RULES } from "./targeting.ts";
 import { asText } from "./validate.ts";
 
-export type Values = Record<string, string | number | boolean | null | object>;
-export type Variant = { name: string; weight: number; values: Values };
+export type { Values, Variant };
 export type Experiment = {
 	id: string;
 	name: string;
