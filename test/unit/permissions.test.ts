@@ -88,11 +88,18 @@ for (const route of ROUTES) {
 				principal.kind === "api_token" &&
 				((route.method !== "GET" && route.path.startsWith("/users")) ||
 					(route.method === "POST" && route.path === "/tokens") ||
-					(route.method === "POST" && route.path === "/games/:game/shares"));
+					(route.method === "POST" && route.path === "/games/:game/shares") ||
+					(route.path === "/games/:game/reports" && route.method === "POST") ||
+					(route.path === "/games/:game/reports/:report" && route.method === "PUT"));
 			if (tokenRefused && route.path.startsWith("/users"))
 				assert.equal(onA.body.error, "Manage members while signed in.");
 			if (tokenRefused && route.path === "/games/:game/shares")
 				assert.equal(onA.body.error, "Create share links while signed in.");
+			if (tokenRefused && route.path.startsWith("/games/:game/reports") && principal.write)
+				assert.equal(
+					onA.body.error,
+					"Set up reports while signed in: a report sends what the member who set it up can see.",
+				);
 			const allowed = tokenRefused
 				? false
 				: role === "read-only token"
@@ -101,7 +108,7 @@ for (const route of ROUTES) {
 						? canAddGames(principal)
 						: route.method !== "GET" && route.path === "/templates/:template"
 							? canEditTemplates(principal)
-							: /^\/(jobs|settings|channels)\b/.test(route.path)
+							: /^\/(jobs|settings|channels|reports)\b/.test(route.path)
 								? canManageDeployment(principal)
 								: can(principal, need, route.path === "/demo" ? DEMO_ID : "A");
 			// Team handlers resolve these placeholder ids after the dispatcher grants access.
@@ -120,6 +127,12 @@ for (const route of ROUTES) {
 				"/games/:game/alerts/:alert",
 				"/games/:game/alerts/:alert/check",
 				"/games/:game/alerts/:alert/mute",
+				"/games/:game/reports/:report",
+				"/games/:game/reports/:report/send",
+				"/games/:game/reports/:report/preview",
+				"/reports/:report",
+				"/reports/:report/send",
+				"/reports/:report/preview",
 			].includes(route.path);
 			assert.ok(
 				allowed ? !(missingTeamTarget ? [401, 403] : [401, 403, 404]).includes(onA.status) : onA.status === 403,

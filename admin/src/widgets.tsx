@@ -68,6 +68,7 @@ const PATHS: Record<string, string> = {
 	funnel: "M3 5h18l-7 8v6l-4 2v-8L3 5Z",
 	alert: "M12 3 2 20h20L12 3Zm0 7v5m0 3h.01",
 	bell: "M6 16V11a6 6 0 1 1 12 0v5l2 2H4l2-2Zm4 4h4",
+	mail: "M3 6h18v12H3zM3 7l9 6 9-6",
 	people: "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-6 9a6 6 0 0 1 12 0m2-9a3 3 0 1 0 0-6m4 15a6 6 0 0 0-4-5.6",
 };
 export function Code({ text, focus = false }: { text: string; focus?: boolean }) {

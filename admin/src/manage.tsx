@@ -20,6 +20,7 @@ import {
 	api,
 	can,
 	canAddGames,
+	canManageDeployment,
 	change,
 	dayLabel,
 	fmt,
@@ -182,6 +183,11 @@ export function GamesPage() {
 						One Maywind serves every game you make. Each game has its own key, dashboards and remote config.
 					</p>
 				</div>
+				{me && canManageDeployment(principal(me)) && (
+					<a class="btn" href="#/reports">
+						Portfolio reports
+					</a>
+				)}
 			</div>
 			<PortfolioTable />
 			{me && (canAddGames(principal(me)) || can(principal(me), "manage_games", demoId)) && (

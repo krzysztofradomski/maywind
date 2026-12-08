@@ -28,6 +28,7 @@ import {
 import { ConfigPage, ExperimentsPage, GamesPage, Login, SetupPage } from "./manage.tsx";
 import { DashboardPage, LivePage, newDashboard, Overview, SharedView } from "./pages.tsx";
 import { PRESETS } from "./presets.ts";
+import { ReportsPage } from "./reports.tsx";
 import { SegmentsPage } from "./segments.tsx";
 import { SettingsPage } from "./settings.tsx";
 import { AuditPage, InvitePage, TeamPage, TokensPage } from "./team.tsx";
@@ -232,7 +233,12 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 						{ label: "Segments", hint: "Page", run: () => go(g("segments")) },
 						{ label: "Funnels", hint: "Page", run: () => go(g("funnels")) },
 						{ label: "Errors", hint: "Page", run: () => go(g("errors")) },
-						...(analyse ? [{ label: "Alerts", hint: "Page", run: () => go(g("alerts")) }] : []),
+						...(analyse
+							? [
+									{ label: "Alerts", hint: "Page", run: () => go(g("alerts")) },
+									{ label: "Reports", hint: "Page", run: () => go(g("reports")) },
+								]
+							: []),
 						...(!tune
 							? []
 							: [
@@ -265,7 +271,12 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 				? [
 						{ label: "Team", hint: "Page", run: () => go("#/team") },
 						{ label: "Audit", hint: "Page", run: () => go("#/audit") },
-						...(deployment ? [{ label: "Settings", hint: "Page", run: () => go("#/settings") }] : []),
+						...(deployment
+							? [
+									{ label: "Settings", hint: "Page", run: () => go("#/settings") },
+									{ label: "Portfolio reports", hint: "Page", run: () => go("#/reports") },
+								]
+							: []),
 					]
 				: []),
 			...(tokens ? [{ label: "Tokens", hint: "Page", run: () => go("#/tokens") }] : []),
@@ -300,7 +311,9 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 			<AuditPage />
 		) : globalPage === "settings" && deployment ? (
 			<SettingsPage />
-		) : !gameId && ["team", "tokens", "audit", "settings"].includes(globalPage) ? (
+		) : globalPage === "reports" && deployment ? (
+			<ReportsPage portfolio />
+		) : !gameId && ["team", "tokens", "audit", "settings", "reports"].includes(globalPage) ? (
 			<div class="panel">
 				<h2>Page not found</h2>
 			</div>
@@ -329,6 +342,8 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 			<ErrorsPage />
 		) : page === "alerts" && analyse ? (
 			<AlertsPage />
+		) : page === "reports" && analyse ? (
+			<ReportsPage />
 		) : page === "config" && tune ? (
 			<ConfigPage />
 		) : page === "tests" && tune ? (
@@ -421,9 +436,14 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 									Errors
 								</Nav>
 								{analyse && (
-									<Nav to="alerts" icon="bell">
-										Alerts
-									</Nav>
+									<>
+										<Nav to="alerts" icon="bell">
+											Alerts
+										</Nav>
+										<Nav to="reports" icon="mail">
+											Reports
+										</Nav>
+									</>
 								)}
 								{!viewer && (
 									<>

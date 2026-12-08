@@ -5,6 +5,9 @@
 // fetches, two separate limits. It spends at most TICK_BUDGET queries, its own job_runs queries included, and
 // TICK_FETCHES fetches: a job starts only while what is left of both covers its budget and its fetches, and one that
 // doesn't fit stays due for the next tick. Nor does a tick start a job after 20 s.
+// The jobs no longer fit one tick together, so each tick starts with a different one: the job its 5-minute period
+// number points at (the period mod the number of jobs), then the others in registry order, wrapping around. Every job
+// fits a tick alone (the test checks it), so with every job due each one starts within JOBS.length ticks.
 // A job never runs twice at once: job_runs.running_since is a lease, taken in one statement, that expires after
 // 10 minutes. A failed run is recorded with its error and tried again in the job's next period.
 
@@ -12,6 +15,7 @@ import { gamesAfter } from "./db.ts";
 import { runAlerts } from "./jobs/alerts.ts";
 import { reviewExperiments } from "./jobs/experiments.ts";
 import { refreshMembers } from "./jobs/members.ts";
+import { runReports } from "./jobs/reports.ts";
 
 const MINUTE = 60_000;
 /** D1 queries one tick may spend: 50 on Workers Free, 5 kept spare. */
@@ -113,9 +117,8 @@ function alertJob(
 	return job;
 }
 
-/** The registry. A small job that must run often goes first: in a tick it is started before a big one fills it.
- *  Together they fit one tick (the test checks it): 1 + (5+2) + (9+2) + (4+2) + (18+2) = 45 queries, and
- *  6 + 12 + 0 + 3 = 21 fetches. */
+/** The registry, in the order a tick goes through it from the job its rotation starts with. Each job fits a tick on
+ *  its own (the test checks it): its budget, PER_JOB and the read of job_runs within TICK_BUDGET. */
 export const JOBS: Job[] = [
 	// 1 read of the due alerts, then the worst fast alert: a threshold over 1h (2), its state written with the
 	// deliveries' records (1) and the From address (1). 3 channels each for two alerts.
@@ -136,7 +139,17 @@ export const JOBS: Job[] = [
 		),
 		fetches: 3,
 	},
+	// Reports (src/jobs/reports.ts): 1 read of every report, then three at most, each reserving its rendering (8, the
+	// test measures it), the batch that records it with its deliveries (1) and the From address (1): 1 + 3 * 10 = 31.
+	// 3 channels each for three reports: 9 fetches.
+	{ name: "reports", every: 5, budget: 31, fetches: 9, run: (env, now) => runReports(env, now, 31, 9) },
 ];
+
+/** A tick's order: from the job its 5-minute period points at, then the rest in registry order, wrapping around. */
+function rotation(now: number): Job[] {
+	const first = Math.floor(now / (5 * MINUTE)) % JOBS.length;
+	return [...JOBS.slice(first), ...JOBS.slice(0, first)];
+}
 
 /** Starts each due job (or only the one named, due or not) as `now`, within the tick's budget and wall time. Returns
  *  what each started job did; a job skipped (running elsewhere, no budget or time left) isn't listed. */
@@ -154,7 +167,7 @@ export async function runDue(
 	let left = TICK_BUDGET - 1;
 	let fetchesLeft = TICK_FETCHES;
 	const ran: { name: string; ok: boolean; outcome: string }[] = [];
-	for (const job of JOBS) {
+	for (const job of rotation(now)) {
 		const last = lastRun.get(job.name) ?? null;
 		if (only ? job.name !== only : !due(job, last, now)) continue;
 		if (Date.now() - started >= WALL_MS) break;

@@ -621,7 +621,7 @@ test("settings hold a value per key, and null removes it", async () => {
 	assert.equal(await getSetting(env.DB, "mail.from"), null);
 });
 
-test("the alert jobs come first, then the segment membership refresh and the experiment review, daily per game", () => {
+test("the registry: the alert jobs, the segment membership refresh and the experiment review, and the reports", () => {
 	assert.deepEqual(
 		JOBS.map((j) => [j.name, j.every, j.at, j.budget, j.fetches ?? 0]),
 		[
@@ -629,26 +629,57 @@ test("the alert jobs come first, then the segment membership refresh and the exp
 			["alerts-daily", 1440, 1, 9, 12],
 			["segment-members", 1440, 2, 4, 0],
 			["experiment-review", 1440, 4, 18, 3],
+			["reports", 5, undefined, 31, 9],
 		],
 	);
 });
 
-test("one tick can start every registered job: their queries and fetches together fit its budget", () => {
-	// The runner reads job_runs once, and spends PER_JOB on each job it starts besides the job's own budget.
-	const queries = 1 + JOBS.reduce((n, j) => n + j.budget + PER_JOB, 0);
-	assert.ok(queries <= TICK_BUDGET, `${queries} queries for a tick of ${TICK_BUDGET}`);
-	const fetches = JOBS.reduce((n, j) => n + (j.fetches ?? 0), 0);
-	assert.ok(fetches <= TICK_FETCHES, `${fetches} fetches for a tick of ${TICK_FETCHES}`);
+// The registered jobs no longer fit one tick together (the reports job made it 1 + 7 + 11 + 6 + 20 + 33 = 78 queries):
+// each must fit a tick on its own, and the runner rotates which job a tick offers its budget to first.
+test("each job alone fits a tick: its budget, the runner's queries for it, and its fetches", () => {
+	for (const job of JOBS) {
+		// The runner reads job_runs once, and spends PER_JOB on the job besides its own budget.
+		assert.ok(job.budget + PER_JOB + 1 <= TICK_BUDGET, `${job.name}: ${job.budget} queries`);
+		assert.ok((job.fetches ?? 0) <= TICK_FETCHES, `${job.name}: ${job.fetches} fetches`);
+	}
 });
 
-test("when every job is due, one tick starts them all", async (t) => {
+test("a tick starts with the job its 5-minute period points at, so each due job starts within JOBS.length ticks", async () => {
+	// Five jobs, each due every tick and each too big to share one: a tick runs exactly one, in turn.
+	const jobs = ["r0", "r1", "r2", "r3", "r4"].map((name) => counter(name, { every: 5, budget: 40 }));
+	const start = Date.parse("2026-12-03T10:00Z");
+	assert.equal(Math.floor(start / (5 * MINUTE)) % jobs.length, 0, "the rotation starts at the first job here");
+	await withJobs(
+		jobs.map((j) => j.job),
+		async () => {
+			const order: string[][] = [];
+			for (let i = 0; i < jobs.length; i++) order.push((await runDue(env, start + i * 5 * MINUTE)).map((r) => r.name));
+			assert.deepEqual(order, [["r0"], ["r1"], ["r2"], ["r3"], ["r4"]]);
+			// Then round again.
+			assert.deepEqual(
+				(await runDue(env, start + jobs.length * 5 * MINUTE)).map((r) => r.name),
+				["r0"],
+			);
+		},
+	);
+	// A job too big to share a tick with the one first in turn still waits at most JOBS.length ticks.
+	const later = Date.parse("2026-12-03T11:00Z");
+	const big = counter("big-first", { every: 5, budget: 40 });
+	const small = counter("small-second", { every: 5, budget: 3 });
+	await withJobs([big.job, small.job], async () => {
+		const ran: string[] = [];
+		for (let i = 0; i < 2; i++) ran.push(...(await runDue(env, later + i * 5 * MINUTE)).map((r) => r.name));
+		assert.ok(ran.includes("big-first") && ran.includes("small-second"), ran.join());
+	});
+});
+
+test("when every registered job is due, each starts within JOBS.length ticks", async (t) => {
 	posted(t);
 	// Years on, every job is due again.
-	const ran = await runDue(env, Date.parse("2030-01-05T05:00Z"));
-	assert.deepEqual(
-		ran.map((r) => r.name),
-		JOBS.map((j) => j.name),
-	);
+	const start = Date.parse("2030-01-05T05:00Z");
+	const started = new Set<string>();
+	for (let i = 0; i < JOBS.length; i++) for (const r of await runDue(env, start + i * 5 * MINUTE)) started.add(r.name);
+	assert.deepEqual([...started].sort(), JOBS.map((j) => j.name).sort());
 });
 
 test("the experiment review of the worst game stays within its budget", async (t) => {
@@ -746,7 +777,7 @@ test("POST /api/jobs/run needs manage_team", async () => {
 		[unknown.status, unknown.body.error],
 		[
 			400,
-			"job is one of alerts-fast, alerts-daily, segment-members, experiment-review, or leave it out to run the jobs that are due.",
+			"job is one of alerts-fast, alerts-daily, segment-members, experiment-review, reports, or leave it out to run the jobs that are due.",
 		],
 	);
 	assert.equal((await run(scheduler, { part: 1 })).status, 400);
@@ -764,6 +795,7 @@ test("POST /api/jobs/run needs manage_team", async () => {
 			["alerts-daily", 1440, 1, 9, 12],
 			["segment-members", 1440, 2, 4, 0],
 			["experiment-review", 1440, 4, 18, 3],
+			["reports", 5, null, 31, 9],
 		],
 	);
 	assert.equal((await api("/jobs", { token: await apiToken("jobs-viewer", "viewer", "*", false) })).status, 403);

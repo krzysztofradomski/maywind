@@ -56,6 +56,42 @@ export type Channel = {
 
 export type Delivery = { ok: true } | { ok: false; error: string; fix: string | null };
 
+/** SQL selecting a row's channels as channel_rows: a JSON array of the channels whose ids `<alias>.channels` (a JSON
+ *  array) holds, in its order, with what deliver needs. A deleted channel is left out. */
+export const channelRowsSql = (alias: string) =>
+	`(SELECT json_group_array(json_object('id', c.id, 'name', c.name, 'kind', c.kind, 'target', c.target, 'secret', c.secret))
+	FROM json_each(${alias}.channels) AS j JOIN channels AS c ON c.id = j.value) AS channel_rows`;
+
+/** The channels channelRowsSql selected, at most `max`. */
+export const channelRows = (rows: string, max: number) => (JSON.parse(rows) as Channel[]).slice(0, max);
+
+const CHANNEL_ID = /^[A-Za-z0-9_-]{1,40}$/;
+
+/** The channel ids an alert or a report sends to, as a request sends them: a list of at most `max` ids of channels
+ *  that exist, each once. Throws an HttpError (400) saying what to send; `listedAt` is the route that lists them. */
+export async function checkChannelIds(
+	db: D1Database,
+	value: unknown,
+	thing: "An alert" | "A report",
+	listedAt: string,
+	max: number,
+): Promise<string[]> {
+	const channels = value ?? [];
+	if (!Array.isArray(channels) || !channels.every((id): id is string => typeof id === "string" && CHANNEL_ID.test(id)))
+		throw new HttpError(400, `Send channels as a list of channel ids from GET ${listedAt}.`);
+	if (channels.length > max) throw new HttpError(400, `${thing} sends to at most ${max} channels.`);
+	if (new Set(channels).size !== channels.length) throw new HttpError(400, "Name each of the channels once.");
+	if (channels.length) {
+		const { results } = await db
+			.prepare("SELECT id FROM channels WHERE id IN (SELECT value FROM json_each(?))")
+			.bind(JSON.stringify(channels))
+			.all<{ id: string }>();
+		const missing = channels.find((id) => !results.some((r) => r.id === id));
+		if (missing) throw new HttpError(400, `No channel ${missing}: GET ${listedAt} lists the channels.`);
+	}
+	return channels;
+}
+
 /** The settings key of the From address. */
 export const MAIL_FROM = "mail:from";
 export const MAX_CHANNELS = 20;
@@ -219,8 +255,8 @@ function mailFailure(error: unknown, from: string, to: string[]): Delivery {
 }
 
 const HTML: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-// Text for HTML: game text never becomes markup.
-const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => HTML[c]);
+/** Text for HTML: game text never becomes markup. */
+export const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => HTML[c]);
 
 const htmlOf = (msg: Message) =>
 	`<!doctype html><html><body style="font-family:system-ui,sans-serif;line-height:1.5"><p>${escapeHtml(msg.text).replace(/\n/g, "<br>")}</p><p><a href="${escapeHtml(msg.url)}">Open in Maywind</a></p></body></html>`;

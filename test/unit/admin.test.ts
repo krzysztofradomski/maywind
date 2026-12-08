@@ -31,6 +31,7 @@ import {
 	type WidgetSpec,
 } from "../../admin/src/lib.ts";
 import { demoCharts, OVERVIEW, PRESETS, RETENTION_DEFAULT } from "../../admin/src/presets.ts";
+import { describeSchedule, EMPTY, reportBody } from "../../admin/src/report-draft.ts";
 import { METRIC } from "../../src/catalogue.ts";
 
 test("the Performance dashboard shows boot time, memory and frame rate by platform", () => {
@@ -483,4 +484,44 @@ test("a portfolio change is coloured by which way is good, and a missing earlier
 	] as const)
 		assert.deepEqual(change(now, before, "count", "up"), { text: "–", tone: "" });
 	assert.deepEqual(change(5, 0, "percent", "up"), { text: "+5 pts", tone: "good" });
+});
+
+test("a report's schedule reads as a sentence, and the form sends only what its schedule and scope use", () => {
+	assert.equal(describeSchedule({ every: "day", hour: 6 }), "Every day at 06:00 UTC, covering yesterday");
+	assert.equal(
+		describeSchedule({ every: "week", hour: 8, weekday: 0 }),
+		"Every Sunday at 08:00 UTC, covering the 7 days before",
+	);
+	assert.equal(
+		describeSchedule({ every: "month", hour: 23, monthday: 28 }),
+		"On day 28 of each month at 23:00 UTC, covering the 30 days before",
+	);
+	const draft = {
+		...EMPTY,
+		name: "R",
+		every: "month" as const,
+		monthday: 3,
+		segment: "payers",
+		dashboard: "retention",
+	};
+	assert.deepEqual(reportBody(draft, false), {
+		name: "R",
+		schedule: { every: "month", hour: 8, monthday: 3 },
+		content: {
+			summary: true,
+			findings: true,
+			experiments: false,
+			errors: false,
+			dashboard: "retention",
+			segment: "payers",
+		},
+		channels: [],
+	});
+	// A portfolio report covers every game: no segment, dashboard, experiments or errors.
+	assert.deepEqual(reportBody({ ...draft, every: "day", experiments: true }, true), {
+		name: "R",
+		schedule: { every: "day", hour: 8 },
+		content: { summary: true, findings: true },
+		channels: [],
+	});
 });

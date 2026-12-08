@@ -425,7 +425,7 @@ test("a viewer sees no Config, A/B tests, Team or Audit in the navigation", asyn
 	await until(() => location.hash === "#/" && $(".shell"), "signed in at the games list");
 	location.hash = "#/g/demo/overview";
 	await loaded("Daily active installs");
-	for (const label of ["Remote config", "A/B tests", "Alerts", "Team", "Audit", "Settings"])
+	for (const label of ["Remote config", "A/B tests", "Alerts", "Reports", "Team", "Audit", "Settings"])
 		assert.equal(control(label, $(".side")), undefined, label);
 	assert.ok(control("Tokens", $(".side")));
 	location.hash = "#/g/demo/setup";
@@ -569,6 +569,88 @@ test("an alert is added with only its kind's fields, checked now, edited, muted 
 	await until(() => /No alerts yet/.test(text(list())), "the alert gone");
 	assert.ok(lastRequest("DELETE /api/games/demo/alerts/"));
 	await server(`/api/channels/${hook.id}`, { method: "DELETE" });
+});
+
+// --- reports
+
+test("a report is added with its schedule, previewed in a sandboxed frame, sent now, edited and deleted", async () => {
+	const hook = await server<{ id: string }>("/api/channels", {
+		method: "POST",
+		body: { name: "Reports hook", kind: "webhook", target: "https://hooks.example.com/reports" },
+	});
+	await open("#/g/demo/overview");
+	await click("Reports", $(".side"));
+	const list = () => $(".report-list");
+	await until(() => /No reports yet/.test(text(list())), "the empty list");
+	await settled();
+	// A week asks for its day, a month for its date, a day for neither.
+	const options = (label: string) => ($$("option", field(label)) as PageElement[]).length;
+	await type("Every", "month");
+	assert.equal(options("On day"), 28);
+	await type("Every", "day");
+	assert.equal(field("On"), undefined);
+	await type("Every", "week");
+	assert.equal(options("On"), 7);
+	await type("On", "1");
+	await type("At (UTC)", "8");
+	await type("Name", "Demo weekly");
+	(await until(() => field("Reports hook"), "the channel to pick")).click();
+	(await until(() => field("New errors and resolved ones that came back"), "the errors box")).click();
+	await tick();
+	await click("Add report");
+	await until(() => /Demo weekly/.test(text(list())), "the report listed");
+	assert.match(text(list()), /Every Monday at 08:00 UTC/);
+	assert.match(text(list()), /Reports hook/);
+	const [made] = (
+		await server<{ reports: { schedule: unknown; content: Record<string, unknown> }[] }>("/api/games/demo/reports")
+	).reports;
+	assert.deepEqual(made.schedule, { every: "week", hour: 8, weekday: 1 });
+	assert.deepEqual(made.content, { summary: true, findings: true, experiments: false, errors: true });
+
+	await click("Preview", list());
+	const frame = await until(() => $("iframe.report-preview", list()), "the preview");
+	// Nothing in the email runs: an empty sandbox, and the HTML given as srcdoc rather than loaded from anywhere.
+	assert.equal(frame.getAttribute("sandbox"), "");
+	assert.equal(frame.getAttribute("src"), null);
+	const html = (frame as PageElement & { srcdoc: string }).srcdoc || frame.getAttribute("srcdoc") || "";
+	assert.match(html, /^<!doctype html>/);
+	assert.match(html, /Demo weekly/);
+	assert.doesNotMatch(html, /<script/i);
+	assert.match(text(list()), /Subject: Demo weekly: Paper Kites/);
+	await click("Hide preview", list());
+	assert.equal($("iframe.report-preview", list()), null);
+
+	// The test DOM lets the Worker reach no hook: the failed delivery shows, with where to look.
+	await click("Send now", list());
+	await until(() => /1 of 1 channels failed/.test(text(list())), "what sending did");
+	await until(() => /Last sent/.test(text(list())), "the send recorded");
+
+	await click("Edit", list());
+	await settled();
+	await type("Name", "Demo Mondays");
+	await click("Save report");
+	await until(() => /Demo Mondays/.test(text(list())), "the report renamed");
+	await click("Delete", list());
+	await click("Confirm delete", list());
+	await until(() => /No reports yet/.test(text(list())), "the report gone");
+	assert.ok(lastRequest("DELETE /api/games/demo/reports/"));
+	await server(`/api/channels/${hook.id}`, { method: "DELETE" });
+});
+
+test("portfolio reports open from the Portfolio page and hold only figures and findings", async () => {
+	await open("#/");
+	await click("Portfolio reports");
+	await until(() => /Portfolio reports/.test(text($("h1"))), "the page");
+	await until(() => /No reports yet/.test(text($(".report-list"))), "the empty list");
+	assert.ok(field("Findings"));
+	assert.equal(field("Running experiments and their verdicts"), undefined);
+	assert.equal(field("Segment"), undefined);
+	await type("Name", "Every game, weekly");
+	await click("Add report");
+	await until(() => /Every game, weekly/.test(text($(".report-list"))), "the report listed");
+	const listed = await server<{ reports: { id: string; content: Record<string, unknown> }[] }>("/api/reports");
+	assert.deepEqual(listed.reports[0].content, { summary: true, findings: true, experiments: false, errors: false });
+	await server(`/api/reports/${listed.reports[0].id}`, { method: "DELETE" });
 });
 
 test("signing in with email and password opens the account", async () => {

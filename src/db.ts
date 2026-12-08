@@ -20,7 +20,8 @@ const SCOPE = [
 ].join(", ");
 // Every table keyed by project_id. The read guard and eraseProject both come from this list: add a new table here.
 // Deployment-wide tables users, invites, api_tokens, audit, dashboard_templates, job_runs, settings and channels are
-// refused by the read guard but not erased with a game. Alerts belong to a game: erased with it, kept by a reset.
+// refused by the read guard but not erased with a game. Alerts and reports belong to a game: erased with it, kept by a
+// reset. A portfolio report (project_id NULL) is deployment-wide: no game's erasure touches it.
 const PROJECT_TABLES = [
 	"events",
 	"install_log",
@@ -35,10 +36,11 @@ const PROJECT_TABLES = [
 	"shares",
 	"segment_members",
 	"alerts",
+	"reports",
 ] as const;
 // What a reset keeps: the game's own arrangements (dashboards, saved segments and funnels, the links that share a
-// dashboard, its alerts). Everything recorded, and everything derived from it (error groups, segment membership), goes.
-const KEPT_ON_RESET: readonly string[] = ["dashboards", "segments", "funnels", "shares", "alerts"];
+// dashboard, its alerts and reports). Everything recorded, and everything derived from it (error groups, segment membership), goes.
+const KEPT_ON_RESET: readonly string[] = ["dashboards", "segments", "funnels", "shares", "alerts", "reports"];
 const FORBIDDEN = new RegExp(
 	`\\b(${PROJECT_TABLES.join("|")}|projects|users|invites|api_tokens|audit|dashboard_templates|job_runs|settings|channels|sqlite_\\w*|attach|pragma)\\b|;`,
 	"i",
@@ -88,6 +90,55 @@ export async function projectQueries<T = Record<string, unknown>>(
 	if (!reads.length) return [];
 	const done = await db.batch<T>(reads.map((r) => viewQuery(db, projectId, r.sql, r.values)));
 	return done.map((r) => r.results);
+}
+
+/** The database with its reads gathered into batches: every `all()` and `first()` started before the event loop next
+ *  turns (the runners a Promise.all starts together, say) goes to D1 as one batch, so a wave of reads is one of the 50
+ *  queries a Worker invocation may run on Workers Free, however many statements it holds. A batch that fails fails
+ *  every read in it. For reads only: `run()` and `raw()` go to D1 on their own, as they would without it. */
+export function batchedReads(db: D1Database): D1Database {
+	let queue: { statement: D1PreparedStatement; done: (r: D1Result) => void; failed: (e: unknown) => void }[] = [];
+	const unwrapped = new WeakMap<D1PreparedStatement, D1PreparedStatement>();
+	const flush = async () => {
+		const taken = queue;
+		queue = [];
+		try {
+			const results = await db.batch(taken.map((t) => t.statement));
+			for (const [i, t] of taken.entries()) t.done(results[i]);
+		} catch (error) {
+			for (const t of taken) t.failed(error);
+		}
+	};
+	const read = (statement: D1PreparedStatement) =>
+		new Promise<D1Result>((done, failed) => {
+			if (!queue.length) setTimeout(flush, 0);
+			queue.push({ statement, done, failed });
+		});
+	const wrap = (statement: D1PreparedStatement): D1PreparedStatement => {
+		const wrapped = new Proxy(statement, {
+			get(target, key) {
+				if (key === "bind") return (...values: unknown[]) => wrap(target.bind(...values));
+				if (key === "all") return () => read(target);
+				if (key === "first")
+					return (column?: string) =>
+						column === undefined ? read(target).then((r) => r.results[0] ?? null) : target.first(column);
+				const value: unknown = Reflect.get(target, key);
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+		unwrapped.set(wrapped, statement);
+		return wrapped;
+	};
+	return new Proxy(db, {
+		get(target, key) {
+			if (key === "prepare") return (sql: string) => wrap(target.prepare(sql));
+			// A batch of its own (projectQueries) joins the wave.
+			if (key === "batch")
+				return (statements: D1PreparedStatement[]) => Promise.all(statements.map((s) => read(unwrapped.get(s) ?? s)));
+			const value: unknown = Reflect.get(target, key);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
 }
 
 // --- segment membership: which saved segments each recently active install is in, read on GET /v1/c through mem

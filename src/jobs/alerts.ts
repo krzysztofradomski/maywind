@@ -6,7 +6,7 @@
 
 import { checkAlertRule, evaluate, evaluationQueries, transition } from "../alerts.ts";
 import { type AlertRule, MAX_ALERT_CHANNELS } from "../catalogue.ts";
-import { type Channel, deliverAll, type MailEnv } from "../notify.ts";
+import { type Channel, channelRows, channelRowsSql, deliverAll, type MailEnv } from "../notify.ts";
 import type { SegmentDef } from "../segments.ts";
 
 type Due = {
@@ -27,11 +27,11 @@ type Due = {
 	channel_rows: string;
 };
 
-// An alert's channels, as rows: a deleted one is left out.
-const CHANNEL_ROWS = `(SELECT json_group_array(json_object('id', c.id, 'name', c.name, 'kind', c.kind, 'target', c.target, 'secret', c.secret))
-	FROM json_each(a.channels) AS j JOIN channels AS c ON c.id = j.value) AS channel_rows`;
+// An alert's channels, as rows: a deleted one is left out. A function, as notify.ts and this module import each other
+// (through jobs.ts): nothing of it is used while the modules load.
+const channelRowsOf = () => channelRowsSql("a");
 
-const channelsOf = (rows: string) => (JSON.parse(rows) as Channel[]).slice(0, MAX_ALERT_CHANNELS);
+const channelsOf = (rows: string) => channelRows(rows, MAX_ALERT_CHANNELS);
 
 /** Checks the `cadence` alerts not checked since `since`, the longest unchecked first, within `budget` D1 queries (a
  *  batch is one) and `fetches` deliveries. Each alert reserves its worst case before it is checked: its evaluation
@@ -49,7 +49,7 @@ export async function runAlerts(
 	// alerts table, at most 50 rows a game. An index without project_id first if there are thousands of games.
 	const { results } = await env.DB.prepare(
 		`SELECT a.project_id, a.id, a.name, a.rule, a.state, a.since, a.last_notified, a.muted_until, a.memo, a.origin,
-			p.name AS game_name, s.name AS segment_name, s.def AS segment_def, ${CHANNEL_ROWS}
+			p.name AS game_name, s.name AS segment_name, s.def AS segment_def, ${channelRowsOf()}
 		FROM alerts AS a JOIN projects AS p ON p.id = a.project_id
 		LEFT JOIN segments AS s ON s.project_id = a.project_id AND s.id = json_extract(a.rule, '$.segment')
 		WHERE a.cadence = ?1 AND (a.last_checked IS NULL OR a.last_checked < ?2)
@@ -166,7 +166,7 @@ async function checkOne(
  *  is the notice. One D1 query, and deliverAll's two at most; a fetch per channel. */
 export async function notifyExperimentAlerts(env: MailEnv, projectId: string, text: string): Promise<void> {
 	const { results } = await env.DB.prepare(
-		`SELECT a.origin, p.name AS game_name, ${CHANNEL_ROWS}
+		`SELECT a.origin, p.name AS game_name, ${channelRowsOf()}
 		FROM alerts AS a JOIN projects AS p ON p.id = a.project_id
 		WHERE a.project_id = ? AND json_extract(a.rule, '$.kind') = 'experiment' AND (a.muted_until IS NULL OR a.muted_until <= ?)
 		ORDER BY a.created_at, a.id`,

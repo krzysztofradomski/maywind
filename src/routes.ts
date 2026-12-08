@@ -9,6 +9,7 @@ import { ERROR_ID } from "./fingerprint.ts";
 import { HttpError } from "./http.ts";
 import { JOBS, listJobs, runDue } from "./jobs.ts";
 import { openapi } from "./openapi.ts";
+import * as reports from "./reports.ts";
 import { canManageDeployment, SHARE_ASKS } from "./roles.ts";
 import * as settings from "./settings.ts";
 import * as team from "./team.ts";
@@ -52,6 +53,11 @@ const metricQuery = {
 	event: "Event name, exact or a prefix ending in *; up to 200 characters.",
 	...segmentQuery,
 };
+
+const GAME_CONTENT =
+	"What it holds: { summary, findings, experiments, errors } as true or false, at least one true (the headline figures with their change and sparklines, the findings, the running experiments' verdicts, new and regressed errors), and optionally dashboard (a built-in dashboard's id or a saved one's, which its link opens) and segment (a saved segment's id, which narrows the figures and findings).";
+const PORTFOLIO_CONTENT =
+	"What it holds: { summary, findings } as true or false, at least one true: each game's headline figures, and its top finding. It covers every game the member who set it up can see when it is sent, the first 10 by name.";
 
 export const ROUTES: Route[] = [
 	{
@@ -175,6 +181,69 @@ export const ROUTES: Route[] = [
 			"Send a test message to a channel. Answers { ok: true }, or { ok: false, error, fix }; either is stored on the channel. Needs access to every game.",
 		audit: "channel.test",
 		handler: settings.testChannel,
+	},
+	{
+		method: "GET",
+		path: "/reports",
+		need: "manage_team",
+		summary:
+			"List the portfolio reports (over every game), as GET /games/:game/reports lists a game's. Needs access to every game.",
+		handler: (c) => reports.list(c),
+	},
+	{
+		method: "POST",
+		path: "/reports",
+		body: {
+			name: "Text, up to 80 characters.",
+			schedule:
+				'When it is sent, at an hour UTC: { every: "day", hour: 0 to 23 }, { every: "week", hour, weekday: 0 (Sunday) to 6 } or { every: "month", hour, monthday: 1 to 28 }. It covers the full days to yesterday: 1, 7 or 30 of them, against as many before.',
+			content: PORTFOLIO_CONTENT,
+			channels: "Optional list of up to 3 channel ids, from GET /reports.",
+		},
+		need: "manage_team",
+		summary:
+			"Add a portfolio report; at most 20 reports in the deployment. It is sent as the member who sets it up. Needs access to every game.",
+		audit: "report.create",
+		handler: (c) => reports.create(c),
+	},
+	{
+		method: "PUT",
+		path: "/reports/:report",
+		body: {
+			name: "Text, up to 80 characters.",
+			schedule:
+				'When it is sent, at an hour UTC: { every: "day", hour: 0 to 23 }, { every: "week", hour, weekday: 0 (Sunday) to 6 } or { every: "month", hour, monthday: 1 to 28 }. It covers the full days to yesterday: 1, 7 or 30 of them, against as many before.',
+			content: PORTFOLIO_CONTENT,
+			channels: "Optional list of up to 3 channel ids, from GET /reports.",
+		},
+		need: "manage_team",
+		summary: "Change a portfolio report. It becomes the editor's. Needs access to every game.",
+		audit: "report.update",
+		handler: (c) => reports.update(c),
+	},
+	{
+		method: "DELETE",
+		path: "/reports/:report",
+		need: "manage_team",
+		summary: "Delete a portfolio report. Needs access to every game.",
+		audit: "report.delete",
+		handler: (c) => reports.remove(c),
+	},
+	{
+		method: "POST",
+		path: "/reports/:report/send",
+		need: "manage_team",
+		summary:
+			"Send a portfolio report now, as POST /games/:game/reports/:report/send does a game's. Needs access to every game.",
+		audit: "report.send",
+		handler: (c) => reports.sendNow(c),
+	},
+	{
+		method: "GET",
+		path: "/reports/:report/preview",
+		need: "manage_team",
+		summary: "Show a portfolio report as it would be sent now: { subject, html, text }. Needs access to every game.",
+		handler: (c) => reports.preview(c),
 	},
 	{ method: "GET", path: "/users", need: "manage_team", summary: "List team members.", handler: team.users },
 	{
@@ -453,6 +522,70 @@ export const ROUTES: Route[] = [
 	},
 	{
 		method: "GET",
+		path: "/games/:game/reports",
+		need: "analyse",
+		summary:
+			"List the game's scheduled reports, each with its schedule, content, channels, maker, when it was last sent and why it wasn't, and the channels a report can send to: id, name and kind.",
+		handler: (c) => reports.list(c),
+	},
+	{
+		method: "POST",
+		path: "/games/:game/reports",
+		body: {
+			name: "Text, up to 80 characters.",
+			schedule:
+				'When it is sent, at an hour UTC: { every: "day", hour: 0 to 23 }, { every: "week", hour, weekday: 0 (Sunday) to 6 } or { every: "month", hour, monthday: 1 to 28 }. It covers the full days to yesterday: 1, 7 or 30 of them, against as many before.',
+			content: GAME_CONTENT,
+			channels: "Optional list of up to 3 channel ids, from GET /games/:game/reports.",
+		},
+		need: "analyse",
+		summary:
+			"Add a scheduled report of the game; at most 20 in the deployment. It is sent as the member who sets it up, with what they can see then; only a signed-in member or the admin token can set one up.",
+		audit: "report.create",
+		handler: (c) => reports.create(c),
+	},
+	{
+		method: "PUT",
+		path: "/games/:game/reports/:report",
+		body: {
+			name: "Text, up to 80 characters.",
+			schedule:
+				'When it is sent, at an hour UTC: { every: "day", hour: 0 to 23 }, { every: "week", hour, weekday: 0 (Sunday) to 6 } or { every: "month", hour, monthday: 1 to 28 }. It covers the full days to yesterday: 1, 7 or 30 of them, against as many before.',
+			content: GAME_CONTENT,
+			channels: "Optional list of up to 3 channel ids, from GET /games/:game/reports.",
+		},
+		need: "analyse",
+		summary: "Change a report. It becomes the editor's: from then on it sends what they can see.",
+		audit: "report.update",
+		handler: (c) => reports.update(c),
+	},
+	{
+		method: "DELETE",
+		path: "/games/:game/reports/:report",
+		need: "analyse",
+		summary: "Delete a report.",
+		audit: "report.delete",
+		handler: (c) => reports.remove(c),
+	},
+	{
+		method: "POST",
+		path: "/games/:game/reports/:report/send",
+		need: "analyse",
+		summary:
+			"Send a report now to its channels: answers { ok, deliveries }, each delivery { id, ok } or with its error and fix. It counts for the schedule slot it falls in. 409 when its maker can no longer see what it holds.",
+		audit: "report.send",
+		handler: (c) => reports.sendNow(c),
+	},
+	{
+		method: "GET",
+		path: "/games/:game/reports/:report/preview",
+		need: "analyse",
+		summary:
+			"Show a report as it would be sent now: { subject, html, text }. Sends nothing. 409 when its maker can no longer see what it holds.",
+		handler: (c) => reports.preview(c),
+	},
+	{
+		method: "GET",
 		path: "/templates",
 		// analyse, not read: a template carries the event names, fields and ids of the game it was saved in, and only
 		// those who make dashboards have a use for it.
@@ -721,7 +854,12 @@ function match(pattern: string, path: string): Record<string, string> | null {
 		if (!value) return null;
 		if (key === "game" && !/^[A-Za-z0-9_-]{1,64}$/.test(value)) return null;
 		if (
-			(key === "dashboard" || key === "share" || key === "template" || key === "channel" || key === "alert") &&
+			(key === "dashboard" ||
+				key === "share" ||
+				key === "template" ||
+				key === "channel" ||
+				key === "alert" ||
+				key === "report") &&
 			!/^[A-Za-z0-9_-]{1,40}$/.test(value)
 		)
 			return null;
@@ -806,8 +944,8 @@ function shareAsked(metric: string, q: URLSearchParams, p: Principal): boolean {
 	return !!p.metrics?.includes(metric) && !!p.asks?.some((a) => SHARE_ASKS.every((k) => a[k] === sent(k)));
 }
 
-// Audited actions whose reply names what they made: a game for the first two, a member, token, share link, channel or
-// alert for the rest.
+// Audited actions whose reply names what they made: a game for the first two, a member, token, share link, channel,
+// alert or report for the rest.
 const CREATIONS = new Set([
 	"game.create",
 	"demo.load",
@@ -816,6 +954,7 @@ const CREATIONS = new Set([
 	"share.create",
 	"channel.create",
 	"alert.create",
+	"report.create",
 ]);
 
 export async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
@@ -876,6 +1015,7 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 			params.template ??
 			params.channel ??
 			params.alert ??
+			params.report ??
 			null;
 		// A creation has no id in its address: read it from the reply. The token or link itself is never stored.
 		if (CREATIONS.has(route.audit)) {

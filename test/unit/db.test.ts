@@ -2,8 +2,20 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { append, eraseProject, projectQuery, setUpGame } from "../../src/db.ts";
-import { api, batch, type Created, count, env, now, oneRow, post, today, useWorker } from "../worker.ts";
+import { append, batchedReads, eraseProject, projectQueries, projectQuery, setUpGame } from "../../src/db.ts";
+import {
+	api,
+	batch,
+	type Created,
+	count,
+	countingQueries,
+	env,
+	now,
+	oneRow,
+	post,
+	today,
+	useWorker,
+} from "../worker.ts";
 
 useWorker({ seed: true });
 
@@ -45,6 +57,38 @@ for (const table of ["users", "audit", "dashboard_templates", "job_runs", "setti
 		await assert.rejects(projectQuery(env.DB, "A", `SELECT * FROM ${table}`), /views, not tables/);
 	});
 }
+
+test("reads started together go to D1 as one batch; the next wave is the next batch; a failed batch fails its reads", async () => {
+	const events = async (game: string) =>
+		(await projectQuery<{ n: number }>(env.DB, game, "SELECT COUNT(*) AS n FROM ev"))[0].n;
+	const counted = countingQueries();
+	const db = batchedReads(counted.env.DB);
+	const [a, b, both, name] = await Promise.all([
+		projectQuery<{ n: number }>(db, "A", "SELECT COUNT(*) AS n FROM ev"),
+		projectQuery<{ n: number }>(db, "B", "SELECT COUNT(*) AS n FROM ev"),
+		projectQueries<{ id: string }>(db, "A", [{ sql: "SELECT id FROM project", values: {} }]),
+		db.prepare("SELECT name FROM projects WHERE id = ?").bind("B").first<{ name: string }>(),
+	]);
+	assert.deepEqual([a[0].n, b[0].n, both[0][0].id, name?.name], [await events("A"), await events("B"), "A", "Game B"]);
+	assert.equal(counted.count(), 1, "four reads, one batch");
+	// A read that waits on another goes in the next batch.
+	const first = await projectQuery<{ id: string }>(db, "A", "SELECT id FROM project");
+	await projectQuery(db, first[0].id, "SELECT 1 AS one");
+	assert.equal(counted.count(), 3);
+	assert.equal(await db.prepare("SELECT name FROM projects WHERE id = 'nope'").first(), null);
+	const results = await Promise.allSettled([
+		db.prepare("SELECT 1 AS one").all(),
+		db.prepare("SELECT * FROM no_such_table").all(),
+	]);
+	assert.deepEqual(
+		results.map((r) => r.status),
+		["rejected", "rejected"],
+	);
+	// run() is not a read: it goes on its own.
+	const before = counted.count();
+	await db.prepare("SELECT 1").run();
+	assert.equal(counted.count(), before + 1);
+});
 
 test("projectQuery refuses to name real tables", async () => {
 	for (const sql of [
@@ -201,6 +245,11 @@ async function gameInEveryTable(name: string) {
 		body: { name: "Quiet", rule: { kind: "quiet", hours: 6 } },
 	});
 	assert.equal(alert.status, 201);
+	const report = await api(`/games/${id}/reports`, {
+		method: "POST",
+		body: { name: "Weekly", schedule: { every: "week", hour: 8, weekday: 1 }, content: { summary: true } },
+	});
+	assert.equal(report.status, 201);
 	// Funnels, error groups and share links get their routes in later tasks; until then a row is put in directly.
 	await env.DB.batch([
 		env.DB.prepare("INSERT INTO funnels VALUES (?, 'f', 'F', '{}', 0)").bind(id),
@@ -244,10 +293,10 @@ test("deleting a game erases it from every table and key that holds its data", a
 	assert.equal(await env.KEYS.get(`cfg:${id}`), null);
 });
 
-test("resetting a game empties what was recorded and keeps its dashboards, segments, funnels, share links and alerts", async () => {
+test("resetting a game empties what was recorded and keeps its dashboards, segments, funnels, share links, alerts and reports", async () => {
 	const { id, key, tables, rows } = await gameInEveryTable("Reset");
 	await eraseProject(env.DB, env.KEYS, id, { reset: true });
-	const kept = ["dashboards", "segments", "funnels", "shares", "alerts"];
+	const kept = ["dashboards", "segments", "funnels", "shares", "alerts", "reports"];
 	for (const t of tables)
 		if (kept.includes(t)) assert.ok((await rows(t)) > 0, `${t} is kept`);
 		else assert.equal(await rows(t), 0, `${t} is emptied`);

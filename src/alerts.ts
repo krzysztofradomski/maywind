@@ -36,6 +36,7 @@ import {
 	runMetric,
 	type SeriesResult,
 } from "./metrics.ts";
+import { checkChannelIds } from "./notify.ts";
 import type { RouteCtx } from "./routes.ts";
 import { getSaved } from "./saved.ts";
 import type { SegmentDef } from "./segments.ts";
@@ -564,7 +565,6 @@ type Row = {
 };
 const COLUMNS =
 	"id, name, rule, channels, state, since, last_notified, muted_until, created_by, created_at, last_checked, last_value, last_sentence, memo";
-const CHANNEL_ID = /^[A-Za-z0-9_-]{1,40}$/;
 
 // What the API shows of an alert: never its memo.
 const shown = ({ memo: _memo, ...r }: Row) => ({
@@ -600,18 +600,13 @@ async function readAlert(c: RouteCtx) {
 	const name = typeof b.name === "string" ? b.name.trim() : "";
 	if (!name || name.length > MAX_NAME) throw bad(`Send name as text, up to ${MAX_NAME} characters.`);
 	const rule = checkAlertRule(b.rule);
-	const channels = b.channels ?? [];
-	if (!Array.isArray(channels) || !channels.every((id): id is string => typeof id === "string" && CHANNEL_ID.test(id)))
-		throw bad(`Send channels as a list of channel ids from GET /games/${c.params.game}/alerts.`);
-	if (channels.length > MAX_ALERT_CHANNELS) throw bad(`An alert sends to at most ${MAX_ALERT_CHANNELS} channels.`);
-	if (new Set(channels).size !== channels.length) throw bad("Name each of the channels once.");
-	if (channels.length) {
-		const { results } = await c.env.DB.prepare("SELECT id FROM channels WHERE id IN (SELECT value FROM json_each(?))")
-			.bind(JSON.stringify(channels))
-			.all<{ id: string }>();
-		const missing = channels.find((id) => !results.some((r) => r.id === id));
-		if (missing) throw bad(`No channel ${missing}: GET /games/${c.params.game}/alerts lists the channels.`);
-	}
+	const channels = await checkChannelIds(
+		c.env.DB,
+		b.channels,
+		"An alert",
+		`/games/${c.params.game}/alerts`,
+		MAX_ALERT_CHANNELS,
+	);
 	if ("segment" in rule && rule.segment && !(await getSaved(c.env.DB, "segment", c.params.game, rule.segment)))
 		throw bad(
 			`No saved segment ${quoted(rule.segment)} in this game: GET /games/${c.params.game}/segments lists them.`,
