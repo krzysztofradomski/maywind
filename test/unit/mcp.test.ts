@@ -573,7 +573,9 @@ test("get_metric by the hour, and refusals that read as MCP's, not the HTTP rout
 	const hourly = await call<Answer>("get_metric", { game: "A", metric: "sessions", days: 2, grain: "hour" });
 	assert.ok(!hourly.isError, hourly.content[0].text);
 	assert.equal(hourly.structuredContent.grain, "hour");
-	assert.equal(hourly.structuredContent.days.length, 48);
+	// Yesterday's 24 hours and today's up to the current one (the test may cross an hour).
+	const hours = hourly.structuredContent.days.length - 24;
+	assert.ok(hours >= 1 && hours <= new Date().getUTCHours() + 1, `${hours} hours of today`);
 	const refused: [Record<string, unknown>, RegExp][] = [
 		[{ metric: "sessions", days: 15, grain: "hour" }, /at most 14 days.*"days"/],
 		[{ metric: "d1", days: 7, grain: "hour" }, /can't be charted by the hour.*"grain": "day"/],

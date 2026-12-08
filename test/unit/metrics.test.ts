@@ -872,6 +872,87 @@ test("a 14-day hourly chart has 336 buckets, in UTC", async () => {
 	assert.equal(r.days.at(-1), `${to}T23`);
 });
 
+test("today's hourly chart stops at the current hour, so hours not yet lived don't pull the average down", async () => {
+	const { id, key } = await newGame("Hourly today");
+	await play(key, "install-ht", [{ type: "session_start", ts: Date.now() }]);
+	const lived = () => new Date().getUTCHours() + 1;
+	const before = lived();
+	const dau = await hourly(id, "dau", { from: today, to: today });
+	// The test may cross an hour: either count is right.
+	const hours = [before, lived()];
+	assert.ok(hours.includes(dau.days.length), `${dau.days.length} buckets at hour ${before - 1}`);
+	assert.equal(dau.days.at(-1), `${today}T${String(dau.days.length - 1).padStart(2, "0")}`);
+	assert.equal(dau.series[0].values.length, dau.days.length);
+	assert.equal(dau.total, Math.round((1 / dau.days.length) * 10) / 10, "an average over the hours lived");
+	// Earlier days keep all 24 hours.
+	const yesterday = await hourly(id, "dau", { from: addDays(today, -1), to: today });
+	assert.ok(yesterday.days.length - dau.days.length === 24);
+});
+
+test("an event on the edge of an hour or a day falls in the bucket it starts, by the hour and by the day", async () => {
+	const { id, key } = await newGame("Edges");
+	const from = addDays(today, -3);
+	const to = addDays(today, -2);
+	const ms = (day: string) => Date.parse(`${day}T00:00:00Z`);
+	await play(key, "install-e", [
+		{ type: "design", name: "tap", ts: ms(from) - 1 }, // the last millisecond before the period
+		{ type: "design", name: "tap", ts: ms(from) }, // its first millisecond
+		{ type: "design", name: "tap", ts: ms(from) + HOUR - 1 }, // the last of hour 00
+		{ type: "design", name: "tap", ts: ms(from) + HOUR }, // the first of hour 01
+		{ type: "design", name: "tap", ts: ms(to) - 1 }, // the last of the first day
+		{ type: "design", name: "tap", ts: ms(to) }, // the first of the second
+		{ type: "design", name: "tap", ts: ms(addDays(to, 1)) - 1 }, // the period's last millisecond
+		{ type: "design", name: "tap", ts: ms(addDays(to, 1)) }, // the first after it
+	]);
+	const f = { from, to };
+	const counted = (await runMetric(
+		{ db: env.DB, id, f: { ...f, grain: "hour" }, dim: null, event: "tap" },
+		"event_count",
+	)) as SeriesResult;
+	assert.equal(counted.days.length, 48);
+	assert.deepEqual(nonZero(counted), [
+		[0, 2],
+		[1, 1],
+		[23, 1],
+		[24, 1],
+		[47, 1],
+	]);
+	const byDay = (await runMetric({ db: env.DB, id, f, dim: null, event: "tap" }, "event_count")) as SeriesResult;
+	assert.deepEqual(byDay.series[0].values, [4, 2]);
+});
+
+test("by the hour, every additive hourly metric adds up to the same totals as by the day", async () => {
+	const { id, key } = await newGame("Hours add up");
+	const from = addDays(today, -3);
+	const to = addDays(today, -2);
+	const ms = (day: string, h = 0) => Date.parse(`${day}T00:00:00Z`) + h * HOUR;
+	for (const [i, t] of [ms(from), ms(from, 13), ms(to) - 1, ms(to), ms(to, 23) + HOUR - 1].entries())
+		await play(
+			key,
+			`install-sum-${i}`,
+			[
+				{ type: "session_start", ts: t },
+				{ type: "business", name: "gems", value: 1.5 + i, currency: "USD", ts: t },
+				{ type: "design", name: "tap", ts: t },
+				{ type: "resource", name: "gold", status: "source", value: 5, ts: t },
+				{ type: "resource", name: "gold", status: "sink", value: 2, ts: t },
+				{ type: "ad", name: "banner", status: "show", ts: t },
+				{ type: "error", name: "boom", status: "error", ts: t },
+			],
+			i % 2 ? "ios" : "windows",
+		);
+	const additive = METRICS.filter((m) => m.hourly && m.additive);
+	assert.ok(additive.length >= 5, additive.map((m) => m.id).join());
+	const sum = (r: SeriesResult) => r.series.reduce((n, s) => n + s.values.reduce<number>((m, v) => m + (v ?? 0), 0), 0);
+	for (const m of additive) {
+		const ask = { db: env.DB, id, dim: null, event: m.event === "custom" ? "tap" : null };
+		const daily = (await runMetric({ ...ask, f: { from, to } }, m.id)) as SeriesResult;
+		const hourlyR = (await runMetric({ ...ask, f: { from, to, grain: "hour" } }, m.id)) as SeriesResult;
+		assert.ok(sum(daily) > 0, m.id);
+		assert.equal(Math.round(sum(hourlyR) * 100) / 100, Math.round(sum(daily) * 100) / 100, m.id);
+	}
+});
+
 test("a 15-day hourly request is refused with the reason", async () => {
 	const { id } = await newGame("Too long for hours");
 	await assert.rejects(hourly(id, "sessions", { from: addDays(today, -14), to: today }), /at most 14 days/);

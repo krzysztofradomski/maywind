@@ -106,11 +106,15 @@ const dayList = (from: string, to: string) => {
 	for (let t = Date.parse(from); t <= Date.parse(to); t += DAY) out.push(iso(t));
 	return out;
 };
-// Every bucket of the range, empty ones included, so a chart has no gaps: days, or 24 UTC hours a day.
-const buckets = (f: Filters) =>
-	f.grain === "hour"
-		? dayList(f.from, f.to).flatMap((d) => Array.from({ length: 24 }, (_, h) => `${d}T${String(h).padStart(2, "0")}`))
-		: dayList(f.from, f.to);
+// Every bucket of the range, empty ones included, so a chart has no gaps: days, or 24 UTC hours a day up to the current
+// hour (an hour not yet lived is not a zero, and would pull "avg per hour" down).
+const buckets = (f: Filters) => {
+	if (f.grain !== "hour") return dayList(f.from, f.to);
+	const now = new Date().toISOString().slice(0, 13); // YYYY-MM-DDTHH, as the bucket SQL writes an hour
+	return dayList(f.from, f.to)
+		.flatMap((d) => Array.from({ length: 24 }, (_, h) => `${d}T${String(h).padStart(2, "0")}`))
+		.filter((h) => h <= now);
+};
 // SQL for the bucket an event falls in. Always select it as `day` and GROUP BY its position: ev has a column called
 // day, which a GROUP BY day would mean instead of the hour.
 const bucket = (c: Ctx, ts = "ts") =>

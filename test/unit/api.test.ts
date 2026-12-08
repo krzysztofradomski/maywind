@@ -779,7 +779,9 @@ test("grain=hour answers hourly buckets, and is refused with the reason when it 
 	);
 	assert.equal(hourly.status, 200);
 	assert.equal(hourly.body.grain, "hour");
-	assert.equal(hourly.body.days.length, 7 * 24);
+	// Six whole days and today up to the current hour (the test may cross an hour).
+	const todayHours = hourly.body.days.length - 6 * 24;
+	assert.ok(todayHours >= 1 && todayHours <= new Date().getUTCHours() + 1, `${todayHours} hours of today`);
 	assert.equal(
 		(await api<{ grain: string }>(`/games/A/metrics/sessions?from=${week}&to=${day}&grain=day`)).body.grain,
 		"day",

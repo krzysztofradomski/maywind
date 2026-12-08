@@ -836,7 +836,9 @@ test("the Hour switch draws hourly charts for ranges of 14 days or less, and onl
 	const w = await loaded("Daily active installs");
 	await click("Show as a table", w);
 	await until(() => $$("th", w).map(text)[0] === "Hour (UTC)", "hourly rows");
-	assert.equal($$("tbody tr", w).length, 7 * 24);
+	// Six whole days and today up to the current hour (the test may cross an hour).
+	const todayHours = $$("tbody tr", w).length - 6 * 24;
+	assert.ok(todayHours >= 1 && todayHours <= new Date().getUTCHours() + 1, `${todayHours} hours of today`);
 	await click("30 days");
 	assert.equal(control("Hour"), undefined, "gone again over 14 days");
 	await until(() => !lastRequest("/metrics/dau?")?.includes("grain"), "a daily request");
