@@ -722,6 +722,10 @@ test("llms.txt links every docs page's .md copy", () => {
 	const llms = readFileSync("site/llms.txt", "utf8");
 	const full = readFileSync("site/llms-full.txt", "utf8");
 	assert.match(llms, /^# Maywind\n\n> /, "a title and a summary, as llmstxt.org lays it out");
+	// What it promises about the Markdown copies is true: the landing page has none, and this file is its summary.
+	assert.ok(!existsSync("site/index.md"), "the landing page has no Markdown copy");
+	assert.match(llms, /Every page of https:\/\/maywind\.app but the landing page has a Markdown copy/);
+	assert.doesNotMatch(pages.get("/") ?? "", /type="text\/markdown"/, "and does not point to one");
 	const docs = [...pages.keys()].filter((p) => p.startsWith("/docs/"));
 	assert.ok(docs.length >= 8);
 	for (const path of docs) {

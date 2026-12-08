@@ -977,7 +977,7 @@ function llms(pages: Page[], nav: Nav, facts: Record<string, unknown>): { index:
 	const index = [
 		"# Maywind",
 		"> Source-available game analytics for indie developers: players, retention, funnels, revenue, remote config and A/B tests, in one Cloudflare Worker you run yourself. It stores nothing personal.",
-		`Every page of ${ORIGIN} has a Markdown copy at its address with .md in place of the last slash; they are listed here. llms-full.txt is all the docs in one file. The source is at ${str(facts.repository)}.`,
+		`Every page of ${ORIGIN} but the landing page has a Markdown copy at its address with .md in place of the last slash; they are listed here, and this file stands for the landing page. llms-full.txt is all the docs in one file. The source is at ${str(facts.repository)}.`,
 		`## Docs\n\n${docs.map(line).join("\n")}`,
 		`## Optional\n\n${rest.map(line).join("\n")}`,
 	].join("\n\n");
