@@ -49,7 +49,7 @@ its own on top of that.
 - **API tokens.** Shown once and stored only as a SHA-256 hash. A token never has more access than its member, can't
   manage members and can expire.
 - **Share links.** A read-only link to one dashboard. Its token is stored as a hash, can expire and can be revoked.
-- **Audit log.** Every successful change through the admin API or MCP is recorded with who, what, when and where. It
+- **Audit log.** Every successful change through the admin API or MCP is recorded with who, what, when and which game. It
   never records passwords, tokens or their hashes. Entries older than 400 days are deleted.
 - **The AI agent** proposes changes and never publishes them. A person applies them with their own role.
 

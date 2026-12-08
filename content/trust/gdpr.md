@@ -35,7 +35,9 @@ plans: {{fact:hosted_plans}}. The [draft DPA](/legal/dpa/) describes the intende
   the game's Setup page. It deletes that install's events, first-seen record, A/B assignments and segment membership in
   that game, and can't be undone. The audit log keeps a SHA-256 of the id, not the id. Events you already exported to
   your own bucket are yours to delete there.
-- **Access and export.** The raw events API and the downloads can return every event of an install.
+- **Access and export.** Maywind has no lookup by install. To give a player their events, page through all of the
+  game's events with the [raw events API](/docs/data/raw-events/), at most 92 days a request, and keep the ones with their
+  install id yourself. The downloads on the Data page hold the same events, unfiltered too.
 - **Opt-out.** `optOut(true)` stops sending and deletes the queued events. The SDK remembers the choice.
 - **Retention.** You choose how long each game keeps its events. See [data retention](/trust/data-retention/).
 

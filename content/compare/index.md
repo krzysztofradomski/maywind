@@ -9,6 +9,7 @@ sources:
 - https://www.gameanalytics.com/
 - https://www.gameanalytics.com/pricing
 - https://www.gameanalytics.com/trust/privacy-notice
+- https://gameanalytics.com/trust
 - https://docs.gameanalytics.com/event-tracking-and-integrations/sdks-and-collection-api/sdks-overview
 - https://firebase.google.com/docs/analytics
 - https://firebase.google.com/docs/unity/setup
@@ -42,7 +43,7 @@ change, so follow the links before you decide.
 | Free plan            | No plan: free to self-host; you pay Cloudflare          | [$0, no MAU cap stated][ga-pricing]               | [Analytics at no cost][fb-pricing]                                          | [50,000 MAU a month][u-pricing]              | [1 million events a month][ph-pricing]                      |
 | Raw data out         | Free: API, downloads, daily bucket export               | [PipelineIQ, from $499 a month][ga-pricing]       | [BigQuery export][fb-bq]                                                    | [Snowflake access][u-faq]                    | [Batch exports][ph-batch]                                   |
 | Where data is stored | Your Cloudflare account, or your own machines           | [AWS and Google Cloud, United States][ga-privacy] | [Analytics names no location; Crashlytics may process anywhere][fb-privacy] | [Not stated on their site][u-privacy]        | [US or EU][ph-privacy]                                      |
-| Certifications       | None                                                    | [ISO 27001, SOC 2 Type II, kidSAFE][ga-pricing]   | [ISO 27001, SOC 1, 2 and 3][fb-privacy]                                     | Not stated on their site                     | SOC 2 and ISO not stated on their site                      |
+| Certifications       | None                                                    | [ISO 27001, SOC 2 Type II, kidSAFE][ga-trust]     | [ISO 27001, SOC 1, 2 and 3][fb-privacy]                                     | Not stated on their site                     | SOC 2 and ISO not stated on their site                      |
 
 Maywind is source-available under the FSL-1.1-MIT licence. It has no licence fee: Cloudflare bills your account for
 what it uses, estimated on [Pricing](/pricing/). To run it, see [self-hosting](/docs/self-hosting/).
@@ -55,6 +56,7 @@ what it uses, estimated on [Pricing](/pricing/). To run it, see [self-hosting](/
 [ga-home]: https://www.gameanalytics.com/
 [ga-pricing]: https://www.gameanalytics.com/pricing
 [ga-privacy]: https://www.gameanalytics.com/trust/privacy-notice
+[ga-trust]: https://gameanalytics.com/trust
 [ga-sdks]: https://docs.gameanalytics.com/event-tracking-and-integrations/sdks-and-collection-api/sdks-overview
 [fb-analytics]: https://firebase.google.com/docs/analytics
 [fb-unity]: https://firebase.google.com/docs/unity/setup

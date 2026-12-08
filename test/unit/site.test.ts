@@ -606,6 +606,16 @@ test("the company, support and trust pages are written, linked from the footer, 
 	assert.match(pages.get("/trust/certifications/") ?? "", /holds no certification/);
 });
 
+test("trust pages say what the code does, and the comparison cites GameAnalytics' trust page for its certifications", () => {
+	const gdpr = text(pages.get("/trust/gdpr/") ?? "");
+	assert.match(gdpr, /no lookup by install/, "access means paging through a game's events");
+	assert.match(gdpr, /at most 92 days a request/);
+	// The audit table holds the actor, the action, the time and the game (src/audit.ts), and no address.
+	assert.match(text(pages.get("/security/") ?? ""), /who, what, when and which game/);
+	const certs = (pages.get("/compare/") ?? "").match(/<tr>\s*<td>Certifications<\/td>[\s\S]*?<\/tr>/)?.[0] ?? "";
+	assert.match(certs, /href="https:\/\/gameanalytics\.com\/trust"/);
+});
+
 test("every legal page says Draft while the lawyer's review is not confirmed", () => {
 	for (const path of ["/legal/terms/", "/legal/privacy/", "/legal/cookies/", "/legal/dpa/"]) {
 		assert.match(pages.get(path) ?? "", /class="draft"[^>]*>[\s\S]*?Draft/, path);
