@@ -1295,9 +1295,23 @@ test("a share link asks only what one of its widgets asks: no other segment, fun
 
 test(`a share link takes ${SHARE_REQUESTS.limit} requests a minute from one address, then 429`, async () => {
 	const s = await shared("A", "share_limited", [{ metric: "dau" }]);
-	const from = "198.51.100.61";
-	for (let i = 0; i < SHARE_REQUESTS.limit; i++)
-		assert.equal((await asShare(s.token, "/games/A/metrics/dau", { from })).status, 200, `request ${i + 1}`);
+	assert.equal((await asShare(s.token, "/games/A/metrics/dau", { from: "198.51.100.60" })).status, 200);
+	// The limit counts before the token is looked up, so the burst uses a made-up token (answered without a metric
+	// query) and runs in parallel: the whole limit lands in one window of the limiter. A burst that straddled the turn
+	// of a minute is tried once more from a fresh address.
+	let from = "";
+	for (const attempt of ["198.51.100.61", "198.51.100.63"]) {
+		from = attempt;
+		const minute = Math.floor(Date.now() / 60_000);
+		const burst = await Promise.all(
+			Array.from({ length: SHARE_REQUESTS.limit }, () => asShare("mws_nope", "/games/A/metrics/dau", { from })),
+		);
+		assert.ok(
+			burst.every((r) => r.status !== 429),
+			"no request within the limit is refused",
+		);
+		if (Math.floor(Date.now() / 60_000) === minute) break;
+	}
 	const refused = await asShare(s.token, "/games/A/metrics/dau", { from });
 	assert.deepEqual(
 		[refused.status, refused.body.error],

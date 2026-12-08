@@ -32,9 +32,15 @@ type Day = Page["components"][number]["days"][number];
 
 // One heartbeat per slot from `from` to `to` (exclusive), recorded as the status job records it, each up unless
 // `down` says otherwise.
-async function beats(component: Component, from: number, to: number, down: (ts: number) => boolean = () => false) {
+async function beats(
+	component: Component,
+	from: number,
+	to: number,
+	down: (ts: number) => boolean = () => false,
+	step = SLOT,
+) {
 	const statements: D1PreparedStatement[] = [];
-	for (let ts = from; ts < to; ts += SLOT) statements.push(...beat(env.DB, [{ component, ok: !down(ts), ms: 1 }], ts));
+	for (let ts = from; ts < to; ts += step) statements.push(...beat(env.DB, [{ component, ok: !down(ts), ms: 1 }], ts));
 	for (let i = 0; i < statements.length; i += 500) await env.DB.batch(statements.slice(i, i + 500));
 }
 const reset = () =>
@@ -99,7 +105,8 @@ test("a day's slots are counted once each, and the first day starts at the first
 
 test("statusPage reads with one batch, however many checks there are", async () => {
 	await reset();
-	await beats("intake", NOW - 30 * DAY, NOW);
+	// A beat an hour fills a row for each of 30 days: the page reads rows per day, not per check.
+	await beats("intake", NOW - 30 * DAY, NOW, undefined, 3600e3);
 	const counted = countingQueries();
 	await statusPage(counted.env.DB, NOW);
 	assert.ok(counted.count() <= 2, `${counted.count()} queries`);
