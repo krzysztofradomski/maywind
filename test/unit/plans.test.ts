@@ -181,6 +181,54 @@ test("no statement the 5-minute jobs or the public status page run reads a growi
 	assert.deepEqual(problems, []);
 });
 
+// The daily export runs every 5 minutes while a day is left to write, a few pages a run: each statement seeks.
+test("the export job's statements seek by key: the day's first and last rid, its pages, its cursor", async (t) => {
+	const fake = mock.method(globalThis, "fetch", async () => new Response(null, { status: 200 }));
+	t.after(() => fake.mock.restore());
+	const game = (await api<Created>("/games", { method: "POST", body: { name: "Exported" } })).body.id;
+	const at = Date.parse("2031-05-02T02:00Z");
+	await append(env.DB, game, [event("x1", at - DAY), event("x2", at - DAY), event("x2", at)]);
+	await putSetting(
+		env.DB,
+		"export",
+		JSON.stringify({
+			target: "s3",
+			endpoint: "https://s3.example.com",
+			bucket: "b",
+			region: "auto",
+			prefix: "",
+			games: [game],
+		}),
+	);
+	const recorded = recording();
+	Object.assign(recorded.env, { EXPORT_S3_KEY_ID: "k", EXPORT_S3_SECRET: "s" });
+	try {
+		// The walk visits one game a run: enough runs to reach this one, and to finish its day.
+		for (let i = 0; i < 40; i++) {
+			const ran = await runDue(recorded.env, at, "export");
+			assert.ok(
+				ran.every((r) => r.ok),
+				JSON.stringify(ran),
+			);
+		}
+	} finally {
+		await putSetting(env.DB, "export", null);
+	}
+	assert.ok(fake.mock.callCount() >= 2, "the day's events and installs were written");
+	const statements = [...recorded.sql];
+	assert.ok(statements.some((s) => /MIN\(rid\)/.test(s) && /MAX\(rid\)/.test(s)));
+	assert.ok(statements.some((s) => /FROM inst\b/.test(s) && /first_day/.test(s)));
+	for (const sql of statements)
+		assert.deepEqual(
+			scans(sql).filter((table) => !(table in SMALL)),
+			[],
+			sql,
+		);
+	const installs = statements.find((s) => /FROM inst\b/.test(s)) ?? "";
+	const plan = (schema.prepare(`EXPLAIN QUERY PLAN ${installs}`).all() as { detail: string }[]).map((r) => r.detail);
+	assert.ok(!plan.some((d) => /TEMP B-TREE/.test(d)), `sorted again: ${plan.join(" | ")}`);
+});
+
 // Paging raw events isn't a job, but a download runs it once per page, thousands of times for a big game: each page
 // must seek to its cursor, not read the range (or the game) again.
 test("a raw events page seeks by rid and an installs page by id, without reading the range again", async () => {

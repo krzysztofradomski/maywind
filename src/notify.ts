@@ -421,7 +421,7 @@ export function shownTarget(kind: Channel["kind"], target: string): string {
 
 // A hostname that isn't a public internet host: one label (localhost, intranet), a local or internal name, or an IP
 // literal outside public unicast.
-function privateHost(host: string): boolean {
+export function privateHost(host: string): boolean {
 	if (host.startsWith("[")) return privateV6(host.slice(1, -1));
 	if (!host.includes(".")) return true;
 	if (/(^|\.)(localhost|local|internal|lan|home\.arpa)$/.test(host)) return true;

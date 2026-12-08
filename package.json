@@ -71,6 +71,12 @@
 			},
 			"DEMO_READ_ONLY": {
 				"description": "Leave empty. Set to true if other people can reach this deployment and the demo game should not take events from outside."
+			},
+			"EXPORT_S3_KEY_ID": {
+				"description": "Optional. The access key id of an S3-compatible bucket (S3, R2's S3 API, Google Cloud Storage HMAC) for the daily export; set the rest in Settings > Data. Leave unset for no bucket export."
+			},
+			"EXPORT_S3_SECRET": {
+				"description": "Optional. The secret of that access key. Kept as a Worker secret: never stored in the database or shown."
 			}
 		}
 	},

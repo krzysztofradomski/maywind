@@ -185,16 +185,26 @@ export async function listProjects(db: D1Database) {
 
 /** The next two game ids, in id order, after the one the setting `key` names for `period` (it holds
  *  `<period>:<game id>`); from the first game when it is unset or names another period. One query, for a job that
- *  visits one game per run (src/jobs.ts): the second id says whether another game is left. */
-export async function gamesAfter(db: D1Database, key: string, period: string): Promise<string[]> {
+ *  visits one game per run (src/jobs.ts): the second id says whether another game is left. `after` is the game the
+ *  setting names ('' for none), so a job can stay on the next one by putting it back. */
+export async function gamesAfter(
+	db: D1Database,
+	key: string,
+	period: string,
+): Promise<{ games: string[]; after: string }> {
 	const { results } = await db
 		.prepare(
-			`SELECT id FROM projects WHERE id > COALESCE((SELECT substr(value, length(?2) + 2) FROM settings
-				WHERE key = ?1 AND substr(value, 1, length(?2) + 1) = ?2 || ':'), '') ORDER BY id LIMIT 2`,
+			`WITH at AS (SELECT COALESCE((SELECT substr(value, length(?2) + 2) FROM settings
+				WHERE key = ?1 AND substr(value, 1, length(?2) + 1) = ?2 || ':'), '') AS id)
+			SELECT at.id AS after, p.id FROM at
+			LEFT JOIN (SELECT id FROM projects WHERE id > (SELECT id FROM at) ORDER BY id LIMIT 2) AS p ON 1 ORDER BY p.id`,
 		)
 		.bind(key, period)
-		.all<{ id: string }>();
-	return results.map((r) => r.id);
+		.all<{ after: string; id: string | null }>();
+	return {
+		games: results.flatMap((r) => (r.id === null ? [] : [r.id])),
+		after: results[0]?.after ?? "",
+	};
 }
 
 export const getProject = (db: D1Database, id: string) =>

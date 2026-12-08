@@ -58,6 +58,11 @@
 	// and webhooks included. It ships commented because whether a deploy with it succeeds on an account that hasn't
 	// onboarded Email Service is still to be checked. Settings shows these steps too.
 	// "send_email": [{ "name": "EMAIL" }],
+	// Optional: the daily export to an R2 bucket of this account through a binding (Settings > Data). Create the bucket
+	// with `pnpm exec wrangler r2 bucket create maywind-exports`, uncomment this, and deploy again. Without it the export
+	// goes to any S3-compatible bucket (S3, R2's S3 API, Google Cloud Storage) with the key in the Worker secrets
+	// EXPORT_S3_KEY_ID and EXPORT_S3_SECRET, or stays off.
+	// "r2_buckets": [{ "binding": "EXPORTS", "bucket_name": "maywind-exports" }],
 	// Every 5 minutes the Worker runs the background jobs that are due (src/jobs.ts). Where no cron runs, call
 	// POST /api/jobs/run every 5 minutes instead (doc/celld.md).
 	"triggers": { "crons": ["*/5 * * * *"] },
@@ -98,6 +103,8 @@
 			"secrets": { "required": ["ADMIN_TOKEN"] },
 			// Bindings aren't inherited: uncomment this too for email on the hosted deployment (see send_email above).
 			// "send_email": [{ "name": "EMAIL" }],
+			// And this for the export's R2 binding (see r2_buckets above).
+			// "r2_buckets": [{ "binding": "EXPORTS", "bucket_name": "maywind-exports" }],
 			"triggers": { "crons": ["*/5 * * * *"] }
 		}
 	},

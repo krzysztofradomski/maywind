@@ -145,6 +145,42 @@ export const ROUTES: Route[] = [
 		handler: settings.testEmail,
 	},
 	{
+		method: "GET",
+		path: "/settings/export",
+		need: "manage_team",
+		summary:
+			"Read the daily export's settings: target (r2, s3 or off), endpoint, bucket, region, prefix and games; whether the deployment has the EXPORTS (R2) binding (r2) and the S3 key's secrets (s3), never the key itself; and the last run (day, files written, error and fix). Needs access to every game.",
+		handler: settings.readExportSettings,
+	},
+	{
+		method: "PUT",
+		path: "/settings/export",
+		body: {
+			target:
+				"r2 (the EXPORTS binding), s3 (any S3-compatible bucket: S3, R2's S3 API, Google Cloud Storage's XML API with HMAC keys) or off.",
+			endpoint:
+				"For s3: the store's https origin, like https://s3.eu-west-1.amazonaws.com, https://<account>.r2.cloudflarestorage.com or https://storage.googleapis.com. Never a local or private host.",
+			bucket: "For s3: the bucket's name.",
+			region: "For s3: the bucket's region, like eu-west-1; auto for R2 and Google Cloud Storage.",
+			prefix: 'Where in the bucket the files go, up to 200 characters, no leading slash or ".."; "" for the root.',
+			games: 'The games exported: "*" (the default) for every game, or a list of game ids.',
+		},
+		need: "manage_team",
+		summary:
+			"Set where the daily export goes. At 02:00 UTC each game's events of the day before go to <prefix>/<game>/events/<YYYY>/<MM>/<DD>-<part>.ndjson.gz and the installs first seen that day to <prefix>/<game>/installs/<YYYY>/<MM>/<DD>-<part>.ndjson.gz. The S3 key is the Worker secrets EXPORT_S3_KEY_ID and EXPORT_S3_SECRET. Needs access to every game.",
+		audit: "settings.export",
+		handler: settings.putExportSettings,
+	},
+	{
+		method: "POST",
+		path: "/settings/export/test",
+		need: "manage_team",
+		summary:
+			"Check the saved export settings: writes <prefix>/.maywind-test, then deletes it. Answers { ok: true }, or { ok: false, error, fix } with the store's error code and message and what to do. Needs access to every game.",
+		audit: "settings.export_test",
+		handler: settings.testExport,
+	},
+	{
 		method: "PUT",
 		path: "/settings/status_page",
 		body: { public: "true to serve the public status page at /status/ and /status.json, false to stop." },

@@ -1,5 +1,6 @@
 // Maywind on celld (github.com/denoland/celld), which runs this Worker on your own machines. See doc/celld.md.
-//   node scripts/celld.ts deploy        ADMIN_TOKEN and CELLD_BUCKET from the environment: writes wrangler.celld.json,
+//   node scripts/celld.ts deploy        ADMIN_TOKEN and CELLD_BUCKET (and, for the bucket export, EXPORT_S3_KEY_ID and
+//                                       EXPORT_S3_SECRET) from the environment: writes wrangler.celld.json,
 //                                       deploys it, then applies migrations/ through a running node
 //   node scripts/celld.ts dev [args]    runs it locally on `celld dev` with migrations/ applied; the token comes
 //                                       from .dev.vars; args go to celld dev (--port N, --clean, --no-watch...)
@@ -41,7 +42,14 @@ if (import.meta.main) {
 			process.exit(1);
 		}
 		const db = raw.d1_databases?.[0]?.database_name ?? "maywind";
-		write(CONFIG, celldConfig(raw, { vars: { ADMIN_TOKEN: token } }));
+		// celld has no secret store: the bucket export's S3 key (src/jobs/export.ts) goes in vars too, when it is set.
+		const exportKey = Object.fromEntries(
+			["EXPORT_S3_KEY_ID", "EXPORT_S3_SECRET"].flatMap((name) => {
+				const value = process.env[name];
+				return value ? [[name, value]] : [];
+			}),
+		);
+		write(CONFIG, celldConfig(raw, { vars: { ADMIN_TOKEN: token, ...exportKey } }));
 		// ponytail: code first, then schema, because `celld d1` needs a node serving a deployment (on a first deploy
 		// there is none before this one). Between the two, new code can meet the old schema for a moment.
 		celld("deploy", CONFIG);

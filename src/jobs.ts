@@ -16,6 +16,15 @@
 import { gamesAfter } from "./db.ts";
 import { runAlerts } from "./jobs/alerts.ts";
 import { reviewExperiments } from "./jobs/experiments.ts";
+import {
+	EXPORT_AT,
+	EXPORT_OFF,
+	type ExportSettings,
+	exportGame,
+	RUN_PAGES,
+	readExport,
+	WORK_BUDGET,
+} from "./jobs/export.ts";
 import { refreshMembers } from "./jobs/members.ts";
 import { BUDGET as PRUNE_BUDGET, runPrune } from "./jobs/prune.ts";
 import { runReports } from "./jobs/reports.ts";
@@ -69,14 +78,16 @@ const GAME_STEP = 2;
 
 /** A daily job that does `work` for one game per run, `budget` being that work's own worst case. It walks the games
  *  in id order across ticks, keeping its place in settings (cursor:<name> = <period's day>:<last game>), and is done
- *  for the day once the last game is visited. One game failing is recorded and the walk goes on.
+ *  for the day once the last game is visited. One game failing is recorded and the walk goes on. Work that isn't
+ *  finished with a game says `more`: the walk puts its place back, so the next run visits that game again. That costs
+ *  one more query, which such work counts in its budget.
  *  ponytail: one game per 5-minute tick is at most 288 games a day; past that, the games last in id order are left
  *  out (a new day starts from the first). Paid's 1000 queries a tick would let a run take several games. */
 export function perGame(
 	name: string,
 	at: number,
 	budget: number,
-	work: (env: Env, game: string, now: number) => Promise<string>,
+	work: (env: Env, game: string, now: number) => Promise<string | { outcome: string; more: true }>,
 ): Job {
 	const job: Job = {
 		name,
@@ -86,13 +97,17 @@ export function perGame(
 		async run(env, now) {
 			const day = new Date(periodStart(job, now)).toISOString().slice(0, 10);
 			const key = `cursor:${name}`;
-			const [game, next] = await gamesAfter(env.DB, key, day);
+			const { games, after } = await gamesAfter(env.DB, key, day);
+			const [game, next] = games;
 			if (!game) return `every game done for ${day}`;
-			// Moved first, so a game that keeps failing can't hold the walk up.
+			// Moved first, so a game that keeps failing (or a run that dies) can't hold the walk up.
 			await putSetting(env.DB, key, `${day}:${game}`);
 			const more = next !== undefined;
 			try {
-				return { outcome: `${game}: ${await work(env, game, now)}`, more };
+				const done = await work(env, game, now);
+				if (typeof done === "string") return { outcome: `${game}: ${done}`, more };
+				await putSetting(env.DB, key, after ? `${day}:${after}` : null);
+				return { outcome: `${game}: ${done.outcome}`, more: true };
 			} catch (error) {
 				const outcome = `${game}: ${String(error)}`;
 				return { outcome, more, error: outcome };
@@ -155,7 +170,24 @@ export const JOBS: Job[] = [
 	{ name: "reports", every: 5, budget: 23, fetches: 6, run: (env, now) => runReports(env, now, 23, 6) },
 	// Housekeeping (src/jobs/prune.ts): chunked deletes of old rows, 13 queries at most; `more` while a chunk was full.
 	{ name: "prune", every: 24 * 60, at: 3, budget: PRUNE_BUDGET, run: runPrune },
+	exportJob(),
 ];
+
+/** The daily export (src/jobs/export.ts): one read of its settings, then, unless it is off, the walk over the games,
+ *  one game's files a run (WORK_BUDGET, RUN_PAGES uploads at most) until each selected game's day is written. */
+function exportJob(): Job {
+	const walk = (s: ExportSettings) =>
+		perGame("export", EXPORT_AT, WORK_BUDGET, (env, game, now) => exportGame(env, s, game, now));
+	return {
+		...walk(EXPORT_OFF),
+		budget: 1 + WORK_BUDGET + GAME_STEP,
+		fetches: RUN_PAGES,
+		async run(env, now) {
+			const s = await readExport(env.DB);
+			return s.target === "off" ? "export is off" : walk(s).run(env, now);
+		},
+	};
+}
 
 /** A tick's order: the pinned jobs, then from the unpinned job its 5-minute period points at, the rest in registry
  *  order, wrapping around. */

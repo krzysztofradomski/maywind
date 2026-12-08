@@ -204,6 +204,20 @@ the status page (if you made it public) reads the components as down, as it shou
 there is no `EMAIL` binding: alerts and reports go to Slack, Discord or webhooks only (see the egress row above for what
 those calls can reach).
 
+### Bucket export
+
+The daily export (Settings > Data) works on celld through its S3-compatible target: any S3, R2 (S3 API), Google
+Cloud Storage (XML API with HMAC keys) or MinIO bucket on a public https address. celld has no secret store, so set
+the key in the environment of the deploy, and `scripts/celld.ts` puts it in vars beside the admin token:
+
+```bash
+CELLD_BUCKET=s3://my-maywind ADMIN_TOKEN=… EXPORT_S3_KEY_ID=… EXPORT_S3_SECRET=… pnpm run deploy:celld
+```
+
+The R2 binding target (`EXPORTS`) ships commented out in `wrangler.jsonc`. celld 0.6.3 does accept `r2_buckets`, but
+serves such a binding out of its own fleet bucket (under `r2/<bucket name>/`), and `celld dev` has no bucket, so every
+call fails there. Use the S3 target on celld.
+
 ## What is tested
 
 - Unit: the fallback limiter and the caller's address (`test/unit/limit.test.ts`), the country header

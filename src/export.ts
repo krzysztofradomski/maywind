@@ -82,18 +82,19 @@ function parseFields(text: string | null): Record<string, unknown> | null {
 	}
 }
 
-/** One page of a game's installs, by install id after the cursor: the install log as it is now. */
+/** One page of a game's installs, by install id after the cursor: the install log as it is now, or with `day` the
+ *  installs first seen that day (the daily export's, one seek in installs_by_day). */
 export async function installPage(
 	db: D1Database,
 	projectId: string,
-	o: { after: string; limit: number },
+	o: { after: string; limit: number; day?: string },
 ): Promise<{ installs: RawInstall[]; next: string | null }> {
 	const installs = await projectQuery<RawInstall>(
 		db,
 		projectId,
 		`SELECT install_id AS install, first_day, platform, runtime, version, country FROM inst
-			WHERE install_id > :after ORDER BY install_id LIMIT :limit`,
-		{ after: o.after, limit: o.limit },
+			WHERE ${o.day === undefined ? "" : "first_day = :day AND "}install_id > :after ORDER BY install_id LIMIT :limit`,
+		{ after: o.after, limit: o.limit, day: o.day },
 	);
 	return { installs, next: installs.length < o.limit ? null : (installs.at(-1)?.install ?? null) };
 }

@@ -2094,3 +2094,146 @@ test("viewer can't page raw events, nor can a share link", async () => {
 		assert.equal((await asShare(s.token, path)).status, 403, path);
 	}
 });
+
+// --- the daily export's settings (src/settings.ts, src/jobs/export.ts)
+
+type ExportView = {
+	target: "r2" | "s3" | "off";
+	endpoint: string | null;
+	bucket: string | null;
+	region: string | null;
+	prefix: string;
+	games: "*" | string[];
+	r2: boolean;
+	s3: boolean;
+	last: { day: string; files: number; error: string | null; fix: string | null } | null;
+};
+const S3_EXPORT = {
+	target: "s3",
+	endpoint: "https://s3.eu-west-1.amazonaws.com",
+	bucket: "studio-exports",
+	region: "eu-west-1",
+	prefix: "maywind/raw",
+	games: "*",
+};
+// The S3 secrets (and, with `r2`, a fake EXPORTS binding recording its calls) for one test.
+function exportSecrets(t: TestContext, { r2 = false } = {}) {
+	const calls: string[] = [];
+	Object.assign(env, { EXPORT_S3_KEY_ID: "AKIDROUTETEST", EXPORT_S3_SECRET: "route-secret-value-0000" });
+	if (r2)
+		Object.assign(env, {
+			EXPORTS: {
+				put: async (key: string) => {
+					calls.push(`put ${key}`);
+					return null;
+				},
+				delete: async (key: string) => {
+					calls.push(`delete ${key}`);
+				},
+			},
+		});
+	t.after(async () => {
+		for (const key of ["EXPORT_S3_KEY_ID", "EXPORT_S3_SECRET", "EXPORTS"]) Reflect.deleteProperty(env, key);
+		await putSetting(env.DB, "export", null);
+	});
+	return calls;
+}
+
+test("GET /settings/export says what the deployment has, and never shows the credentials", async (t) => {
+	const off = await api<ExportView>("/settings/export");
+	assert.equal(off.status, 200);
+	assert.deepEqual(off.body, {
+		target: "off",
+		endpoint: null,
+		bucket: null,
+		region: null,
+		prefix: "",
+		games: "*",
+		r2: false,
+		s3: false,
+		last: null,
+	});
+	exportSecrets(t, { r2: true });
+	assert.equal((await api("/settings/export", { method: "PUT", body: S3_EXPORT })).status, 200);
+	const on = await api<ExportView>("/settings/export");
+	assert.deepEqual([on.body.target, on.body.r2, on.body.s3, on.body.prefix], ["s3", true, true, "maywind/raw"]);
+	const shown = JSON.stringify(on.body);
+	assert.ok(!shown.includes("AKIDROUTETEST") && !shown.includes("route-secret-value"), shown);
+	const audit = await oneRow<{ detail: string }>(
+		"SELECT detail FROM audit WHERE action = 'settings.export' ORDER BY id DESC LIMIT 1",
+	);
+	assert.match(audit.detail, /studio-exports/);
+});
+
+test("PUT /settings/export refuses what it can't use: a private endpoint, a bad prefix, a missing binding or secret", async (t) => {
+	const refused = async (body: Record<string, unknown>) => {
+		const res = await api<Refusal>("/settings/export", { method: "PUT", body: { ...S3_EXPORT, ...body } });
+		assert.equal(res.status, 400, JSON.stringify(body));
+		return res.body.error;
+	};
+	assert.match(await refused({}), /EXPORT_S3_KEY_ID/, "S3 without the secrets says how to set them");
+	assert.match(await refused({ target: "r2" }), /wrangler r2 bucket create/, "R2 without the binding says how");
+	exportSecrets(t);
+	for (const endpoint of [
+		"https://localhost:9000",
+		"https://10.0.0.5",
+		"https://169.254.169.254",
+		"https://minio.internal",
+		"https://[::1]",
+	])
+		assert.match(await refused({ endpoint }), /private/, endpoint);
+	assert.match(await refused({ endpoint: "http://s3.example.com" }), /https/);
+	assert.match(await refused({ endpoint: "https://key:secret@s3.example.com" }), /user name/);
+	assert.match(await refused({ endpoint: undefined }), /endpoint/);
+	assert.match(await refused({ bucket: "" }), /bucket/);
+	assert.match(await refused({ region: "" }), /region/);
+	for (const prefix of ["/raw", "a/../b", "..", "x".repeat(201), "sp ace", 5])
+		assert.match(await refused({ prefix }), /prefix/, String(prefix));
+	assert.match(await refused({ games: ["no-such-game"] }), /no-such-game/);
+	assert.match(await refused({ games: "some" }), /games/);
+	assert.match(await refused({ target: "ftp" }), /target/);
+	// A trailing slash is dropped, an endpoint keeps only its origin, and the games are checked.
+	const set = await api<ExportView>("/settings/export", {
+		method: "PUT",
+		body: { ...S3_EXPORT, endpoint: "https://s3.eu-west-1.amazonaws.com/", prefix: "maywind/", games: ["A"] },
+	});
+	assert.equal(set.status, 200);
+	assert.deepEqual(
+		[set.body.endpoint, set.body.prefix, set.body.games],
+		["https://s3.eu-west-1.amazonaws.com", "maywind", ["A"]],
+	);
+	// Off keeps the rest for next time.
+	const off = await api<ExportView>("/settings/export", { method: "PUT", body: { ...S3_EXPORT, target: "off" } });
+	assert.deepEqual([off.status, off.body.target, off.body.bucket], [200, "off", "studio-exports"]);
+});
+
+test("POST /settings/export/test writes and deletes <prefix>/.maywind-test, and says what failed", async (t) => {
+	const calls = exportSecrets(t, { r2: true });
+	assert.equal((await api("/settings/export/test", { method: "POST" })).status, 400, "export is off");
+	await api("/settings/export", { method: "PUT", body: { ...S3_EXPORT, target: "r2" } });
+	const r2 = await api<{ ok: boolean }>("/settings/export/test", { method: "POST" });
+	assert.deepEqual([r2.status, r2.body], [200, { ok: true }]);
+	assert.deepEqual(calls, ["put maywind/raw/.maywind-test", "delete maywind/raw/.maywind-test"]);
+	await api("/settings/export", { method: "PUT", body: S3_EXPORT });
+	let reply = () => new Response(null, { status: 200 });
+	const sent: string[] = [];
+	const fake = mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init: RequestInit = {}) => {
+		sent.push(`${init.method} ${input instanceof Request ? input.url : input.toString()}`);
+		return reply();
+	});
+	t.after(() => fake.mock.restore());
+	const s3 = await api<{ ok: boolean }>("/settings/export/test", { method: "POST" });
+	assert.deepEqual(s3.body, { ok: true });
+	const key = "https://s3.eu-west-1.amazonaws.com/studio-exports/maywind/raw/.maywind-test";
+	assert.deepEqual(sent, [`PUT ${key}`, `DELETE ${key}`]);
+	reply = () =>
+		new Response("<Error><Code>NoSuchBucket</Code><Message>The specified bucket does not exist</Message></Error>", {
+			status: 404,
+		});
+	const failed = await api<{ ok: false; error: string; fix: string | null }>("/settings/export/test", {
+		method: "POST",
+	});
+	assert.equal(failed.status, 200);
+	assert.equal(failed.body.error, "NoSuchBucket: The specified bucket does not exist");
+	assert.match(failed.body.fix ?? "", /bucket/);
+});

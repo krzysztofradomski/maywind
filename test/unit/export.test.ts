@@ -197,6 +197,20 @@ test("installs page by install id, each once", async () => {
 	assert.deepEqual(last, { installs: [{ ...first.installs[0], install: "e", first_day: "2026-11-05" }], next: null });
 });
 
+test("installs page by install id within one first-seen day, for the daily export", async () => {
+	const game = await newGame();
+	const firstDay: Record<string, string> = { a: "2026-11-01", b: "2026-11-02", c: "2026-11-02", d: "2026-11-02" };
+	await append(
+		env.DB,
+		game,
+		["d", "a", "c", "b"].map((i) => row(i, firstDay[i])),
+	);
+	const first = await installPage(env.DB, game, { after: "", limit: 2, day: "2026-11-02" });
+	assert.deepEqual([first.installs.map((i) => i.install), first.next], [["b", "c"], "c"]);
+	const last = await installPage(env.DB, game, { after: "c", limit: 2, day: "2026-11-02" });
+	assert.deepEqual([last.installs.map((i) => [i.install, i.first_day]), last.next], [[["d", "2026-11-02"]], null]);
+});
+
 const ev = (over: Partial<RawEvent> = {}): RawEvent => ({
 	rid: 7,
 	install: "i1",

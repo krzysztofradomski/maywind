@@ -509,8 +509,9 @@ Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm r
 | `saved.test.ts`                                 | Saved segments and funnels: stored checked, per game only, refused with a fix                                                     |
 | `members.test.ts`                               | Daily segment membership: active installs only, read back by GET /v1/c, nobody in a deleted segment                               |
 | `notify.test.ts`                                | Channels: Email Service's refusals turned into fixes, refused webhook addresses, signed bodies, escaped game text                 |
-| `plans.test.ts`                                 | No statement the 5-minute jobs, the status page or a raw events page run reads a growing table whole (SQLite's query plans)       |
-| `jobs.test.ts`                                  | The job runner (due times, the lease, the tick's query budget, the rotation, one game per tick) and the daily experiment review   |
+| `plans.test.ts`                                 | No statement the 5-minute jobs, the export, the status page or a raw events page run reads a growing table whole                  |
+| `jobs.test.ts`                                  | The job runner (due times, the lease, budgets, the rotation, a game per tick), the experiment review and the daily export         |
+| `s3.test.ts`                                    | SigV4 against AWS's published example, signed payloads, S3 error codes and messages turned into fixes                             |
 | `alerts.test.ts`                                | Alerts: every kind's sentence and its D1 queries, refused rules, the routes, notify once, remind, resolve, mute                   |
 | `reports.test.ts`                               | Reports: what they say, escaped game text, erased games, the queries a report costs, once per slot, lost access, the routes       |
 | `errors.test.ts`                                | Error statuses: a status change read and cleaned, statuses per game, regressions                                                  |

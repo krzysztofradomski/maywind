@@ -1,7 +1,8 @@
-// The Settings page: the deployment's email (Email Service binding, From address, a test send) and the channels
-// notifications go to. Members with access to every game manage it; the Worker checks each change.
+// The Settings page: the deployment's email (Email Service binding, From address, a test send), the channels
+// notifications go to, and the daily export to a bucket. Members with access to every game manage it; the Worker
+// checks each change.
 import { useEffect, useState } from "preact/hooks";
-import { api, useApi } from "./lib.ts";
+import { api, type GameListItem, useApi } from "./lib.ts";
 import { Once, useChange } from "./team.tsx";
 
 type MailStatus = {
@@ -317,6 +318,229 @@ function ChannelsCard({ mail }: { mail: MailStatus | null }) {
 	);
 }
 
+type ExportTarget = "off" | "r2" | "s3";
+type ExportSetting = {
+	target: ExportTarget;
+	endpoint: string | null;
+	bucket: string | null;
+	region: string | null;
+	prefix: string;
+	games: "*" | string[];
+	/** Whether the deployment has the EXPORTS (R2) binding, and the S3 key's two secrets. */
+	r2: boolean;
+	s3: boolean;
+	last: { at: number; day: string; game: string; files: number; error: string | null; fix: string | null } | null;
+};
+
+// The daily export: where each game's events of the day before go, at 02:00 UTC. The S3 key is two Worker secrets,
+// set outside the admin; the card says whether they are there.
+function DataCard() {
+	const setting = useApi<ExportSetting>("/settings/export");
+	const games = useApi<{ games: GameListItem[] }>("/games");
+	const s = setting.data;
+	const [target, setTarget] = useState<ExportTarget>("off");
+	const [endpoint, setEndpoint] = useState("");
+	const [bucket, setBucket] = useState("");
+	const [region, setRegion] = useState("");
+	const [prefix, setPrefix] = useState("");
+	const [every, setEvery] = useState(true);
+	const [chosen, setChosen] = useState<string[]>([]);
+	const [result, setResult] = useState<Delivery | null>(null);
+	const save = useChange();
+	const test = useChange();
+	// The saved settings fill the form once they arrive.
+	useEffect(() => {
+		if (!s) return;
+		setTarget(s.target);
+		setEndpoint(s.endpoint ?? "");
+		setBucket(s.bucket ?? "");
+		setRegion(s.region ?? "");
+		setPrefix(s.prefix);
+		setEvery(s.games === "*");
+		setChosen(s.games === "*" ? [] : s.games);
+	}, [s]);
+	const last = s?.last ?? null;
+	return (
+		<section class="panel stack settings-card">
+			<h2>Data</h2>
+			<p>
+				Every day at 02:00 UTC, each game's events of the day before go to your own bucket as gzipped NDJSON, ready for
+				BigQuery, DuckDB or ClickHouse:{" "}
+				<span class="mono">&lt;prefix&gt;/&lt;game&gt;/events/YYYY/MM/DD-0001.ndjson.gz</span>, and the installs first
+				seen that day under <span class="mono">installs/</span>. The Data page downloads any range by hand. How long
+				events are kept comes in a later update.
+			</p>
+			{setting.error && (
+				<p class="err" role="alert">
+					{setting.error}
+				</p>
+			)}
+			{!s ? (
+				setting.loading && <p role="status">Loading…</p>
+			) : (
+				<>
+					<form
+						class="stack"
+						onSubmit={(e) => {
+							e.preventDefault();
+							void save.run(async () => {
+								setResult(null);
+								await api("/settings/export", {
+									method: "PUT",
+									body: {
+										target,
+										endpoint: endpoint.trim() || null,
+										bucket: bucket.trim() || null,
+										region: region.trim() || null,
+										prefix: prefix.trim(),
+										games: every ? "*" : chosen,
+									},
+								});
+								setting.reload();
+							});
+						}}
+					>
+						<label class="field">
+							<span>Export to</span>
+							<select class="input" value={target} onChange={(e) => setTarget(e.currentTarget.value as ExportTarget)}>
+								<option value="off">Off</option>
+								<option value="r2" disabled={!s.r2}>
+									R2 bucket of this account (EXPORTS binding){s.r2 ? "" : ": not set up"}
+								</option>
+								<option value="s3">S3-compatible bucket (S3, R2, Google Cloud Storage, MinIO)</option>
+							</select>
+						</label>
+						{target === "r2" && !s.r2 && (
+							<pre class="fix">
+								{
+									"To export to R2 through a binding: pnpm exec wrangler r2 bucket create maywind-exports, then uncomment the r2_buckets block in wrangler.jsonc and deploy again."
+								}
+							</pre>
+						)}
+						{target === "s3" && (
+							<>
+								<p class="muted">
+									The bucket's access key is two Worker secrets, never stored here:{" "}
+									{s.s3 ? (
+										"both are set."
+									) : (
+										<>
+											not set yet. Run <span class="mono">pnpm exec wrangler secret put EXPORT_S3_KEY_ID</span> and{" "}
+											<span class="mono">pnpm exec wrangler secret put EXPORT_S3_SECRET</span>.
+										</>
+									)}{" "}
+									For Google Cloud Storage use an HMAC key, endpoint https://storage.googleapis.com and region auto; for
+									R2's S3 API, https://&lt;account id&gt;.r2.cloudflarestorage.com and region auto.
+								</p>
+								<div class="row">
+									<label class="field">
+										<span>Endpoint</span>
+										<input
+											class="input"
+											placeholder="https://s3.eu-west-1.amazonaws.com"
+											value={endpoint}
+											onInput={(e) => setEndpoint(e.currentTarget.value)}
+										/>
+									</label>
+									<label class="field">
+										<span>Bucket</span>
+										<input class="input" value={bucket} onInput={(e) => setBucket(e.currentTarget.value)} />
+									</label>
+									<label class="field">
+										<span>Region</span>
+										<input
+											class="input"
+											placeholder="eu-west-1 or auto"
+											value={region}
+											onInput={(e) => setRegion(e.currentTarget.value)}
+										/>
+									</label>
+								</div>
+							</>
+						)}
+						{target !== "off" && (
+							<>
+								<label class="field">
+									<span>Prefix</span>
+									<input
+										class="input"
+										maxLength={200}
+										placeholder="maywind"
+										value={prefix}
+										onInput={(e) => setPrefix(e.currentTarget.value)}
+									/>
+								</label>
+								<label class="row">
+									<input type="checkbox" checked={every} onChange={(e) => setEvery(e.currentTarget.checked)} />
+									<span>Every game</span>
+								</label>
+								{!every &&
+									games.data?.games.map((g) => (
+										<label class="row" key={g.id}>
+											<input
+												type="checkbox"
+												checked={chosen.includes(g.id)}
+												onChange={(e) => {
+													const on = e.currentTarget.checked;
+													setChosen((c) => (on ? [...c, g.id] : c.filter((id) => id !== g.id)));
+												}}
+											/>
+											<span>{g.name}</span>
+										</label>
+									))}
+							</>
+						)}
+						<div class="row">
+							<button class="btn primary" type="submit" disabled={save.busy}>
+								Save
+							</button>
+							{s.target !== "off" && (
+								<button
+									class="btn"
+									type="button"
+									disabled={test.busy}
+									onClick={() =>
+										test.run(async () => {
+											setResult(null);
+											setResult(await api<Delivery>("/settings/export/test", { method: "POST" }));
+										})
+									}
+								>
+									Test
+								</button>
+							)}
+						</div>
+						{save.error && (
+							<p class="err" role="alert">
+								{save.error}
+							</p>
+						)}
+						{test.error && (
+							<p class="err" role="alert">
+								{test.error}
+							</p>
+						)}
+						<Outcome result={result} worked="The bucket took a test file, and it was deleted again." />
+					</form>
+					{last &&
+						(last.error ? (
+							<div class="stack" role="alert">
+								<p class="err">
+									The export of {last.day} failed: {last.error}
+								</p>
+								{last.fix && <pre class="fix">{last.fix}</pre>}
+							</div>
+						) : (
+							<p class="muted">
+								Last run {new Date(last.at).toLocaleString()}: {last.files} files written for {last.day}.
+							</p>
+						))}
+				</>
+			)}
+		</section>
+	);
+}
+
 // What later updates add here. Said plainly, with nothing to click.
 function Later({ title, what }: { title: string; what: string }) {
 	return (
@@ -513,7 +737,7 @@ export function SettingsPage() {
 			<div class="stack">
 				<EmailCard status={status} />
 				<ChannelsCard mail={status.data?.email ?? null} />
-				<Later title="Data" what="How long events are kept, and exporting them." />
+				<DataCard />
 				<Later title="AI" what="Which model answers questions about your games." />
 				<StatusPageCard status={status} />
 			</div>

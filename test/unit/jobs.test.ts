@@ -6,10 +6,20 @@
 
 import assert from "node:assert/strict";
 import { mock, type TestContext, test } from "node:test";
+import { gunzipSync } from "node:zlib";
 import { MAX_EXPERIMENTS } from "../../sdk/wire.ts";
 import { type Assignment, append, type EventRow, liveConfigKey } from "../../src/db.ts";
 import worker from "../../src/index.ts";
 import { reviewExperiments } from "../../src/jobs/experiments.ts";
+import {
+	EXPORT_LAST,
+	EXPORT_SETTING,
+	type ExportSettings,
+	exportDay,
+	exportGame,
+	RUN_PAGES,
+	WORK_BUDGET,
+} from "../../src/jobs/export.ts";
 import {
 	due,
 	getSetting,
@@ -612,6 +622,25 @@ test("a daily per-game job visits each game once a day, one game a tick", async 
 	assert.equal(await getSetting(env.DB, "cursor:visit"), `2026-12-04:${games[0]}`);
 });
 
+test("a per-game job stays on a game while its work says more, and goes on once it is done", async () => {
+	const games = (await env.DB.prepare("SELECT id FROM projects ORDER BY id").all<{ id: string }>()).results.map(
+		(r) => r.id,
+	);
+	const visits: string[] = [];
+	let left = 2;
+	const job = perGame("stay", 7, 1, async (_env, game) => {
+		visits.push(game);
+		if (game === games[0] && left-- > 0) return { outcome: "part done", more: true };
+		return "done";
+	});
+	const seven = Date.parse("2026-12-03T07:00Z");
+	await withJobs([job], async () => {
+		assert.deepEqual(await runDue(env, seven), [{ name: "stay", ok: true, outcome: `${games[0]}: part done` }]);
+		for (let i = 1; i < 4; i++) await tick(seven + i * 5 * MINUTE);
+	});
+	assert.deepEqual(visits, [games[0], games[0], games[0], games[1]]);
+});
+
 test("settings hold a value per key, and null removes it", async () => {
 	assert.equal(await getSetting(env.DB, "mail.from"), null);
 	await putSetting(env.DB, "mail.from", "a@example.com");
@@ -621,7 +650,7 @@ test("settings hold a value per key, and null removes it", async () => {
 	assert.equal(await getSetting(env.DB, "mail.from"), null);
 });
 
-test("the registry: the status heartbeat, the alert jobs, the segment membership refresh and the experiment review, and the reports", () => {
+test("the registry: the status heartbeat, the alert jobs, the segment membership refresh and the experiment review, the reports, housekeeping and the export", () => {
 	assert.deepEqual(
 		JOBS.map((j) => [j.name, j.every, j.at, j.budget, j.fetches ?? 0]),
 		[
@@ -632,6 +661,7 @@ test("the registry: the status heartbeat, the alert jobs, the segment membership
 			["experiment-review", 1440, 4, 18, 3],
 			["reports", 5, undefined, 23, 6],
 			["prune", 1440, 3, 13, 0],
+			["export", 1440, 2, 18, 10],
 		],
 	);
 });
@@ -822,7 +852,7 @@ test("POST /api/jobs/run needs manage_team", async () => {
 		[unknown.status, unknown.body.error],
 		[
 			400,
-			"job is one of status, alerts-fast, alerts-daily, segment-members, experiment-review, reports, prune, or leave it out to run the jobs that are due.",
+			"job is one of status, alerts-fast, alerts-daily, segment-members, experiment-review, reports, prune, export, or leave it out to run the jobs that are due.",
 		],
 	);
 	assert.equal((await run(scheduler, { part: 1 })).status, 400);
@@ -843,6 +873,7 @@ test("POST /api/jobs/run needs manage_team", async () => {
 			["experiment-review", 1440, 4, 18, 3],
 			["reports", 5, null, 23, 6],
 			["prune", 1440, 3, 13, 0],
+			["export", 1440, 2, 18, 10],
 		],
 	);
 	assert.equal((await api("/jobs", { token: await apiToken("jobs-viewer", "viewer", "*", false) })).status, 403);
@@ -936,4 +967,249 @@ test("prune continues on the next run while a table still has a full chunk", asy
 	const second = await pruneJob().run(env, now);
 	assert.ok(typeof second !== "string" && !second.more, "the rest fitted");
 	assert.equal(await rows("audit"), 0);
+});
+
+// --- the daily export (src/jobs/export.ts)
+
+// One event of `install` on `day`, the n-th of the batch (its ts orders them within the day).
+const dayEvent = (install: string, day: string, n: number): EventRow => ({
+	...event(install, "design", `tap-${n}`),
+	ts: Date.parse(`${day}T12:00:00Z`) + n,
+	day,
+});
+const newGame = async (name: string) => (await api<Created>("/games", { method: "POST", body: { name } })).body.id;
+
+// A game whose day D (2031-01-10) has 17 events from 5 installs, 3 of them first seen that day. The events of the days
+// around it are written in between, so D's rids are interleaved with theirs; game A gets events on D too.
+const D = "2031-01-10";
+async function exportGameFixture(name: string) {
+	const game = await newGame(name);
+	await append(env.DB, game, [dayEvent("old-1", "2031-01-09", 0), dayEvent("old-2", "2031-01-09", 1)]);
+	for (let batch = 0; batch < 3; batch++) {
+		const rows: EventRow[] = [];
+		for (let i = 0; i < 6; i++) {
+			const n = batch * 6 + i;
+			if (n < 17) rows.push(dayEvent(["old-1", "old-2", "new-1", "new-2", "new-3"][n % 5], D, n));
+		}
+		await append(env.DB, game, rows);
+		await append(env.DB, game, [dayEvent("later", "2031-01-11", batch)]);
+		await append(env.DB, "A", [dayEvent("other-game", D, batch)]);
+	}
+	const { results } = await env.DB.prepare(
+		"SELECT rowid AS rid FROM events WHERE project_id = ? AND day = ? ORDER BY rowid",
+	)
+		.bind(game, D)
+		.all<{ rid: number }>();
+	assert.equal(results.length, 17);
+	return { game, rids: results.map((r) => r.rid) };
+}
+
+type Written = Map<string, string[]>;
+// A put that keeps each file's lines, gunzipped; `failAt` makes that call (counted from 1) throw instead.
+function collector(failAt = 0) {
+	const files: Written = new Map();
+	let calls = 0;
+	const put = async (key: string, body: Uint8Array) => {
+		if (++calls === failAt) throw new Error("the bucket went away");
+		assert.ok(!files.has(key), `${key} written twice`);
+		files.set(key, gunzipSync(body).toString("utf8").split("\n").filter(Boolean));
+	};
+	return { files, put };
+}
+const ridsIn = (files: Written) =>
+	[...files]
+		.filter(([key]) => key.includes("/events/"))
+		.flatMap(([, lines]) => lines.map((l) => (JSON.parse(l) as { rid: number }).rid));
+
+const SMALL = { page: 4, part: 8 };
+
+test("exportDay writes parts that together hold the day's events once", async () => {
+	const { game, rids } = await exportGameFixture("Export whole");
+	const { files, put } = collector();
+	let runs = 0;
+	for (let done = false; !done; runs++) done = (await exportDay(env, game, D, put, 10_000, SMALL)).done;
+	assert.equal(runs, 1, "a small day fits one run");
+	const events = [...files].filter(([key]) => key.includes("/events/"));
+	assert.deepEqual(
+		events.map(([key]) => key),
+		[1, 2, 3].map((p) => `${game}/events/2031/01/10-000${p}.ndjson.gz`),
+	);
+	for (const [key, lines] of events) assert.ok(lines.length <= SMALL.part, `${key}: ${lines.length} events`);
+	assert.deepEqual(ridsIn(files), rids, "every event of the day once, in rid order");
+	const first = JSON.parse(events[0][1][0]) as { day: string; install: string };
+	assert.deepEqual([first.day, first.install], [D, "old-1"]);
+	const installs = files.get(`${game}/installs/2031/01/10-0001.ndjson.gz`);
+	assert.deepEqual(
+		installs?.map((l) => (JSON.parse(l) as { install: string }).install),
+		["new-1", "new-2", "new-3"],
+		"the installs first seen that day",
+	);
+	assert.equal(files.size, 4);
+	assert.equal(await getSetting(env.DB, `export:${game}:${D}`), null, "a finished day leaves no cursor");
+});
+
+test("a stopped export resumes from its cursor, and its parts never overlap", async () => {
+	const { game, rids } = await exportGameFixture("Export resumed");
+	const { files, put } = collector();
+	// One page a run: each run writes the part that page makes, and saves where it got to.
+	const first = await exportDay(env, game, D, put, 10_000, { ...SMALL, pages: 1 });
+	assert.deepEqual(first, { done: false, parts: 1 });
+	const cursor = JSON.parse((await getSetting(env.DB, `export:${game}:${D}`)) ?? "null") as { part: number };
+	assert.equal(cursor.part, 2);
+	// A run that stops halfway: its second part's upload fails. The part it wrote before stays counted.
+	const failing = collector(2);
+	await assert.rejects(exportDay(env, game, D, failing.put, 10_000, { ...SMALL, pages: 4 }), /the bucket went away/);
+	assert.deepEqual([...failing.files.keys()], [`${game}/events/2031/01/10-0002.ndjson.gz`]);
+	for (const [key, lines] of failing.files) files.set(key, lines);
+	// Later runs pick up after the last part written, never before it.
+	for (let done = false; !done; ) done = (await exportDay(env, game, D, put, 10_000, SMALL)).done;
+	assert.deepEqual(
+		ridsIn(files).sort((a, b) => a - b),
+		rids,
+		"each event once across the stopped run",
+	);
+	const parts = [...files.keys()].filter((k) => k.includes("/events/"));
+	assert.deepEqual(
+		parts,
+		parts.map((_, i) => `${game}/events/2031/01/10-${String(i + 1).padStart(4, "0")}.ndjson.gz`),
+		"parts numbered in order, none written twice",
+	);
+	// A time budget already spent reads no page and writes nothing.
+	assert.deepEqual(await exportDay(env, game, "2031-01-11", put, 0, SMALL), { done: false, parts: 0 });
+});
+
+const S3_ON: ExportSettings = {
+	target: "s3",
+	endpoint: "https://s3.example.com",
+	bucket: "studio-exports",
+	region: "auto",
+	prefix: "maywind",
+	games: "*",
+};
+// The export settings and the S3 secrets for one test.
+async function exportOn(t: TestContext, s: ExportSettings) {
+	await putSetting(env.DB, EXPORT_SETTING, JSON.stringify(s));
+	Object.assign(env, { EXPORT_S3_KEY_ID: "AKIDTESTKEY", EXPORT_S3_SECRET: "test-secret-value-0000" });
+	t.after(async () => {
+		await putSetting(env.DB, EXPORT_SETTING, null);
+		await putSetting(env.DB, EXPORT_LAST, null);
+		Reflect.deleteProperty(env, "EXPORT_S3_KEY_ID");
+		Reflect.deleteProperty(env, "EXPORT_S3_SECRET");
+	});
+}
+// Points the export walk at `game` for the period of `at` (02:00 UTC): the game before it in id order was the last.
+async function walkTo(game: string, at: number) {
+	const ids = (await env.DB.prepare("SELECT id FROM projects ORDER BY id").all<{ id: string }>()).results.map(
+		(r) => r.id,
+	);
+	const i = ids.indexOf(game);
+	const day = new Date(at).toISOString().slice(0, 10);
+	await putSetting(env.DB, "cursor:export", i > 0 ? `${day}:${ids[i - 1]}` : null);
+}
+const exportJob = () => {
+	const job = JOBS.find((j) => j.name === "export");
+	assert.ok(job);
+	return job;
+};
+type LastRun = { day: string; game: string; files: number; error: string | null; fix: string | null };
+const lastRun = async () => JSON.parse((await getSetting(env.DB, EXPORT_LAST)) ?? "null") as LastRun | null;
+
+test("the export job is a no-op when export is off", async () => {
+	await putSetting(env.DB, EXPORT_SETTING, null);
+	const counted = countingQueries();
+	const ran = await runDue(counted.env, Date.parse("2031-02-01T02:00Z"), "export");
+	assert.deepEqual(ran, [{ name: "export", ok: true, outcome: "export is off" }]);
+	// The runner's read of job_runs, its lease and its record, and the job's one read of the setting.
+	assert.equal(counted.count(), 4);
+});
+
+test("an S3 error is stored with its code and fix, the other jobs run, and the next day tries again", async (t) => {
+	const game = await newGame("Export denied");
+	await append(env.DB, game, [dayEvent("i1", "2031-03-01", 0), dayEvent("i1", "2031-03-02", 1)]);
+	await exportOn(t, { ...S3_ON, games: [game] });
+	let denied = true;
+	const sent: string[] = [];
+	const fake = mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init: RequestInit = {}) => {
+		sent.push(`${init.method} ${input instanceof Request ? input.url : input.toString()}`);
+		return denied
+			? new Response("<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>", { status: 403 })
+			: new Response(null, { status: 200 });
+	});
+	t.after(() => fake.mock.restore());
+	const other = counter("beside-export", { every: 5 });
+	const two = Date.parse("2031-03-02T02:00Z");
+	await walkTo(game, two);
+	await withJobs([exportJob(), other.job], async () => {
+		const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+		const ran = (await runDue(env, two)).sort(byName);
+		assert.deepEqual(ran, [
+			{ name: "beside-export", ok: true, outcome: "counted" },
+			{ name: "export", ok: false, outcome: `${game}: S3Error: AccessDenied: Access Denied` },
+		]);
+		const last = await lastRun();
+		assert.deepEqual(
+			[last?.day, last?.game, last?.files, last?.error],
+			["2031-03-01", game, 0, "AccessDenied: Access Denied"],
+		);
+		assert.match(last?.fix ?? "", /permission/);
+		assert.match((await runOf("export")).last_error ?? "", /AccessDenied/);
+		// The next day the job is due again, and with the key fixed it writes that day.
+		denied = false;
+		const next = Date.parse("2031-03-03T02:00Z");
+		await walkTo(game, next);
+		const retried = (await runDue(env, next)).sort(byName);
+		assert.deepEqual(
+			retried.map((r) => [r.name, r.ok]),
+			[
+				["beside-export", true],
+				["export", true],
+			],
+		);
+	});
+	assert.ok(
+		sent.includes(`PUT https://s3.example.com/studio-exports/maywind/${game}/events/2031/03/02-0001.ndjson.gz`),
+		sent.join("\n"),
+	);
+	const last = await lastRun();
+	assert.deepEqual([last?.day, last?.error, last?.fix], ["2031-03-02", null, null]);
+	const stored = await env.DB.prepare("SELECT key, value FROM settings").all();
+	assert.ok(!JSON.stringify(stored.results).includes("test-secret-value"), "the secret is never stored");
+});
+
+test("an export run stays within its budget and fetches, and the job walks only the selected games", async (t) => {
+	const { game } = await exportGameFixture("Export budget");
+	const settings: ExportSettings = {
+		...S3_ON,
+		target: "r2",
+		endpoint: null,
+		bucket: null,
+		region: null,
+		games: [game],
+	};
+	await exportOn(t, settings);
+	const keys: string[] = [];
+	const EXPORTS = {
+		put: async (key: string) => {
+			keys.push(key);
+			return null;
+		},
+		delete: async () => {},
+	};
+	Object.assign(env, { EXPORTS });
+	t.after(() => Reflect.deleteProperty(env, "EXPORTS"));
+	const at = Date.parse("2031-01-11T02:00Z");
+	// One event a page and two a part: the run reads every page its budget allows.
+	const counted = countingQueries();
+	const outcome = await exportGame(counted.env, settings, game, at, { page: 1, part: 2 });
+	assert.ok(typeof outcome !== "string" && outcome.more, "17 events at one a page take more than one run");
+	// The walker's write that keeps it on this game is the last query of the work's budget.
+	assert.ok(counted.count() <= WORK_BUDGET - 1, `${counted.count()} queries`);
+	assert.equal(keys.length, RUN_PAGES / 2, "a part every two pages");
+	assert.ok(
+		keys.every((k) => k.startsWith(`maywind/${game}/events/2031/01/10-`)),
+		keys.join(),
+	);
+	assert.equal(exportJob().budget, WORK_BUDGET + 3, "and the job's read of the settings, the walker's two");
+	assert.equal(exportJob().fetches, RUN_PAGES, "a part takes a page at least: at most one upload a page");
+	assert.equal(await exportGame(env, settings, "A", at), "not selected");
 });

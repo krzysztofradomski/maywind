@@ -94,6 +94,17 @@ test("a deploy writes the config with the token, deploys it, then applies the mi
 	assert.equal(config.main, "src/index.ts");
 });
 
+// celld has no secret store: the bucket export's S3 key goes in vars beside the token, only when it is set.
+test("a deploy passes the export's S3 key from the environment into vars, when it is set", () => {
+	const unset = { ADMIN_TOKEN: "a-long-random-token", EXPORT_S3_KEY_ID: "", EXPORT_S3_SECRET: "" };
+	const without = JSON.parse(deploy(unset).config) as { vars: Record<string, string> };
+	assert.ok(!("EXPORT_S3_KEY_ID" in without.vars) && !("EXPORT_S3_SECRET" in without.vars));
+	const run = deploy({ ADMIN_TOKEN: "a-long-random-token", EXPORT_S3_KEY_ID: "AKIDCELLD", EXPORT_S3_SECRET: "sekret" });
+	assert.equal(run.status, 0, run.stderr);
+	const { vars } = JSON.parse(run.config) as { vars: Record<string, string> };
+	assert.deepEqual([vars.EXPORT_S3_KEY_ID, vars.EXPORT_S3_SECRET], ["AKIDCELLD", "sekret"]);
+});
+
 test("a deploy without ADMIN_TOKEN stops before celld runs", () => {
 	const run = deploy({ ADMIN_TOKEN: "" });
 	assert.notEqual(run.status, 0);

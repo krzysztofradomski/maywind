@@ -3,6 +3,18 @@
 import { body, json } from "./api.ts";
 import { randomHex } from "./db.ts";
 import { HttpError } from "./http.ts";
+import {
+	EXPORT_SETTING,
+	EXPORT_TARGETS,
+	type ExportEnv,
+	type ExportSettings,
+	exportBucket,
+	exportFix,
+	lastExport,
+	R2_FIX,
+	readExport,
+	SECRETS_FIX,
+} from "./jobs/export.ts";
 import { getSetting, putSetting } from "./jobs.ts";
 import {
 	BINDING_FIX,
@@ -17,11 +29,13 @@ import {
 	type Message,
 	mailStatus,
 	NO_BINDING,
+	privateHost,
 	sendMail,
 	shownTarget,
 } from "./notify.ts";
 import { canManageDeployment } from "./roles.ts";
 import type { RouteCtx } from "./routes.ts";
+import { utf8 } from "./s3.ts";
 import { forgetStatus, notesQuery, STATUS_SETTING } from "./status.ts";
 import type { StatusNote } from "./status-shape.ts";
 
@@ -204,4 +218,129 @@ export async function deleteChannel(c: RouteCtx) {
 export async function testChannel(c: RouteCtx) {
 	mayManage(c);
 	return json(await deliver(c.env, c.env.DB, await channel(c), testMessage(c)));
+}
+
+// --- the daily export: where it goes (src/jobs/export.ts). The S3 key is two Worker secrets: never stored, never shown.
+
+const MAX_PREFIX = 200;
+const MAX_EXPORT_GAMES = 100;
+const BUCKET = /^[A-Za-z0-9][A-Za-z0-9._-]{0,221}$/;
+const REGION = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const PREFIX = /^[A-Za-z0-9._\-/]*$/;
+
+async function exportView(c: RouteCtx, s: ExportSettings) {
+	const env: ExportEnv = c.env;
+	return {
+		...s,
+		r2: !!env.EXPORTS,
+		s3: !!(env.EXPORT_S3_KEY_ID && env.EXPORT_S3_SECRET),
+		last: await lastExport(c.env.DB),
+	};
+}
+
+export async function readExportSettings(c: RouteCtx) {
+	mayManage(c);
+	return json(await exportView(c, await readExport(c.env.DB)));
+}
+
+// An S3 endpoint: an https origin on a public host, as webhooks are (src/notify.ts): on celld the Worker can reach the
+// operator's own network.
+function checkEndpoint(value: unknown): string {
+	if (typeof value !== "string" || !value.trim())
+		throw new HttpError(
+			400,
+			"Send endpoint: the bucket store's https address, like https://s3.eu-west-1.amazonaws.com.",
+		);
+	const url = URL.parse(value.trim());
+	if (url?.protocol !== "https:") throw new HttpError(400, "The endpoint must start with https://.");
+	if (url.username || url.password)
+		throw new HttpError(400, "Leave a user name and password out of the endpoint: the key goes in Worker secrets.");
+	if ((url.pathname !== "/" && url.pathname !== "") || url.search || url.hash)
+		throw new HttpError(400, "Send the endpoint without a path: the bucket and prefix are set on their own.");
+	const host = url.hostname.toLowerCase().replace(/\.$/, "");
+	if (privateHost(host))
+		throw new HttpError(
+			400,
+			`${host} is a local, private or reserved address. Maywind doesn't send exports into the network it runs in.`,
+		);
+	return url.origin;
+}
+
+function checkPrefix(value: unknown): string {
+	const usage = `Send prefix as a path in the bucket, up to ${MAX_PREFIX} characters of letters, digits, . _ - and /, without a leading slash or "..", or "" for the bucket's root.`;
+	if (value === undefined || value === null) return "";
+	if (typeof value !== "string") throw new HttpError(400, usage);
+	const prefix = value.trim().replace(/\/+$/, "");
+	if (
+		prefix.length > MAX_PREFIX ||
+		!PREFIX.test(prefix) ||
+		prefix.startsWith("/") ||
+		prefix.includes("..") ||
+		prefix.includes("//")
+	)
+		throw new HttpError(400, usage);
+	return prefix;
+}
+
+async function checkGames(db: D1Database, value: unknown): Promise<"*" | string[]> {
+	if (value === undefined || value === "*") return "*";
+	const usage = `Send games as "*" for every game, or a list of up to ${MAX_EXPORT_GAMES} game ids.`;
+	if (!Array.isArray(value) || !value.every((id): id is string => typeof id === "string" && id.length <= 64))
+		throw new HttpError(400, usage);
+	const games = [...new Set(value)];
+	if (games.length > MAX_EXPORT_GAMES) throw new HttpError(400, usage);
+	const { results } = await db
+		.prepare("SELECT id FROM projects WHERE id IN (SELECT value FROM json_each(?))")
+		.bind(JSON.stringify(games))
+		.all<{ id: string }>();
+	const missing = games.find((id) => !results.some((r) => r.id === id));
+	if (missing) throw new HttpError(400, `No game ${missing}: GET /api/games lists them.`);
+	return games;
+}
+
+export async function putExportSettings(c: RouteCtx) {
+	mayManage(c);
+	const b = await body(c.req);
+	const target = EXPORT_TARGETS.find((t) => t === b.target);
+	if (!target) throw new HttpError(400, "target must be r2, s3 or off.");
+	const env: ExportEnv = c.env;
+	const s3 = target === "s3";
+	// The S3 fields are checked whenever they are sent (and required for s3), so off keeps them for next time.
+	const given = (v: unknown) => v !== undefined && v !== null && v !== "";
+	const endpoint = s3 || given(b.endpoint) ? checkEndpoint(b.endpoint) : null;
+	if ((s3 || given(b.bucket)) && (typeof b.bucket !== "string" || !BUCKET.test(b.bucket.trim())))
+		throw new HttpError(400, "Send bucket: the bucket's name, as the store shows it.");
+	if ((s3 || given(b.region)) && (typeof b.region !== "string" || !REGION.test(b.region.trim())))
+		throw new HttpError(400, "Send region, like eu-west-1; auto for R2 and Google Cloud Storage.");
+	const settings: ExportSettings = {
+		target,
+		endpoint,
+		bucket: typeof b.bucket === "string" && b.bucket.trim() ? b.bucket.trim() : null,
+		region: typeof b.region === "string" && b.region.trim() ? b.region.trim() : null,
+		prefix: checkPrefix(b.prefix),
+		games: await checkGames(c.env.DB, b.games),
+	};
+	if (target === "r2" && !env.EXPORTS)
+		throw new HttpError(400, `This deployment has no EXPORTS (R2) binding.\n${R2_FIX}`);
+	if (s3 && !(env.EXPORT_S3_KEY_ID && env.EXPORT_S3_SECRET))
+		throw new HttpError(400, `The bucket's key isn't set.\n${SECRETS_FIX}`);
+	await putSetting(c.env.DB, EXPORT_SETTING, JSON.stringify(settings));
+	return json(await exportView(c, settings));
+}
+
+/** The test file: written, then deleted, at <prefix>/.maywind-test. */
+const TEST_KEY = ".maywind-test";
+
+export async function testExport(c: RouteCtx) {
+	mayManage(c);
+	const s = await readExport(c.env.DB);
+	if (s.target === "off") throw new HttpError(400, "Export is off: choose R2 or an S3-compatible bucket, and save.");
+	try {
+		const bucket = exportBucket(c.env, s);
+		await bucket.put(TEST_KEY, utf8("Maywind can write here.\n"), "text/plain");
+		await bucket.delete(TEST_KEY);
+		return json({ ok: true });
+	} catch (error) {
+		return json({ ok: false, error: error instanceof Error ? error.message : String(error), fix: exportFix(error) });
+	}
 }
