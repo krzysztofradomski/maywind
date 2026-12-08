@@ -55,7 +55,7 @@ One line per install, in `installs/` files and in the raw installs API.
 | `first_day` | string         | The UTC day the install was first seen, `YYYY-MM-DD`. |
 | `platform`  | string         | The install's platform.                               |
 | `runtime`   | string         | The install's runtime.                                |
-| `version`   | string         | The game version the install is on.                   |
+| `version`   | string         | The game version the install was first seen on.       |
 | `country`   | string or null | Two-letter country code; null when unknown.           |
 
 ## Loading the files
@@ -104,6 +104,17 @@ To query the files in place instead, make an external table over the bucket:
 ```bash
 bq mkdef --source_format=NEWLINE_DELIMITED_JSON \
   'gs://my-bucket/PREFIX/GAME_ID/events/*' ./events-schema.json > events-def.json
+```
+
+The files are gzipped: set the definition's compression before making the table. In `events-def.json`, next to `"sourceFormat"`, add:
+
+```json
+"compression": "GZIP",
+```
+
+or with `jq`: `jq '.compression = "GZIP"' events-def.json > events-def.tmp && mv events-def.tmp events-def.json`. Then:
+
+```bash
 bq mk --external_table_definition=./events-def.json my_dataset.events_ext
 ```
 
