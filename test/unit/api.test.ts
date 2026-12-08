@@ -9,6 +9,7 @@ import { hashPassword, userSession } from "../../src/auth.ts";
 import type { Experiment } from "../../src/config.ts";
 import { append, type EventRow } from "../../src/db.ts";
 import { putSetting } from "../../src/jobs.ts";
+import { SHARE_REQUESTS } from "../../src/limit.ts";
 import {
 	api,
 	batch,
@@ -1201,8 +1202,19 @@ async function shared(game: string, dashboard: string, layout: unknown[], expire
 	const token = made.body.link.split("#/s/")[1];
 	return { ...made.body, token };
 }
-const asShare = <T = unknown>(token: string, path: string, init: { method?: string; body?: unknown } = {}) =>
-	api<T & Refusal>(path, { ...init, token: null, headers: { [SHARE]: token } });
+// Share requests are limited per address (SHARE_REQUESTS): each call here comes from an address of its own, so the
+// tests' many calls aren't counted together. The limit has its own test, which names its address.
+let shareCaller = 0;
+const asShare = <T = unknown>(
+	token: string,
+	path: string,
+	init: { method?: string; body?: unknown; from?: string } = {},
+) =>
+	api<T & Refusal>(path, {
+		...init,
+		token: null,
+		headers: { [SHARE]: token, "cf-connecting-ip": init.from ?? `2001:db8:5:${(++shareCaller).toString(16)}::1` },
+	});
 const hashOf = async (text: string) =>
 	Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))).toString("hex");
 
@@ -1279,6 +1291,22 @@ test("a share link asks only what one of its widgets asks: no other segment, fun
 	assert.equal((await get("custom_funnel?funnel=sh_shop")).status, 403);
 	await api("/games/A/segments/sh_other", { method: "DELETE" });
 	await api("/games/A/funnels/sh_shop2", { method: "DELETE" });
+});
+
+test(`a share link takes ${SHARE_REQUESTS.limit} requests a minute from one address, then 429`, async () => {
+	const s = await shared("A", "share_limited", [{ metric: "dau" }]);
+	const from = "198.51.100.61";
+	for (let i = 0; i < SHARE_REQUESTS.limit; i++)
+		assert.equal((await asShare(s.token, "/games/A/metrics/dau", { from })).status, 200, `request ${i + 1}`);
+	const refused = await asShare(s.token, "/games/A/metrics/dau", { from });
+	assert.deepEqual(
+		[refused.status, refused.body.error],
+		[429, "Too many requests for shared dashboards from this address. Wait a minute and try again."],
+	);
+	// Before the token is even looked up: a made-up token is refused the same way.
+	assert.equal((await asShare("mws_nope", "/games/A/metrics/dau", { from })).status, 429);
+	// Another address has its own count.
+	assert.equal((await asShare(s.token, "/games/A/metrics/dau", { from: "198.51.100.62" })).status, 200);
 });
 
 test("revoked or expired share gives 404", async () => {

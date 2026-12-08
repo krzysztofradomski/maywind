@@ -162,6 +162,7 @@ for (const route of ROUTES) {
 // A share link reads one dashboard: its game, that dashboard and the metrics it shows. Every other route refuses it.
 const SHARE_READS = ["GET /me", "GET /games/:game", "GET /games/:game/dashboards", "GET /games/:game/metrics/:metric"];
 let shareToken = "";
+let shareCaller = 0;
 async function shareLink() {
 	if (shareToken) return shareToken;
 	await api("/games/A/dashboards/matrix", { method: "PUT", body: { name: "Matrix", layout: [{ metric: "dau" }] } });
@@ -172,7 +173,12 @@ async function shareLink() {
 for (const route of ROUTES) {
 	if (route.need === "public") continue;
 	test(`share link ${route.method} ${route.path}`, async () => {
-		const auth = { token: null, headers: { "x-maywind-share": await shareLink(), origin: "http://x" } };
+		// Share requests are limited per address: each route's calls come from an address of their own.
+		const from = `2001:db8:6:${(++shareCaller).toString(16)}::1`;
+		const auth = {
+			token: null,
+			headers: { "x-maywind-share": await shareLink(), origin: "http://x", "cf-connecting-ip": from },
+		};
 		const onA = await callRoute(route, "A", auth);
 		if (SHARE_READS.includes(`${route.method} ${route.path}`))
 			assert.ok(![401, 403, 404].includes(onA.status), `${onA.status} ${onA.body.error}`);

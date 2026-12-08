@@ -7,6 +7,7 @@ type Rule = { limit: number; period: number };
 // Must match wrangler.jsonc's ratelimits (a test checks).
 export const EVENTS: Rule = EVENTS_RATE; // per project key, across all players of that game
 export const SIGN_IN: Rule = { limit: 10, period: 60 }; // sign-in tries per address
+export const SHARE_REQUESTS: Rule = { limit: 60, period: 60 }; // requests with a share link, per address
 
 // ponytail: a fixed window per isolate, so on N celld nodes a key gets up to N times the limit. Put a limit in the
 // TLS proxy as well, or a Durable Object counter here, if that ever matters.

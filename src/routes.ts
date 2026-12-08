@@ -8,6 +8,7 @@ import { getProject, type Project } from "./db.ts";
 import { ERROR_ID } from "./fingerprint.ts";
 import { HttpError } from "./http.ts";
 import { JOBS, listJobs, runDue } from "./jobs.ts";
+import { allowed, clientAddress, SHARE_REQUESTS } from "./limit.ts";
 import { openapi } from "./openapi.ts";
 import * as reports from "./reports.ts";
 import { canManageDeployment, SHARE_ASKS } from "./roles.ts";
@@ -1003,8 +1004,12 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 	if (route?.need === "public") {
 		return route.handler({ req, env, url, params: match(route.path, path)! });
 	}
-	// A request carrying a share link is that link's, whatever else it carries (a member's cookie included).
+	// A request carrying a share link is that link's, whatever else it carries (a member's cookie included). Anyone
+	// with the link sends these, so they are limited per address before the token is looked up. The address is only the
+	// limiter's short-lived counter key: it is never stored.
 	const shared = req.headers.get(SHARE_HEADER);
+	if (shared !== null && !(await allowed(env.SHARE_LIMITER, clientAddress(req, !!env.SHARE_LIMITER), SHARE_REQUESTS)))
+		throw new HttpError(429, "Too many requests for shared dashboards from this address. Wait a minute and try again.");
 	const p = shared === null ? await authenticate(req, env) : await authenticateShare(env, shared);
 	if (!p && shared !== null)
 		throw new HttpError(404, "This share link was revoked or has expired, or its dashboard was deleted.");

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { experimental_readRawConfig } from "wrangler";
-import { allowed, CAP, clientAddress, EVENTS, SIGN_IN } from "../../src/limit.ts";
+import { allowed, CAP, clientAddress, EVENTS, SHARE_REQUESTS, SIGN_IN } from "../../src/limit.ts";
 
 test("a rate limit binding decides when there is one", async () => {
 	const keys: string[] = [];
@@ -56,6 +56,10 @@ test("the fallback limits match the ones wrangler.jsonc gives Cloudflare", () =>
 	const simple = (name: string) => rawConfig.ratelimits?.find((r) => r.name === name)?.simple;
 	assert.deepEqual(simple("LIMITER"), EVENTS);
 	assert.deepEqual(simple("LOGIN_LIMITER"), SIGN_IN);
+	assert.deepEqual(simple("SHARE_LIMITER"), SHARE_REQUESTS);
+	// The hosted environment declares its own (bindings aren't inherited), with the same limits.
+	const hosted = (name: string) => rawConfig.env?.hosted?.ratelimits?.find((r) => r.name === name)?.simple;
+	assert.deepEqual(hosted("SHARE_LIMITER"), SHARE_REQUESTS);
 });
 
 test("the caller's address is Cloudflare's, else the one the nearest proxy added, else one shared key", () => {
