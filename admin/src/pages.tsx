@@ -690,12 +690,8 @@ export function DashboardPage({ id }: { id: string }) {
 	const p = !viewer && me ? principal(me) : null;
 	const analyse = !!p && !!game && can(p, "analyse", game.id);
 	const templating = !!p && canEditTemplates(p);
-	useEffect(() => {
-		setDraft(null);
-		setAdding(false);
-		setPanel("");
-		setNote("");
-	}, [id]);
+	// No reset when id changes: <main> is keyed by the dashboard, so another dashboard is a fresh page. (A reset effect
+	// also ran on mount, after paint, and closed a panel opened by a click that came first.)
 	// A brand-new custom dashboard opens straight into editing.
 	useEffect(() => {
 		if (saved && !saved.layout.length && !draft) {
