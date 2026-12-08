@@ -118,6 +118,9 @@ function ProposalCard({ game, card, change }: { game: string; card: Card; change
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
 	const rows = live.data ? proposalDiff(live.data, p) : null;
+	// Published over since the agent read it: the diff is against a config the proposal wasn't made from, and the
+	// config route would refuse it anyway.
+	const moved = live.data && live.data.version !== p.expected_version ? live.data.version : null;
 	const apply = async () => {
 		setBusy(true);
 		setError("");
@@ -167,14 +170,26 @@ function ProposalCard({ game, card, change }: { game: string; card: Card; change
 					) : (
 						<p class="muted">This is the same as the live config. There is nothing to apply.</p>
 					)}
-					{error && (
+					{error ? (
 						<p class="err" role="alert">
 							{error}
 						</p>
+					) : (
+						moved !== null && (
+							<p class="err">
+								The config changed since this was proposed: it is at version {moved} now, and this was made from version{" "}
+								{p.expected_version}. Ask the agent again for a fresh proposal.
+							</p>
+						)
 					)}
 					{p.allowed ? (
 						<div class="actions">
-							<button type="button" class="btn primary small" disabled={busy || !rows?.length} onClick={apply}>
+							<button
+								type="button"
+								class="btn primary small"
+								disabled={busy || !rows?.length || moved !== null}
+								onClick={apply}
+							>
 								{busy ? "Applying…" : "Apply"}
 							</button>
 							<button type="button" class="btn quiet small" onClick={() => change({ ...card, state: "dismissed" })}>

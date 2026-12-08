@@ -3690,6 +3690,28 @@ test("a proposal made on an old config says so when applied, and Dismiss removes
 	assert.equal(control("Apply", drawer()), undefined);
 });
 
+test("a proposal made on a config that has changed since says so, and can't be applied", async (t) => {
+	await publishNow({ coins: 100 });
+	let round = 0;
+	const run = async () => {
+		round++;
+		if (round === 1) return modelAsks("propose_config_change", { set: { coins: 120 }, summary: "A bit more." });
+		// Someone publishes while the agent is still answering.
+		await publishNow({ coins: 100, other: 1 });
+		return modelSays("Proposed.");
+	};
+	Object.assign(env, { AI: { run } });
+	t.after(() => Reflect.deleteProperty(env, "AI"));
+	await open("#/g/demo/overview");
+	await click("Ask the agent", $(".side"));
+	await ask("More coins?");
+	const card = await until(() => $(".proposal", drawer()), "the proposal card");
+	await until(() => /changed since/.test(text(card)), "the note that the config moved on");
+	assert.match(text(card), /version/);
+	assert.equal(control("Apply", card)?.hasAttribute("disabled"), true);
+	assert.ok(control("Dismiss", card), "it can still be dismissed");
+});
+
 test("a viewer sees a proposal without Apply", async (t) => {
 	await publishNow({ coins: 100 });
 	workersAi(t, [modelAsks("propose_config_change", { set: { coins: 999 }, summary: "Lots." }), modelSays("Proposed.")]);
