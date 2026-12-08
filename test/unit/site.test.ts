@@ -480,6 +480,23 @@ test("the FAQ has its questions in nine groups, as FAQPage data", () => {
 	assert.equal(h.match(/<h2 id=/g)?.length, 9, "nine groups");
 });
 
+test("the limits page counts the rows an event writes from the events indexes in the migrations", () => {
+	const sql = readdirSync("migrations")
+		.map((f) => readFileSync(join("migrations", f), "utf8"))
+		.join("\n");
+	const indexes = [...sql.matchAll(/CREATE (?:UNIQUE )?INDEX (\w+) ON events \([^)]*\)( WHERE[^;]*)?;/g)];
+	const dropped = new Set([...sql.matchAll(/DROP INDEX (?:IF EXISTS )?(\w+)/g)].map((m) => m[1]));
+	const live = indexes.filter((m) => !dropped.has(m[1]));
+	// Every event the SDKs send is numbered (n), so the unique index on it takes an entry too; fp and fields are not
+	// on every event.
+	const always = live.filter((m) => !m[2] || /n IS NOT NULL/.test(m[2]));
+	const t = text(pages.get("/docs/self-hosting/limits/") ?? "");
+	assert.ok(t.includes(`${always.length + 1} rows`), `an event writes its row and ${always.length} index entries`);
+	assert.ok(t.includes(`${always.length} index entries`), `${always.length} index entries`);
+	assert.doesNotMatch(t, /two index entries/);
+	for (const m of live) assert.ok(t.includes(m[1]), `names ${m[1]}`);
+});
+
 test("the pricing page shows its method and dates, and the hosted price from the facts", () => {
 	const h = pages.get("/pricing/") ?? "";
 	assert.match(h, /How this was measured/);

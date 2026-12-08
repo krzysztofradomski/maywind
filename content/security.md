@@ -66,8 +66,9 @@ Every commit to the main branch and every pull request runs:
 - `pnpm audit` on what ships, formatting, lint and an unused-code check;
 - the unit and end-to-end tests, with minimum test coverage on the code most requests go through;
 - the SDK tests for Rust, Swift and Godot;
-- **actionlint** and **zizmor** on the workflow files themselves. The workflows can read the code and nothing else,
-  and every action is pinned to a commit.
+- **actionlint** and **zizmor** on the workflow files themselves. Every action is pinned to a commit. The test
+  workflow can read the code and nothing else. The SDK release workflow reads the code too, except its last job, which
+  has `contents: write` to attach the built archives to a GitHub release.
 
 These checks find problems. They don't prove there are none. No independent penetration test has been done.
 

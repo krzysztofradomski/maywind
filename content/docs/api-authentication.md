@@ -51,13 +51,14 @@ A token can read and, with writes allowed and the right role:
 - save dashboards
 - tune remote config and experiments
 - manage games
+- list members (with a role that has `manage_team`)
+- revoke its member's tokens, and with `manage_team` other members' tokens within its access
 
 Turning writes on does not add permissions to the chosen role.
 
 ## What a token can never do
 
 - Invite, change or reset members, or create tokens.
-- It can list members (with `manage_team` and writes allowed) and revoke tokens.
 - Make a share link or set up an alert or report. Those need a signed-in session or the admin token.
 
 API tokens keep working without `ADMIN_TOKEN` set. Sessions need it.

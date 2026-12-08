@@ -27,8 +27,15 @@ Prices and free allowances change. Read them on Cloudflare's own pages: [Workers
 ## What a write costs
 
 - Each accepted batch upserts two health rows: one for `ok` and one for its SDK id.
-- Each event writes, besides its own row, two index entries: the unique index on install, session and event number that stores
-  a resent event once, and the index on type and time that the Health checklist reads.
+- Each event writes 9 rows: its own row and 8 index entries. Seven indexes hold every event (`events_by_day`,
+  `events_by_name`, `events_by_session`, `events_in_order`, `events_by_ts`, `events_by_install` and `events_by_type_ts`,
+  which the Health checklist reads), and the unique index `events_once` on install, session and event number, which
+  stores a resent event once, holds every event the SDKs send, as they number them all.
+- An error adds one more entry (`events_by_fp`, by its fingerprint), and an event with fields one more
+  (`events_with_fields`).
+
+That matches what [pricing](/pricing/#how-this-was-measured) measured: an accepted batch writes about 4 rows plus 9 for
+each event.
 
 D1's free allowance is counted in rows read and rows written a day for the whole deployment, so every chart, check and
 export draws on it. Maywind's own rule is that no statement a 5-minute job, the job runner or the public status page runs may

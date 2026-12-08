@@ -22,17 +22,19 @@ Export a day to your bucket first if you want to keep it. The export runs the da
 
 ## Deployment data
 
-| Data                                                | How long                                                           |
-| --------------------------------------------------- | ------------------------------------------------------------------ |
-| Audit log                                           | 400 days                                                           |
-| Integration health counts                           | 90 days                                                            |
-| Status page days                                    | 91 days                                                            |
-| Invite links                                        | 7 days, one use                                                    |
-| Password reset links                                | 1 day, one use                                                     |
-| Sessions                                            | 30 days                                                            |
-| Expired and revoked share links, invites and tokens | Deleted by the daily job                                           |
-| Agent conversations                                 | Not kept by the server. The browser tab keeps them for the session |
-| Agent usage counts                                  | By day, as message and token totals                                |
+| Data                      | How long                                                                                                      |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Audit log                 | 400 days                                                                                                      |
+| Integration health counts | 90 days                                                                                                       |
+| Status page days          | 91 days                                                                                                       |
+| Invite links              | 7 days, one use                                                                                               |
+| Password reset links      | 1 day, one use                                                                                                |
+| Sessions                  | 30 days                                                                                                       |
+| Share links               | Deleted by the daily job 30 days after they expire or are revoked                                             |
+| Invites                   | Deleted by the daily job once used or expired                                                                 |
+| API tokens                | Deleted by the daily job once expired. A revoked token is kept, and refused, so the token list still shows it |
+| Agent conversations       | Not kept by the server. The browser tab keeps them for the session                                            |
+| Agent usage counts        | By day, as message and token totals                                                                           |
 
 ## Controls
 
