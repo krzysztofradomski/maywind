@@ -158,6 +158,11 @@ test("the mock adapter answers like the API, from files only, and keeps the demo
 		games.games.map((g) => [g.id, g.name]),
 		[["demo", "Paper Kites (demo)"]],
 	);
+	// The Portfolio asks for a week or a month, and the demo answers both with its one game.
+	for (const days of [7, 30]) {
+		const portfolio = await demoApi<{ days: number; games: { id: string }[] }>(`/portfolio?days=${days}`);
+		assert.deepEqual([portfolio.days, portfolio.games.map((g) => g.id)], [days, ["demo"]]);
+	}
 	assert.deepEqual(await demoApi("/games/demo/dashboards"), { dashboards: [] });
 	const { segments } = await demoApi<DemoIndex["segments"]>("/games/demo/segments");
 	assert.deepEqual(

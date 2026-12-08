@@ -9,6 +9,7 @@ import {
 	binTable,
 	bucketLabel,
 	bucketTitle,
+	change,
 	dayLabel,
 	exploreQuery,
 	exploreWidget,
@@ -380,4 +381,23 @@ test("the public demo's Explore offers only charts it has answers for", () => {
 	assert.deepEqual(charts.get("custom_funnel"), [null, "platform", "runtime", "version", "country"]);
 	assert.deepEqual(charts.get("event_count"), ["name"], "split by name: its chart always is");
 	assert.equal(charts.has("field_value_dist"), false, "the demo game sends no fields");
+});
+
+test("a portfolio change is coloured by which way is good, and a missing earlier value shows as a dash", () => {
+	assert.deepEqual(change(120, 100, "count", "up"), { text: "+20%", tone: "good" });
+	assert.deepEqual(change(80, 100, "count", "up"), { text: "-20%", tone: "bad" });
+	// For a metric where down is good, a fall is good news.
+	assert.deepEqual(change(80, 100, "count", "down"), { text: "-20%", tone: "good" });
+	// Rates move in points.
+	assert.deepEqual(change(42, 40, "percent", "up"), { text: "+2 pts", tone: "good" });
+	assert.deepEqual(change(40, 40, "percent", "up"), { text: "no change", tone: "" });
+	// Never an infinite or NaN change.
+	for (const [now, before] of [
+		[5, null],
+		[null, 5],
+		[null, null],
+		[5, 0],
+	] as const)
+		assert.deepEqual(change(now, before, "count", "up"), { text: "–", tone: "" });
+	assert.deepEqual(change(5, 0, "percent", "up"), { text: "+5 pts", tone: "good" });
 });

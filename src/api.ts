@@ -22,6 +22,7 @@ import {
 	meta,
 	periodActive,
 	runMetric,
+	type Summary,
 	summary,
 	today,
 } from "./metrics.ts";
@@ -281,30 +282,91 @@ export async function me(c: RouteCtx): Promise<Response> {
 	});
 }
 
+// Each of the last 7 days' active installs, oldest first: the sparkline on the games list and the portfolio.
+async function weekOfPlayers(db: D1Database, id: string): Promise<number[]> {
+	const since = addDays(today(), -6);
+	const days = await projectQuery<{ day: string; n: number }>(
+		db,
+		id,
+		"SELECT day, COUNT(DISTINCT install_id) AS n FROM ev WHERE day >= :since GROUP BY day",
+		{ since },
+	);
+	const byDay = new Map(days.map((d) => [d.day, d.n]));
+	return Array.from({ length: 7 }, (_, i) => byDay.get(addDays(since, i)) ?? 0);
+}
+
 export async function games(c: RouteCtx): Promise<Response> {
 	const { env } = c;
 
-	const since = addDays(today(), -6);
 	const games = await Promise.all(
 		(await listProjects(env.DB))
 			.filter((p) => seesGame(c.p, p.id))
+			.map(async (p) => ({
+				id: p.id,
+				name: p.name,
+				created_at: p.created_at,
+				week: await weekOfPlayers(env.DB, p.id),
+			})),
+	);
+	return json({ games });
+}
+
+// The headline figures each portfolio row shows, from the game's summary.
+const PORTFOLIO_FIGURES = ["dau", "new_installs", "d1", "d7", "sessions", "revenue", "error_free_sessions"] as const;
+const figures = (s: Summary["current"]) => Object.fromEntries(PORTFOLIO_FIGURES.map((k) => [k, s[k]]));
+
+// Every game the principal sees on one screen: the headline numbers of the last 7 or 30 days and of the period
+// before, each from the game's own summary (so a row can never disagree with the game's Overview).
+// ponytail: one summary() per game, all at once. Fine for dozens of games; past 50, serve a daily cached snapshot
+// (a phase 5 job) instead.
+export async function portfolio(c: RouteCtx): Promise<Response> {
+	const { env } = c;
+	const asked = c.url.searchParams.getAll("days");
+	if (asked.length > 1 || !["7", "30"].includes(asked[0] ?? "7")) throw new HttpError(400, "days must be 7 or 30.");
+	const days = asked[0] === "30" ? 30 : 7;
+	const to = today();
+	const f: Filters = { from: addDays(to, 1 - days), to, platform: null, runtime: null, version: null, country: null };
+
+	const rows = await Promise.all(
+		(await listProjects(env.DB))
+			.filter((p) => seesGame(c.p, p.id))
 			.map(async (p) => {
-				const days = await projectQuery<{ day: string; n: number }>(
-					env.DB,
-					p.id,
-					"SELECT day, COUNT(DISTINCT install_id) AS n FROM ev WHERE day >= :since GROUP BY day",
-					{ since },
-				);
-				const byDay = new Map(days.map((d) => [d.day, d.n]));
+				const [s, week] = await Promise.all([
+					summary({ db: env.DB, id: p.id, f, dim: null, event: null, segment: null }),
+					weekOfPlayers(env.DB, p.id),
+				]);
 				return {
 					id: p.id,
 					name: p.name,
-					created_at: p.created_at,
-					week: Array.from({ length: 7 }, (_, i) => byDay.get(addDays(since, i)) ?? 0),
+					currency: s.currency,
+					current: figures(s.current),
+					previous: figures(s.previous),
+					week,
 				};
 			}),
 	);
-	return json({ games });
+	// Counts add up across games; revenue adds up within one currency only, and a currency nobody earned in is left out.
+	const add = (key: "dau" | "new_installs" | "sessions") => ({
+		current: rows.reduce((n, r) => n + (r.current[key] ?? 0), 0),
+		previous: rows.reduce((n, r) => n + (r.previous[key] ?? 0), 0),
+	});
+	const money = new Map<string, { current: number; previous: number }>();
+	for (const r of rows) {
+		const [now, before] = [r.current.revenue ?? 0, r.previous.revenue ?? 0];
+		if (!now && !before) continue;
+		const sum = money.get(r.currency) ?? { current: 0, previous: 0 };
+		money.set(r.currency, { current: sum.current + now, previous: sum.previous + before });
+	}
+	return json({
+		days,
+		games: rows,
+		totals: {
+			dau: add("dau"),
+			new_installs: add("new_installs"),
+			sessions: add("sessions"),
+			revenue: [...money].map(([currency, sum]) => ({ currency, ...sum })),
+		},
+	});
 }
 
 export async function createGame(c: RouteCtx): Promise<Response> {

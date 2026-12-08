@@ -1,6 +1,7 @@
 // Games, remote config, experiments, setup and sign-in.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { MAX_EVENTS, MAX_EXPERIMENTS, STATUS } from "../../sdk/wire.ts";
+import { METRIC, type Unit } from "../../src/catalogue.ts";
 import { EVENTS_RATE, MAX_AGE_MS, MAX_SKEW_MS, NAME_MAX } from "../../src/refusals.ts";
 import { Spark } from "./charts.tsx";
 import {
@@ -8,10 +9,12 @@ import {
 	api,
 	can,
 	canAddGames,
+	change,
 	dayLabel,
 	fmt,
 	focusNow,
 	type HealthReport,
+	type Portfolio,
 	principal,
 	useApi,
 	useApp,
@@ -155,17 +158,7 @@ export function GamesPage() {
 					</p>
 				</div>
 			</div>
-			<div class="games">
-				{games.map((g) => (
-					<a class="gamecard" key={g.id} href={`#/g/${g.id}/overview`}>
-						<b>{g.name}</b>
-						<Spark values={g.week} width={220} height={40} />
-						<span class="muted">
-							{fmt(g.week.at(-1) ?? 0, "count")} active today, {fmt(Math.max(...g.week), "count")} at this week’s peak
-						</span>
-					</a>
-				))}
-			</div>
+			<PortfolioTable />
 			{me && (canAddGames(principal(me)) || can(principal(me), "manage_games", demoId)) && (
 				<div class="two" style={{ marginTop: "18px" }}>
 					{canAddGames(principal(me)) && (
@@ -220,6 +213,146 @@ export function GamesPage() {
 				</p>
 			)}
 		</>
+	);
+}
+
+// What the Portfolio shows of each game: the catalogue's metric under a short heading, and whether its Total adds up.
+const PORTFOLIO_COLUMNS: { key: string; label: string; unit: Unit; total?: "dau" | "new_installs" | "sessions" }[] = [
+	{ key: "dau", label: "Daily active", unit: "count", total: "dau" },
+	{ key: "new_installs", label: "New installs", unit: "count", total: "new_installs" },
+	{ key: "d1", label: "Day 1", unit: "percent" },
+	{ key: "d7", label: "Day 7", unit: "percent" },
+	{ key: "sessions", label: "Sessions", unit: "count", total: "sessions" },
+	{ key: "revenue", label: "Revenue", unit: "money" },
+	{ key: "error_free_sessions", label: "Error-free", unit: "percent" },
+];
+
+function Figure(p: { now: number | null; before: number | null; id: string; unit: Unit; currency: string }) {
+	const moved = change(p.now, p.before, p.unit, METRIC[p.id]?.good ?? "up");
+	return (
+		<>
+			<div>{fmt(p.now, p.unit, p.currency)}</div>
+			<span class={`delta ${moved.tone}`}>
+				<i>{moved.text}</i>
+			</span>
+		</>
+	);
+}
+
+// Every game the viewer sees, side by side: the period's headline numbers against the period before, coloured by which
+// way is good news for each metric. The Total row adds counts up; revenue adds up per currency, never across them.
+// ponytail: revenue sorts by its raw number, so two currencies compare as if equal; phase 6 converts them.
+function PortfolioTable() {
+	const [days, setDays] = useState<7 | 30>(7);
+	const { data, error } = useApi<Portfolio>(`/portfolio?days=${days}`);
+	const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
+	if (error && !data)
+		return (
+			<p class="note bad" role="alert">
+				{error}
+			</p>
+		);
+	if (!data) return <p class="muted">Loading…</p>;
+	const value = (g: Portfolio["games"][number], key: string) => (key === "name" ? g.name : g.current[key]);
+	const rows = sort
+		? [...data.games].sort((a, b) => {
+				const [x, y] = [value(a, sort.key), value(b, sort.key)];
+				// A game with no figure goes last whichever way it is sorted.
+				if (x === null || x === undefined) return y === null || y === undefined ? 0 : 1;
+				if (y === null || y === undefined) return -1;
+				return (typeof x === "string" ? x.localeCompare(String(y)) : Number(x) - Number(y)) * sort.dir;
+			})
+		: data.games;
+	const head = (key: string, label: string, first: 1 | -1, cls = "") => (
+		<th class={cls} aria-sort={sort?.key === key ? (sort.dir === 1 ? "ascending" : "descending") : undefined}>
+			<button
+				type="button"
+				title={METRIC[key]?.title}
+				onClick={() => setSort((s) => ({ key, dir: s?.key === key ? (s.dir === 1 ? -1 : 1) : first }))}
+			>
+				{label}
+			</button>
+		</th>
+	);
+	return (
+		<div class="stack">
+			{/* biome-ignore lint/a11y/useSemanticElements: a fieldset brings a border and legend this one-line control does not want */}
+			<div class="seg" role="group" aria-label="Period">
+				{([7, 30] as const).map((d) => (
+					<button type="button" key={d} aria-pressed={days === d} onClick={() => setDays(d)}>
+						{d} days
+					</button>
+				))}
+			</div>
+			<div class="panel">
+				<div class="tablewrap">
+					<table class="data portfolio" aria-label="Every game">
+						<thead>
+							<tr>
+								{head("name", "Game", 1, "text")}
+								{PORTFOLIO_COLUMNS.map((c) => head(c.key, c.label, -1))}
+								<th>Last 7 days</th>
+							</tr>
+						</thead>
+						<tbody>
+							{rows.map((g) => (
+								<tr key={g.id}>
+									<td class="text">
+										<a href={`#/g/${g.id}/overview`}>{g.name}</a>
+									</td>
+									{PORTFOLIO_COLUMNS.map((c) => (
+										<td key={c.key}>
+											<Figure
+												now={g.current[c.key]}
+												before={g.previous[c.key]}
+												id={c.key}
+												unit={c.unit}
+												currency={g.currency}
+											/>
+										</td>
+									))}
+									<td>
+										<Spark values={g.week} width={110} height={28} />
+									</td>
+								</tr>
+							))}
+						</tbody>
+						<tfoot>
+							<tr>
+								<td class="text">Total</td>
+								{PORTFOLIO_COLUMNS.map((c) => (
+									<td key={c.key}>
+										{c.total ? (
+											<Figure
+												now={data.totals[c.total].current}
+												before={data.totals[c.total].previous}
+												id={c.key}
+												unit={c.unit}
+												currency="USD"
+											/>
+										) : c.key === "revenue" && data.totals.revenue.length ? (
+											data.totals.revenue.map((r) => (
+												<Figure
+													key={r.currency}
+													now={r.current}
+													before={r.previous}
+													id="revenue"
+													unit="money"
+													currency={r.currency}
+												/>
+											))
+										) : (
+											"–"
+										)}
+									</td>
+								))}
+								<td />
+							</tr>
+						</tfoot>
+					</table>
+				</div>
+			</div>
+		</div>
 	);
 }
 

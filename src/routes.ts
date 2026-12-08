@@ -166,6 +166,16 @@ export const ROUTES: Route[] = [
 	{ method: "GET", path: "/me", need: "read", summary: "Read the signed-in account.", handler: (c) => api.me(c) },
 	{ method: "GET", path: "/games", need: "read", summary: "List visible games.", handler: (c) => api.games(c) },
 	{
+		method: "GET",
+		path: "/portfolio",
+		query: {
+			days: "7 (the default) or 30: the period to total, set against the one before it. Anything else answers 400.",
+		},
+		need: "read",
+		summary: "Read every visible game's headline numbers side by side.",
+		handler: (c) => api.portfolio(c),
+	},
+	{
 		method: "POST",
 		path: "/games",
 		body: {

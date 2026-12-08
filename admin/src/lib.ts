@@ -183,6 +183,25 @@ export function fmt(
 	}
 }
 
+/** How a figure moved since the period before, for a table cell: what to write, and "good" or "bad" by which way the
+ *  metric's news is good ("" when flat or unknown). Rates move in points, everything else in percent; with no earlier
+ *  value (or none to divide by) it is a dash, never an infinite or NaN change. */
+export function change(
+	now: number | null,
+	before: number | null,
+	unit: Unit,
+	good: "up" | "down",
+): { text: string; tone: "good" | "bad" | "" } {
+	if (now === null || before === null || (!before && unit !== "percent")) return { text: "–", tone: "" };
+	const diff = unit === "percent" ? now - before : ((now - before) / before) * 100;
+	if (Math.abs(diff) < 0.5) return { text: "no change", tone: "" };
+	const shown = Math.round(Math.abs(diff) * 10) / 10;
+	return {
+		text: `${diff > 0 ? "+" : "-"}${shown}${unit === "percent" ? " pts" : "%"}`,
+		tone: diff > 0 === (good === "up") ? "good" : "bad",
+	};
+}
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export const dayLabel = (d: string) => `${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}`;
 /** A chart's bucket on its axis: a day ("Dec 3"), or a UTC hour ("05:00", with the day at midnight). */
@@ -277,6 +296,21 @@ export type HealthReport = {
 	}[];
 };
 export type GameListItem = { id: string; name: string; created_at: number; week: number[] };
+/** GET /portfolio: one row a game, with the figures of the period and of the one before it. */
+export type Portfolio = {
+	days: 7 | 30;
+	games: {
+		id: string;
+		name: string;
+		currency: string;
+		current: Record<string, number | null>;
+		previous: Record<string, number | null>;
+		week: number[];
+	}[];
+	totals: Record<"dau" | "new_installs" | "sessions", { current: number; previous: number }> & {
+		revenue: { currency: string; current: number; previous: number }[];
+	};
+};
 export type Filters = {
 	days: number;
 	from?: string;

@@ -27,6 +27,7 @@ export type ReelEvent = {
 export type DemoIndex = {
 	generated: string; // the day the files were made; dates in them are moved forward from it
 	games: unknown; // GET /games
+	portfolio: Record<"7" | "30", unknown>; // GET /portfolio?days=7 and ?days=30, by days
 	game: { id: string }; // GET /games/<id>
 	health: unknown; // GET /games/<id>/health
 	segments: { segments: { id: string; name: string }[] }; // GET /games/<id>/segments
@@ -150,6 +151,11 @@ export async function demoApi<T>(path: string, method = "GET"): Promise<T> {
 	const [route, search = ""] = path.split("?");
 	const game = `/games/${index.game.id}`;
 	if (route === "/games") return moved(index.games, shift) as T;
+	if (route === "/portfolio") {
+		const days = new URLSearchParams(search).get("days") ?? "7";
+		if (days !== "7" && days !== "30") throw new Error("The demo has no data for this view.");
+		return moved(index.portfolio[days], shift) as T;
+	}
 	if (route === game) return moved(index.game, shift) as T;
 	if (route === `${game}/health`) return moved(index.health, shift) as T;
 	if (route === `${game}/dashboards`) return { dashboards: [] } as T;

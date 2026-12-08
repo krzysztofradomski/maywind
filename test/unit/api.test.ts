@@ -1506,3 +1506,78 @@ test("a template saved in game A creates the same layout in game B", async () =>
 	).results.map((a) => a.action);
 	assert.deepEqual(audited, ["template.save", "template.save", "template.delete"]);
 });
+
+test("portfolio lists only games the viewer sees, with current and previous figures", async () => {
+	const t1 = Date.now(),
+		t0 = Math.max(t1 - 4000, t1 - (t1 % 86400000)); // both today (UTC)
+	const money = async (name: string, currency: string, value: number) => {
+		const { id, key } = (await api<Created>("/games", { method: "POST", body: { name } })).body;
+		await post(
+			batch({
+				key,
+				install: `install-${id}`,
+				session: `session-${id}`,
+				events: [
+					{ type: "session_start", ts: t0 },
+					{ type: "business", name: "pack", value, currency, ts: t0 },
+				],
+			}),
+		);
+		return id;
+	};
+	const usd = await money("Portfolio USD", "USD", 2.5);
+	const eur = await money("Portfolio EUR", "EUR", 4);
+	type Figures = Record<string, number | null>;
+	type Portfolio = {
+		days: number;
+		games: { id: string; name: string; currency: string; current: Figures; previous: Figures; week: number[] }[];
+		totals: {
+			dau: { current: number; previous: number };
+			new_installs: { current: number; previous: number };
+			sessions: { current: number; previous: number };
+			revenue: { currency: string; current: number; previous: number }[];
+		};
+	};
+	const all = await api<Portfolio>("/portfolio?days=30");
+	assert.equal(all.status, 200);
+	assert.equal(all.body.days, 30);
+	const row = (id: string) => all.body.games.find((g) => g.id === id);
+	assert.deepEqual(
+		[row(usd)?.currency, row(usd)?.current.revenue, row(usd)?.previous.revenue, row(usd)?.week.length],
+		["USD", 2.5, 0, 7],
+	);
+	assert.equal(row(eur)?.current.revenue, 4);
+	// Each currency is its own total: 2.5 USD and 4 EUR are never added together.
+	const by = Object.fromEntries(all.body.totals.revenue.map((r) => [r.currency, r.current]));
+	assert.deepEqual([by.USD, by.EUR], [2.5, 4]);
+	for (const key of ["dau", "new_installs", "d1", "d7", "sessions", "revenue", "error_free_sessions"])
+		assert.ok(key in (row(usd)?.current ?? {}) && key in (row(usd)?.previous ?? {}), key);
+	assert.equal(
+		all.body.totals.sessions.current,
+		all.body.games.reduce((n, g) => n + (g.current.sessions ?? 0), 0),
+	);
+	assert.equal((await api<Portfolio>("/portfolio")).body.days, 7, "a week unless asked");
+
+	// A viewer limited to one game sees that game only.
+	const token = "mw_pf_viewer_secret";
+	await env.DB.prepare(
+		"INSERT INTO api_tokens (id, hash, name, role, games, write, created_at) VALUES ('pf_viewer', ?, 'v', 'viewer', ?, 0, 0)",
+	)
+		.bind(await hashOf(token), JSON.stringify([usd]))
+		.run();
+	const mine = await api<Portfolio>("/portfolio", { token });
+	assert.deepEqual(
+		mine.body.games.map((g) => g.id),
+		[usd],
+	);
+	assert.deepEqual(
+		mine.body.totals.revenue.map((r) => r.currency),
+		["USD"],
+	);
+
+	// Only a week or a month: anything else is the caller's mistake, never a 500.
+	for (const days of ["14", "0", "-7", "abc", "7.5", "", "7&days=30"])
+		assert.equal((await api(`/portfolio?days=${days}`)).status, 400, days);
+	await api(`/games/${usd}`, { method: "DELETE", body: { confirm: "Portfolio USD" } });
+	await api(`/games/${eur}`, { method: "DELETE", body: { confirm: "Portfolio EUR" } });
+});

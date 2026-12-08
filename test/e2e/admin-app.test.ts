@@ -403,8 +403,8 @@ test("an owner invites an editor limited to one game, who signs in and sees only
 	await type("Password", password);
 	await click("Set password");
 	await until(() => location.hash === "#/" && $(".shell"), "signed in at the games list");
-	await until(() => $$(".gamecard").length === 1, "only the allowed game");
-	assert.match(text($(".gamecard")), /Paper Kites/);
+	await until(() => $$(".portfolio tbody tr").length === 1, "only the allowed game");
+	assert.match(text($(".portfolio tbody tr")), /Paper Kites/);
 	assert.ok(!text().includes("Private game"));
 	assert.match(text($(".account")), /Limited editor.*editor/);
 });
@@ -539,7 +539,7 @@ test("the audit page names a member, and the Actor select filters by them", asyn
 test("an admin limited to one game is not offered a new game", async () => {
 	const limited = await member("admin", ["demo"]);
 	await open("#/", { as: limited.cookie });
-	await until(() => $$(".gamecard").length === 1, "the one game");
+	await until(() => $$(".portfolio tbody tr").length === 1, "the one game");
 	assert.ok(!text().includes("Add a game"));
 	assert.equal(control("Add game"), undefined);
 });
@@ -615,8 +615,8 @@ test("Load more fetches the next page of the audit log", async () => {
 
 test("adding a game opens its setup page with its key; a test event from there is received", async () => {
 	await open("#/");
-	await until(() => /Paper Kites/.test(text($(".games"))), "the demo game's card");
-	assert.match(text($(".gamecard")), /active today, .* at this week’s peak/);
+	await until(() => /Paper Kites/.test(text($(".portfolio"))), "the demo game's row");
+	assert.ok($(".portfolio tbody svg"), "each row carries the week's sparkline");
 	await type("Game name", "Kite Runner");
 	await click("Add game");
 	await until(() => /^#\/g\/p_[0-9a-f]+\/setup$/.test(location.hash), "the setup page");
@@ -638,6 +638,30 @@ test("adding a game opens its setup page with its key; a test event from there i
 	await click("Send a test event from here");
 	await until(() => /Sent\. It shows up on the Live page/.test(text()), "the confirmation");
 	await until(() => /Receiving events from 1 installs/.test(text()), "the page to notice the first event");
+});
+
+test("sort the portfolio by revenue", async () => {
+	const names = ["Sort Low", "Sort High"];
+	for (const [i, name] of names.entries()) {
+		const { key } = await server<Created>("/api/games", { method: "POST", body: { name } });
+		await ingest(key, `install-sort-${i}`, [
+			{ type: "session_start" },
+			{ type: "business", name: "pack", value: i ? 9 : 1, currency: "USD" },
+		]);
+	}
+	await open("#/");
+	const order = () => $$(".portfolio tbody tr").map((r) => text($("a", r)));
+	await until(() => names.every((n) => order().includes(n)), "both games' rows");
+	await click("Revenue");
+	await until(() => $(".portfolio th[aria-sort=descending]"), "revenue sorted high to low");
+	assert.ok(order().indexOf("Sort High") < order().indexOf("Sort Low"));
+	await click("Revenue");
+	await until(() => $(".portfolio th[aria-sort=ascending]"), "revenue sorted low to high");
+	assert.ok(order().indexOf("Sort Low") < order().indexOf("Sort High"));
+	// The totals add each currency by itself, and the period can change.
+	assert.match(text($(".portfolio tfoot")), /Total/);
+	await click("30 days");
+	await until(() => lastRequest("/api/portfolio") === "GET /api/portfolio?days=30", "the month's figures");
 });
 
 test("the setup page's test event works when games send to another address than the admin's", async () => {
