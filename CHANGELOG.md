@@ -1,0 +1,225 @@
+# Changelog
+
+What changed in Maywind, newest first, a month at a time.
+
+Until December 2026 this list is the project's commit history. From then on it is kept by hand: each change someone
+running Maywind or sending it events would notice gets a line under its month when it lands.
+
+## December 2026
+
+- Docs generated from the code: the metrics, the REST API, the event format and the SDKs, with search, `llms.txt`
+  and a Markdown copy of every page
+- Site builder: Markdown pages, shared layout, navigation, link checker
+- Site facts; licence FSL-1.1-MIT
+- The agent's bare page addresses become links, and a lost answer stops waiting after 2 minutes
+- Agent eval rerun after the fix wave: the default scores 9 of 10 again
+- The audit rule names the agent's chat as a POST that changes nothing
+- Docs: the reservation in 0015's comment, the model table by neurons, and the agent's page after the fixes
+- A proposal made on a config that has changed since says so, and Apply is off
+- A give-back that fails is logged, and the chat's own error is still the answer
+- Local dev without Workers AI says to start it with pnpm run dev -- --ai
+- The agent reads a reply's text in parts and its tokens by either name, and tells the model when its arguments aren't JSON
+- The agent's prompt says its earlier answers may quote game text too
+- A rule in a proposal's diff is labelled by its name and id
+- An answer links only to this game's pages; any other link is text
+- Eval: tool numbers come from values and text, not the digits of dates or keys; units are checked; a proposal grounds only what the model didn't set
+- A chat that fails partway keeps the tokens it spent, given back with its message in one batch
+- A member's API tokens spend the member's daily agent messages
+- The agent takes up to 200 turns and the admin sends only the last 8
+- A tool result fits the model's 6,000 characters as whole JSON: strings clipped, the summary first, long lists halved with a note
+- A proposal that reorders the rules shows the new order as its own row
+- Document the agent
+- A proposal's diff compares own keys only and shows every value whole
+- Admin: chat with the agent; Ask about this on findings and charts
+- Settings: AI budget and model
+- Agent eval; default model chosen by it
+- The agent's daily budget is reserved before the model runs, so parallel chats can't pass it
+- The agent: answers from the metric engine, proposes changes, never makes them
+- pnpm run dev needs no Cloudflare login; --ai connects Workers AI
+- Workers AI binding, optional and detected
+- Move MCP tools into a module the agent can share
+- The experiments list judges its tests in one batch, with one read of the conversion
+- The Settings Data card points to each game's Setup page for how long events are kept
+- A day whose export failed is finished by the next day's run, up to 7 days back
+- An experiment's revenue converts with a reporting currency, and counts the main one without
+- plans test: find the rates statement in its new shape
+- The export's last-run record counts every game's files and names the failed game
+- doc/data.md: an install's version is the one first seen; gzip in the BigQuery external table
+- MCP get\_metric says which currency money is in, and whether it was converted
+- A period before the first stored rate converts at the earliest one
+- The ECB's rates are given up on after 10 seconds
+- An export prefix refuses ".", ".." and empty parts
+- An S3 error code that names an object's own property gets no fix
+- The admin's download asks for 2,000 events a request
+- A download's paging ends at its range's last event, not the game's
+- Document exports, retention and warehouse recipes
+- Revenue in one reporting currency, from the ECB's daily rates
+- Retention period per game; erase one install on request; installId() in every SDK
+- Daily export to your own R2, S3 or GCS bucket
+- Raw events API and download as CSV or NDJSON
+- The share-limit test bursts in parallel with a made-up token, and the status batch test seeds a beat an hour, so neither depends on the machine's speed
+- Share links allow 300 requests a minute per address, so viewers behind one office address aren't cut off
+- Share-link requests are limited to 60 a minute per address
+- The status probe writes the key store at most once an hour
+- A game has at most 5 alerts checked every 5 minutes
+- Hot paths gain the job runner, notify and status; celld's scheduler calls on the 5-minute boundary
+- Webhooks: ports 443 and 8443 only, a signed timestamp, targets up to 2000 characters
+- An alert that got better while muted says Back to normal after the mute
+- Alerts check their maker when they run, as reports do
+- Alerts and reports claim before they send: a failed record never sends twice
+- A daily alert reminds at its first check of each new daily period
+- Status and alerts-fast start first on every tick; the rotation covers the other jobs
+- Status page reads one row per component and day, kept a minute at the edge; no per-tick statement scans a growing table
+- Document alerts, reports, email and the status page
+- Daily housekeeping keeps deployment tables small
+- Intake looks up only game keys (pk\_), never a live config or the status probe kept in the same namespace
+- Status page: a heartbeat every 5 minutes, 90 days of uptime, incident notes
+- Scheduled reports by email, Slack, Discord or webhook
+- Alerts: thresholds, changes, anomalies, quiet games, new and regressed errors, experiment verdicts
+- Tests use template literals, so lint reports nothing
+- celld: block the nodes' outbound traffic to private ranges, since a webhook's name can resolve to one
+- Channels and Settings: email when Email Service is there, Slack, Discord and signed webhooks always
+- Job runner: one cron trigger, or POST /api/jobs/run where there is no cron
+- The stack test counts eight MCP tools, get\_experiment included
+- Hot paths: src/resolve.ts, which decides what every GET /v1/c serves
+- A running test counts day 1 and day 7 only once the install's day is over
+- The experiments list judges running tests and the 20 most recently stopped
+- Rollouts write KV once after one D1 batch, the review heals a stale live config, and an auto rollout keeps the test's audience
+- An experiment's goal and variants are fixed once it starts
+- Verdict: guardrails checked on the winner named; early calls only on a variant's own p \< 0.001; averages shown as numbers
+- MCP: get\_experiment; config rules over MCP; docs
+- The config preview names a rule that has no name yet
+- Admin: config rules with preview; experiments with a plan and a verdict
+- Experiments can stop or roll out on their own when the answer is clear
+- Roll out an experiment's winner to everyone or a share of players
+- Experiments explain themselves: sample size, days left, verdict and next step
+- Experiments for an audience and a share of traffic
+- Config still answers with the base values when segment membership can't be read
+- Target config and experiments at saved segments, refreshed daily
+- Config rules: values for an audience or a percentage of installs, resolved per request
+- Carried fixes: first\_version from all versions, stage suggestions, and tests for C1, C9, C11, C16
+- The upgrade test reads what phase 3 added over an old database
+- README says distribution, describes the Portfolio's Daily active, and states the licence as chosen
+- Share and template edges: expired links unlisted, one-statement create, 404 on a missing template
+- AGENTS.md names every module that reads admin tables, and templates as deployment-wide
+- errors.ts gets its own unit test file; the README lists the phase's new modules
+- Hourly charts stop at the current hour today
+- A saved widget's dim, title and event are checked; its dim's label is read safely
+- Field names are read from a partial index of the events that carry fields
+- Listing templates needs analyse; an owner's write token may edit them
+- Segment rules look back 365 days at most and group by +install\_id
+- An impossible calendar day answers 400 instead of a 500 or another day
+- The Portfolio asks each game's row on its own, within D1's 50 queries per request
+- The field picker test uses a game without fields, now that the demo game sends them
+- Document segments, funnels, Explore and errors
+- The demo shows errors, a funnel, a segment and the portfolio
+- Dashboard panels stay open when clicked before the page has settled
+- Portfolio: every game's headline numbers on one screen
+- Dashboard templates for every game, and read-only share links
+- Share links: created only when signed in, and only while their creator still has access
+- Dashboard templates for every game, and read-only share links
+- Boot time and memory on the Performance dashboard
+- Errors: regressions found from every version and past every filter
+- Errors page: grouped errors with stacks, versions and a status that notices regressions
+- Explore: links can't break the page; deleted funnels say so
+- Explore: ask any metric any question, then keep it on a dashboard
+- Field breakdowns rank by the metric's own total; Field picker tested
+- Field breakdowns pick their 7 largest values in SQL
+- Break any event metric down by one of its fields
+- Feature matrix: how widely and how often each custom event is used
+- Distributions: whole-number bins for counts, and the game's currency in tables
+- Distributions: how session length, spend and attempts spread across installs
+- Hourly table rows: template literal
+- Hourly charts for ranges up to 14 days
+- Economy table keeps each in-game currency apart (GROUP BY position, not ev's own currency column)
+- Retention cohorts group by day offset, not the events' sequence number n
+- Retention from any start event to any return event
+- Funnels: later steps bounded to the period, first-occurrence windows stated
+- Funnels: the median's row cap counts every group
+- Custom funnels from any sequence of events, with a time window
+- Fingerprint speed test takes the best of three rounds, so a busy suite can't fail it
+- Segments: compare mode only on single-line charts, and tests that see the chart
+- Saved segments, behavioural cohorts and segment comparison
+- A read-only API token can't revoke tokens
+- Segments: within D1's parameter limit, computed once per query, typed field comparisons
+- Segments: a compiled install filter every metric respects
+- README: non-ASCII scheme letters are outside URL redaction too
+- URLs joined or nested without whitespace are redacted one by one in every SDK; the README lists what URL redaction does not cover
+- One deterministic URL rule in every SDK: ambiguous credentials or queries become scheme://redacted, so no shape keeps a secret
+- Path-less URLs can't smuggle a token past redaction; URLs run to whitespace; the Godot runner fails on script and parse errors
+- URL credentials are removed before the query in every SDK; Swift redaction is fast again; small parity and privacy fixes
+- Phase 2 review fixes: batches stay under the browser keepalive limit and beacons never lose events; bounded saved queue; redaction of spaced home folders and URL credentials; legacy cap back to 64 KiB; a real upgrade test
+- Document event fields, error capture, sequence numbers and integration health
+- Charts stay visible, dimmed, while a filter change loads; only a game change clears them
+- Worker-only refusal constants leave the wire file, so the SDK stops shipping them
+- Health writes are bounded and indexed, samples are cleaned, every refusal has a fix; the sign-in limiter test waits out minute boundaries
+- Setup shows integration health: what arrived, what was refused and why, the last events
+- Fix the flaky admin tests at their causes, including a blank-page race on the public demo; tighten key-in-URL tests and docs
+- Config requests say who is asking; event posts carry the key so the Worker limits before reading the body
+- Godot samples memory only where it's real; gates and boot resets are tested; Rust reads memory outside its lock; Options::new
+- playable() measures boot time; native SDKs report memory
+- Batches say which SDK and version sent them
+- Event numbers count within a session, so two windows or processes never collide and nothing is written per event
+- Each event carries the install's counter, so a retried batch is stored once
+- Swift cuts URL queries by scalar; a message too long to clean keeps its event
+- Trait impls and stripped frames fingerprint correctly; redaction drops split tokens and runs in linear time in every SDK
+- Real Rust backtraces trim and fingerprint correctly; redaction is bounded and agrees across SDKs; Swift captures nothing after opt-out
+- Fingerprints group the same bug across builds and players; stacks lose URL secrets and home folders; the fingerprint scan is bounded
+- Errors carry their stack and a fingerprint; the web SDK reports uncaught errors itself; native SDKs can capture panics and exceptions
+- Every SDK cleans field text like the reference before cutting, Swift cuts by scalars, and empty fields are left out everywhere
+- Swift README: the SDK cuts field text before queueing
+- Field text is cut to 100 characters in every SDK and the body cap fits any valid batch; the SDK copies fields when queueing
+- Event fields: up to 16 named values on any event, in every SDK
+- Phase 1 review fixes: only members mint tokens; owners have every game; upgrade tests; audit names what was created; stored hash cost and NFC
+- Docs: the demo also serves the OpenAPI document; name the token guard; say exactly what tokens can do
+- Document accounts, tokens, the audit log and the REST API
+- Audit shows names; the admin only offers what your role can do; one /me per load; invite page leaves no history
+- Admin: sign in by email, Team, Tokens and Audit pages; navigation follows your role
+- OpenAPI: the server is the origin, so paths resolve once; public routes list the errors they can give
+- OpenAPI document generated from the route table
+- Audit details stay under 2 KB whatever is sent; reading the response can't fail a write; replays aren't logged
+- Audit log: who changed what, from the admin, the API and MCP
+- Members are managed while signed in, never by API tokens; a link needs its issuer to still manage the team
+- Links expire when access changes or their issuer no longer covers the member; tokens can't issue reset links
+- Every change to a member's role or games is checked against the caller's access; scoped admins see only members they contain
+- Members can only give or change access they have; tokens follow their owner's current access; links supersede each other
+- Team and token routes: invites, reset links, scoped API tokens
+- Origin checks compare hosts again; celld dev migrations need the admin token; public routes get their own context; a stricter permission matrix
+- Only members who see every game can add games; the demo needs access to it; set\_up\_game never reveals a hidden game
+- One route table: each route names the action it needs; every role tested on every route
+- Admin tokens starting with mw\_ still work; disabled users' tokens stop; only the admin token has full access until roles are checked
+- Sign in with an email and password; API tokens; sessions end when a user changes
+- The read guard refuses the deployment-wide account tables too
+- Accounts: users, invites, API tokens and audit tables; password hashing; role matrix
+- Plan: go past GameAnalytics, phase by phase
+- Fix the flaky demo recording test: time live players from one moment
+- Rate limiter: drop the oldest count when full; count IPv6 callers by /64
+- Document each SDK in a README beside it
+- Test every SDK on pull requests, Apple platforms included
+- Add Rust, Swift, Godot and C++ SDKs, held to the TS SDK's contract
+- Bound the celld rate limiter: count only real game keys, cap each limit
+- Run on celld: self-hosted Workers on your own machines
+- Feed the public demo from canned data; it no longer reads the database
+- Add a public demo: anyone can look at the demo game, read only
+- Swap the overview hero's ribbons for streaks like the landing page's
+- Fly ribbons in the overview hero; land section links on their headings; widen the tuning section
+- Let a deployment make its demo game read only; fix the test event button
+- Add the hosted environment that app.maywind.app is deployed from
+- Check tests and scripts in strict mode, with no `any`
+- Make everything TypeScript: tests, scripts and the pages' scripts
+- Split unit and e2e tests, enforce hot-path coverage, widen the checks
+- Build the admin app and the landing script with Vite
+- Add Biome, oxlint and knip; format the code and fix what they found
+- Test every surface, move to pnpm, add a pipeline and performance metrics
+- Close the gaps a full review found; test the SDK
+- Fix what the Codex review found
+- Fix what the adversarial review found in the refactors
+- Add a glossary; document the game store, metric engine and wire format
+- One description of the wire format, shared by the SDK and the Worker
+- Scoped queries take values by name
+- Overview headlines come from the metric runners
+- Project store owns appending events and erasing a game
+- MCP tools read from the metric engine; remove report.ts
+- Trim the landing page, limit sign-in tries, expire sessions
+- Add the studio: admin app, 47 metrics, remote config and A/B tests
+- Turn Maywind into self-hostable game analytics

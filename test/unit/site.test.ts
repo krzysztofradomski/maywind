@@ -9,7 +9,29 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { type HTMLElement as PageElement, Window } from "happy-dom";
-import { buildSite, checkLinks, navigation, type Page, readPage, render, zip } from "../../scripts/site.ts";
+import {
+	buildSite,
+	checkLinks,
+	metricsPage,
+	navigation,
+	type Page,
+	readPage,
+	render,
+	zip,
+} from "../../scripts/site.ts";
+import {
+	EVENT_TYPES,
+	MAX_DETAIL,
+	MAX_EVENTS,
+	MAX_FIELD_TEXT,
+	MAX_FIELDS,
+	MAX_MESSAGE,
+	MAX_QUEUE,
+	problem,
+	STATUS,
+} from "../../sdk/wire.ts";
+import { GROUPS, METRICS } from "../../src/catalogue.ts";
+import { ROUTES } from "../../src/routes.ts";
 
 // The build has run before the tests (pnpm test builds first); this builds the site again for its result.
 const result = await buildSite();
@@ -43,6 +65,10 @@ const text = (h: string) =>
 		.replace(/<[^>]+>/g, " ")
 		.replace(/&nbsp;/g, " ")
 		.replace(/&#39;|&apos;/g, "'")
+		.replace(/&quot;/g, '"')
+		.replace(/&lt;/g, "<")
+		.replace(/&gt;/g, ">")
+		.replace(/&amp;/g, "&")
 		.replace(/\s+/g, " ");
 
 test("every page has one h1, a title, a description of at most 160 characters, a canonical address and OG tags", async () => {
@@ -287,6 +313,141 @@ test("the site script sets the theme, opens the menu, adds copy buttons and sear
 		["/docs/funnels/"],
 	);
 	await w.happyDOM.close();
+});
+
+// --- Docs generated from the code: they follow the catalogue, the route table, the wire format and the SDK READMEs
+
+/** A heading's part of a page: from the element with this id up to the next heading as high or higher. */
+const part = (h: string, id: string) => {
+	const at = h.indexOf(` id="${id}"`);
+	if (at < 0) return "";
+	const level = Number(h[h.lastIndexOf("<h", at) + 2]);
+	const end = h.slice(at).search(new RegExp(`<h[1-${level}][ >]`));
+	return end < 0 ? h.slice(at) : h.slice(at, at + end);
+};
+/** Each heading's text (without its # link) and the part of the page under it. */
+const headed = (h: string) =>
+	new Map(
+		Array.from(h.matchAll(/<h[2-4] id="([^"]+)">([\s\S]*?)<\/h[2-4]>/g), (m) => [
+			text(m[2].replace(/<a class="anchor"[\s\S]*?<\/a>/, "")).trim(),
+			part(h, m[1]),
+		]),
+	);
+
+test("every catalogue metric has an entry in docs/metrics", () => {
+	const h = pages.get("/docs/metrics/") ?? "";
+	for (const m of METRICS) {
+		const entry = part(h, m.id);
+		assert.ok(entry, `${m.id} has an entry, at /docs/metrics/#${m.id}`);
+		const t = text(entry);
+		assert.ok(t.includes(m.title), `${m.id}: its title`);
+		assert.ok(t.includes(m.about.slice(0, 40)), `${m.id}: what it is`);
+		assert.ok(t.includes(m.unit), `${m.id}: its unit`);
+		for (const d of m.dims ?? []) assert.ok(t.includes(d), `${m.id}: breaks down by ${d}`);
+		if (m.good) assert.ok(t.includes(m.good === "up" ? "Higher is better" : "Lower is better"), `${m.id}: good`);
+		assert.match(entry, /get_metric/, `${m.id}: its MCP tool`);
+	}
+	for (const g of GROUPS) assert.ok(headed(h).has(g), `a section for ${g}`);
+	// A metric added to the catalogue is in the next build, with no hand edit.
+	const added = metricsPage([...METRICS, { ...METRICS[0], id: "brand_new", title: "A brand new metric" }]);
+	assert.match(added.body, /### A brand new metric \{#brand_new\}/);
+});
+
+test("every route is in docs/api with its role", () => {
+	const h = pages.get("/docs/api/") ?? "";
+	const entries = headed(h);
+	for (const r of ROUTES) {
+		const name = `${r.method} /api${r.path.replace(/:(\w+)/g, "{$1}")}`;
+		const entry = entries.get(name);
+		assert.ok(entry, `${name} is documented`);
+		assert.ok(text(entry).includes(r.summary.slice(0, 40)), `${name}: its summary`);
+		assert.match(entry, new RegExp(`Role: <code>${r.need}</code>`), `${name}: needs ${r.need}`);
+		assert.match(entry, /<code class="language-sh">curl /, `${name}: a curl example`);
+		if (r.need !== "public") assert.match(entry, /Authorization: Bearer \$MAYWIND_TOKEN/, `${name}: with a token`);
+		for (const q of Object.keys(r.query ?? {})) assert.ok(text(entry).includes(q), `${name}: parameter ${q}`);
+	}
+});
+
+test("the events reference follows sdk/wire.ts: types, statuses, limits and every refusal", () => {
+	const t = text(pages.get("/docs/events/") ?? "");
+	for (const type of EVENT_TYPES) assert.ok(t.includes(type), type);
+	for (const s of Object.values(STATUS).flat()) assert.ok(t.includes(s), s);
+	for (const n of [MAX_EVENTS, MAX_FIELDS, MAX_FIELD_TEXT, MAX_MESSAGE, MAX_DETAIL, MAX_QUEUE])
+		assert.ok(t.includes(String(n)), `the limit ${n}`);
+	const contract: { problem: { event: Record<string, unknown> }[] } = JSON.parse(
+		readFileSync("sdk/contract.json", "utf8"),
+	);
+	const reasons = new Set(contract.problem.map((c) => problem(c.event)).filter((r) => r !== null));
+	assert.ok(reasons.size >= 10);
+	for (const r of reasons) assert.ok(t.includes(r), `the refusal "${r}" is explained`);
+});
+
+test("each SDK's README is a docs page, with its links pointing at the docs or the repository", () => {
+	for (const [name, file] of [
+		["ts", "sdk/README.md"],
+		["rust", "sdk/rust/README.md"],
+		["swift", "sdk/swift/README.md"],
+		["godot", "sdk/godot/addons/maywind/README.md"],
+		["cpp", "sdk/cpp/README.md"],
+	]) {
+		const h = pages.get(`/docs/sdks/${name}/`);
+		assert.ok(h, `/docs/sdks/${name}/`);
+		const md = readFileSync(file, "utf8");
+		for (const [, heading] of md.matchAll(/^#{2,3} (.+)$/gm))
+			assert.ok(headed(h).has(heading.replace(/`/g, "")), `${name}: ${heading}`);
+		assert.doesNotMatch(h, /href="[^":#]*README\.md/, `${name}: no link to a README file`);
+	}
+	assert.match(pages.get("/docs/sdks/") ?? "", /href="\/docs\/sdks\/rust\/"/, "the SDKs' index lists them");
+});
+
+test("the changelog page is CHANGELOG.md, grouped by month", () => {
+	const md = readFileSync("CHANGELOG.md", "utf8");
+	const months = [...md.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
+	assert.ok(months.length >= 1 && months.every((m) => /^[A-Z][a-z]+ \d{4}$/.test(m)), "headed by month");
+	const h = pages.get("/changelog/") ?? "";
+	for (const m of months) assert.ok(headed(h).has(m), m);
+	assert.match(readFileSync("AGENTS.md", "utf8"), /CHANGELOG\.md/, "the rule to keep it by hand");
+});
+
+test("llms.txt links every docs page's .md copy", () => {
+	const llms = readFileSync("site/llms.txt", "utf8");
+	const full = readFileSync("site/llms-full.txt", "utf8");
+	assert.match(llms, /^# Maywind\n\n> /, "a title and a summary, as llmstxt.org lays it out");
+	const docs = [...pages.keys()].filter((p) => p.startsWith("/docs/"));
+	assert.ok(docs.length >= 8);
+	for (const path of docs) {
+		const md = `${path.slice(0, -1)}.md`;
+		assert.ok(llms.includes(`](https://maywind.app${md}): `), `${md} is listed with a summary`);
+		const copy = readFileSync(`site${md}`, "utf8");
+		assert.match(copy, /^# .+\n\n> .+/, `${md} starts with its title and description`);
+		assert.match(pages.get(path) ?? "", new RegExp(`<link rel="alternate" type="text/markdown" href="${md}">`));
+		assert.ok(full.includes(copy.trim()), `${md} is in llms-full.txt`);
+	}
+	for (const m of METRICS.slice(0, 5)) assert.ok(full.includes(m.title), "the generated docs are in it");
+});
+
+test("sitemap lists every built page", () => {
+	const sitemap = readFileSync("site/sitemap.xml", "utf8");
+	const locs = Array.from(sitemap.matchAll(/<loc>([^<]+)<\/loc>/g), (m) => m[1]).sort();
+	assert.deepEqual(locs, [...pages.keys()].map((p) => `https://maywind.app${p}`).sort());
+	assert.match(readFileSync("site/robots.txt", "utf8"), /^Sitemap: https:\/\/maywind\.app\/sitemap\.xml$/m);
+});
+
+test("search-index.json has every page, and security.txt names the contact and expires in a year", () => {
+	const index: { path: string; title: string; section: string; text: string }[] = JSON.parse(
+		readFileSync("site/search-index.json", "utf8"),
+	);
+	assert.deepEqual(index.map((e) => e.path).sort(), [...pages.keys()].filter((p) => p !== "/").sort());
+	for (const e of index) assert.ok(e.title && e.text.length > 20, e.path);
+	assert.ok(index.find((e) => e.path === "/docs/metrics/")?.text.includes(METRICS[0].title));
+
+	const security = readFileSync("site/.well-known/security.txt", "utf8");
+	assert.ok(security.split("\n").includes(`Contact: ${String(facts.contact_security)}`), "the security contact");
+	assert.match(String(facts.contact_security), /^https:\/\/github\.com\/.+\/security\/advisories\/new$/);
+	const expires = Date.parse(security.match(/^Expires: (.+)$/m)?.[1] ?? "");
+	const days = (expires - Date.now()) / 86_400_000;
+	assert.ok(days > 360 && days <= 366, `expires in ${days} days`);
+	assert.match(security, /^Canonical: https:\/\/maywind\.app\/\.well-known\/security\.txt$/m);
 });
 
 const page = () => {

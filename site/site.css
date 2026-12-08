@@ -452,6 +452,9 @@ pre {
 	font-weight: 600;
 	white-space: nowrap;
 }
+.table td:first-child {
+	min-width: 9em;
+}
 .table tr:last-child td {
 	border-bottom: 0;
 }

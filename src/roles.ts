@@ -25,7 +25,7 @@ export function seesGame(p: Principal, gameId: string): boolean {
 	return p.role === "owner" || p.games === "*" || p.games.includes(gameId);
 }
 
-const ROLES: Record<Action, readonly Role[]> = {
+export const ROLES: Record<Action, readonly Role[]> = {
 	read: ["owner", "admin", "editor", "viewer"],
 	analyse: ["owner", "admin", "editor"],
 	tune: ["owner", "admin", "editor"],

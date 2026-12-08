@@ -102,7 +102,9 @@ const rank = (entries: Entry[], query: string): Entry[] => {
 			const title = e.title.toLowerCase(),
 				text = e.text.toLowerCase();
 			if (!words.every((w) => title.includes(w) || text.includes(w))) return null;
-			return { e, score: words.filter((w) => title.includes(w)).length };
+			// A word in the title counts most; then how often the words come up, so a page about them beats a mention.
+			const often = words.reduce((n, w) => n + Math.min(20, text.split(w).length - 1), 0);
+			return { e, score: words.filter((w) => title.includes(w)).length * 100 + often };
 		})
 		.filter((r): r is { e: Entry; score: number } => r !== null)
 		.sort((a, b) => b.score - a.score)

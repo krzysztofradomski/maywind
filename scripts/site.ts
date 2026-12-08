@@ -7,9 +7,36 @@
 // gets the shared header and footer in its <!--#header--> and <!--#footer--> slots.
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join, posix, relative } from "node:path";
 import { crc32 } from "node:zlib";
 import { Marked, type MarkedToken, Parser, TextRenderer, type Token } from "marked";
+import {
+	EVENT_TYPES,
+	FLUSH_INTERVAL_MS,
+	MAX_BATCH_BYTES,
+	MAX_BODY_BYTES,
+	MAX_DETAIL,
+	MAX_EVENTS,
+	MAX_EXPERIMENTS,
+	MAX_FIELD_TEXT,
+	MAX_FIELDS,
+	MAX_MESSAGE,
+	MAX_QUEUE,
+	MAX_QUEUE_BYTES,
+	NAME,
+	NAMED,
+	NEW_SESSION_AFTER_MS,
+	PATHS,
+	PLATFORMS,
+	problem,
+	RUNTIMES,
+	STATUS,
+} from "../sdk/wire.ts";
+import { MAX_HOURLY_DAYS, METRICS, type MetricDef, SEGMENTS, type Unit } from "../src/catalogue.ts";
+import { openapi } from "../src/openapi.ts";
+import { ROLES } from "../src/roles.ts";
+import { ROUTES } from "../src/routes.ts";
+import { TOOLS } from "../src/tools.ts";
 
 export const ORIGIN = "https://maywind.app";
 const CONTENT = "content";
@@ -285,24 +312,41 @@ const children = (page: Page, pages: Page[]) =>
 
 // --- Rendering
 
+/** Whether a token is of this type. marked types a token as one of its own or a generic one (an extension's), so
+ *  its type field alone doesn't narrow it. */
+const is = <T extends MarkedToken["type"]>(t: Token, type: T): t is Extract<MarkedToken, { type: T }> =>
+	t.type === type;
+
+/** A heading's id as GitHub makes it, so a README's own #links still land: lower case, punctuation dropped, spaces
+ *  as hyphens. */
 const slug = (s: string) =>
 	s
+		.trim()
 		.toLowerCase()
-		.replace(/<[^>]+>|&[a-z]+;|&#\d+;/g, "")
-		.replace(/[^a-z0-9]+/g, "-")
-		.replace(/^-|-$/g, "") || "section";
+		.replace(/[^\p{L}\p{N}\s_-]/gu, "")
+		.replace(/\s/g, "-") || "section";
 
-/** Markdown to HTML: every heading gets an id and a link to itself, and a table scrolls sideways on a small screen. */
+/** Markdown to HTML: every heading gets an id (its own, written "## Title {#id}", or one made from its text) and a
+ *  link to itself, and a table scrolls sideways on a small screen. */
 export function markdown(src: string): string {
 	const seen = new Map<string, number>();
 	const md = new Marked({ gfm: true, async: false });
 	md.use({
 		renderer: {
-			heading({ tokens, depth, text }) {
-				const base = slug(text);
-				const n = seen.get(base) ?? 0;
-				seen.set(base, n + 1);
-				const id = n ? `${base}-${n}` : base;
+			heading({ tokens, depth }) {
+				let own: string | undefined;
+				const last = tokens.at(-1);
+				const mark = last && is(last, "text") ? last.text.match(/\s*\{#([\w-]+)\}$/) : null;
+				if (last && is(last, "text") && mark) {
+					own = mark[1];
+					tokens = [...tokens.slice(0, -1), { ...last, text: last.text.slice(0, mark.index), tokens: undefined }];
+				}
+				let id = own ?? slug(plain(tokens));
+				if (!own) {
+					const n = seen.get(id) ?? 0;
+					seen.set(id, n + 1);
+					if (n) id = `${id}-${n}`;
+				}
 				const inner = this.parser.parseInline(tokens);
 				return `<h${depth} id="${id}">${inner} <a class="anchor" href="#${id}" aria-hidden="true" tabindex="-1">#</a></h${depth}>\n`;
 			},
@@ -313,11 +357,6 @@ export function markdown(src: string): string {
 		.replace(/<table>/g, '<div class="table"><table>')
 		.replace(/<\/table>/g, "</table></div>");
 }
-
-/** Whether a token is of this type. marked types a token as one of its own or a generic one (an extension's), so
- *  its type field alone doesn't narrow it. */
-const is = <T extends MarkedToken["type"]>(t: Token, type: T): t is Extract<MarkedToken, { type: T }> =>
-	t.type === type;
 
 /** Plain text of Markdown tokens, for search engines' data and the search index. */
 const plain = (tokens: Token[]) => new Parser().parseInline(tokens, new TextRenderer());
@@ -376,13 +415,26 @@ function check(page: Page) {
 	}
 }
 
+/** A page's body with the facts written in and its list of pages ({{pages}}) filled. */
+const resolve = (page: Page, nav: Nav, facts: Record<string, unknown>) =>
+	withFacts(page.body, facts, page.path).replace("{{pages}}", () => children(page, nav.pages));
+
+/** Where a page's Markdown copy is served: /docs/metrics/ has /docs/metrics.md. */
+const mdPath = (path: string) => (path === "/" ? "/index.md" : `${path.slice(0, -1)}.md`);
+
+/** A page as Markdown, for AI assistants and llms.txt: its title, its description, then its body. */
+function markdownCopy(page: Page, nav: Nav, facts: Record<string, unknown>): string {
+	const body = resolve(page, nav, facts).replace(/ \{#[\w-]+\}$/gm, "");
+	return `# ${withFacts(page.title, facts, page.path)}\n\n> ${withFacts(page.description, facts, page.path)}\n\n${body.trim()}\n`;
+}
+
 export function render(page: Page, layout: string, nav: Nav, facts: Record<string, unknown>): string {
 	check(page);
 	const title = withFacts(page.title, facts, page.path);
 	const description = withFacts(page.description, facts, page.path);
 	if (description.length > 160)
 		throw new Error(`${page.path}: the description is ${description.length} characters; keep it to 160`);
-	const body = withFacts(page.body, facts, page.path).replace("{{pages}}", () => children(page, nav.pages));
+	const body = resolve(page, nav, facts);
 	const draft = (page.draft || page.path.startsWith("/legal/")) && facts.legal_reviewed !== true;
 	const top = [
 		page.section ? `<p class="eyebrow">${esc(page.section)}</p>` : "",
@@ -401,7 +453,10 @@ export function render(page: Page, layout: string, nav: Nav, facts: Record<strin
 			og_title: esc(title),
 			description: esc(description),
 			url: `${ORIGIN}${page.path}`,
-			head: page.faq ? faqData(page.body) : "",
+			head: [
+				`<link rel="alternate" type="text/markdown" href="${mdPath(page.path)}">`,
+				page.faq ? faqData(body) : "",
+			].join(""),
 			kind: docs ? "docs" : "page",
 			nav: headerNav(nav, page.path),
 			sidebar: docs ? sidebar(nav, page.path) : "",
@@ -426,6 +481,362 @@ function landing(source: string, layout: string, nav: Nav, facts: Record<string,
 		out = out.replace(`<!--#${tag}-->`, () => part);
 	}
 	return out;
+}
+
+// --- Docs generated from the code, so they can't drift from it
+
+/** Text from the code inside Markdown: characters Markdown would read as markup are escaped. */
+const literal = (s: string) => s.replace(/[\\`*_[\]<>|]/g, "\\$&");
+const MAX_ON_ONE_LINE = 70;
+
+const UNITS: Record<Unit, string> = {
+	count: "a count",
+	percent: "a percentage",
+	seconds: "seconds",
+	ms: "milliseconds",
+	mb: "megabytes",
+	money: "money, in the game's reporting currency or each sale's own",
+	number: "a number",
+};
+const NEEDS = {
+	funnel: "a saved funnel (`funnel=<id>`)",
+	retention: "a start event and a return event (`start=` and `back=`)",
+	field: "the name of a numeric event field (`field=<name>`)",
+} as const;
+
+/** The metrics reference: every metric in src/catalogue.ts, by group. */
+export function metricsPage(metrics: MetricDef[] = METRICS): Page {
+	const tool = TOOLS.find((t) => t.name === "get_metric");
+	const route = ROUTES.find((r) => r.method === "GET" && r.path === "/games/:game/metrics/:metric");
+	if (!tool || !route) throw new Error("site: the metrics reference needs the get_metric tool and the metric route");
+	const groups = [...new Set(metrics.map((m) => m.group))];
+	const entry = (m: MetricDef) => {
+		const facts = [
+			`**Id:** \`${m.id}\``,
+			`**Unit:** ${m.unit} (${UNITS[m.unit]})`,
+			`**Breakdowns:** ${m.dims?.length ? m.dims.join(", ") : "none"}`,
+			m.good ? `**Good direction:** ${m.good === "up" ? "Higher is better" : "Lower is better"}` : "",
+			m.hourly ? `**By the hour:** yes, for up to ${MAX_HOURLY_DAYS} days (\`grain=hour\`)` : "",
+			m.needs ? `**Needs:** ${NEEDS[m.needs]}` : "",
+			m.event === "custom" ? "**Needs:** an event name (`event=`), exact or a prefix ending in `*`" : "",
+			m.event === "currency" ? "**Narrows to:** one currency (`event=`)" : "",
+			m.event === "text" ? "**Searches:** error messages (`event=`)" : "",
+			m.additive ? "**Adds up:** days and breakdown groups can be summed" : "",
+		].filter(Boolean);
+		return [
+			`### ${m.title} {#${m.id}}`,
+			literal(m.about),
+			facts.map((f) => `- ${f}`).join("\n"),
+			`In the [REST API](/docs/api/#${operationId(route)}): \`GET /api/games/{game}/metrics/${m.id}\`. Over MCP: the \`${tool.name}\` tool with \`metric: "${m.id}"\`.`,
+		].join("\n\n");
+	};
+	return {
+		path: "/docs/metrics/",
+		title: "Metrics reference",
+		description: `Every metric Maywind charts, ${metrics.length} of them: what each one counts, its unit and breakdowns, and how to read it from the API or MCP.`,
+		section: "Analysis",
+		order: 50,
+		body: [
+			`Maywind has ${metrics.length} metrics in ${groups.length} groups. Every chart, the Overview's headline figures, alerts and the agent read them from the same definitions, written here from the catalogue in the code. Each one can be filtered by ${SEGMENTS.join(", ")}.`,
+			...groups.flatMap((g) => [`## ${g}`, ...metrics.filter((m) => m.group === g).map(entry)]),
+		].join("\n\n"),
+	};
+}
+
+/** The OpenAPI operation id of a route, as src/openapi.ts names it. */
+const operationId = (r: { method: string; path: string }) =>
+	(`${r.method.toLowerCase()} ${r.path}`.match(/[A-Za-z0-9]+/g) ?? [])
+		.map((word, i) => (i ? word[0].toUpperCase() + word.slice(1) : word))
+		.join("");
+
+/** An object from parsed JSON, or an empty one: openapi() describes itself as plain JSON. */
+const rec = (v: unknown): Record<string, unknown> =>
+	typeof v === "object" && v !== null && !Array.isArray(v) ? Object.fromEntries(Object.entries(v)) : {};
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
+const API_ORIGIN = "https://maywind.example.com";
+
+/** Who may call a route, from the role table in src/roles.ts. */
+const who = (need: string) => {
+	if (need === "public") return "anyone, without signing in";
+	const roles = Object.entries(ROLES).find(([action]) => action === need)?.[1] ?? [];
+	return `${roles.join(", ")}${need === "read" ? "" : "; an API token needs write access"}`;
+};
+
+/** The REST API reference: every route of the OpenAPI document (src/openapi.ts, made from ROUTES), by tag. */
+function apiPage(): Page {
+	const doc = rec(openapi(API_ORIGIN));
+	const ops: { tag: string; method: string; path: string; op: Record<string, unknown> }[] = [];
+	for (const [path, methods] of Object.entries(rec(doc.paths)))
+		for (const [method, op] of Object.entries(rec(methods)))
+			ops.push({ tag: str(list(rec(op).tags)[0]), method: method.toUpperCase(), path, op: rec(op) });
+	const tags = list(doc.tags).map((t) => str(rec(t).name));
+	const cell = (s: string) => literal(s).replace(/\n/g, " ");
+	const entry = ({ method, path, op }: (typeof ops)[number]) => {
+		const role = str(op["x-maywind-role"]);
+		const audit = str(op["x-maywind-audit"]);
+		const params = list(op.parameters).map(rec);
+		const body = rec(rec(rec(rec(rec(op.requestBody).content)["application/json"]).schema).properties);
+		const url = `${API_ORIGIN}${path}`;
+		const curl = [
+			`curl${method === "GET" ? "" : ` -X ${method}`} "${url}"`,
+			role === "public" ? "" : '  -H "Authorization: Bearer $MAYWIND_TOKEN"',
+			Object.keys(body).length
+				? `  -H "content-type: application/json" \\\n  -d '${JSON.stringify(Object.fromEntries(Object.keys(body).map((k) => [k, "…"])))}'`
+				: "",
+		]
+			.filter(Boolean)
+			.join(" \\\n");
+		return [
+			`### ${method} ${path} {#${str(op.operationId)}}`,
+			literal(str(op.summary)),
+			`Role: \`${role}\` (${who(role)}).${audit ? ` Written to the audit log as \`${audit}\`.` : ""}`,
+			params.length
+				? `| Parameter | In | What it is |\n| --- | --- | --- |\n${params
+						.map((p) => `| \`${str(p.name)}\` | ${str(p.in)} | ${cell(str(p.description) || "Required.")} |`)
+						.join("\n")}`
+				: "",
+			Object.keys(body).length
+				? `| Body field | What it is |\n| --- | --- |\n${Object.entries(body)
+						.map(([name, v]) => `| \`${name}\` | ${cell(str(rec(v).description))} |`)
+						.join("\n")}`
+				: "",
+			`\`\`\`sh\n${curl}\n\`\`\``,
+		]
+			.filter(Boolean)
+			.join("\n\n");
+	};
+	return {
+		path: "/docs/api/",
+		title: "REST API reference",
+		description:
+			"Every route of the Maywind admin API: what it does, the role it needs, its parameters and a curl example.",
+		section: "REST API",
+		order: 50,
+		body: [
+			"Everything the admin does goes through this API, and so can your scripts. Send an API token (made on the admin's **Tokens** page; it starts with `mw_`) or the admin token as `Authorization: Bearer …`; the admin itself uses its session cookie. Replace the address with your own deployment's.",
+			`The same reference is served as OpenAPI 3.1 at \`/api/openapi.json\` on every deployment, made from the same route table as this page. A route answers 401 without a token, 403 when the token's role is not enough, and 400 with \`{ "error": "…" }\` saying what to fix.`,
+			...tags.flatMap((tag) => [
+				`## ${tag === "openapi.json" ? "OpenAPI document" : `${tag[0].toUpperCase()}${tag.slice(1)}`}`,
+				...ops.filter((o) => o.tag === tag).map(entry),
+			]),
+		].join("\n\n"),
+	};
+}
+
+/** The events reference: the wire format from sdk/wire.ts, and every refusal problem() gives. */
+function eventsPage(): Page {
+	const contract: { problem?: { event?: unknown }[] } = JSON.parse(readFileSync("sdk/contract.json", "utf8"));
+	// The contract's worked cases cover every branch of problem(); the answers are problem()'s own, worked out now.
+	const examples = new Map<string, string>();
+	for (const c of contract.problem ?? []) {
+		const event = rec(c.event);
+		const answer = problem(event);
+		const json = JSON.stringify(event);
+		if (answer && json.length <= MAX_ON_ONE_LINE * 3 && (examples.get(answer)?.length ?? Infinity) > json.length)
+			examples.set(answer, json);
+	}
+	const NAMES: Record<string, string> = {
+		session_start: "none",
+		session_end: "none",
+		error: "the message, cut to MAX_MESSAGE characters",
+	};
+	const limits: [string, string | number, string][] = [
+		["Events per batch", MAX_EVENTS, "The most events one batch may carry."],
+		["Bytes per batch", MAX_BATCH_BYTES, "Encoded JSON; browsers refuse a keepalive request over 64 KiB."],
+		["Bytes per request", MAX_BODY_BYTES, `The most the event endpoint reads from \`${PATHS.events}?k=<key>\`.`],
+		["Fields per event", MAX_FIELDS, "Named values on one event."],
+		["Field text", MAX_FIELD_TEXT, "Characters a field's string keeps."],
+		["Error message", MAX_MESSAGE, "Characters an error's message keeps."],
+		["Error detail", MAX_DETAIL, "Characters of stack an error keeps."],
+		[
+			"Queue",
+			MAX_QUEUE,
+			`Events an SDK keeps while offline (and at most ${MAX_QUEUE_BYTES} bytes); the oldest go first.`,
+		],
+		["Send interval", `${FLUSH_INTERVAL_MS / 1000} s`, "How often an SDK sends what it has queued."],
+		[
+			"New session after",
+			`${NEW_SESSION_AFTER_MS / 60_000} min`,
+			"In the background this long, a game starts a new session.",
+		],
+		["Running experiments", MAX_EXPERIMENTS, "The most experiments a game may run at once."],
+	];
+	return {
+		path: "/docs/events/",
+		title: "Event reference",
+		description:
+			"What a game sends to Maywind: event types, statuses, names, limits, and every reason an event is refused.",
+		section: "Events",
+		order: 50,
+		body: [
+			`Every SDK sends the same events, in batches, to \`${PATHS.events}\` on your deployment, and reads remote config from \`${PATHS.config}\`. This page is written from \`sdk/wire.ts\`, the contract the SDKs and the Worker share, so it always says what they do.`,
+			"## Event types",
+			`| Type | Name | Statuses |\n| --- | --- | --- |\n${EVENT_TYPES.map((t) => {
+				const statuses: readonly string[] = Object.entries(STATUS).find(([type]) => type === t)?.[1] ?? [];
+				const name = NAMES[t] ?? (NAMED.includes(t) ? "required" : "none");
+				return `| \`${t}\` | ${name} | ${statuses.length ? statuses.map((s) => `\`${s}\``).join(", ") : "none"} |`;
+			}).join("\n")}`,
+			`An error with no status is an \`error\`. A name is letters, digits and \`_ . : / -\`, 1 to 64 characters (\`${literal(NAME.source)}\`), and so is an item and a field's name.`,
+			"## Where it runs",
+			`Each install reports its platform, one of ${PLATFORMS.map((p) => `\`${p}\``).join(", ")}, and its runtime: ${RUNTIMES.map((r) => `\`${r}\``).join(" or ")}. The SDKs detect both.`,
+			"## Limits",
+			`| Limit | Value | What it means |\n| --- | --- | --- |\n${limits.map(([what, value, why]) => `| ${what} | ${value} | ${literal(why)} |`).join("\n")}`,
+			"## Why an event is refused",
+			"An SDK checks each event before it queues it and drops one the Worker would refuse, because one refused event takes its whole batch with it. Both ask the same function, `problem()` in `sdk/wire.ts`. These are its answers, with an event that gets each one:",
+			`| Answer | For example |\n| --- | --- |\n${[...examples]
+				.map(([answer, json]) => `| ${literal(answer)} | \`${json.replace(/\|/g, "\\|")}\` |`)
+				.join("\n")}`,
+		].join("\n\n"),
+	};
+}
+
+/** The SDK READMEs as docs pages. A link to another README goes to its page; any other file, to the repository. */
+const SDKS = [
+	{
+		name: "ts",
+		file: "sdk/README.md",
+		title: "TypeScript",
+		about: "web games, itch.io, Capacitor, Electron and Tauri",
+	},
+	{ name: "rust", file: "sdk/rust/README.md", title: "Rust", about: "Bevy, macroquad, Fyrox and custom engines" },
+	{ name: "swift", file: "sdk/swift/README.md", title: "Swift", about: "iOS, iPadOS, macOS, tvOS and visionOS games" },
+	{
+		name: "godot",
+		file: "sdk/godot/addons/maywind/README.md",
+		title: "Godot",
+		about: "Godot 4.2 and newer, every export target",
+	},
+	{
+		name: "cpp",
+		file: "sdk/cpp/README.md",
+		title: "C and C++",
+		about: "custom engines, SDL, raylib and anything with a C FFI",
+	},
+];
+
+function sdkPages(repository: string): Page[] {
+	const pages = SDKS.map((s, i): Page => {
+		const src = readFileSync(s.file, "utf8");
+		const body = src
+			.replace(/^# .+\n+/, "")
+			.replace(/\[([^\]]*)\]\(([^)\s]+)\)/g, (all, label: string, target: string) => {
+				if (/^([a-z][a-z0-9+.-]*:|#|\/)/i.test(target)) return all;
+				const [file, anchor] = target.split("#");
+				const path = posix.normalize(posix.join(posix.dirname(s.file), file));
+				const page = SDKS.find((other) => other.file === path);
+				const to = page ? `/docs/sdks/${page.name}/` : `${repository}/blob/main/${path}`;
+				// A link that reads as its own file name reads as the page it now goes to.
+				const text = page && label === target ? `the ${page.title} SDK` : label;
+				return `[${text}](${to}${anchor ? `#${anchor}` : ""})`;
+			});
+		return {
+			path: `/docs/sdks/${s.name}/`,
+			// sdk/README.md opens with the overview of all five, which /docs/sdks/ is here: its page is the TypeScript SDK's.
+			title: s.name === "ts" ? "Maywind for TypeScript" : (src.match(/^# (.+)$/m)?.[1] ?? `Maywind for ${s.title}`),
+			description: `The ${s.title} SDK for ${s.about}: setup, events, remote config and A/B tests.`,
+			section: "SDKs",
+			order: 10 + i,
+			body,
+		};
+	});
+	const index: Page = {
+		path: "/docs/sdks/",
+		title: "SDKs",
+		description: "Five SDKs, one contract: TypeScript, Rust, Swift, Godot, and C and C++ all send the same events.",
+		section: "SDKs",
+		order: 0,
+		body: "Five SDKs send a game's events to your Maywind and bring its remote config and A/B tests back. They share one contract, so a game reports the same way whichever it uses. The TypeScript SDK is the reference, and the others are ports of it.\n\n{{pages}}",
+	};
+	return [index, ...pages];
+}
+
+/** The changelog page, from CHANGELOG.md (kept by hand, a section a month). */
+function changelogPage(): Page {
+	const src = readFileSync("CHANGELOG.md", "utf8");
+	return {
+		path: "/changelog/",
+		title: "Changelog",
+		description: "What changed in Maywind, newest first, a month at a time.",
+		section: "Resources",
+		body: src.replace(/^# .+\n+/, ""),
+	};
+}
+
+/** Every page made from the code rather than written in content/. */
+const generated = (facts: Record<string, unknown>): Page[] => [
+	metricsPage(),
+	apiPage(),
+	eventsPage(),
+	...sdkPages(str(facts.repository)),
+	changelogPage(),
+];
+
+// --- Files for search, AI assistants and crawlers
+
+/** Plain text of a page's body, for the search index. */
+const textOf = (html: string) =>
+	html
+		.replace(/<a class="anchor"[^>]*>#<\/a>/g, "")
+		.replace(/<[^>]+>/g, " ")
+		.replace(/&lt;/g, "<")
+		.replace(/&gt;/g, ">")
+		.replace(/&quot;/g, '"')
+		.replace(/&#39;/g, "'")
+		.replace(/&amp;/g, "&")
+		.replace(/\s+/g, " ")
+		.trim();
+
+const SEARCH_TEXT = 20_000;
+
+function llms(pages: Page[], nav: Nav, facts: Record<string, unknown>): { index: string; full: string } {
+	const docs = docsOrder(pages);
+	const rest = pages.filter((p) => !p.path.startsWith("/docs/")).sort((a, b) => a.path.localeCompare(b.path));
+	const line = (p: Page) =>
+		`- [${withFacts(p.title, facts, p.path)}](${ORIGIN}${mdPath(p.path)}): ${withFacts(p.description, facts, p.path)}`;
+	const index = [
+		"# Maywind",
+		"> Source-available game analytics for indie developers: players, retention, funnels, revenue, remote config and A/B tests, in one Cloudflare Worker you run yourself. It stores nothing personal.",
+		`Every page of ${ORIGIN} has a Markdown copy at its address with .md in place of the last slash; they are listed here. llms-full.txt is all the docs in one file. The source is at ${str(facts.repository)}.`,
+		`## Docs\n\n${docs.map(line).join("\n")}`,
+		`## Optional\n\n${rest.map(line).join("\n")}`,
+	].join("\n\n");
+	const full = [
+		"# Maywind docs",
+		...docs.map((p) => `Source: ${ORIGIN}${p.path}\n\n${markdownCopy(p, nav, facts).trim()}`),
+	].join("\n\n---\n\n");
+	return { index: `${index}\n`, full: `${full}\n` };
+}
+
+/** The docs pages in the sidebar's order. */
+const docsOrder = (pages: Page[]) => {
+	const rank = (s: string) => (DOCS_SECTIONS.includes(s) ? DOCS_SECTIONS.indexOf(s) : DOCS_SECTIONS.length);
+	return pages
+		.filter((p) => p.path.startsWith("/docs/"))
+		.sort((a, b) => rank(a.section) - rank(b.section) || a.section.localeCompare(b.section) || byOrder(a, b));
+};
+
+const sitemap = (paths: string[]) =>
+	`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${paths
+		.sort()
+		.map((p) => `\t<url><loc>${esc(`${ORIGIN}${p}`)}</loc></url>`)
+		.join("\n")}\n</urlset>\n`;
+
+/** RFC 9116. It must be renewed before it expires: every build sets Expires a year ahead. */
+function securityTxt(facts: Record<string, unknown>, pages: Page[], now: Date): string {
+	const expires = new Date(now);
+	expires.setUTCFullYear(expires.getUTCFullYear() + 1);
+	return [
+		`Contact: ${withFacts("{{fact:contact_security}}", facts, "security.txt")}`,
+		`Expires: ${expires.toISOString()}`,
+		"Preferred-Languages: en",
+		`Canonical: ${ORIGIN}/.well-known/security.txt`,
+		pages.some((p) => p.path === "/security/") ? `Policy: ${ORIGIN}/security/` : "",
+	]
+		.filter(Boolean)
+		.join("\n")
+		.concat("\n");
 }
 
 // --- Checking
@@ -528,12 +939,15 @@ function clean() {
 }
 
 /** Every page of content/, the files the site serves besides them, and the link check over all of it. */
-export async function buildSite(): Promise<{ pages: number; broken: string[] }> {
+export async function buildSite(now = new Date()): Promise<{ pages: number; broken: string[] }> {
 	const facts: Record<string, unknown> = JSON.parse(readFileSync(`${CONTENT}/facts.json`, "utf8"));
 	const layout = readFileSync(`${CONTENT}/_layout.html`, "utf8");
-	const pages = walk(CONTENT)
-		.filter((f) => f.endsWith(".md"))
-		.map((f) => readPage(f));
+	const pages = [
+		...walk(CONTENT)
+			.filter((f) => f.endsWith(".md"))
+			.map((f) => readPage(f)),
+		...generated(facts),
+	];
 	const seen = new Set<string>();
 	for (const p of pages) {
 		if (seen.has(p.path) || p.path === "/") throw new Error(`site: two pages at ${p.path}`);
@@ -542,10 +956,27 @@ export async function buildSite(): Promise<{ pages: number; broken: string[] }> 
 	const nav = navigation(pages);
 	const out = new Map<string, string | Buffer>();
 	out.set("/", landing(readFileSync(`${CONTENT}/index.html`, "utf8"), layout, nav, facts));
+	const search: { title: string; path: string; section: string; text: string }[] = [];
 	for (const p of pages) {
-		out.set(p.path, render(p, layout, nav, facts));
+		const html = render(p, layout, nav, facts);
+		out.set(p.path, html);
+		out.set(mdPath(p.path), markdownCopy(p, nav, facts));
+		const main = html.match(/<h1>[\s\S]*?<\/h1>([\s\S]*?)<\/main>/)?.[1] ?? "";
+		search.push({
+			title: withFacts(p.title, facts, p.path),
+			path: p.path,
+			section: p.section,
+			text: textOf(main).slice(0, SEARCH_TEXT),
+		});
 		if (p.zip) out.set(`${p.path}${p.zip}`, zipFor(p));
 	}
+	const { index, full } = llms(pages, nav, facts);
+	out.set("/search-index.json", JSON.stringify(search));
+	out.set("/llms.txt", index);
+	out.set("/llms-full.txt", full);
+	out.set("/sitemap.xml", sitemap(["/", ...pages.map((p) => p.path)]));
+	out.set("/robots.txt", `User-agent: *\nAllow: /\n\nSitemap: ${ORIGIN}/sitemap.xml\n`);
+	out.set("/.well-known/security.txt", securityTxt(facts, pages, now));
 
 	clean();
 	const written: string[] = [];
