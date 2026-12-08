@@ -1,0 +1,7 @@
+# Headers for every address of maywind.app (Workers static assets read this file; it is never served itself).
+# Scripts come only from this site's own files, as the build checks. Styles may be inline: the landing page has a
+# style element and a few style attributes. Images may be data: addresses: the favicon is one.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin

@@ -3,7 +3,7 @@
 // lanes it promises.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -242,6 +242,30 @@ test("raw HTML in Markdown is shown as text, and a link may only go to this site
 	// The agent's note reads as its words, where it was once a <summary> element that swallowed the rest of the page.
 	assert.ok(text(pages.get("/docs/ai/agent/") ?? "").includes("The audit log shows the person, not the agent."));
 	assert.doesNotMatch(pages.get("/docs/ai/agent/") ?? "", /<summary>(?!Docs pages)/);
+});
+
+test("site/_headers sets a content security policy and the safe defaults on every address", () => {
+	assert.ok(existsSync("site/_headers"), "site/_headers");
+	// git check-ignore answers 1 for a path it does not ignore.
+	assert.equal(spawnSync("git", ["check-ignore", "-q", "site/_headers"]).status, 1, "a source file, not git-ignored");
+	const rules = readFileSync("site/_headers", "utf8");
+	const all = rules.match(/^\/\*\n((?:[ \t]+.+\n?)+)/m)?.[1] ?? "";
+	const header = (name: string) => all.match(new RegExp(`^\\s+${name}: (.+)$`, "m"))?.[1].trim();
+	const csp = header("Content-Security-Policy") ?? "";
+	const directive = (name: string) =>
+		csp
+			.split(";")
+			.map((d) => d.trim())
+			.find((d) => d.startsWith(`${name} `));
+	assert.equal(directive("default-src"), "default-src 'self'");
+	assert.equal(directive("script-src"), "script-src 'self'", "scripts only from this site's files");
+	// Inline styles are allowed only while a page has one.
+	const inline = [...pages.values()].some((h) => /\sstyle="|<style[\s>]/.test(h));
+	assert.equal(directive("style-src"), inline ? "style-src 'self' 'unsafe-inline'" : "style-src 'self'");
+	// The favicon is a data: image in every page's head.
+	assert.equal(directive("img-src"), "img-src 'self' data:");
+	assert.equal(header("X-Content-Type-Options"), "nosniff");
+	assert.equal(header("Referrer-Policy"), "strict-origin-when-cross-origin");
 });
 
 test("the landing page gets the shared header and footer", () => {

@@ -36,3 +36,4 @@ sdk/cpp/target/
 !/site/site.css
 !/site/shots/
 !/site/.assetsignore
+!/site/_headers
