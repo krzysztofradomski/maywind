@@ -196,11 +196,11 @@ export const ROUTES: Route[] = [
 			name: "Channel name, up to 80 characters.",
 			kind: "email (needs the Email Service binding), slack, discord or webhook.",
 			target:
-				"For email, up to 20 addresses separated by commas. Otherwise an https address: https://hooks.slack.com/services/… for Slack, https://discord.com/api/webhooks/… for Discord, any public https address for a webhook (not a local, private or reserved host).",
+				"For email, up to 20 addresses separated by commas. Otherwise an https address: https://hooks.slack.com/services/… for Slack, https://discord.com/api/webhooks/… for Discord, any public https address on port 443 or 8443 for a webhook (not a local, private or reserved host). At most 2000 characters.",
 		},
 		need: "manage_team",
 		summary:
-			"Add a channel; at most 20. The reply's secret is shown once: a webhook's body is signed with it, as x-maywind-signature: sha256=<hex HMAC-SHA256 of the body>. Needs access to every game.",
+			"Add a channel; at most 20. The reply's secret is shown once: a webhook's body is signed with it, as x-maywind-signature: sha256=<hex HMAC-SHA256 of <x-maywind-timestamp>.<body>>, the timestamp in unix seconds. Needs access to every game.",
 		audit: "channel.create",
 		handler: settings.createChannel,
 	},

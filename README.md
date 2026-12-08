@@ -382,24 +382,29 @@ A channel is a place notifications go. Members with access to every game add, te
 | `email`   | Up to 20 addresses separated by commas, each a plain `name@host` (no display names). Needs [Email Service](#email-service-setup) |
 | `slack`   | An incoming webhook address, `https://hooks.slack.com/services/…`                                                                |
 | `discord` | A webhook address, `https://discord.com/api/webhooks/…`                                                                          |
-| `webhook` | Any public `https` address that takes a JSON POST                                                                                |
+| `webhook` | Any public `https` address that takes a JSON POST, on port 443 or 8443                                                           |
 
-**Address rules.** Web addresses must be `https` with no user name or password in them, and are checked again before every call. A `webhook` may not point to a local, private or reserved host (a name with no dot, `localhost`, `.local`, `.internal`, `.lan`, private, loopback and link-local IP addresses): Maywind does not post into the network it runs in. A call follows no redirect (a 3xx counts as a failure) and gives up after 10 seconds. Slack and Discord addresses are credentials, so the API lists only a web address's origin and never writes one into an error. Text that came from games (error messages, event names) is escaped for the channel's markup.
+**Address rules.** A target is at most 2000 characters. Web addresses must be `https` with no user name or password in them, and are checked again before every call. A `webhook` may not point to a local, private or reserved host (a name with no dot, `localhost`, `.local`, `.internal`, `.lan`, private, loopback and link-local IP addresses): Maywind does not post into the network it runs in. A call follows no redirect (a 3xx counts as a failure) and gives up after 10 seconds. Slack and Discord addresses are credentials, so the API lists only a web address's origin and never writes one into an error. Text that came from games (error messages, event names) is escaped for the channel's markup.
 
-**Signed webhooks.** A webhook channel gets a secret when it is made, shown once in the reply. Each POST carries the message as JSON (`subject`, `text`, `url`, `event`, `game`, `data`, and `html` for reports; `event` is `alert.firing`, `alert.reminder`, `alert.resolved`, `experiment.needs_attention`, `report.sent` or `test`) and two headers: `x-maywind-event`, and `x-maywind-signature: sha256=<hex HMAC-SHA256 of the body>`, keyed with the secret. Check the signature over the exact bytes received, before parsing them:
+**Signed webhooks.** A webhook channel gets a secret when it is made, shown once in the reply. Each POST carries the message as JSON (`subject`, `text`, `url`, `event`, `game`, `data`, and `html` for reports; `event` is `alert.firing`, `alert.reminder`, `alert.resolved`, `experiment.needs_attention`, `report.sent` or `test`) and three headers: `x-maywind-event`, `x-maywind-timestamp: <unix seconds>`, and `x-maywind-signature: sha256=<hex HMAC-SHA256 of "<timestamp>.<body>">`, keyed with the secret. Check the signature over the exact bytes received, before parsing them, and refuse a timestamp more than 5 minutes from your clock, so a captured request can't be sent to you again later:
 
 ```ts
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-/** True when `signature` (the x-maywind-signature header) matches `rawBody`, the request body exactly as received. */
-export function verify(secret: string, rawBody: string, signature: string | null): boolean {
-	const expected = Buffer.from(`sha256=${createHmac("sha256", secret).update(rawBody).digest("hex")}`);
+/** True when `signature` (the x-maywind-signature header) matches `timestamp` (x-maywind-timestamp) and `rawBody`,
+ *  the request body exactly as received, and the timestamp is within 5 minutes of now. */
+export function verify(secret: string, rawBody: string, timestamp: string | null, signature: string | null): boolean {
+	if (!timestamp || !/^\d+$/.test(timestamp) || Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return false;
+	const mac = createHmac("sha256", secret).update(`${timestamp}.${rawBody}`).digest("hex");
+	const expected = Buffer.from(`sha256=${mac}`);
 	const given = Buffer.from(signature ?? "");
 	return given.length === expected.length && timingSafeEqual(given, expected);
 }
 ```
 
 Slack and Discord channels are not signed: their secret address is the credential.
+
+Channel names are labels shared across the deployment: anyone who sets up an alert or a report sees every channel's name and kind (never its target or secret) to choose from, so name channels for what they are, not with anything private.
 
 ### Email Service setup
 

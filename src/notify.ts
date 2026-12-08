@@ -291,8 +291,11 @@ async function post(ch: Channel, msg: Message): Promise<Delivery> {
 	);
 	const headers: Record<string, string> = { "content-type": "application/json", "user-agent": "Maywind" };
 	if (ch.kind === "webhook") {
+		// The time is signed with the body, so a receiver that refuses old timestamps can't be sent a captured call again.
+		const timestamp = String(Math.floor(Date.now() / 1000));
 		headers["x-maywind-event"] = msg.event;
-		headers["x-maywind-signature"] = `sha256=${await sign(ch.secret, body)}`;
+		headers["x-maywind-timestamp"] = timestamp;
+		headers["x-maywind-signature"] = `sha256=${await sign(ch.secret, `${timestamp}.${body}`)}`;
 	}
 	let res: Response;
 	try {
@@ -340,8 +343,8 @@ function statusFix(status: number): string {
 	return "Check that the address takes a JSON POST.";
 }
 
-// The hex HMAC-SHA256 of `body`, keyed with the secret's text.
-async function sign(secret: string, body: string): Promise<string> {
+// The hex HMAC-SHA256 of `signed` ("<timestamp>.<body>"), keyed with the secret's text.
+async function sign(secret: string, signed: string): Promise<string> {
 	const key = await crypto.subtle.importKey(
 		"raw",
 		new TextEncoder().encode(secret),
@@ -349,13 +352,20 @@ async function sign(secret: string, body: string): Promise<string> {
 		false,
 		["sign"],
 	);
-	const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body));
+	const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signed));
 	return Array.from(new Uint8Array(mac), (b) => b.toString(16).padStart(2, "0")).join("");
 }
+
+/** The longest target a channel takes, in characters. */
+const MAX_TARGET = 2000;
+/** The ports a webhook may post to besides https's own 443: the usual alternative. Other ports reach services that
+ *  aren't web servers (SSH, Redis, an admin console) on public hosts. */
+const WEBHOOK_PORTS = new Set(["", "8443"]);
 
 /** The target as stored: an email channel's addresses joined by ", ", or the https address. Throws an HttpError (400)
  *  saying what to send instead. */
 export function checkTarget(kind: Channel["kind"], target: string): string {
+	if (target.length > MAX_TARGET) throw new HttpError(400, `A channel's target is at most ${MAX_TARGET} characters.`);
 	if (kind === "email") {
 		const list = target.split(",").map((a) => a.trim());
 		if (!target.trim() || !list.every(isAddress))
@@ -386,6 +396,11 @@ export function checkTarget(kind: Channel["kind"], target: string): string {
 		((host !== "discord.com" && host !== "discordapp.com") || url.port || !url.pathname.startsWith("/api/webhooks/"))
 	)
 		throw new HttpError(400, `That isn't a Discord webhook address. ${usage}`);
+	if (kind === "webhook" && !WEBHOOK_PORTS.has(url.port))
+		throw new HttpError(
+			400,
+			`A webhook posts only to https's own port (443) or to port 8443, not ${url.port}. ${usage}`,
+		);
 	if (kind === "webhook" && privateHost(host))
 		throw new HttpError(
 			400,

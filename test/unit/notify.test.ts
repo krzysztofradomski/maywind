@@ -264,6 +264,35 @@ test("a webhook to http://10.0.0.1 or localhost is refused", () => {
 	assert.equal(checkTarget("webhook", "https://172.32.0.1/hook"), "https://172.32.0.1/hook");
 });
 
+test("a webhook posts only to the default https port or 8443", () => {
+	assert.equal(checkTarget("webhook", "https://hooks.example.com:443/a"), "https://hooks.example.com/a");
+	assert.equal(checkTarget("webhook", "https://hooks.example.com:8443/a"), "https://hooks.example.com:8443/a");
+	for (const target of [
+		"https://hooks.example.com:22/a",
+		"https://hooks.example.com:6379/a",
+		"https://hooks.example.com:8080/a",
+		"https://hooks.example.com:80/a",
+	])
+		assert.throws(
+			() => checkTarget("webhook", target),
+			(e) => e instanceof HttpError && e.status === 400 && /port/.test(e.message),
+			target,
+		);
+});
+
+test("a channel's target is at most 2000 characters", () => {
+	const long = `https://hooks.example.com/${"a".repeat(2000)}`;
+	for (const kind of ["webhook", "slack", "discord", "email"] as const)
+		assert.throws(
+			() => checkTarget(kind, long),
+			(e) => e instanceof HttpError && e.status === 400 && /2000 characters/.test(e.message),
+			kind,
+		);
+	const fits = `https://hooks.example.com/${"a".repeat(1974)}`;
+	assert.equal(fits.length, 2000);
+	assert.equal(checkTarget("webhook", fits), fits);
+});
+
 test("Slack and Discord targets must be their own webhook addresses", () => {
 	assert.equal(
 		checkTarget("slack", "https://hooks.slack.com/services/T0/B0/abc"),
@@ -308,7 +337,11 @@ test("webhook bodies are signed with the channel secret", async (t) => {
 	assert.equal(call.init.method, "POST");
 	const headers = new Headers(call.init.headers);
 	assert.equal(headers.get("content-type"), "application/json");
-	const expected = createHmac("sha256", hook.secret).update(call.body).digest("hex");
+	// The timestamp is signed with the body, so a captured request can't be replayed later as new.
+	const timestamp = headers.get("x-maywind-timestamp") ?? "";
+	assert.match(timestamp, /^\d{10}$/);
+	assert.ok(Math.abs(Number(timestamp) - Date.now() / 1000) < 60, timestamp);
+	const expected = createHmac("sha256", hook.secret).update(`${timestamp}.${call.body}`).digest("hex");
 	assert.equal(headers.get("x-maywind-signature"), `sha256=${expected}`);
 	assert.deepEqual(JSON.parse(call.body), message());
 });

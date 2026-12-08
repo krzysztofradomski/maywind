@@ -239,7 +239,8 @@ function ChannelsCard({ mail }: { mail: MailStatus | null }) {
 			<h2>Channels</h2>
 			<p>
 				Where alerts and reports go. A webhook gets each message as JSON, signed with the channel's secret in
-				x-maywind-signature (sha256= and the HMAC-SHA256 of the body).
+				x-maywind-signature (sha256= and the HMAC-SHA256 of the x-maywind-timestamp header, a dot and the body). Channel
+				names are seen by everyone who sets up an alert or a report.
 			</p>
 			<form
 				class="stack"
