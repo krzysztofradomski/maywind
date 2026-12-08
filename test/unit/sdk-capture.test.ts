@@ -127,11 +127,11 @@ test("sdk: reporting failures and recursive errors never escape or loop", async 
 test("sdk: manual errors preserve fields and severity and clean/cap optional detail", async () => {
 	const page = await start();
 	page.sdk.error("old caller", "warning", { stage: 2 });
-	page.sdk.error("stack", undefined, undefined, " a\r\nb\rc\u2028d\u2029\t\n\u0000\u0085" + "x".repeat(4100));
+	page.sdk.error("stack", undefined, undefined, ` a\r\nb\rc\u2028d\u2029\t\n\u0000\u0085${"x".repeat(4100)}`);
 	assert.deepEqual(page.events()[0].fields, { stage: 2 });
 	assert.equal(page.events()[0].status, "warning");
 	assert.equal(page.events()[0].detail, undefined);
-	assert.equal(page.events()[1].detail, (" a\nb\nc\nd\n\t\n  " + "x".repeat(4100)).slice(0, 4000));
+	assert.equal(page.events()[1].detail, ` a\nb\nc\nd\n\t\n  ${"x".repeat(4100)}`.slice(0, 4000));
 	assert.equal(page.events()[1].status, "error");
 });
 

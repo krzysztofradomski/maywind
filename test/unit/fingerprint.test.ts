@@ -72,9 +72,9 @@ test("bundle hashes, queries, directories and locations do not split the same bu
 
 test("fingerprint scans only 50 lines and 300 characters per line within its CPU budget", async () => {
 	const empty = await fingerprint("boom", null);
-	assert.equal(await fingerprint("boom", "ignored\n".repeat(50) + "at spawn (game.js:1:2)"), empty);
-	assert.equal(await fingerprint("boom", " ".repeat(300) + "at spawn (game.js:1:2)"), empty);
-	for (const detail of ["@".repeat(MAX_DETAIL), "@:1".repeat(1333) + "x"]) {
+	assert.equal(await fingerprint("boom", `${"ignored\n".repeat(50)}at spawn (game.js:1:2)`), empty);
+	assert.equal(await fingerprint("boom", `${" ".repeat(300)}at spawn (game.js:1:2)`), empty);
+	for (const detail of ["@".repeat(MAX_DETAIL), `${"@:1".repeat(1333)}x`]) {
 		// The best of three rounds of 20: the work itself, without the pauses of a machine busy with the rest of the suite.
 		let best = Number.POSITIVE_INFINITY;
 		for (let round = 0; round < 3; round++) {
@@ -115,10 +115,10 @@ test("Rust qualified symbols skip SDK and runtime and erase generics and hashes"
 	const prefix =
 		"0: <maywind::Core>::report_panic\n1: <core::option::Option<u32>>::unwrap\n2: <usize as core::slice::index::SliceIndex<[u32]>>::index\n3: <alloc::vec::Vec<u32> as core::ops::index::Index<usize>>::index\n";
 	assert.equal(
-		await fingerprint("panic", prefix + "4: " + game),
+		await fingerprint("panic", `${prefix}4: ${game}`),
 		await fingerprint("panic", "0: game::boss::<u64>\n at game.rs:1:2"),
 	);
-	assert.notEqual(await fingerprint("panic", prefix + "4: " + game), await fingerprint("panic", null));
+	assert.notEqual(await fingerprint("panic", `${prefix}4: ${game}`), await fingerprint("panic", null));
 });
 
 test("Rust trait implementations keep the type as their identity", async () => {
@@ -142,7 +142,7 @@ test("Rust identifiers keep meaningful hex letters and numbers", async () => {
 test("unknown symbols have no frame identity", async () => {
 	for (const symbol of ["<unknown>", "unknown"]) {
 		for (const prefix of [`0: ${symbol}\n`, `at ${symbol} (other.js:1:2)\n`, `0 other 0x1234 ${symbol} + 1\n`])
-			assert.equal(await fingerprint("panic", prefix + "1: game::boss"), await fingerprint("panic", "0: game::boss"));
+			assert.equal(await fingerprint("panic", `${prefix}1: game::boss`), await fingerprint("panic", "0: game::boss"));
 		assert.equal(await fingerprint("panic", `0: ${symbol}`), await fingerprint("panic", null));
 	}
 });

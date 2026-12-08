@@ -261,10 +261,10 @@ test("fields accept flat primitive values, finite numbers and NAME keys only", (
 });
 
 test("validate cleans field strings without trimming and stores absent or empty fields as null", () => {
-	const hero = " ma\u0000ge" + "x".repeat(200);
+	const hero = ` ma\u0000ge${"x".repeat(200)}`;
 	const row = accepted(batch({}, { fields: { hero, lvl: 3, boss: true, empty: "", spaces: "  " } })).rows[0];
 	assert.deepEqual(JSON.parse(row.fields ?? "null"), {
-		hero: (" ma ge" + "x".repeat(200)).slice(0, 100),
+		hero: ` ma ge${"x".repeat(200)}`.slice(0, 100),
 		lvl: 3,
 		boss: true,
 		empty: "",
@@ -333,11 +333,11 @@ test("detail is only accepted as text on errors and cleaned without losing stack
 				type: "error",
 				name: "x",
 				status: undefined,
-				detail: " a\r\nb\rc\u2028d\u2029\t\n\u0000\u0001\u007f\u0085" + "x".repeat(4100),
+				detail: ` a\r\nb\rc\u2028d\u2029\t\n\u0000\u0001\u007f\u0085${"x".repeat(4100)}`,
 			},
 		),
 	).rows[0];
-	assert.equal(Reflect.get(row, "detail"), (" a\nb\nc\nd\n\t\n    " + "x".repeat(4100)).slice(0, 4000));
+	assert.equal(Reflect.get(row, "detail"), ` a\nb\nc\nd\n\t\n    ${"x".repeat(4100)}`.slice(0, 4000));
 	assert.equal(Reflect.get(accepted(batch()).rows[0], "detail"), null);
 });
 

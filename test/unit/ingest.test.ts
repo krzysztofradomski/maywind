@@ -213,11 +213,11 @@ test("with DEMO_READ_ONLY set, the demo game takes no events from outside; other
 
 test("field text is stripped of control characters and cut to 100", async () => {
 	assert.equal(
-		(await post(batch({}, { type: "design", name: "pick", fields: { hero: "ma\u0000ge" + "x".repeat(200) } }))).status,
+		(await post(batch({}, { type: "design", name: "pick", fields: { hero: `ma\u0000ge${"x".repeat(200)}` } }))).status,
 		204,
 	);
 	const row = await oneRow<{ fields: string }>("SELECT fields FROM events WHERE project_id = 'A' AND name = 'pick'");
-	assert.equal((JSON.parse(row.fields) as { hero: string }).hero, ("ma ge" + "x".repeat(200)).slice(0, 100));
+	assert.equal((JSON.parse(row.fields) as { hero: string }).hero, `ma ge${"x".repeat(200)}`.slice(0, 100));
 });
 
 test("a batch without the new fields is stored as before", async () => {

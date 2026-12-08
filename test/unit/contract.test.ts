@@ -138,8 +138,8 @@ const fastest = (run: () => void) =>
 test("error cleaning bounds work before redaction", () => {
 	const hostile = "a".repeat(4_000_000);
 	for (const clean of [cleanMessage, cleanDetail]) assert.ok(fastest(() => clean(hostile)) < 50);
-	assert.equal(cleanMessage(" ".repeat(2 * MAX_MESSAGE) + "late"), MESSAGE_TOO_LONG);
-	assert.equal(cleanDetail("\r".repeat(2 * MAX_DETAIL) + "late"), "\n".repeat(MAX_DETAIL));
+	assert.equal(cleanMessage(`${" ".repeat(2 * MAX_MESSAGE)}late`), MESSAGE_TOO_LONG);
+	assert.equal(cleanDetail(`${"\r".repeat(2 * MAX_DETAIL)}late`), "\n".repeat(MAX_DETAIL));
 });
 
 test("URLs end at JS whitespace after controls are cleaned", () => {
@@ -155,7 +155,7 @@ test("a bounded error text drops its trailing partial private token", () => {
 		[cleanDetail, MAX_DETAIL],
 	] as const) {
 		const prefix = "/Users/bob/ ".repeat(Math.floor((2 * limit - 12) / 12)).padEnd(2 * limit - 12, " ");
-		const input = prefix + "/Users/alice/game.ts more";
+		const input = `${prefix}/Users/alice/game.ts more`;
 		assert.equal(clean(input), clean(prefix));
 		assert.ok(!clean(input).includes("alice"));
 		assert.equal(clean("x".repeat(2 * limit + 1)), limit === MAX_MESSAGE ? MESSAGE_TOO_LONG : "");
