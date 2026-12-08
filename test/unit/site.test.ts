@@ -31,7 +31,7 @@ import {
 	STATUS,
 } from "../../sdk/wire.ts";
 import { GROUPS, METRICS } from "../../src/catalogue.ts";
-import { ROUTES } from "../../src/routes.ts";
+import { needsEveryGame, ROUTES, refusesTokens } from "../../src/routes.ts";
 
 // The build has run before the tests (pnpm test builds first); this builds the site again for its result.
 const result = await buildSite();
@@ -380,6 +380,20 @@ test("every route is in docs/api with its role", () => {
 		if (r.need !== "public") assert.match(entry, /Authorization: Bearer \$MAYWIND_TOKEN/, `${name}: with a token`);
 		for (const q of Object.keys(r.query ?? {})) assert.ok(text(entry).includes(q), `${name}: parameter ${q}`);
 	}
+});
+
+test("docs/api says which routes refuse API tokens and which need access to every game, as the code decides", () => {
+	const entries = headed(pages.get("/docs/api/") ?? "");
+	for (const r of ROUTES) {
+		const name = `${r.method} /api${r.path.replace(/:(\w+)/g, "{$1}")}`;
+		const role = text(entries.get(name) ?? "").match(/Role: [^.]*\./)?.[0] ?? "";
+		assert.ok(role, `${name}: says who may call it`);
+		const refused = role.includes("members and the admin token only; API tokens are refused");
+		assert.equal(refused, refusesTokens(r), `${name}: ${role}`);
+		if (refused) assert.doesNotMatch(role, /token needs write access/, `${name}: no token may call it`);
+		assert.equal(role.includes("with access to every game"), needsEveryGame(r), `${name}: ${role}`);
+	}
+	assert.ok(ROUTES.some(refusesTokens) && ROUTES.some(needsEveryGame), "both rules apply somewhere");
 });
 
 test("the events reference follows sdk/wire.ts: types, statuses, limits and every refusal", () => {

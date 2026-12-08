@@ -35,7 +35,7 @@ import {
 import { MAX_HOURLY_DAYS, METRICS, type MetricDef, SEGMENTS, type Unit } from "../src/catalogue.ts";
 import { openapi } from "../src/openapi.ts";
 import { ROLES } from "../src/roles.ts";
-import { ROUTES } from "../src/routes.ts";
+import { needsEveryGame, ROUTES, type Route, refusesTokens } from "../src/routes.ts";
 import { TOOLS } from "../src/tools.ts";
 
 export const ORIGIN = "https://maywind.app";
@@ -567,11 +567,19 @@ const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 const API_ORIGIN = "https://maywind.example.com";
 
-/** Who may call a route, from the role table in src/roles.ts. */
-const who = (need: string) => {
+/** Who may call a route: the roles from the role table in src/roles.ts, and the rules src/routes.ts adds on top. */
+const who = (route: Route | undefined, need: string) => {
 	if (need === "public") return "anyone, without signing in";
 	const roles = Object.entries(ROLES).find(([action]) => action === need)?.[1] ?? [];
-	return `${roles.join(", ")}${need === "read" ? "" : "; an API token needs write access"}`;
+	const scope =
+		route && needsEveryGame(route) ? roles.map((r) => (r === "admin" ? "admin with access to every game" : r)) : roles;
+	const tokens =
+		route && refusesTokens(route)
+			? "members and the admin token only; API tokens are refused"
+			: need === "read"
+				? ""
+				: "an API token needs write access";
+	return [scope.join(", "), tokens].filter(Boolean).join("; ");
 };
 
 /** The REST API reference: every route of the OpenAPI document (src/openapi.ts, made from ROUTES), by tag. */
@@ -585,6 +593,7 @@ function apiPage(): Page {
 	const cell = (s: string) => literal(s).replace(/\n/g, " ");
 	const entry = ({ method, path, op }: (typeof ops)[number]) => {
 		const role = str(op["x-maywind-role"]);
+		const route = ROUTES.find((r) => r.method === method && `/api${r.path.replace(/:(\w+)/g, "{$1}")}` === path);
 		const audit = str(op["x-maywind-audit"]);
 		const params = list(op.parameters).map(rec);
 		const body = rec(rec(rec(rec(rec(op.requestBody).content)["application/json"]).schema).properties);
@@ -601,7 +610,7 @@ function apiPage(): Page {
 		return [
 			`### ${method} ${path} {#${str(op.operationId)}}`,
 			literal(str(op.summary)),
-			`Role: \`${role}\` (${who(role)}).${audit ? ` Written to the audit log as \`${audit}\`.` : ""}`,
+			`Role: \`${role}\` (${who(route, role)}).${audit ? ` Written to the audit log as \`${audit}\`.` : ""}`,
 			params.length
 				? `| Parameter | In | What it is |\n| --- | --- | --- |\n${params
 						.map((p) => `| \`${str(p.name)}\` | ${str(p.in)} | ${cell(str(p.description) || "Required.")} |`)

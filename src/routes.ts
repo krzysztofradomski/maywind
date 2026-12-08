@@ -1076,13 +1076,44 @@ export function managesTeamWhileSignedIn(p: Principal, need: Action | "public", 
 	return need !== "manage_team" || method === "GET" || p.kind === "user" || p.kind === "admin_token";
 }
 
+const SHARE_CREATE = "POST /games/:game/shares";
+
 // False when the principal may not make a share link: only members and the admin token do (R3-22). A link lives
 // while its maker could still make it (see authenticateShare), so one made by a token or a link would outlive it.
 function sharesWhileSignedIn(p: Principal, route: Route): boolean {
+	return `${route.method} ${route.path}` !== SHARE_CREATE || p.kind === "user" || p.kind === "admin_token";
+}
+
+// Routes whose handler refuses API tokens itself: an alert or a report is kept for the member who set it up
+// (makerId in src/reports.ts), and a token is made for a member (createToken in src/team.ts).
+const SIGNED_IN_HANDLERS = new Set([
+	"POST /tokens",
+	"POST /games/:game/alerts",
+	"PUT /games/:game/alerts/:alert",
+	"POST /games/:game/reports",
+	"PUT /games/:game/reports/:report",
+	"POST /reports",
+	"PUT /reports/:report",
+]);
+
+/** Whether only a signed-in member or the admin token may call this route, so an API token is refused whatever its
+ *  role: the guards in dispatch() and the handlers above. The API reference says so, and the permission test holds
+ *  the routes to it. */
+export function refusesTokens(route: Pick<Route, "method" | "path" | "need">): boolean {
+	const name = `${route.method} ${route.path}`;
 	return (
-		!(route.method === "POST" && route.path === "/games/:game/shares") || p.kind === "user" || p.kind === "admin_token"
+		(route.need === "manage_team" && route.method !== "GET" && !TOKEN_MAY_CALL.has(name)) ||
+		name === SHARE_CREATE ||
+		SIGNED_IN_HANDLERS.has(name)
 	);
 }
+
+// What belongs to the whole deployment: the jobs (mayRunJobs), settings, channels and the status page (mayManage in
+// src/settings.ts), and portfolio reports (scopeOf in src/reports.ts).
+const DEPLOYMENT = /^\/(jobs|settings|channels|status|reports)(\/|$)/;
+
+/** Whether the route needs canManageDeployment: an owner, or an admin with access to every game. */
+export const needsEveryGame = (route: Pick<Route, "path">): boolean => DEPLOYMENT.test(route.path);
 
 // What a share link may read: its game's name, its own dashboard, and (see shareAsked) what that dashboard's charts ask.
 const SHARE_READS = new Set(["GET /me", "GET /games/:game", "GET /games/:game/dashboards"]);

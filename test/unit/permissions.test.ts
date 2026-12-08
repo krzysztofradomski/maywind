@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { can, hashPassword, type Principal, type Role, seesGame } from "../../src/auth.ts";
 import { DEMO_ID } from "../../src/demo.ts";
 import { canAddGames, canEditTemplates, canManageDeployment } from "../../src/roles.ts";
-import { ROUTES, type Route } from "../../src/routes.ts";
+import { needsEveryGame, ROUTES, type Route, refusesTokens } from "../../src/routes.ts";
 import { api, env, useWorker } from "../worker.ts";
 
 useWorker();
@@ -84,15 +84,8 @@ for (const route of ROUTES) {
 				assert.equal(onB.body.error, "No such game.");
 			}
 			// These routes have no :game: creation needs all games, and demo writes target DEMO_ID.
-			const tokenRefused =
-				principal.kind === "api_token" &&
-				((route.method !== "GET" && route.path.startsWith("/users")) ||
-					(route.method === "POST" && route.path === "/tokens") ||
-					(route.method === "POST" && route.path === "/games/:game/shares") ||
-					(route.path === "/games/:game/reports" && route.method === "POST") ||
-					(route.path === "/games/:game/reports/:report" && route.method === "PUT") ||
-					(route.path === "/games/:game/alerts" && route.method === "POST") ||
-					(route.path === "/games/:game/alerts/:alert" && route.method === "PUT"));
+			// The routes the API reference says refuse tokens (refusesTokens), held to what they do.
+			const tokenRefused = principal.kind === "api_token" && refusesTokens(route);
 			if (tokenRefused && route.path.startsWith("/users"))
 				assert.equal(onA.body.error, "Manage members while signed in.");
 			if (tokenRefused && route.path === "/games/:game/shares")
@@ -115,7 +108,7 @@ for (const route of ROUTES) {
 						? canAddGames(principal)
 						: route.method !== "GET" && route.path === "/templates/:template"
 							? canEditTemplates(principal)
-							: /^\/(jobs|settings|channels|reports|status)\b/.test(route.path)
+							: needsEveryGame(route)
 								? canManageDeployment(principal)
 								: can(principal, need, route.path === "/demo" ? DEMO_ID : "A");
 			// Team handlers resolve these placeholder ids after the dispatcher grants access.
@@ -196,6 +189,24 @@ for (const path of ["/demo", "/games"]) {
 		if (path === "/games") assert.equal(response.body.error, "Only members with access to every game can add games.");
 	});
 }
+
+// The API reference tells readers which routes refuse API tokens (refusesTokens): an owner's writable token, which
+// every role check lets through, is refused exactly there and nowhere else.
+test("an owner-role writable API token is refused exactly on the routes refusesTokens names", async () => {
+	const secret = "mw_owner-everywhere_secret";
+	const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret))).toString("hex");
+	await env.DB.prepare(
+		"INSERT INTO api_tokens (id, hash, name, role, games, write, created_at) VALUES (?, ?, ?, 'owner', '*', 1, 0)",
+	)
+		.bind("owner-everywhere", hash, "owner-everywhere")
+		.run();
+	for (const route of ROUTES) {
+		if (route.need === "public") continue;
+		const reply = await callRoute(route, "A", { token: secret });
+		const refused = reply.status === 403 && /while signed in/.test(reply.body.error ?? "");
+		assert.equal(refused, refusesTokens(route), `${route.method} ${route.path}: ${reply.status} ${reply.body.error}`);
+	}
+});
 
 test("an admin with access to every game can add a game", async () => {
 	const route = ROUTES.find((r) => r.method === "POST" && r.path === "/games")!;
