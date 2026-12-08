@@ -572,6 +572,92 @@ test("an alert claims its news before it sends: a failed write of the outcomes n
 	assert.equal(calls.length, 1, calls.map((c) => c.event).join());
 });
 
+test("an alert checks its maker when it runs: one who lost access gets nothing checked or sent, and the alert says why", async (t) => {
+	const calls = posted(t);
+	const now = Math.floor(Date.now() / (5 * MINUTE)) * 5 * MINUTE;
+	const id = await scratchGame(t, "Maker gone");
+	await append(env.DB, id, [event("g1", now - 7 * HOUR)]);
+	const ch = await hook("Maker hook", "https://hooks.example.com/maker");
+	await env.DB.prepare(
+		"INSERT INTO users (id, email, name, role, games, created_at) VALUES ('al-maker', 'al-maker@example.test', 'Mia', 'editor', ?, 0)",
+	)
+		.bind(JSON.stringify([id]))
+		.run();
+	t.after(async () => {
+		await env.DB.prepare("DELETE FROM users WHERE id = 'al-maker'").run();
+	});
+	// Set up by Mia, as her signed-in request would store it.
+	const alert = (
+		await api<{ id: string }>(`/games/${id}/alerts`, {
+			method: "POST",
+			body: { name: "Gone quiet", rule: { kind: "quiet", hours: 6 }, channels: [ch] },
+		})
+	).body.id;
+	await env.DB.prepare("UPDATE alerts SET created_by = 'user:al-maker' WHERE id = ?").bind(alert).run();
+	const sentence = async () =>
+		(await oneRow<{ last_sentence: string | null }>("SELECT last_sentence FROM alerts WHERE id = ?", alert))
+			.last_sentence;
+	// Mia moved off the game: not checked, nothing sent, and the alert says why.
+	await env.DB.prepare("UPDATE users SET games = '[]' WHERE id = 'al-maker'").run();
+	await runDue(env, now, "alerts-fast");
+	assert.equal(calls.length, 0);
+	assert.equal(
+		await sentence(),
+		"Not checked: Mia, who set this alert up, can no longer analyse this game. Edit the alert to make it yours, or delete it.",
+	);
+	assert.equal((await alertRow(id, alert)).state, "ok", "not evaluated");
+	// Disabled: the same.
+	await env.DB.prepare("UPDATE users SET games = ?, disabled_at = 1 WHERE id = 'al-maker'")
+		.bind(JSON.stringify([id]))
+		.run();
+	await runDue(env, now + 5 * MINUTE, "alerts-fast");
+	assert.equal(calls.length, 0);
+	assert.match((await sentence()) ?? "", /^Not checked: whoever set this alert up was removed or disabled\./);
+	// Back with access: checked and told.
+	await env.DB.prepare("UPDATE users SET disabled_at = NULL WHERE id = 'al-maker'").run();
+	await runDue(env, now + 10 * MINUTE, "alerts-fast");
+	assert.deepEqual(
+		calls.map((c) => c.event),
+		["alert.firing"],
+	);
+	// The admin token's alert runs only while the deployment has an admin token.
+	await env.DB.prepare("UPDATE alerts SET created_by = 'admin_token', state = 'ok', last_notified = NULL WHERE id = ?")
+		.bind(alert)
+		.run();
+	await runDue({ ...env, ADMIN_TOKEN: "" }, now + 15 * MINUTE, "alerts-fast");
+	assert.equal(calls.length, 1);
+	assert.match((await sentence()) ?? "", /^Not checked: whoever set this alert up was removed or disabled\./);
+});
+
+test("alerts are set up by a member or the admin token, never by an API token", async () => {
+	const id = await newGame("Token alerts");
+	const secret = "mw_alert-token_secret";
+	const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret))).toString("hex");
+	await env.DB.prepare(
+		"INSERT INTO api_tokens (id, hash, name, role, games, write, created_at) VALUES ('alert-token', ?, 'n', 'admin', '*', 1, 0)",
+	)
+		.bind(hash)
+		.run();
+	const refused = await api<Refusal>(`/games/${id}/alerts`, {
+		method: "POST",
+		token: secret,
+		body: { name: "By token", rule: { kind: "quiet", hours: 6 } },
+	});
+	assert.deepEqual(
+		[refused.status, refused.body.error],
+		[403, "Set up alerts while signed in: an alert reads what the member who set it up can see."],
+	);
+	const made = await api<{ id: string }>(`/games/${id}/alerts`, {
+		method: "POST",
+		body: { name: "By the admin token", rule: { kind: "quiet", hours: 6 } },
+	});
+	assert.equal(
+		(await oneRow<{ created_by: string }>("SELECT created_by FROM alerts WHERE id = ?", made.body.id)).created_by,
+		"admin_token",
+	);
+	await api(`/games/${id}`, { method: "DELETE", body: { confirm: "Token alerts" } });
+});
+
 test("muted alerts evaluate but don't notify", async (t) => {
 	const calls = posted(t);
 	const now = Math.floor(Date.now() / (5 * MINUTE)) * 5 * MINUTE;

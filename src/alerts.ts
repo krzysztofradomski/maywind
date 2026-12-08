@@ -37,6 +37,7 @@ import {
 	type SeriesResult,
 } from "./metrics.ts";
 import { checkChannelIds } from "./notify.ts";
+import { makerId } from "./reports.ts";
 import type { RouteCtx } from "./routes.ts";
 import { getSaved } from "./saved.ts";
 import type { SegmentDef } from "./segments.ts";
@@ -619,10 +620,13 @@ async function readAlert(c: RouteCtx) {
 	return { name, rule, channels };
 }
 
-const actor = (c: RouteCtx) => (c.p.kind === "admin_token" ? "admin_token" : c.p.id);
+// Who an alert saved by this request belongs to: it is checked only while they can still analyse the game.
+const owner = (c: RouteCtx) =>
+	makerId(c, "Set up alerts while signed in: an alert reads what the member who set it up can see.");
 
 /** Adds an alert, at most MAX_ALERTS a game. */
 export async function create(c: RouteCtx) {
+	const by = owner(c);
 	const { name, rule, channels } = await readAlert(c);
 	const id = `al_${randomHex(8)}`;
 	// The limit is checked in the insert itself, so two at once can't both take the last place.
@@ -638,7 +642,7 @@ export async function create(c: RouteCtx) {
 			JSON.stringify(channels),
 			cadenceOf(rule),
 			c.url.origin,
-			actor(c),
+			by,
 			Date.now(),
 			MAX_ALERTS,
 		)
@@ -648,11 +652,12 @@ export async function create(c: RouteCtx) {
 	return json({ id, alert: shown(await alertRow(c)) }, { status: 201 });
 }
 
-/** Changes an alert's name, rule and channels. A new rule starts again from ok, unchecked. */
+/** Changes an alert's name, rule and channels. A new rule starts again from ok, unchecked. It becomes the editor's. */
 export async function update(c: RouteCtx) {
+	const by = owner(c);
 	const { name, rule, channels } = await readAlert(c);
 	const { meta } = await c.env.DB.prepare(
-		`UPDATE alerts SET name = ?3, channels = ?5, origin = ?7,
+		`UPDATE alerts SET name = ?3, channels = ?5, origin = ?7, created_by = ?8,
 			state = CASE WHEN rule = ?4 THEN state ELSE 'ok' END, since = CASE WHEN rule = ?4 THEN since END,
 			last_notified = CASE WHEN rule = ?4 THEN last_notified END, last_checked = CASE WHEN rule = ?4 THEN last_checked END,
 			last_value = CASE WHEN rule = ?4 THEN last_value END, last_sentence = CASE WHEN rule = ?4 THEN last_sentence END,
@@ -667,6 +672,7 @@ export async function update(c: RouteCtx) {
 			JSON.stringify(channels),
 			cadenceOf(rule),
 			c.url.origin,
+			by,
 		)
 		.run();
 	if (!meta.changes) throw new HttpError(404, "No such alert.");

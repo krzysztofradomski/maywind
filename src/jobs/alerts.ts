@@ -7,9 +7,11 @@
 import { checkAlertRule, evaluate, evaluationQueries, transition } from "../alerts.ts";
 import { type AlertRule, MAX_ALERT_CHANNELS } from "../catalogue.ts";
 import { type Channel, channelRows, channelRowsSql, deliverAll, type MailEnv } from "../notify.ts";
+import { MAKER_COLUMNS, type MakerRow, makerJoin, makerOf } from "../reports.ts";
+import { can } from "../roles.ts";
 import type { SegmentDef } from "../segments.ts";
 
-type Due = {
+type Due = MakerRow & {
 	project_id: string;
 	id: string;
 	name: string;
@@ -49,9 +51,9 @@ export async function runAlerts(
 	// lead with project_id, so this read walks the alerts due in order and stops at the limit, never the whole table.
 	// (NULL sorts first, so the never-checked come first.)
 	const { results } = await env.DB.prepare(
-		`SELECT a.project_id, a.id, a.name, a.rule, a.state, a.since, a.last_notified, a.muted_until, a.memo, a.origin,
-			p.name AS game_name, s.name AS segment_name, s.def AS segment_def, ${channelRowsOf()}
-		FROM alerts AS a JOIN projects AS p ON p.id = a.project_id
+		`SELECT a.project_id, a.id, a.name, a.rule, a.state, a.since, a.last_notified, a.muted_until, a.memo, a.origin, a.created_by,
+			p.name AS game_name, s.name AS segment_name, s.def AS segment_def, ${MAKER_COLUMNS}, ${channelRowsOf()}
+		FROM alerts AS a JOIN projects AS p ON p.id = a.project_id ${makerJoin("a")}
 		LEFT JOIN segments AS s ON s.project_id = a.project_id AND s.id = json_extract(a.rule, '$.segment')
 		WHERE a.cadence = ?1 AND (a.last_checked IS NULL OR a.last_checked < ?2)
 		ORDER BY a.last_checked, a.created_at, a.id LIMIT ?3`,
@@ -63,7 +65,22 @@ export async function runAlerts(
 	let checked = 0;
 	let notified = 0;
 	let more = false;
+	let refused = 0;
 	for (const row of results) {
+		const why = refusal(env, row);
+		if (why) {
+			// Nothing is checked or sent for a maker who can't see the game any more; the alert says why.
+			if (left < 1) {
+				more = true;
+				break;
+			}
+			left--;
+			refused++;
+			await env.DB.prepare("UPDATE alerts SET last_sentence = ?, last_checked = ? WHERE project_id = ? AND id = ?")
+				.bind(why, now, row.project_id, row.id)
+				.run();
+			continue;
+		}
 		let rule: AlertRule | null = null;
 		try {
 			rule = checkAlertRule(JSON.parse(row.rule));
@@ -81,7 +98,19 @@ export async function runAlerts(
 		checked++;
 		if (await checkOne(env, row, rule, channels, now, cadence === "daily" ? since : null)) notified++;
 	}
-	return { outcome: `${checked} checked, ${notified} notified${more ? ", more due" : ""}`, more };
+	const parts = [`${checked} checked`, `${notified} notified`, ...(refused ? [`${refused} refused`] : [])];
+	return { outcome: `${parts.join(", ")}${more ? ", more due" : ""}`, more };
+}
+
+// Why the alert isn't checked as its maker now, or null when it is: the same rule as a report's (src/reports.ts), the
+// admin token while the deployment has one, a member while enabled and still able to analyse the game.
+function refusal(env: Env, row: Due): string | null {
+	const fix = "Edit the alert to make it yours, or delete it.";
+	const maker = makerOf(env, row);
+	if (!maker) return `Not checked: whoever set this alert up was removed or disabled. ${fix}`;
+	return can(maker.principal, "analyse", row.project_id)
+		? null
+		: `Not checked: ${maker.name}, who set this alert up, can no longer analyse this game. ${fix}`;
 }
 
 // Checks one alert, writes what it saw and tells its channels when that is news. True when it told them. dailyPeriod:

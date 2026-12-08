@@ -516,7 +516,7 @@ export const ROUTES: Route[] = [
 		},
 		need: "analyse",
 		summary:
-			"Add an alert; at most 50 a game. It is checked every 5 minutes (thresholds over 1h, quiet, refusals) or daily from 01:00 UTC, and tells its channels when it starts firing, every 24 hours while it fires, and when it is back to normal.",
+			"Add an alert; at most 50 a game. It is checked every 5 minutes (thresholds over 1h, quiet, refusals) or daily from 01:00 UTC, and tells its channels when it starts firing, once a day while it fires, and when it is back to normal. Set up while signed in or with the admin token, not an API token; it is checked only while its maker can analyse the game.",
 		audit: "alert.create",
 		handler: (c) => alerts.create(c),
 	},

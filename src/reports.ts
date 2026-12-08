@@ -510,13 +510,21 @@ export type ReportRow = {
 	/** The report's channels that still exist, as JSON (channelRowsSql). */
 	channel_rows: string;
 };
+/** What a report's or an alert's row carries of its maker: created_by (admin_token, or user:<id>) and, for a member,
+ *  their account as it is now (MAKER_COLUMNS, through makerJoin). */
+export type MakerRow = Pick<ReportRow, "created_by" | "user_name" | "user_role" | "user_games" | "user_disabled">;
+/** The maker's account, as MakerRow names its columns. */
+export const MAKER_COLUMNS =
+	"u.name AS user_name, u.role AS user_role, u.games AS user_games, u.disabled_at AS user_disabled";
+/** Joins the maker's account to the row `alias` names, by the users table's key. */
+export const makerJoin = (alias: string) =>
+	`LEFT JOIN users AS u ON u.id = CASE WHEN ${alias}.created_by LIKE 'user:%' THEN substr(${alias}.created_by, 6) END`;
+
 // The reports with their makers and channels. Reports are deployment-wide (20 at most), so the job reads them all at
 // once across games; each row's project_id then pins the game it renders.
 const SELECT_ROWS = `SELECT r.id, r.project_id, r.name, r.schedule, r.content, r.channels, r.last_sent, r.last_error,
-	r.created_by, r.created_at, r.origin, u.name AS user_name, u.role AS user_role, u.games AS user_games,
-	u.disabled_at AS user_disabled, ${"{CHANNELS}"}
-	FROM reports AS r
-	LEFT JOIN users AS u ON u.id = CASE WHEN r.created_by LIKE 'user:%' THEN substr(r.created_by, 6) END`;
+	r.created_by, r.created_at, r.origin, ${MAKER_COLUMNS}, ${"{CHANNELS}"}
+	FROM reports AS r ${makerJoin("r")}`;
 const selectRows = () => SELECT_ROWS.replace("{CHANNELS}", channelRowsSql("r"));
 
 /** Every report, the longest unsent first: what the job looks through. One query. */
@@ -530,9 +538,9 @@ export async function allReports(db: D1Database): Promise<ReportRow[]> {
 export const scheduleOf = (row: ReportRow) => JSON.parse(row.schedule) as Schedule;
 export const channelsOf = (row: ReportRow): Channel[] => channelRows(row.channel_rows, MAX_ALERT_CHANNELS);
 
-/** Who the report sends as, or null when they are gone: the admin token while the deployment has one, or a member
- *  while their account is there and enabled. */
-export function makerOf(env: Env, row: ReportRow): Maker | null {
+/** Who a report sends as (or an alert checks for), or null when they are gone: the admin token while the deployment
+ *  has one, or a member while their account is there and enabled. */
+export function makerOf(env: Env, row: MakerRow): Maker | null {
 	if (row.created_by === "admin_token")
 		return env.ADMIN_TOKEN
 			? {
@@ -722,12 +730,15 @@ export async function list(c: RouteCtx) {
 	return json({ reports: results.map(listed), channels: channels.results });
 }
 
-// Who a report saved by this request sends as. Only a signed-in member or the admin token: a report sends what its
-// maker can see, so one set up by an API token or a share link would outlive what they were allowed.
-function makerId(c: RouteCtx): string {
+// Who a report (or an alert) saved by this request belongs to. Only a signed-in member or the admin token: it sends
+// what its maker can see, so one set up by an API token or a share link would outlive what they were allowed.
+export function makerId(
+	c: RouteCtx,
+	refused = "Set up reports while signed in: a report sends what the member who set it up can see.",
+): string {
 	if (c.p.kind === "admin_token") return "admin_token";
 	if (c.p.kind === "user" && c.p.id) return `user:${c.p.id}`;
-	throw new HttpError(403, "Set up reports while signed in: a report sends what the member who set it up can see.");
+	throw new HttpError(403, refused);
 }
 
 async function readReport(c: RouteCtx, game: string | null) {

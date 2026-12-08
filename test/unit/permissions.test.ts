@@ -90,11 +90,18 @@ for (const route of ROUTES) {
 					(route.method === "POST" && route.path === "/tokens") ||
 					(route.method === "POST" && route.path === "/games/:game/shares") ||
 					(route.path === "/games/:game/reports" && route.method === "POST") ||
-					(route.path === "/games/:game/reports/:report" && route.method === "PUT"));
+					(route.path === "/games/:game/reports/:report" && route.method === "PUT") ||
+					(route.path === "/games/:game/alerts" && route.method === "POST") ||
+					(route.path === "/games/:game/alerts/:alert" && route.method === "PUT"));
 			if (tokenRefused && route.path.startsWith("/users"))
 				assert.equal(onA.body.error, "Manage members while signed in.");
 			if (tokenRefused && route.path === "/games/:game/shares")
 				assert.equal(onA.body.error, "Create share links while signed in.");
+			if (tokenRefused && route.path.startsWith("/games/:game/alerts") && principal.write)
+				assert.equal(
+					onA.body.error,
+					"Set up alerts while signed in: an alert reads what the member who set it up can see.",
+				);
 			if (tokenRefused && route.path.startsWith("/games/:game/reports") && principal.write)
 				assert.equal(
 					onA.body.error,
