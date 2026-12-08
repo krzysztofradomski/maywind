@@ -1301,3 +1301,37 @@ test("an export run stays within its budget and fetches, and the job walks only 
 	assert.equal(exportJob().fetches, RUN_PAGES, "a part takes a page at least: at most one upload a page");
 	assert.equal(await exportGame(env, settings, "A", at), "not selected");
 });
+
+test("the last-run record counts every game's files for the day, and keeps a game's error until that game's day is done", async (t) => {
+	const failing = await newGame("Export record failing");
+	const fine = await newGame("Export record fine");
+	const day = "2031-04-01";
+	for (const game of [failing, fine]) await append(env.DB, game, [dayEvent("r1", day, 0), dayEvent("r2", day, 1)]);
+	const settings: ExportSettings = { ...S3_ON, target: "r2", endpoint: null, bucket: null, region: null };
+	await exportOn(t, settings);
+	let broken = true;
+	const EXPORTS = {
+		put: async (key: string) => {
+			if (broken && key.includes(`/${failing}/`)) throw new Error("the bucket went away");
+			return null;
+		},
+		delete: async () => {},
+	};
+	Object.assign(env, { EXPORTS });
+	t.after(() => Reflect.deleteProperty(env, "EXPORTS"));
+	const at = Date.parse("2031-04-02T02:00Z");
+	await assert.rejects(exportGame(env, settings, failing, at), /the bucket went away/);
+	// Another game's day goes well: its files add to the day's count, and the failed game's error stays on the record.
+	assert.equal(await exportGame(env, settings, fine, at), `${day}: 2 files written, the day is done`);
+	let last = await lastRun();
+	assert.deepEqual(
+		[last?.day, last?.files, last?.game, last?.error],
+		[day, 2, failing, "the bucket went away"],
+		"every game's files that day, and the error of the game it names",
+	);
+	// The failed game's day done, its error goes.
+	broken = false;
+	await exportGame(env, settings, failing, at);
+	last = await lastRun();
+	assert.deepEqual([last?.day, last?.files, last?.error], [day, 4, null]);
+});

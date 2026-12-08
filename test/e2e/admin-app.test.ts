@@ -509,6 +509,29 @@ test("configure From, send a test, see it worked", async (t) => {
 	assert.equal(sent[0].from, "alerts@game.example");
 });
 
+test("the Data card says plainly what the export's last run did: every game's files, and which game failed", async (t) => {
+	const record = (error: string | null) =>
+		env.DB.prepare(
+			"INSERT INTO settings (key, value) VALUES ('export:last', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+		)
+			.bind(JSON.stringify({ at: now, day: "2031-04-01", game: "demo", files: 7, error, fix: null }))
+			.run();
+	t.after(() => env.DB.prepare("DELETE FROM settings WHERE key = 'export:last'").run());
+	await record("the bucket went away");
+	await open("#/settings");
+	const data = () => $$("section.panel").find((s) => text($("h2", s)) === "Data");
+	await until(() => /failed/.test(text(data())), "the failed run");
+	const demo = (await server<Game>("/api/games/demo")).name.replace(/[()]/g, "\\$&");
+	assert.match(text(data()), new RegExp(`The export of ${demo} for 2031-04-01 failed: the bucket went away`));
+	assert.match(text(data()), /7 files written for 2031-04-01, counting every game's/);
+	await record(null);
+	location.hash = "#/";
+	await until(() => /Your games/.test(text($(".head"))), "games");
+	await click("Settings", $(".side"));
+	await until(() => /counting every game's/.test(text(data())), "the good run");
+	assert.doesNotMatch(text(data()), /failed/);
+});
+
 test("a channel is added with its secret shown once, tested, and deleted", async () => {
 	await open("#/settings");
 	const card = () => $$("section.panel").find((s) => text($("h2", s)) === "Channels");

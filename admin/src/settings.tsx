@@ -594,19 +594,21 @@ function DataCard() {
 						)}
 						<Outcome result={result} worked="The bucket took a test file, and it was deleted again." />
 					</form>
-					{last &&
-						(last.error ? (
-							<div class="stack" role="alert">
-								<p class="err">
-									The export of {last.day} failed: {last.error}
-								</p>
-								{last.fix && <pre class="fix">{last.fix}</pre>}
-							</div>
-						) : (
-							<p class="muted">
-								Last run {new Date(last.at).toLocaleString()}: {last.files} files written for {last.day}.
+					{last?.error && (
+						<div class="stack" role="alert">
+							<p class="err">
+								The export of {games.data?.games.find((g) => g.id === last.game)?.name ?? last.game} for {last.day}{" "}
+								failed: {last.error}
 							</p>
-						))}
+							{last.fix && <pre class="fix">{last.fix}</pre>}
+						</div>
+					)}
+					{last && (
+						<p class="muted">
+							Last run {new Date(last.at).toLocaleString()}: {last.files} files written for {last.day}, counting every
+							game's.
+						</p>
+					)}
 				</>
 			)}
 		</section>

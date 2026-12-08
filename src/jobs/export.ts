@@ -49,7 +49,8 @@ export type ExportSettings = {
 	/** "*" for every game, or the ids of the games exported. */
 	games: "*" | string[];
 };
-/** What the last run did: the day it exported, the files written for that day so far, and its error with a fix. */
+/** What the last run did: the day it exported, the files every game's runs have written for that day so far, and an
+ *  error with a fix, naming the game it is about (game; otherwise the last game run). */
 export type ExportRun = {
 	at: number;
 	day: string;
@@ -263,14 +264,19 @@ export function exportFix(error: unknown): string | null {
 const exportDayOf = (now: number) =>
 	new Date(Math.floor((now - EXPORT_AT * HOUR) / DAY) * DAY - DAY).toISOString().slice(0, 10);
 
-// The last-run record, in one statement: the files add up while runs write the same day.
+// The last-run record, in one statement. The files add up over every game's runs for the same day. An error names its
+// game, and stays while other games' runs of that day go well: only that game's next good run (or a new day) clears it.
+const KEEP_ERROR = `(?6 IS NULL AND json_extract(value, '$.day') = ?3 AND json_extract(value, '$.error') IS NOT NULL
+	AND json_extract(value, '$.game') <> ?4)`;
 async function record(db: D1Database, run: ExportRun) {
+	const kept = (field: string, given: string) =>
+		`CASE WHEN ${KEEP_ERROR} THEN json_extract(value, '$.${field}') ELSE ${given} END`;
 	await db
 		.prepare(
 			`INSERT INTO settings (key, value) VALUES (?1, json_object('at', ?2, 'day', ?3, 'game', ?4, 'files', ?5, 'error', ?6, 'fix', ?7))
-			ON CONFLICT (key) DO UPDATE SET value = json_object('at', ?2, 'day', ?3, 'game', ?4,
+			ON CONFLICT (key) DO UPDATE SET value = json_object('at', ?2, 'day', ?3, 'game', ${kept("game", "?4")},
 				'files', CASE WHEN json_extract(value, '$.day') = ?3 THEN json_extract(value, '$.files') + ?5 ELSE ?5 END,
-				'error', ?6, 'fix', ?7)`,
+				'error', ${kept("error", "?6")}, 'fix', ${kept("fix", "?7")})`,
 		)
 		.bind(EXPORT_LAST, run.at, run.day, run.game, run.files, run.error, run.fix)
 		.run();
