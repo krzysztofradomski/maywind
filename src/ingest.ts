@@ -120,7 +120,8 @@ async function project(
 	key: string,
 	limited?: (projectId: string) => Promise<void>,
 ): Promise<string | Response> {
-	const projectId = await env.KEYS.get(key, { cacheTtl: 300 });
+	// KEYS also holds live configs (cfg:) and the status probe: only a game key's own prefix is ever looked up.
+	const projectId = key.startsWith("pk_") ? await env.KEYS.get(key, { cacheTtl: 300 }) : null;
 	if (!projectId) return reply(403, "unknown key");
 	// Counted only once the key is known to be a game's: made-up keys never reach the limiter's counts.
 	if (!(await allowed(env.LIMITER, key, EVENTS))) {

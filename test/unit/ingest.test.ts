@@ -82,6 +82,17 @@ test("an unknown key is rejected and writes nothing", async () => {
 	assert.equal((await oneRow("SELECT COUNT(*) AS n FROM events")).n, total);
 });
 
+test("a KV entry that isn't a game key (a live config, the status probe) is never taken for one", async () => {
+	const total = (await oneRow<{ n: number }>("SELECT COUNT(*) AS n FROM events")).n;
+	for (const key of ["status:probe", "cfg:probe"]) {
+		await env.KEYS.put(key, "A");
+		assert.equal((await post(batch({ key }))).status, 403, key);
+		assert.equal((await send(`/v1/c?k=${key}`)).status, 403, key);
+		await env.KEYS.delete(key);
+	}
+	assert.equal((await oneRow("SELECT COUNT(*) AS n FROM events")).n, total);
+});
+
 test("the project comes from the key, not the payload", async () => {
 	assert.equal(
 		(
