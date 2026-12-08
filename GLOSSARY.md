@@ -75,11 +75,15 @@ _Avoid_: KPI, stat, measure
 
 **Breakdown**:
 A way to split a metric into groups: by platform, runtime, version, country, name, status or item.
-_Avoid_: dimension, segment, group-by
+_Avoid_: dimension, group-by (a segment filters; it doesn't split)
 
 **Segment**:
-A set of rules that picks installs (payers on Windows, installs that finished the tutorial this week), which narrows every metric to those installs. It filters; it doesn't split. `SEGMENTS` in `src/catalogue.ts` is an older name for the four breakdowns and filters an install starts with (platform, runtime, version, country), not a segment.
+A saved set of rules, matching all of them or any of them, that picks installs (payers on Windows, installs that finished the tutorial this week). Narrowing a chart to one filters every metric to those installs; up to four can be compared as lines. It filters; it doesn't split. `SEGMENTS` in `src/catalogue.ts` is an older name for the four breakdowns and filters an install starts with (platform, runtime, version, country), not a segment.
 _Avoid_: cohort (that is installs by first day), audience, filter (the platform, runtime, version and country pickers)
+
+**Rule**:
+One condition in a segment: an install's platform, runtime, version or country; when it was first seen; that it did, or did not do, an event; how much it spent; or an event field compared to a value. An event is picked by type, and optionally by name (a trailing * makes it a prefix) and status.
+_Avoid_: filter, condition, criterion
 
 **Headline**:
 A metric's single figure for a whole period, shown above its chart and on the Overview.
@@ -94,7 +98,44 @@ What the Setup page shows about a game's connection: what has arrived and when, 
 _Avoid_: diagnostics, status page, debug view
 
 **Funnel**:
-For installs first seen in the period, how many reached each stage, in the game's own stage order.
+How many installs got through a series of steps in order. The stage funnel counts, for installs first seen in the period, how many reached each stage in the game's own stage order. A custom funnel is saved by the game and has 2 to 10 steps and a window; it counts installs that did its first step in the period.
+_Avoid_: conversion path, flow
+
+**Funnel step**:
+One event in a custom funnel, picked like a segment's event (type, and optionally name and status). A step counts only if it comes strictly after the step before it, within the window.
+_Avoid_: stage (a stage is the game's own progression step)
+
+**Window**:
+How long a custom funnel gives an install to finish, from 1 to 720 hours, counted from its first step-1 event in the period. Doing step 1 again later does not restart it.
+_Avoid_: timeout, session window, period (the chart's date range)
+
+**Distribution**:
+A number drawn as bars, where each bar counts the sessions or installs whose value fell in a range, with the median and 90th percentile marked: how long sessions last, how many attempts a stage takes, how much payers spend.
+_Avoid_: histogram, spread (a chart's title may say "spread"), average
+
+**Feature matrix**:
+Every custom event as a point: how many of the period's active installs did it (reach) against how often those installs did it per active day (frequency). Top right is core, bottom right tried once.
+_Avoid_: heatmap, scatter plot, adoption chart
+
+**Error group**:
+All errors with one fingerprint (or one message, when sent without), with a status of open, resolved or ignored and a note. Statuses belong to one game.
+_Avoid_: issue, crash, bug
+
+**Regressed**:
+An error group that was resolved and has since been seen in a game version it was not resolved in. It is listed first, and resolving again records the versions seen so far afresh.
+_Avoid_: reopened (reopening is a person setting it back to open), recurring
+
+**Template**:
+A dashboard layout saved for every game, to start a game's dashboard from. Owners, and admins with all games, save it. A chart whose segment or funnel the new game doesn't have shows as deleted.
+_Avoid_: preset (built-in dashboards are default dashboards), blueprint
+
+**Share link**:
+A secret address that shows one custom dashboard of a game, read-only, to someone who isn't signed in. It changes only the period and the filter bar, shows only the charts as drawn on that dashboard, and can expire or be revoked. It is shown once, and it stops working when the member who made it loses access.
+_Avoid_: public link, embed, guest access
+
+**Portfolio**:
+Every game a member can see side by side on the Games page: headline numbers for the last 7 or 30 days against the period before, with a total row.
+_Avoid_: overview (that is one game's), dashboard
 
 **Dashboard**:
 A saved arrangement of metric charts for one game. Default dashboards ship with Maywind; custom ones belong to the game.

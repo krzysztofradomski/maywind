@@ -1,10 +1,10 @@
 # Maywind
 
-Open game analytics you run yourself, with remote config and A/B tests. Built for indie games on the web, itch.io, iOS and Android (Capacitor) and desktop (Electron/Steam), and for native games through SDKs for Rust, Swift, Godot and C++.
+Game analytics you run yourself, with remote config and A/B tests. Built for indie games on the web, itch.io, iOS and Android (Capacitor) and desktop (Electron/Steam), and for native games through SDKs for Rust, Swift, Godot and C++.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/krzysztofradomski/maywind)
 
-- **Admin app.** An overview that says in plain words what changed, eight default dashboards, a live view, and custom dashboards you build from 47 metrics.
+- **Admin app.** An overview that says in plain words what changed, nine default dashboards, a live view, an Explore page for any question, and custom dashboards you build from 67 metrics. Segments, custom funnels, error groups, read-only share links and a portfolio of every game are described in [What it measures](#what-it-measures).
 - **Remote config and A/B tests.** Change a number in the admin and players get it on their next launch, with no new build.
 - **MCP server.** Claude, ChatGPT, Cursor and other agents can answer "where do players quit?" and tune the config.
 - **SDK.** One TypeScript file, no dependencies, about 6 KB compressed.
@@ -230,15 +230,15 @@ curl 'https://your-maywind.example/api/games/GAME_ID/metrics/dau?from=2026-12-01
 
 The MCP server is at `/mcp`, behind an API token or the admin token. Its tools follow the same role and game limits as the admin API. It has seven tools, one per job:
 
-| Tool                 | The question it answers                                                                                                                                  |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_game_report`    | How is my game doing? Where do players quit? Did the new version help?                                                                                   |
-| `search_errors`      | What's crashing, and is it fixed in the latest version?                                                                                                  |
-| `get_metric`         | How is one number changing? Any of the 47 metrics, day by day, with a breakdown (platform, version, country and, where it applies, name, status or item) |
-| `list_games`         | Which games are there?                                                                                                                                   |
-| `get_game_config`    | What are the game's live settings?                                                                                                                       |
-| `update_game_config` | Change a setting without a new build. Needs the version you read, so two editors can't overwrite each other.                                             |
-| `set_up_game`        | Add Maywind to a new game. Safe to retry with the same `idempotency_key`.                                                                                |
+| Tool                 | The question it answers                                                                                                                                                                           |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_game_report`    | How is my game doing? Where do players quit? Did the new version help?                                                                                                                            |
+| `search_errors`      | What's crashing, and is it fixed in the latest version?                                                                                                                                           |
+| `get_metric`         | How is one number changing? Any of the 67 metrics, by day or hour, with a breakdown (platform, version, country and, where it applies, name, status, item or event field) and an optional segment |
+| `list_games`         | Which games are there?                                                                                                                                                                            |
+| `get_game_config`    | What are the game's live settings?                                                                                                                                                                |
+| `update_game_config` | Change a setting without a new build. Needs the version you read, so two editors can't overwrite each other.                                                                                      |
+| `set_up_game`        | Add Maywind to a new game. Safe to retry with the same `idempotency_key`.                                                                                                                         |
 
 ```bash
 claude mcp add --transport http maywind http://localhost:8787/mcp --header "Authorization: Bearer dev"
@@ -250,18 +250,75 @@ It is stateless JSON over Streamable HTTP (protocol versions 2025-03-26 to 2025-
 
 Every metric has its definition one click away in the admin (the "i" on each chart). The full list is in [src/catalogue.ts](src/catalogue.ts).
 
-| Group         | Metrics                                                                                                                                                           |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Engagement    | Daily, weekly and monthly active installs, new and returning installs, stickiness (DAU/MAU), sessions, sessions per install, session length, playtime per install |
-| Retention     | Day 1, 3, 7 and 30 retention, retention curve, cohort heatmap, retention from any start event to any return event (`start=` and `back=`)                          |
-| Progression   | Funnel by stage, attempts, completions, fails, win rate                                                                                                           |
-| Monetization  | Revenue, purchases, paying installs, daily conversion, ARPDAU, ARPPU, revenue per install by day (LTV), best sellers, ads shown, ad revenue                       |
-| Economy       | Currency earned and spent, sources and sinks                                                                                                                      |
-| Custom events | Count, installs, value sum and average, top events                                                                                                                |
-| Quality       | Error-free sessions, errors by severity, installs hitting errors, top errors                                                                                      |
-| Audience      | Platforms, game versions, countries                                                                                                                               |
+| Group         | Metrics                                                                                                                                                                                                                                        |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Engagement    | Daily, weekly and monthly active installs, new and returning installs, stickiness (DAU/MAU), sessions, sessions per install, session length, playtime per install; the spread of session length, sessions per install and playtime per install |
+| Retention     | Day 1, 3, 7 and 30 retention, retention curve, cohort heatmap, retention from any start event to any return event (`start=` and `back=`)                                                                                                       |
+| Progression   | Funnel by stage, custom funnels, attempts, completions, fails, win rate, the spread of attempts per stage                                                                                                                                      |
+| Monetization  | Revenue, purchases, paying installs, daily conversion, ARPDAU, ARPPU, revenue per install by day (LTV), best sellers, ads shown, ad revenue, the spread of spend per paying install                                                            |
+| Economy       | Currency earned and spent, sources and sinks                                                                                                                                                                                                   |
+| Custom events | Count, installs, value sum and average, top events, the spread of an event's value or of a field's, the feature matrix                                                                                                                         |
+| Quality       | Error-free sessions, errors by severity, installs hitting errors, top errors                                                                                                                                                                   |
+| Performance   | Page load, interaction and frame-rate measurements in browsers; boot time and memory use                                                                                                                                                       |
+| Audience      | Platforms, game versions, countries                                                                                                                                                                                                            |
 
 Retention is strict: an install counts for day N only if it played exactly N days after its first day. Days are UTC. An install is one copy of the game on one device, so one person on two devices counts twice.
+
+### Spreads, the feature matrix and performance
+
+- **Distributions.** A spread draws a number as bars: each bar counts the sessions or installs whose value fell in a range, with a line at the median and the 90th percentile in the tooltip. An average hides a few very long sessions or a few big spenders; a spread shows them. Bars run from the 1st to the 99th percentile in 20 bins, on a log scale when the values span orders of magnitude. Counts of whole things (attempts, sessions) use whole-number bins. A spread sorts at most 200,000 values and says so when it used fewer than all.
+- **Feature matrix.** Each custom event is a point: across, reach (the share of the period's active installs that did it); up, frequency (times per active day among the installs that did it). Top right is core, top left niche power use, bottom right tried once, bottom left rare. It shows the 50 most reached events; end a name with `*` to look at a family.
+- **Boot time and memory.** `boot` is the time from `init` to `playable()`, so it covers native and engine games that have no page load. `memory_mb` is the memory a game was using when it measured itself, which the native SDKs send. Both are reported as the 75th percentile, like the other performance measurements.
+- **By the hour.** Metrics marked hourly (active and new installs, sessions, revenue, purchases, ads shown, currency earned and spent, event count and errors) can be charted by the hour, UTC, over up to 14 days: `grain=hour`. An hour's active installs are the different installs that sent something in that hour, so hours do not add up to the day.
+
+### Segments
+
+A segment is a saved set of rules that picks installs. Narrowing a chart to one filters every metric to those installs; it does not split the chart (a breakdown does that). The rules:
+
+- an attribute: platform, runtime, version or country is, or is not, one of a list
+- first seen: within N days, or between two dates
+- did an event: at least or at most some times, within N days
+- did not do an event
+- spent: at least, or less than, an amount, optionally in one currency
+- an event field compared to a value
+
+A segment matches `all` of its rules or `any` of them, and has up to 10. An event is picked by type, and optionally by name (end it with `*` for a prefix) and status. Save segments on the Segments page, pick one in the filter bar, or compare up to four saved segments side by side as lines. Some rules read in ways worth knowing:
+
+- "Spent" without a currency adds amounts as they are across currencies, because Maywind has no exchange rates.
+- "Within N days" counts back from the last day of the chart's period.
+- Field rules with `>` or `<` match only fields stored as numbers. `=` and `!=` are strict about type, so the text "50" is not the number 50.
+
+### Funnels
+
+A custom funnel is 2 to 10 steps, each an event picked as above, and a window of 1 to 720 hours. For the installs that did step 1 in the period, it shows how many then did each next step, in order, with the share converted from the first step and from the step before, and the median time between steps. The window starts at an install's first step-1 event in the period, and a step must come strictly after the one before it. An install that does step 1 again later does not restart its window, so one that retries and then converts is not counted. Funnels are saved on the Funnels page and run as the `custom_funnel` metric. The funnel by stage is separate and unchanged.
+
+### Retention from any event
+
+`event_retention` takes a start event and a return event (`start=` and `back=`, each a type with an optional name and status; `session_start` is any launch). Of the installs that did the start event in the period, counted from each one's first time doing it, it shows the share that did the return event exactly N days later. A day with fewer than 15 eligible installs is left empty.
+
+### Breakdown by event field
+
+Metrics that take an event name can be split by one of that event's fields (`dim=field` with `field=<name>`): revenue by `hero`, fails by `difficulty`. The seven values that weigh most are drawn and the rest are folded into "Other". A game's field names are read from its newest events.
+
+### Explore
+
+The Explore page asks any metric any question: pick a metric, split it, filter it, narrow it to a segment or compare up to four, by day or by hour, and, for the metrics that need them, pick a saved funnel or the start and return events. The whole question is in the address, so a reload or a copied link shows the same chart, and "Add to dashboard" keeps it as a chart.
+
+### Errors
+
+The Errors page lists error groups: errors with the same fingerprint (or the same message, when sent without one), with counts, versions, platforms, the last five stack traces and a note. A group is open, resolved or ignored. Resolving a group records when, and the versions it had been seen in; if it is later seen in a version it was not resolved in, it is **regressed** and listed first. Setting the status a group already has changes only its note, so editing a note never clears a regression; "resolve again" records the versions seen so far afresh. A group that has been quiet for 90 days or more cannot be resolved. Statuses belong to one game.
+
+### Dashboard templates
+
+Any dashboard can be saved as a template that every game can start a dashboard from. Owners, and admins with access to all games, save and delete templates; anyone who can read lists them. A chart whose segment or funnel the new game does not have shows as deleted there. Deleting a template leaves the dashboards made from it.
+
+### Share links
+
+An editor or higher, signed in, can share a custom dashboard read-only (a built-in dashboard is shared once duplicated). The link, `/#/s/<token>`, is shown once. Its token stays in the address's hash, goes out only in the `x-maywind-share` header, and is stored as a hash. A link opens that dashboard alone, with no sign-in, and can change only the period and the filter bar: it cannot ask for other segments, funnels or fields, and cannot reach errors, config, members or any write. A link can expire (1 to 365 days) and can be revoked, which takes effect at once. It stops working when the member who made it is disabled or deleted or loses access to the game. A link made with the admin token, or by a member before their sessions were reset, keeps working until revoked. API tokens cannot make links.
+
+### Portfolio
+
+The Games page shows every game you can see side by side: active installs, new installs, day 1 and day 7 retention, sessions, revenue and error-free sessions, each against the period before, for the last 7 or 30 days, with a 7-day sparkline. The Total row adds counts across games, and revenue within one currency only.
 
 ## How it is built
 
@@ -304,6 +361,7 @@ Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm r
 | `metrics.test.ts`                               | Every metric with every breakdown, and exact headline numbers                                                                     |
 | `segments.test.ts`                              | Segment rules: refused definitions, SQL with no value text, every metric narrowed, a segment matching nobody                      |
 | `saved.test.ts`                                 | Saved segments and funnels: stored checked, per game only, refused with a fix                                                     |
+| `wind.test.ts`                                  | The wind field on the admin's Live page: streaks, falls, bursts and breezes                                                       |
 | `config.test.ts`                                | Remote config and A/B tests                                                                                                       |
 | `api.test.ts`, `mcp.test.ts`                    | The admin API and sign-in; the MCP server                                                                                         |
 | `auth.test.ts`                                  | Passwords, sessions and API token authentication, including changes to member access                                              |
@@ -435,4 +493,4 @@ The counts are kept per day and per reason. The public demo game is left as it w
 
 ## Licence
 
-Not chosen yet.
+Licensed under FSL-1.1-MIT, the Functional Source License, which becomes the MIT licence two years after each release.
