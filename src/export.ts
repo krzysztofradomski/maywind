@@ -3,8 +3,10 @@
 // browser, so no single request does much work, whatever the size of the game.
 //
 // Pages are keyed by rid (ev's rowid), the order events were written in. The range is fixed by day, and rid grows
-// (SQLite gives a new row the largest rowid plus one), so an event that arrives while someone pages through a range, a
-// late one for its first day included, comes after the cursor and is returned once, on a later page. A cursor stays
+// (SQLite gives a new row the largest rowid plus one). The first page reads the range's first and last rid, and the
+// cursor carries the last on, so paging ends at the range's last event rather than reading through the game's later
+// history: an event written for one of the range's days after paging began (a late one from an offline device) comes
+// in the next download of that range, not this one. A cursor stays
 // right while the event it names is kept: deleting the newest rows lets SQLite hand their rowids out again, and VACUUM
 // may renumber a table without an INTEGER PRIMARY KEY. Maywind runs no VACUUM, and deletes events with their game (an
 // erasure or a reset), past a game's retention period (the oldest days, never the newest rows) and when one install is
@@ -34,46 +36,67 @@ export type RawInstall = {
 
 const MAX_INSTALL_ID = 64; // as ingest takes them (ID in src/validate.ts)
 
-// A window's row: its rid as edge, and the event's columns when it is in the range (all null when it isn't).
-type Row = Omit<RawEvent, "rid" | "fields"> & { edge: number; rid: number | null; fields: string | null };
+// A window's row: its rid as edge, the range's last rid as last, and the event's columns when it is in the range (all
+// null when it isn't).
+type Row = Omit<RawEvent, "rid" | "fields"> & { edge: number; last: number; rid: number | null; fields: string | null };
 
-// A page is a window of at most `limit` of the game's events after the cursor (one seek in events_in_order), joined to
-// the events that window holds within the range and types. Each request reads at most `limit` rows however sparse the
-// range, so a page can hold fewer events than the limit, even none, while next is set. The unary + keeps SQLite from
-// reaching for the day or type indexes, which would read the whole range and sort it on every page. The first page
-// starts at the range's first event, so a game's older history is not paged through.
-const pageSql = (first: boolean, types: boolean) => `WITH win AS (
-	SELECT rid FROM ev WHERE rid > ${first ? "(SELECT MIN(rid) FROM ev WHERE day BETWEEN :from AND :to) - 1" : ":after"}
-	ORDER BY rid LIMIT :limit
+/** Where the next page starts: after the rid the last window ended on, up to the range's last rid when paging began. */
+export type Cursor = { after: number; last: number };
+
+// The page's bounds: on the first page the range's first and last rid, read in one statement; after a plain number (a
+// cursor from before cursors carried the range's end) that number and the range's last rid; after a Cursor its own.
+const BOUNDS = {
+	first: "SELECT MIN(rid) - 1 AS lo, MAX(rid) AS hi FROM ev WHERE day BETWEEN :from AND :to",
+	plain: "SELECT :after AS lo, MAX(rid) AS hi FROM ev WHERE day BETWEEN :from AND :to",
+	cursor: "SELECT :after AS lo, :last AS hi",
+};
+
+// A page is a window of at most `limit` of the game's events after the cursor, up to the range's last rid (one seek in
+// events_in_order), joined to the events that window holds within the range and types. Each request reads at most
+// `limit` rows however sparse the range, so a page can hold fewer events than the limit, even none, while next is set.
+// The unary + keeps SQLite from reaching for the day or type indexes, which would read the whole range and sort it on
+// every page. The first page starts at the range's first event and every page stops at its last, so neither the game's
+// older history nor its later one is paged through.
+const pageSql = (bounds: keyof typeof BOUNDS, types: boolean) => `WITH bounds AS (${BOUNDS[bounds]}),
+win AS (
+	SELECT rid FROM ev WHERE rid > (SELECT lo FROM bounds) AND rid <= (SELECT hi FROM bounds) ORDER BY rid LIMIT :limit
 )
-SELECT w.rid AS edge, e.rid, e.install_id AS install, e.session_id AS session, e.platform, e.runtime, e.version, e.country,
-	e.type, e.name, e.status, e.value, e.item, e.currency, e.fields, e.detail, e.ts, e.day
+SELECT w.rid AS edge, (SELECT hi FROM bounds) AS last, e.rid, e.install_id AS install, e.session_id AS session,
+	e.platform, e.runtime, e.version, e.country, e.type, e.name, e.status, e.value, e.item, e.currency, e.fields, e.detail,
+	e.ts, e.day
 FROM win w LEFT JOIN ev e ON e.rid = w.rid AND +e.day BETWEEN :from AND :to${
 	types ? " AND +e.type IN (SELECT value FROM json_each(:types))" : ""
 }
 ORDER BY w.rid`;
 
-/** One page of a game's events within [from, to] (UTC days), after the cursor; next is the cursor for the next page,
- *  null on the last. */
+/** One page of a game's events within [from, to] (UTC days), after the cursor: 0 for the range's first page, the page
+ *  before's next, or a plain rid. next is the cursor for the next page, null on the last. */
 export async function eventPage(
 	db: D1Database,
 	projectId: string,
-	o: { from: string; to: string; types?: string[]; after: number; limit: number },
-): Promise<{ events: RawEvent[]; next: number | null }> {
+	o: { from: string; to: string; types?: string[]; after: number | Cursor; limit: number },
+): Promise<{ events: RawEvent[]; next: Cursor | null }> {
 	const types = o.types?.length ? JSON.stringify(o.types) : null;
-	const rows = await projectQuery<Row>(db, projectId, pageSql(o.after <= 0, types !== null), {
-		from: o.from,
-		to: o.to,
-		after: o.after,
-		limit: o.limit,
-		types,
-	});
+	const { after, last } = typeof o.after === "object" ? o.after : { after: o.after, last: null };
+	const rows = await projectQuery<Row>(
+		db,
+		projectId,
+		pageSql(last !== null ? "cursor" : after <= 0 ? "first" : "plain", types !== null),
+		{ from: o.from, to: o.to, after, last, limit: o.limit, types },
+	);
 	const events: RawEvent[] = [];
-	for (const { edge: _, ...r } of rows)
+	for (const { edge: _, last: __, ...r } of rows)
 		if (r.rid !== null) events.push({ ...r, rid: r.rid, fields: parseFields(r.fields) });
-	// A full window may have more after it; a short one reached the game's last event.
-	return { events, next: rows.length < o.limit ? null : (rows.at(-1)?.edge ?? null) };
+	// A full window may have more after it, unless it reached the range's last rid; a short one reached it.
+	const end = rows.at(-1);
+	return {
+		events,
+		next: !end || rows.length < o.limit || end.edge >= end.last ? null : { after: end.edge, last: end.last },
+	};
 }
+
+/** A cursor as the API sends it, opaque to callers: "<after>.<last>". */
+export const cursorText = (c: Cursor | null): string | null => (c ? `${c.after}.${c.last}` : null);
 
 // Fields are stored as the JSON object ingest checked. A row that somehow holds anything else exports none rather
 // than stopping the download.
@@ -127,11 +150,20 @@ export function eventQuery(q: URLSearchParams) {
 	const types = [...new Set((q.get("types") ?? "").split(",").filter(Boolean))];
 	if (!types.every((t) => EVENT_TYPES.includes(t)))
 		throw new HttpError(400, `types must be a comma-separated list of ${EVENT_TYPES.join(", ")}.`);
-	const afterText = q.get("after") ?? "0";
-	const after = Number(afterText);
-	if (!/^\d+$/.test(afterText) || !Number.isSafeInteger(after))
-		throw new HttpError(400, "after must be the previous page's next, or 0 (the default) for the first page.");
-	return { from, to, types, after, limit: readLimit(q) };
+	return { from, to, types, after: readCursor(q.get("after") ?? "0"), limit: readLimit(q) };
+}
+
+const BAD_CURSOR = "after must be the previous page's next, or 0 (the default) for the first page.";
+
+// The page before's next ("<after>.<last>", after below last), or a plain rid: 0 is the first page.
+function readCursor(text: string): number | Cursor {
+	const m = /^(\d+)(?:\.(\d+))?$/.exec(text);
+	if (!m) throw new HttpError(400, BAD_CURSOR);
+	const after = Number(m[1]);
+	const last = m[2] === undefined ? null : Number(m[2]);
+	if (!Number.isSafeInteger(after) || (last !== null && (!Number.isSafeInteger(last) || after >= last)))
+		throw new HttpError(400, BAD_CURSOR);
+	return last === null ? after : { after, last };
 }
 
 /** An installs page's query: after (an install id, default the start) and limit. */

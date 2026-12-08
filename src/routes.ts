@@ -876,12 +876,12 @@ export const ROUTES: Route[] = [
 			from: "First day, YYYY-MM-DD (UTC, the day of the event's own time). Required.",
 			to: `Last day, YYYY-MM-DD. Required; at most ${MAX_RANGE_DAYS} days after from. Send the same range with every page.`,
 			types: `Only these event types, comma-separated: ${EVENT_TYPES.join(", ")}. Left out, every type.`,
-			after: "The previous page's next; 0 or left out for the first page.",
+			after: "The previous page's next, as it came (an opaque cursor); 0 or left out for the first page.",
 			limit: `How many of the game's events one page reads, 1 to ${MAX_PAGE}; defaults to ${PAGE}. A page holds the ones in the range and types, so it can hold fewer, even none, while next is set.`,
 		},
 		need: "analyse",
 		summary:
-			"Read a game's raw events, a page at a time in the order they arrived: { events, next }. Ask again with after=next until next is null. An event that arrives while you page through a range comes once, on a later page.",
+			"Read a game's raw events, a page at a time in the order they arrived: { events, next }. Ask again with after=next until next is null. Paging ends at the range's last event when it began: events written later for those days come in a later download.",
 		handler: (c) => api.rawEvents(c),
 	},
 	{

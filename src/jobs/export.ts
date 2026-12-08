@@ -155,11 +155,12 @@ export async function exportDay(
 			while (!over && read < pages && timeLeft() && n + page <= part) {
 				read++;
 				if (next.phase === "events") {
-					const p = await eventPage(env.DB, projectId, { from: day, to: day, after: next.after, limit: page });
+					const { after, last } = next;
+					const p = await eventPage(env.DB, projectId, { from: day, to: day, after: { after, last }, limit: page });
 					text += toNdjson(p.events);
 					n += p.events.length;
-					if (p.next === null || p.next >= next.last) over = true;
-					else next = { ...next, after: p.next };
+					if (p.next === null) over = true;
+					else next = { ...next, after: p.next.after };
 				} else {
 					const p = await installPage(env.DB, projectId, { after: next.after, limit: page, day });
 					text += p.installs.map((i) => `${JSON.stringify(i)}\n`).join("");

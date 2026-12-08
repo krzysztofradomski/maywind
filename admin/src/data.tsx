@@ -8,7 +8,8 @@ import { MAX_PAGE, MAX_RANGE_DAYS, type RawEvent, toCsv, toNdjson } from "../../
 import { addDays, api, useApp } from "./lib.ts";
 
 type Format = "csv" | "ndjson";
-type Page = { events: RawEvent[]; next: number | null };
+/** next is an opaque cursor: sent back as after, as it came. */
+type Page = { events: RawEvent[]; next: string | null };
 const MIME: Record<Format, string> = { csv: "text/csv", ndjson: "application/x-ndjson" };
 
 // Where a download's pages go: a file the browser writes as they come, or parts kept for a Blob.
@@ -82,12 +83,12 @@ export function DataPage() {
 		try {
 			sink = await openSink(name, format);
 			if (!sink) return;
-			let after = 0;
+			let after: string | null = null;
 			for (;;) {
-				const page = await api<Page>(
-					`/games/${game.id}/events?from=${from}&to=${to}${only}&limit=${MAX_PAGE}${after ? `&after=${after}` : ""}`,
+				const page: Page = await api<Page>(
+					`/games/${game.id}/events?from=${from}&to=${to}${only}&limit=${MAX_PAGE}${after === null ? "" : `&after=${encodeURIComponent(after)}`}`,
 				);
-				const text = format === "csv" ? toCsv(page.events, after === 0) : toNdjson(page.events);
+				const text = format === "csv" ? toCsv(page.events, after === null) : toNdjson(page.events);
 				if (text) await sink.write(text);
 				saved += page.events.length;
 				if (cancelled.current) {

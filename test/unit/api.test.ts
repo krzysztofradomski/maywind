@@ -2020,7 +2020,7 @@ test("testing a webhook channel posts a signed test message that links to the ad
 
 // --- raw events out
 
-type EventPage = { events: RawEvent[]; next: number | null };
+type EventPage = { events: RawEvent[]; next: string | null };
 type InstallPage = { installs: { install: string }[]; next: string | null };
 
 test("raw events page as JSON over a range of days, and installs by id", async () => {
@@ -2029,7 +2029,8 @@ test("raw events page as JSON over a range of days, and installs by id", async (
 	assert.equal(page.status, 200);
 	// A page reads one of the game's events here, so it holds that one or none (the game's first today is a level).
 	assert.deepEqual(page.body.events, []);
-	assert.equal(typeof page.body.next, "number");
+	// The cursor is opaque: where the window ended, and the range's last event when paging began.
+	assert.match(String(page.body.next), /^\d+\.\d+$/);
 	let after = page.body.next;
 	const seen: RawEvent[] = [];
 	while (after !== null) {
@@ -2058,8 +2059,13 @@ test("raw events answer 400 for a missing or bad range, an unknown type, a bad c
 		["from=2026-01-01&to=2026-04-04", /92 days/],
 		[`from=${day}&to=${day}&types=design,bogus`, /types/],
 		[`from=${day}&to=${day}&after=-1`, /after/],
-		[`from=${day}&to=${day}&after=1.5`, /after/],
 		[`from=${day}&to=${day}&after=x`, /after/],
+		[`from=${day}&to=${day}&after=1.`, /after/],
+		[`from=${day}&to=${day}&after=.5`, /after/],
+		[`from=${day}&to=${day}&after=1.5.6`, /after/],
+		[`from=${day}&to=${day}&after=5.5`, /after/],
+		[`from=${day}&to=${day}&after=6.5`, /after/],
+		[`from=${day}&to=${day}&after=1.99999999999999999999`, /after/],
 		[`from=${day}&to=${day}&limit=0`, /limit/],
 		[`from=${day}&to=${day}&limit=10001`, /limit/],
 		[`from=${day}&to=${day}&limit=ten`, /limit/],
@@ -2068,8 +2074,11 @@ test("raw events answer 400 for a missing or bad range, an unknown type, a bad c
 		assert.equal(res.status, 400, query);
 		assert.match(res.body.error, error, query);
 	}
-	// 92 days apart is the longest range.
+	// 92 days apart is the longest range. A plain number is still a cursor (paging on to the range's last event), and so
+	// is the form next takes.
 	assert.equal((await api("/games/A/events?from=2026-01-01&to=2026-04-03")).status, 200);
+	for (const after of ["0", "7", "1.5"])
+		assert.equal((await api(`/games/A/events?from=${day}&to=${day}&after=${after}`)).status, 200, after);
 	for (const [query, error] of [
 		["limit=0", /limit/],
 		["limit=10001", /limit/],

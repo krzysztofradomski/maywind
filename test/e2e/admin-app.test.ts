@@ -661,11 +661,11 @@ test("an alert is added with only its kind's fields, checked now, edited, muted 
 
 // --- raw data out
 
-type EventPage = { events: RawEvent[]; next: number | null };
+type EventPage = { events: RawEvent[]; next: string | null };
 // What the Worker has for a range, page by page, as the admin token holder: what a download must hold.
 async function eventsOf(game: string, from: string, to: string, types = "") {
 	const all: RawEvent[] = [];
-	let after = 0;
+	let after = "0";
 	for (;;) {
 		const page = await server<EventPage>(
 			`/api/games/${game}/events?from=${from}&to=${to}&types=${types}&limit=10000&after=${after}`,
@@ -710,7 +710,7 @@ test("the Data page downloads a range of events as CSV, page by page, when the b
 	assert.ok(asked.length > 1, `${asked.length} pages`);
 	assert.ok(!asked[0].includes("after="), "the first page starts at the range");
 	assert.ok(
-		asked.slice(1).every((r) => /&after=\d+$/.test(r)),
+		asked.slice(1).every((r) => /&after=\d+\.\d+$/.test(r)),
 		"each next page from the last one's next",
 	);
 });

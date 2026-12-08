@@ -241,7 +241,7 @@ test("a raw events page seeks by rid and an installs page by id, without reading
 	const recorded = recording();
 	for (const path of [
 		`/games/${game}/events?from=${day}&to=${day}&limit=1`,
-		`/games/${game}/events?from=${day}&to=${day}&types=progress,error&after=1&limit=1`,
+		`/games/${game}/events?from=${day}&to=${day}&types=progress,error&after=1.2&limit=1`,
 		`/games/${game}/installs?limit=1`,
 		`/games/${game}/installs?after=q1&limit=1`,
 	]) {
@@ -260,13 +260,17 @@ test("a raw events page seeks by rid and an installs page by id, without reading
 		assert.ok(!plan.some((d) => /TEMP B-TREE/.test(d)), `sorted again: ${plan.join(" | ")}`);
 		assert.ok(
 			plan.some((d) =>
-				/SEARCH (events USING COVERING INDEX events_in_order \(project_id=\? AND rowid>\?\)|install_log USING PRIMARY KEY \(project_id=\? AND install_id>\?\))/.test(
+				/SEARCH (events USING COVERING INDEX events_in_order \(project_id=\? AND rowid>\? AND rowid<\?\)|install_log USING PRIMARY KEY \(project_id=\? AND install_id>\?\))/.test(
 					d,
 				),
 			),
 			plan.join(" | "),
 		);
+		// Only the first page reads the range, for its first and last rid in one statement; the next carry them.
+		const first = /MIN\(rid\)/.test(sql) && /MAX\(rid\)/.test(sql);
+		if (!first) assert.ok(!plan.some((d) => /events_by_day/.test(d)), `read the range again: ${plan.join(" | ")}`);
 	}
+	assert.equal(pages.filter((s) => /MIN\(rid\)/.test(s) && /MAX\(rid\)/.test(s)).length, 1, "the first page's bounds");
 });
 
 // Housekeeping is daily, but a game's retention deletes from events, the biggest table: each chunk must seek the

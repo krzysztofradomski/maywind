@@ -348,13 +348,13 @@ Your data is yours: read it through the API, download it, or have it written to 
 
 ### Raw events API
 
-`GET /api/games/<game>/events` returns a game's events a page at a time, in the order they arrived: `{ "events": [...], "next": 12345 }`. `from` and `to` (UTC days, `YYYY-MM-DD`, by each event's own time) are required and at most 92 days apart; `types` narrows to some event types (comma-separated); `limit` is 1 to 10,000 and defaults to 1,000. Ask again with `after=<next>` and the same range until `next` is `null`. A page reads `limit` of the game's events and returns the ones in your range and types, so it can hold fewer than `limit`, even none, while `next` is set: keep going until `next` is `null`. An event that arrives while you page comes once, on a later page. It needs an API token or session that may analyse the game (see [API tokens](#api-tokens)).
+`GET /api/games/<game>/events` returns a game's events a page at a time, in the order they arrived: `{ "events": [...], "next": "2041.9312" }`. `from` and `to` (UTC days, `YYYY-MM-DD`, by each event's own time) are required and at most 92 days apart; `types` narrows to some event types (comma-separated); `limit` is 1 to 10,000 and defaults to 1,000. Ask again with `after=<next>`, sent as it came (the cursor is opaque), and the same range until `next` is `null`. A page reads `limit` of the game's events and returns the ones in your range and types, so it can hold fewer than `limit`, even none, while `next` is set: keep going until `next` is `null`. Paging ends at the range's last event when the first page was read, so events written later for those days (from a device that was offline) come in a later download of the range. It needs an API token or session that may analyse the game (see [API tokens](#api-tokens)).
 
 ```bash
 curl 'https://your-maywind.example/api/games/GAME_ID/events?from=2026-12-01&to=2026-12-07&types=business&limit=1000' \
   --header 'Authorization: Bearer mw_…'
-# { "events": [ { "rid": 1042, "install": "…", "type": "business", … } ], "next": 2041 }
-curl 'https://your-maywind.example/api/games/GAME_ID/events?from=2026-12-01&to=2026-12-07&types=business&limit=1000&after=2041' \
+# { "events": [ { "rid": 1042, "install": "…", "type": "business", … } ], "next": "2041.9312" }
+curl 'https://your-maywind.example/api/games/GAME_ID/events?from=2026-12-01&to=2026-12-07&types=business&limit=1000&after=2041.9312' \
   --header 'Authorization: Bearer mw_…'
 ```
 
