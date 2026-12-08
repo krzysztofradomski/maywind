@@ -456,6 +456,11 @@ function markdownCopy(page: Page, nav: Nav, facts: Record<string, unknown>): str
 	return `# ${withFacts(page.title, facts, page.path)}\n\n> ${withFacts(page.description, facts, page.path)}\n\n${body.trim()}\n`;
 }
 
+/** A page that needs a lawyer's review and hasn't had it: it says "Draft", asks search engines not to index it, and is
+ *  left out of the sitemap. */
+const isDraft = (page: Page, facts: Record<string, unknown>) =>
+	(page.draft || page.path.startsWith("/legal/")) && facts.legal_reviewed !== true;
+
 export function render(page: Page, layout: string, nav: Nav, facts: Record<string, unknown>): string {
 	check(page);
 	const title = withFacts(page.title, facts, page.path);
@@ -463,7 +468,7 @@ export function render(page: Page, layout: string, nav: Nav, facts: Record<strin
 	if (description.length > 160)
 		throw new Error(`${page.path}: the description is ${description.length} characters; keep it to 160`);
 	const body = resolve(page, nav, facts);
-	const draft = (page.draft || page.path.startsWith("/legal/")) && facts.legal_reviewed !== true;
+	const draft = isDraft(page, facts);
 	const top = [
 		page.section ? `<p class="eyebrow">${esc(page.section)}</p>` : "",
 		draft
@@ -482,6 +487,7 @@ export function render(page: Page, layout: string, nav: Nav, facts: Record<strin
 			description: esc(description),
 			url: `${ORIGIN}${page.path}`,
 			head: [
+				draft ? '<meta name="robots" content="noindex">' : "",
 				`<link rel="alternate" type="text/markdown" href="${mdPath(page.path)}">`,
 				page.faq ? faqData(body) : "",
 			].join(""),
@@ -1227,7 +1233,7 @@ export async function buildSite(now = new Date()): Promise<{ pages: number; brok
 	out.set("/search-index.json", JSON.stringify(search));
 	out.set("/llms.txt", index);
 	out.set("/llms-full.txt", full);
-	out.set("/sitemap.xml", sitemap(["/", ...pages.map((p) => p.path)]));
+	out.set("/sitemap.xml", sitemap(["/", ...pages.filter((p) => !isDraft(p, facts)).map((p) => p.path)]));
 	out.set("/robots.txt", `User-agent: *\nAllow: /\n\nSitemap: ${ORIGIN}/sitemap.xml\n`);
 	out.set("/.well-known/security.txt", securityTxt(facts, pages, now));
 
