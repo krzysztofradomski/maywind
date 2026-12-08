@@ -169,7 +169,7 @@ Games keep sending to the same address, so nothing changes for them. This path h
 ### Background jobs
 
 On Cloudflare one cron trigger (`triggers` in `wrangler.jsonc`, every 5 minutes) runs Maywind's background jobs: the
-daily segment membership and experiment review, one game per tick. celld 0.6.3 accepts `triggers`, so
+status heartbeat, alerts, scheduled reports, the daily segment membership and experiment review (one game per tick) and housekeeping. celld 0.6.3 accepts `triggers`, so
 `scripts/celld.ts` passes it on unchanged: `celld deploy --dry-run` takes the config with it, and the 0.6.3 binary has a
 cron scheduler of its own (it refuses `triggers.crons` without a `main` to call). We have not yet seen it fire a tick on
 a fleet, and `celld dev` is not known to fire one.
@@ -197,6 +197,11 @@ Or a systemd timer, `maywind-jobs.timer` with `OnCalendar=*:0/5` beside a `maywi
 runs the same `curl`. The reply lists what ran: `{"ran":[{"name":"segment-members","ok":true,"outcome":"…"}]}`, or
 `{"ran":[]}` when nothing was due. Each call is an entry in the audit log (`jobs.run`). Send `{"job":"<name>"}` to run
 one job now, due or not.
+
+Two things follow when the jobs are driven from outside. Without a call every 5 minutes the status heartbeat stops, and
+the status page (if you made it public) reads the components as down, as it should. And celld has no Email Service, so
+there is no `EMAIL` binding: alerts and reports go to Slack, Discord or webhooks only (see the egress row above for what
+those calls can reach).
 
 ## What is tested
 

@@ -221,6 +221,28 @@ _Avoid_: temporary password, recovery code, invite
 The deployment's history of successful changes: who did what, when, to which game and target. It keeps no passwords, tokens or hashes.
 _Avoid_: event log, activity feed, game events
 
+### Alerts and reports
+
+**Alert**:
+A rule over one game's numbers, errors, refused batches or experiments that tells its channels when it starts to hold, again every 24 hours while it keeps holding, and once when it stops. It can be muted. A game has up to 50.
+_Avoid_: monitor, trigger, notification rule
+
+**Report**:
+A message sent on a schedule (daily, weekly or monthly) with a game's figures, findings, experiments and errors, or one line per game for the portfolio. It sends what the member who set it up can see.
+_Avoid_: digest, export, summary email
+
+**Channel**:
+A place alerts and reports go: email, Slack, Discord or a signed webhook. Set up once for the deployment, in Settings, and chosen by each alert and report (up to 3).
+_Avoid_: integration, destination, recipient, webhook (a webhook is one kind of channel)
+
+**Job**:
+Background work the deployment does on a schedule: checking alerts, sending reports, reviewing experiments, housekeeping. One cron trigger runs the jobs that are due every 5 minutes, or `POST /api/jobs/run` does where there is no cron.
+_Avoid_: task, cron job, worker
+
+**Heartbeat**:
+The status job's check of each component every 5 minutes. The status page reads uptime from it, and a missing heartbeat counts as down.
+_Avoid_: ping, health check (the Health card on Setup is a different thing: a game's integration)
+
 ### How it is built
 
 **Wire format**:

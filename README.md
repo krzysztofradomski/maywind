@@ -338,6 +338,116 @@ An editor or higher, signed in, can share a custom dashboard read-only (a built-
 
 The Games page shows every game you can see side by side: daily active (the average of daily active installs over the period, not the period's distinct active installs that the Overview shows), new installs, day 1 and day 7 retention, sessions, revenue and error-free sessions, each against the period before, for the last 7 or 30 days, with a 7-day sparkline. The Total row adds counts across games, and revenue within one currency only. Each game's row is a request of its own (`GET /api/games/<id>/portfolio`), so the page stays within D1's queries per request however many games there are.
 
+## Alerts, reports and notifications
+
+Alerts and reports tell people what happened without anyone opening the admin. Both send to **channels** (email, Slack, Discord or a signed webhook) that a member with access to every game sets up once under Settings. Background jobs do the checking and sending; if your host has no cron, see [Running jobs without cron](#running-jobs-without-cron).
+
+### Alerts
+
+An alert is a rule over one game's numbers. Anyone who can analyse the game (editors and higher) makes them on the game's Alerts page, or with the API (`/api/games/<id>/alerts`). A game has up to 50. Each alert has a rule and up to 3 channels, and shows its state (ok or firing) with what its last check saw, in words.
+
+| Kind              | Fires when                                                                                                                                                                         | Checked                              |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `threshold`       | A metric is above or below a value: in the last full hour (`1h`, for metrics counted by the hour), yesterday (`24h`) or over the last 7 days                                       | `1h`: every 5 minutes; others: daily |
+| `change`          | A metric moved by at least N% in its bad direction (either direction for a metric with no good side): yesterday against the day before, or the last 7 days against the 7 before    | Daily                                |
+| `anomaly`         | Yesterday is more than N standard deviations (1 to 10, default 3) outside the mean of the 28 days before, in the metric's bad direction. Needs 14 of those 28 days to have a value | Daily                                |
+| `quiet`           | The game sent no events for N hours (1 to 168)                                                                                                                                     | Every 5 minutes                      |
+| `refusals`        | At least N batches were refused in the last hour (the ones the Setup page's Health card counts)                                                                                    | Every 5 minutes                      |
+| `new_error`       | An error group was first seen yesterday                                                                                                                                            | Daily                                |
+| `regressed_error` | A resolved error group came back in a later version                                                                                                                                | Daily                                |
+| `experiment`      | A running experiment has an answer: winner, loser, no difference, a guardrail hurt or a broken split                                                                               | Daily                                |
+
+Metric rules (`threshold`, `change`, `anomaly`) take any metric that is one number a period, such as `dau`, `d1` or `errors`, and optionally a saved segment; they read the same runners the charts do. Daily checks run from 01:00 UTC. An `experiment` alert also receives the daily experiment review's "needs you" notice for its game.
+
+**One notice, a reminder, back to normal.** The first check that fires tells the alert's channels. While it keeps firing it tells them again only once every 24 hours ("Still firing"), and the first check that no longer fires says "Back to normal" once. A check that changes nothing sends nothing.
+
+**Mute.** A muted alert is still checked (its state and last sentence stay current) and tells no one, for 1 to 168 hours (the admin's button mutes for 24; send 0 hours to the API to unmute). A firing hidden by a mute is not lost: the first check after the mute ends counts as a reminder. **Check now** shows what the rule sees at this moment and changes and sends nothing.
+
+### Reports
+
+A report is a message on a schedule: a game's headline figures against the period before, its findings, its running experiments' verdicts, and its new and regressed errors. Each section can be switched off, the figures can be narrowed to a saved segment, and the link can open a dashboard you choose. It is plain HTML (inline styles, no images or scripts, sparklines as text) with a plain-text version, so any mail client, Slack or a webhook shows it. The Reports page previews it in a sandboxed frame and has **Send now**.
+
+- **Schedule.** Every day, week (on a weekday, 0 is Sunday) or month (on a day from 1 to 28), at an hour in UTC. A daily report covers yesterday, a weekly one the last 7 full days, a monthly one the last 30. The reports job runs every 5 minutes and sends a report once for each slot, the longest unsent first. A report that has been sent for a slot is not sent again, whether it went by schedule or with Send now.
+- **Who it sends as.** A report sends what the member who set it up can see when it goes out, and editing a report makes it the editor's. If that member was removed or disabled, or can no longer analyse the game, nothing is sent and the report says why: edit it to make it yours, or delete it. Reports are set up while signed in (or with the admin token), not with an API token or a share link. Email goes from the From address in Settings.
+- **Limits.** Up to 20 reports in a deployment, with up to 3 channels each. A **portfolio report** (made from the Portfolio page, by members with access to every game) has one line of figures for each game its maker sees, in name order, at most 10 games; it says how many more there are.
+
+### Channels
+
+A channel is a place notifications go. Members with access to every game add, test and delete them under Settings; a deployment has up to 20. Each channel keeps its last success and, after a failure, the error with what to do about it. One failing never stops the others getting the message.
+
+| Kind      | Target                                                                                                                           |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `email`   | Up to 20 addresses separated by commas, each a plain `name@host` (no display names). Needs [Email Service](#email-service-setup) |
+| `slack`   | An incoming webhook address, `https://hooks.slack.com/services/…`                                                                |
+| `discord` | A webhook address, `https://discord.com/api/webhooks/…`                                                                          |
+| `webhook` | Any public `https` address that takes a JSON POST                                                                                |
+
+**Address rules.** Web addresses must be `https` with no user name or password in them, and are checked again before every call. A `webhook` may not point to a local, private or reserved host (a name with no dot, `localhost`, `.local`, `.internal`, `.lan`, private, loopback and link-local IP addresses): Maywind does not post into the network it runs in. A call follows no redirect (a 3xx counts as a failure) and gives up after 10 seconds. Slack and Discord addresses are credentials, so the API lists only a web address's origin and never writes one into an error. Text that came from games (error messages, event names) is escaped for the channel's markup.
+
+**Signed webhooks.** A webhook channel gets a secret when it is made, shown once in the reply. Each POST carries the message as JSON (`subject`, `text`, `url`, `event`, `game`, `data`, and `html` for reports; `event` is `alert.firing`, `alert.reminder`, `alert.resolved`, `experiment.needs_attention`, `report.sent` or `test`) and two headers: `x-maywind-event`, and `x-maywind-signature: sha256=<hex HMAC-SHA256 of the body>`, keyed with the secret. Check the signature over the exact bytes received, before parsing them:
+
+```ts
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+/** True when `signature` (the x-maywind-signature header) matches `rawBody`, the request body exactly as received. */
+export function verify(secret: string, rawBody: string, signature: string | null): boolean {
+	const expected = Buffer.from(`sha256=${createHmac("sha256", secret).update(rawBody).digest("hex")}`);
+	const given = Buffer.from(signature ?? "");
+	return given.length === expected.length && timingSafeEqual(given, expected);
+}
+```
+
+Slack and Discord channels are not signed: their secret address is the credential.
+
+### Email Service setup
+
+Email goes out through [Cloudflare Email Service](https://developers.cloudflare.com/email-service/). The Worker's `EMAIL` binding ships commented out in `wrangler.jsonc`, because whether a deploy with it succeeds on an account that has not onboarded Email Service is still to be checked. So a new deployment has no email: Slack, Discord and webhooks work, and an email channel can't be made. To turn it on:
+
+1. In the Cloudflare dashboard, open Email Service and onboard the domain mail will come from.
+2. In `wrangler.jsonc`, uncomment this line, which sits above `triggers`. For the hosted environment, uncomment the same line under `env.hosted` (bindings aren't inherited).
+
+   ```jsonc
+   "send_email": [{ "name": "EMAIL" }],
+   ```
+
+3. Deploy again: `pnpm run deploy`.
+4. Under Settings → Email, set **From** to an address on that domain (on a custom domain Settings suggests `maywind@<your domain>`), and press the test send to check it.
+
+Every email, whether from an alert, a report or a test, goes from that From address. When Email Service refuses a send, the channel shows its error code with the fix:
+
+| Code                          | Fix                                                                                                                                                            |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `E_SENDER_NOT_VERIFIED`       | Onboard the From address's domain in Email Service, or set From to an address on a domain you have                                                             |
+| `E_RECIPIENT_PLAN_RESTRICTED` | On the Workers Free plan Email Service sends only to **verified recipients**: verify each address under Email → Destination addresses, or move to Workers Paid |
+| `E_RECIPIENT_NOT_ALLOWED`     | The binding restricts recipients: remove `allowed_destination_addresses` from it, or add the address                                                           |
+
+Other errors are shown with Email Service's own message. celld has no Email Service: there, use Slack, Discord or a webhook.
+
+### Status page
+
+A public page about the deployment's own health, with nothing about any game: 90 days of uptime for each component, and incident notes. It lives at `/status/` (its data at `/status.json`) and is off until you switch it on in one of two ways:
+
+- **Settings → Status page** makes it public on the admin's own address.
+- **`STATUS_HOST`**, a variable in `wrangler.jsonc` (empty by default), names a hostname such as `status.example.com` on which the page is always public, whatever the setting says. Route that hostname to the Worker as well. The public demo's hostname never serves it. The `hosted` environment holds the route and variable for `status.maywind.app` commented out, until its owner decides to deploy it and add the DNS name.
+
+**Components.** Event collection (a write to the key store), Remote config (a read of it), Admin and API (a `SELECT 1` on D1) and Background jobs (a write to the job table). Email and AI appear only when the Worker has that binding, and count as up while it does: nothing is sent and no model is called.
+
+**How down is decided.** The status job records a check for each component every 5 minutes (the heartbeat). A component reads **up** when its latest check passed and is less than 15 minutes old, and **down** otherwise. A day's bar is the share of that day's 5-minute slots with a passed check, and a slot with no check counts as down once the component has been checked at all: when the cron stops the heartbeat stops and the page turns down, and a missing heartbeat is never read as up. Before a component's first check nothing is known of it. The checks run inside the Worker, so the page shows an outage as silence, not a cause. Members with access to every game add, resolve and delete incident notes under Settings (up to 100; the page shows every open one and the resolved ones of the last 90 days).
+
+### Running jobs without cron
+
+On Cloudflare one cron trigger (`triggers` in `wrangler.jsonc`) runs the background jobs that are due every 5 minutes. On a host with no cron, or until `GET /api/jobs` shows the jobs running, call the runner yourself every 5 minutes with an API token of an owner (or of an admin with every game) that can write:
+
+```bash
+curl -fsS -X POST -H "Authorization: Bearer mw_…" https://your-maywind.example/api/jobs/run
+```
+
+The reply lists what ran (`{"ran":[]}` when nothing was due), and `{"job":"<name>"}` in the body runs one job now. Using this as well as the trigger is safe: a job never runs twice at once, or twice in one period. [doc/celld.md](doc/celld.md) has a crontab and a systemd timer that keep the token out of the process list.
+
+The jobs: `status` (every 5 minutes), `alerts-fast` (every 5 minutes), `alerts-daily` (daily from 01:00 UTC), `segment-members` (daily from 02:00 UTC), `prune` (daily from 03:00 UTC: deletes audit entries over 400 days old, health counts over 90, and expired or revoked links, invites and tokens), `experiment-review` (daily from 04:00 UTC) and `reports` (every 5 minutes). `GET /api/jobs` shows each one's last run, last error and whether it is due; a failed run is recorded and tried again in the job's next period.
+
+**The Free plan's limits.** A Workers invocation on the Free plan may make 50 D1 queries and 50 subrequests (here, deliveries to channels), two separate limits, and Workers Paid allows far more. A tick spends at most 45 of each; a job starts only while what is left covers its worst case, and one that doesn't fit stays due for the next tick. Each tick starts with a different job, so none is starved and every due job starts within seven ticks (35 minutes). The two jobs that work per game, `segment-members` and `experiment-review`, visit one game per run in id order and keep their place, so each covers at most 288 games a day; past that, the games last in id order wait for the next day. One game failing is recorded and the walk goes on. Alerts and reports are likewise limited per tick (a few of each, over a few channels each), so a deployment with many is served over several ticks: each goes out soon after it is due, not always on the tick that makes it due. The jobs don't yet use Paid's larger allowance, so the same budgets apply there.
+
 ## How it is built
 
 | File                                        | What it does                                                                                                                                                                   |
@@ -522,6 +632,9 @@ The counts are kept per day and per reason. The public demo game is left as it w
 - Two tabs of one game share one saved queue, and each overwrites the other's copy of it, so an event one tab queued but had not yet sent can be lost.
 - A game runs at most 10 A/B tests at once.
 - Revenue is summed per currency and dashboards show your most used one. There is no currency conversion.
+- A game has up to 50 alerts; a deployment has up to 20 reports and 20 channels, and an alert or report sends to at most 3 channels. A portfolio report shows 10 games.
+- On the Workers Free plan the background jobs spend at most 45 D1 queries and 45 deliveries a tick, so the per-game jobs cover at most 288 games a day each; see [Running jobs without cron](#running-jobs-without-cron).
+- The status page's checks run inside the Worker, so it can't report a Worker that is down except as missing heartbeats.
 - A/B results compare each variant with the first by the method in [Experiments](#experiments) and need at least 30 installs per group.
 
 ## Licence
