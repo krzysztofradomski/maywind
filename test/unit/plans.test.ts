@@ -379,7 +379,7 @@ test("revenue in a reporting currency reads the rates by key and the events by d
 	assert.ok(Math.max(...bound) <= 100, `${Math.max(...bound)} values bound`);
 	const planOf = (sql: string) =>
 		(schema.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[]).map((r) => r.detail);
-	const rates = statements.filter((s) => /FROM json_each\(\?1\) AS c JOIN fx_rates/.test(s));
+	const rates = statements.filter((s) => /FROM json_each\(\?1\) AS c\)/.test(s) && /JOIN fx_rates/.test(s));
 	assert.equal(rates.length, 1, statements.join("\n"));
 	const ratesPlan = planOf(rates[0]);
 	assert.ok(
