@@ -421,7 +421,9 @@ export function Preview(p: { base: Record<string, Value>; rules: () => ConfigRul
 		const live = { v: 0, values: p.base, rules, experiments: [] };
 		shown = {
 			values: resolve(live, ask, members).values as Record<string, Value>,
-			applied: rules.filter((r) => r.rollout > 0 && inAudience(r.audience, ask, members)).map((r) => r.name),
+			applied: rules
+				.filter((r) => r.rollout > 0 && inAudience(r.audience, ask, members))
+				.map((r) => r.name || r.id || "a new rule"),
 		};
 	} catch (err) {
 		shown = (err as Error).message;

@@ -1465,6 +1465,8 @@ test("preview config as iOS in DE, with rules edited, published and a deleted se
 
 	await click("Add a rule");
 	const card = () => $$("section[aria-label^='Rule ']").at(-1);
+	// A rule just added has no name yet: the preview still names it.
+	await until(() => /Rules that apply: iOS speed, a new rule\./.test(resolved()), `the new rule named: ${resolved()}`);
 	await type("Rule name", "Windows boost", card());
 	await click("Limit to an audience", card());
 	await type("Value", "windows", card());
