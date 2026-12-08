@@ -12,3 +12,5 @@ When you run Maywind yourself, your game's data stays in your own Cloudflare acc
 service that handles it.
 
 {{pages}}
+
+The [security page](/security/) says how Maywind is built and checked. No certifications are claimed: see [certifications](/trust/certifications/). The legal pages are [terms](/legal/terms/), [privacy](/legal/privacy/), [cookies](/legal/cookies/) and the [DPA](/legal/dpa/).
