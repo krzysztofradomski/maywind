@@ -439,8 +439,8 @@ function DataCard() {
 				Every day at 02:00 UTC, each game's events of the day before go to your own bucket as gzipped NDJSON, ready for
 				BigQuery, DuckDB or ClickHouse:{" "}
 				<span class="mono">&lt;prefix&gt;/&lt;game&gt;/events/YYYY/MM/DD-0001.ndjson.gz</span>, and the installs first
-				seen that day under <span class="mono">installs/</span>. The Data page downloads any range by hand. How long
-				events are kept comes in a later update.
+				seen that day under <span class="mono">installs/</span>. The Data page downloads any range by hand. How long a
+				game's events are kept is set on its Setup page, under Keep events.
 			</p>
 			{setting.error && (
 				<p class="err" role="alert">

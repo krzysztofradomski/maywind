@@ -524,6 +524,9 @@ test("the Data card says plainly what the export's last run did: every game's fi
 	const demo = (await server<Game>("/api/games/demo")).name.replace(/[()]/g, "\\$&");
 	assert.match(text(data()), new RegExp(`The export of ${demo} for 2031-04-01 failed: the bucket went away`));
 	assert.match(text(data()), /7 files written for 2031-04-01, counting every game's/);
+	// How long events are kept is each game's own setting, on its Setup page.
+	assert.doesNotMatch(text(data()), /later update/);
+	assert.match(text(data()), /How long a game's events are kept is set on its Setup page/);
 	await record(null);
 	location.hash = "#/";
 	await until(() => /Your games/.test(text($(".head"))), "games");
