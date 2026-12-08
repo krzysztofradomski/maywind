@@ -173,17 +173,22 @@ export function checkAlertRule(rule: unknown): AlertRule {
 
 // --- when to notify
 
-/** What a check means for the people the alert tells: the first check that fires is news, one every 24 hours while it
- *  keeps firing is a reminder (and so is the first after a mute that hid the news), and the first that doesn't after
- *  one that did says it is over. */
+/** What a check means for the people the alert tells: the first check that fires is news, the first that doesn't
+ *  after one that did says it is over, and while it keeps firing there is a reminder (and so is the first check after
+ *  a mute that hid the news). A daily alert reminds at its first check in each daily period after the one it last
+ *  told in (`dailyPeriod` is when the current one started), so at the same check of each day whatever time the job
+ *  gets to it; a fast alert (`dailyPeriod` null) reminds 24 hours after it last told. */
 export function transition(
 	prev: { state: string; last_notified: number | null },
 	firing: boolean,
 	now: number,
+	dailyPeriod: number | null,
 ): "notify_fire" | "notify_reminder" | "notify_resolve" | "none" {
 	if (!firing) return prev.state === "firing" ? "notify_resolve" : "none";
 	if (prev.state !== "firing") return "notify_fire";
-	return prev.last_notified === null || now - prev.last_notified >= DAY ? "notify_reminder" : "none";
+	if (prev.last_notified === null) return "notify_reminder";
+	const remind = dailyPeriod === null ? now - prev.last_notified >= DAY : prev.last_notified < dailyPeriod;
+	return remind ? "notify_reminder" : "none";
 }
 
 // --- what a rule sees

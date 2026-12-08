@@ -79,18 +79,20 @@ export async function runAlerts(
 		left -= queries;
 		fetchesLeft -= channels.length;
 		checked++;
-		if (await checkOne(env, row, rule, channels, now)) notified++;
+		if (await checkOne(env, row, rule, channels, now, cadence === "daily" ? since : null)) notified++;
 	}
 	return { outcome: `${checked} checked, ${notified} notified${more ? ", more due" : ""}`, more };
 }
 
-// Checks one alert, writes what it saw and tells its channels when that is news. True when it told them.
+// Checks one alert, writes what it saw and tells its channels when that is news. True when it told them. dailyPeriod:
+// when the daily alerts' current period started, or null for a fast alert (see transition).
 async function checkOne(
 	env: MailEnv,
 	row: Due,
 	rule: AlertRule | null,
 	channels: Channel[],
 	now: number,
+	dailyPeriod: number | null,
 ): Promise<boolean> {
 	const db = env.DB;
 	const record = (sql: string, ...values: unknown[]) =>
@@ -120,7 +122,7 @@ async function checkOne(
 		await record("last_sentence = ?", "The last check failed. The Worker log has the details.").run();
 		return false;
 	}
-	const step = transition(row, seen.firing, now);
+	const step = transition(row, seen.firing, now, dailyPeriod);
 	const muted = row.muted_until !== null && row.muted_until > now;
 	const tell = step !== "none" && !muted;
 	// A first firing hidden by a mute leaves last_notified empty, so the first check after the mute is a reminder.

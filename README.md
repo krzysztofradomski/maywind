@@ -359,7 +359,7 @@ An alert is a rule over one game's numbers. Anyone who can analyse the game (edi
 
 Metric rules (`threshold`, `change`, `anomaly`) take any metric that is one number a period, such as `dau`, `d1` or `errors`, and optionally a saved segment; they read the same runners the charts do. Daily checks run from 01:00 UTC. An `experiment` alert also receives the daily experiment review's "needs you" notice for its game.
 
-**One notice, a reminder, back to normal.** The first check that fires tells the alert's channels. While it keeps firing it tells them again only once every 24 hours ("Still firing"), and the first check that no longer fires says "Back to normal" once. A check that changes nothing sends nothing.
+**One notice, a reminder, back to normal.** The first check that fires tells the alert's channels. While it keeps firing it tells them again once a day ("Still firing"): a daily alert at its first check of each day, a 5-minute alert 24 hours after it last told them, and the first check that no longer fires says "Back to normal" once. A check that changes nothing sends nothing.
 
 **Mute.** A muted alert is still checked (its state and last sentence stay current) and tells no one, for 1 to 168 hours (the admin's button mutes for 24; send 0 hours to the API to unmute). A firing hidden by a mute is not lost: the first check after the mute ends counts as a reminder. **Check now** shows what the rule sees at this moment and changes and sends nothing.
 

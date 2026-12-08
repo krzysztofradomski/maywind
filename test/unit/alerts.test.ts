@@ -59,13 +59,55 @@ async function playedDaily(name: string, days: number, perDay: (n: number) => nu
 
 test("transition fires once, reminds after 24h, resolves once", () => {
 	const t0 = Date.parse("2026-12-03T10:00Z");
-	assert.equal(transition({ state: "ok", last_notified: null }, true, t0), "notify_fire");
-	assert.equal(transition({ state: "firing", last_notified: t0 }, true, t0 + 3600e3), "none");
-	assert.equal(transition({ state: "firing", last_notified: t0 }, true, t0 + 24 * 3600e3), "notify_reminder");
-	assert.equal(transition({ state: "firing", last_notified: t0 }, false, t0 + 60e3), "notify_resolve");
-	assert.equal(transition({ state: "ok", last_notified: t0 }, false, t0 + 60e3), "none");
+	assert.equal(transition({ state: "ok", last_notified: null }, true, t0, null), "notify_fire");
+	assert.equal(transition({ state: "firing", last_notified: t0 }, true, t0 + 3600e3, null), "none");
+	assert.equal(transition({ state: "firing", last_notified: t0 }, true, t0 + 24 * 3600e3, null), "notify_reminder");
+	assert.equal(transition({ state: "firing", last_notified: t0 }, false, t0 + 60e3, null), "notify_resolve");
+	assert.equal(transition({ state: "ok", last_notified: t0 }, false, t0 + 60e3, null), "none");
 	// Muted while it started: nothing was said, so the first check after the mute says it.
-	assert.equal(transition({ state: "firing", last_notified: null }, true, t0), "notify_reminder");
+	assert.equal(transition({ state: "firing", last_notified: null }, true, t0, null), "notify_reminder");
+});
+
+test("a daily alert reminds at its first check of each new daily period, whatever the time of that check", () => {
+	// alerts-daily's periods start at 01:00 UTC; the checks land when the job gets to them.
+	const at = (iso: string) => Date.parse(iso);
+	const period = (iso: string) => at(`${iso.slice(0, 10)}T01:00Z`);
+	const step = (last: string, now: string) =>
+		transition({ state: "firing", last_notified: at(last) }, true, at(now), period(now));
+	// Told at 01:20; the next day's check comes earlier, at 01:05, under 24 hours later: still a new day's reminder.
+	assert.equal(step("2026-12-03T01:20Z", "2026-12-04T01:05Z"), "notify_reminder");
+	// And the day after, at 01:10.
+	assert.equal(step("2026-12-04T01:05Z", "2026-12-05T01:10Z"), "notify_reminder");
+	// A second check in the same period (a rerun) says nothing more.
+	assert.equal(step("2026-12-04T01:05Z", "2026-12-04T09:00Z"), "none");
+	// A fast alert keeps 24 hours between reminders.
+	assert.equal(
+		transition({ state: "firing", last_notified: at("2026-12-03T01:20Z") }, true, at("2026-12-04T01:05Z"), null),
+		"none",
+	);
+});
+
+test("alerts-daily reminds once a day even when today's check runs earlier than yesterday's", async (t) => {
+	const calls = posted(t);
+	const id = await scratchGame(t, "Daily remind");
+	const ch = await hook("Daily remind hook", "https://hooks.example.com/daily-remind");
+	const made = await api<{ id: string }>(`/games/${id}/alerts`, {
+		method: "POST",
+		body: {
+			name: "Few players",
+			rule: { kind: "threshold", metric: "dau", window: "24h", op: "<", value: 1000 },
+			channels: [ch],
+		},
+	});
+	assert.equal(made.status, 201);
+	const check = async (iso: string) => {
+		const [ran] = await runDue(env, Date.parse(iso), "alerts-daily");
+		assert.ok(ran.ok, ran.outcome);
+		return calls.splice(0).map((c) => c.event);
+	};
+	assert.deepEqual(await check("2030-04-01T01:20Z"), ["alert.firing"]);
+	assert.deepEqual(await check("2030-04-02T01:05Z"), ["alert.reminder"]);
+	assert.deepEqual(await check("2030-04-03T01:10Z"), ["alert.reminder"]);
 });
 
 // --- what each kind sees
