@@ -81,6 +81,9 @@ void maywind_flush(void);
 /* true: stop sending and drop queued events, remembered across launches. false: start again. */
 void maywind_opt_out(bool off);
 bool maywind_is_opted_out(void);
+/* This install's id, sent with every batch: show it where a player can copy it, so they can ask you to erase what this
+ * install sent. The bytes it needs with its NUL (33), or 0 before maywind_init. The same while opted out. */
+size_t maywind_install_id(char *out, size_t cap);
 
 /* The game went to the background or lost focus: ends the session, reports frame rate, sends. */
 void maywind_pause(void);

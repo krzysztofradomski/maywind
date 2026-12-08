@@ -20,6 +20,7 @@ import Testing
 	// Calls before start do nothing.
 	Maywind.design("too_early")
 	#expect(Maywind.config("speed", default: Double(1)) == 1)
+	#expect(Maywind.installId() == nil)
 
 	let dir = FileManager.default.temporaryDirectory.appendingPathComponent("maywind-swift-api-\(UUID().uuidString)")
 	#expect(throws: Maywind.StartError.self) { try Maywind.start(key: "", version: "1") }
@@ -77,6 +78,11 @@ import Testing
 	#expect(!Maywind.isOptedOut())
 	Maywind.optOut(true)
 	#expect(Maywind.isOptedOut())
+	// The id every batch carries, kept on disk, and the same while opted out.
+	let id = try #require(Maywind.installId())
+	#expect(id.count == 32)
+	let kept = try String(contentsOf: dir.appendingPathComponent("mw_id"), encoding: .utf8)
+	#expect(kept.trimmingCharacters(in: .whitespacesAndNewlines) == id)
 	Maywind.optOut(false)
 	#expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("mw_id").path))
 }

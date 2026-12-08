@@ -8,6 +8,7 @@ func run(t) -> void:
 	# Calls before start do nothing.
 	maywind.design("too_early")
 	t.check(maywind.config("speed", 1.0) == 1.0, "a fallback before start")
+	t.check(maywind.install_id() == "", "no install id before start")
 	t.check(not maywind.start({key = "", version = "1"}), "start needs a key")
 	var dir := "user://api-%d" % Time.get_ticks_usec()
 	# Nothing listens there: everything stays queued.
@@ -38,6 +39,9 @@ func run(t) -> void:
 	t.check(not maywind.is_opted_out(), "not opted out")
 	maywind.opt_out(true)
 	t.check(maywind.is_opted_out(), "opted out")
+	var id: String = maywind.install_id()
+	t.check(id.length() == 32, "the install id, while opted out too")
+	t.check(id == FileAccess.get_file_as_string(dir.path_join("mw_id")).strip_edges(), "the id kept on disk")
 	maywind.opt_out(false)
 	await maywind.flush()
 	t.check(FileAccess.file_exists(dir.path_join("mw_q")), "what couldn't be sent waits on disk")

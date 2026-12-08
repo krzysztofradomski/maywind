@@ -137,7 +137,11 @@ and `AppLifecycle` events, `frame` from a system in `Update`, and `shutdown` on 
 maywind::flush();              // send now and wait for the replies; what fails stays queued
 maywind::opt_out(true);        // stop sending and drop the queue, remembered; opt_out(false) starts again
 maywind::is_opted_out();
+maywind::install_id();         // Some(this install's id), sent with every batch; None before init
 ```
+
+Show `install_id()` where a player can copy it, so they can ask you to erase their data: the game's Setup page in
+the admin erases an install by it.
 
 ## What it does by itself
 

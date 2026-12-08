@@ -3,7 +3,16 @@ import { EVENT_TYPES, NAME } from "../sdk/wire.ts";
 import * as alerts from "./alerts.ts";
 import * as api from "./api.ts";
 import { audit, listAudit } from "./audit.ts";
-import { type Action, authenticate, authenticateShare, can, type Principal, SHARE_HEADER, seesGame } from "./auth.ts";
+import {
+	type Action,
+	authenticate,
+	authenticateShare,
+	can,
+	digest,
+	type Principal,
+	SHARE_HEADER,
+	seesGame,
+} from "./auth.ts";
 import { getProject, type Project } from "./db.ts";
 import { MAX_PAGE, MAX_RANGE_DAYS, PAGE } from "./export-files.ts";
 import { ERROR_ID } from "./fingerprint.ts";
@@ -434,12 +443,23 @@ export const ROUTES: Route[] = [
 		method: "PATCH",
 		path: "/games/:game",
 		body: {
-			name: "Game name, up to 80 characters.",
+			name: "Optional: the game's new name, up to 80 characters.",
+			retention_days:
+				"Optional: how many days of events the game keeps, 7 to 3650; null keeps them until the game is deleted. Each day the events of days before the cut-off are deleted; installs stay.",
 		},
 		need: "manage_games",
-		summary: "Rename a game.",
-		audit: "game.rename",
-		handler: (c) => api.renameGame(c),
+		summary: "Rename a game, or set how long it keeps its events. Send name, retention_days or both.",
+		audit: "game.update",
+		handler: (c) => api.updateGame(c),
+	},
+	{
+		method: "POST",
+		path: "/games/:game/installs/:install/erase",
+		need: "manage_games",
+		summary:
+			"Erase one install on request: its events, its first-seen record, its A/B assignments and its segment membership. It can't be undone. The install id is the one the game's SDK shows (installId()); 404 when the game holds nothing for it. A later batch from that install is stored as a new install. Answers { events, more }: more is true when a very heavy install has events left, so call again. The audit log keeps the id's SHA-256, not the id.",
+		audit: "game.erase_install",
+		handler: (c) => api.eraseGameInstall(c),
 	},
 	{
 		method: "DELETE",
@@ -1127,6 +1147,9 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 			params.report ??
 			params.note ??
 			null;
+		// An install id is a person's, as far as the audit log goes: it keeps the hash, which still matches a request
+		// someone can show again, but names no one.
+		if (params.install !== undefined) target = await digest(params.install);
 		// A creation has no id in its address: read it from the reply. The token or link itself is never stored.
 		if (CREATIONS.has(route.audit)) {
 			const made: { id?: unknown } = await response

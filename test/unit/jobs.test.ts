@@ -20,6 +20,7 @@ import {
 	RUN_PAGES,
 	WORK_BUDGET,
 } from "../../src/jobs/export.ts";
+import { BUDGET as PRUNE_BUDGET } from "../../src/jobs/prune.ts";
 import {
 	due,
 	getSetting,
@@ -660,7 +661,7 @@ test("the registry: the status heartbeat, the alert jobs, the segment membership
 			["segment-members", 1440, 2, 4, 0],
 			["experiment-review", 1440, 4, 18, 3],
 			["reports", 5, undefined, 23, 6],
-			["prune", 1440, 3, 13, 0],
+			["prune", 1440, 3, 20, 0],
 			["export", 1440, 2, 18, 10],
 		],
 	);
@@ -872,7 +873,7 @@ test("POST /api/jobs/run needs manage_team", async () => {
 			["segment-members", 1440, 2, 4, 0],
 			["experiment-review", 1440, 4, 18, 3],
 			["reports", 5, null, 23, 6],
-			["prune", 1440, 3, 13, 0],
+			["prune", 1440, 3, 20, 0],
 			["export", 1440, 2, 18, 10],
 		],
 	);
@@ -953,10 +954,10 @@ test("prune removes only rows past their age", async () => {
 
 test("prune continues on the next run while a table still has a full chunk", async () => {
 	await clearHousekeeping();
-	// 5000 per chunk and at most 13 queries: 60000 old rows is more than one run can delete
-	// (one query for each of the six tables, then the audit chunks that were full: 8 chunks of 5000).
+	// 5000 per chunk and at most 20 queries: 90000 old rows is more than one run can delete (the read of the games
+	// with a retention period, one query for each of the six tables, then the audit chunks that were full: 14 of 5000).
 	await env.DB.prepare(
-		`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60000)
+		`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 90000)
 		INSERT INTO audit (ts, actor, actor_kind, action) SELECT ?, 'a', 'user', 'x' FROM n`,
 	)
 		.bind(now - 500 * DAYS)
@@ -967,6 +968,91 @@ test("prune continues on the next run while a table still has a full chunk", asy
 	const second = await pruneJob().run(env, now);
 	assert.ok(typeof second !== "string" && !second.more, "the rest fitted");
 	assert.equal(await rows("audit"), 0);
+});
+
+// A game's retention period (projects.retention_days): its events before the cut-off go, the installs stay.
+// `n` events of `install` on the day `ago` days back, written straight in (a big game needs more than append batches).
+const oldEvents = (game: string, install: string, ago: number, n = 1) =>
+	env.DB.prepare(
+		`WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM k WHERE i < ?4)
+		INSERT INTO events (project_id, install_id, session_id, platform, runtime, version, type, name, ts, day)
+		SELECT ?1, ?2, 's', 'windows', 'browser', '1.0.0', 'design', 'tap', ?3, date(?3 / 1000, 'unixepoch') FROM k`,
+	)
+		.bind(game, install, now - ago * DAYS, n)
+		.run();
+const eventsOf = async (game: string) =>
+	(
+		await env.DB.prepare(
+			"SELECT install_id || ':' || COUNT(*) AS k FROM events WHERE project_id = ? GROUP BY install_id ORDER BY install_id",
+		)
+			.bind(game)
+			.all<{ k: string }>()
+	).results.map((r) => r.k);
+const retained = async (name: string, days: number | null) => {
+	const id = await newGame(name);
+	await env.DB.prepare("UPDATE projects SET retention_days = ? WHERE id = ?").bind(days, id).run();
+	return id;
+};
+
+test("prune deletes each game's events past its retention period, and keeps the rest and every install", async () => {
+	await clearHousekeeping();
+	const month = await retained("Retention 30", 30);
+	const forever = await retained("Retention forever", null);
+	for (const game of [month, forever]) {
+		await oldEvents(game, "today", 0);
+		await oldEvents(game, "day-30", 30, 2);
+		await oldEvents(game, "day-31", 31, 3);
+		await oldEvents(game, "day-400", 400);
+		await env.DB.prepare(
+			"INSERT INTO install_log (project_id, install_id, first_day, platform, runtime, version) VALUES (?, 'day-400', '2020-01-01', 'windows', 'browser', '1.0.0')",
+		)
+			.bind(game)
+			.run();
+	}
+	const outcome = await pruneJob().run(env, now);
+	assert.ok(typeof outcome !== "string" && !outcome.more, JSON.stringify(outcome));
+	assert.match(typeof outcome === "string" ? outcome : outcome.outcome, /events 4\b/);
+	assert.deepEqual(await eventsOf(month), ["day-30:2", "today:1"], "the 30th day back is the last one kept");
+	assert.deepEqual(await eventsOf(forever), ["day-30:2", "day-31:3", "day-400:1", "today:1"], "kept forever");
+	const installs = await oneRow<{ n: number }>(
+		"SELECT COUNT(*) AS n FROM install_log WHERE project_id = ? AND install_id = 'day-400'",
+		month,
+	);
+	assert.equal(installs.n, 1, "the install stays: retention removes events, not who played");
+	for (const game of [month, forever])
+		await api(`/games/${game}`, {
+			method: "DELETE",
+			body: { confirm: game === month ? "Retention 30" : "Retention forever" },
+		});
+});
+
+test("a big game's retention takes several runs, and doesn't hold up a small game's", async () => {
+	await clearHousekeeping();
+	// More old events than one run's chunks can take: the budget less the read of the games and the six tables,
+	// and the small game's one chunk, all of 5000.
+	const big = await retained("Retention big", 7);
+	const small = await retained("Retention small", 7);
+	const chunks = PRUNE_BUDGET - 1 - 6 - 1;
+	await oldEvents(big, "big-old", 8, chunks * 5000 + 1234);
+	await oldEvents(big, "big-new", 6);
+	await oldEvents(small, "small-old", 100, 3);
+	await oldEvents(small, "small-new", 1);
+	const first = await pruneJob().run(env, now);
+	assert.ok(typeof first !== "string" && first.more, "the big game still has a full chunk left");
+	assert.deepEqual(await eventsOf(small), ["small-new:1"], "the small game was done in the first run");
+	assert.deepEqual(await eventsOf(big), ["big-new:1", "big-old:1234"]);
+	const counted = countingQueries();
+	const second = await pruneJob().run(counted.env, now);
+	assert.ok(typeof second !== "string" && !second.more, "the rest fitted");
+	assert.ok(counted.count() <= PRUNE_BUDGET, `${counted.count()} queries`);
+	// The small game has nothing left before its cut-off, so the second run doesn't visit it.
+	assert.equal(counted.count(), 1 + 6 + 1);
+	assert.deepEqual(await eventsOf(big), ["big-new:1"]);
+	for (const [game, name] of [
+		[big, "Retention big"],
+		[small, "Retention small"],
+	])
+		await api(`/games/${game}`, { method: "DELETE", body: { confirm: name } });
 });
 
 // --- the daily export (src/jobs/export.ts)

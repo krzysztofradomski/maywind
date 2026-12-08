@@ -51,6 +51,10 @@ export const PERF_MEMORY = "memory_mb";
 /** Names of events, stages, items and experiments: letters, digits and _ . : / - up to 64 characters. */
 export const NAME = /^[A-Za-z0-9_.:/-]{1,64}$/;
 
+/** A batch's install and session ids as the Worker accepts them (the SDKs make 32 hex characters); also how the admin
+ *  checks an install id before erasing it. */
+export const INSTALL_ID = /^[A-Za-z0-9_-]{8,64}$/;
+
 /** The TS SDK's own version. The SDK exports it as `SDK_VERSION`; the Worker compares the versions it has seen with it. */
 export const TS_SDK_VERSION = "1.0.0";
 

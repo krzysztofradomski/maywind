@@ -285,6 +285,8 @@ export type Game = {
 	name: string;
 	public_key: string | null;
 	ingest_url: string;
+	/** Days of events the game keeps; null keeps them until the game is deleted. */
+	retention_days: number | null;
 	meta: {
 		platforms: string[];
 		runtimes: string[];

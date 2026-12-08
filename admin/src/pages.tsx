@@ -963,6 +963,7 @@ export function SharedView() {
 		name: about.data.name,
 		public_key: null,
 		ingest_url: "",
+		retention_days: null,
 		meta: {
 			platforms: about.data.meta.platforms,
 			runtimes: [],

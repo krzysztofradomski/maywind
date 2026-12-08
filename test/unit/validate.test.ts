@@ -181,6 +181,7 @@ test("the SDK and the Worker read the wire format from one file, and the built S
 		"error",
 		"flush",
 		"init",
+		"installId",
 		"isOptedOut",
 		"onConfig",
 		"optOut",

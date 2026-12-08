@@ -24,7 +24,8 @@ const SMALL: Record<string, string> = {
 	channels: "at most 20 channels (MAX_CHANNELS)",
 	reports: "at most 20 reports in the deployment",
 	status_notes: "at most 100 notes",
-	projects: "one row per game, read whole only by a portfolio report: at most 20 reports, each once per slot",
+	projects:
+		"one row per game, read whole by a portfolio report (at most 20 reports, each once per slot) and by the daily housekeeping for the games with a retention period",
 };
 
 // The schema, in a database of its own, to explain the statements against.
@@ -264,4 +265,39 @@ test("a raw events page seeks by rid and an installs page by id, without reading
 			plan.join(" | "),
 		);
 	}
+});
+
+// Housekeeping is daily, but a game's retention deletes from events, the biggest table: each chunk must seek the
+// game's old days by events_by_day, and finding the games with something to delete must not read their events.
+test("prune's retention finds the games by key and deletes each chunk of old events through events_by_day", async () => {
+	const game = (await api<Created>("/games", { method: "POST", body: { name: "Retained plan" } })).body.id;
+	await env.DB.prepare("UPDATE projects SET retention_days = 7 WHERE id = ?").bind(game).run();
+	await append(env.DB, game, [event("r1", Date.now() - 20 * DAY), event("r2", Date.now())]);
+	const recorded = recording();
+	const ran = await runDue(recorded.env, Date.now(), "prune");
+	assert.ok(
+		ran.every((r) => r.ok),
+		JSON.stringify(ran),
+	);
+	const statements = [...recorded.sql].filter((s) => /\bevents\b/.test(s));
+	assert.equal(statements.length, 2, statements.join("\n"));
+	for (const sql of statements) {
+		assert.deepEqual(
+			scans(sql).filter((table) => !(table in SMALL)),
+			[],
+			sql,
+		);
+		const plan = (schema.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[]).map((r) => r.detail);
+		assert.ok(
+			plan.some((d) =>
+				/SEARCH events (EXISTS )?USING COVERING INDEX events_by_day \(project_id=\? AND day<\?\)/.test(d),
+			),
+			plan.join(" | "),
+		);
+	}
+	const left = await env.DB.prepare("SELECT install_id FROM events WHERE project_id = ?").bind(game).all();
+	assert.deepEqual(
+		left.results.map((r) => r.install_id),
+		["r2"],
+	);
 });

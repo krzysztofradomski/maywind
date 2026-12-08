@@ -359,6 +359,14 @@ export const API: {
 	{ ts: "optOut", rust: "opt_out", swift: "optOut", godot: "opt_out", cpp: "opt_out" },
 	{ ts: "isOptedOut", rust: "is_opted_out", swift: "isOptedOut", godot: "is_opted_out", cpp: "is_opted_out" },
 	{
+		ts: "installId",
+		rust: "install_id",
+		swift: "installId",
+		godot: "install_id",
+		cpp: "install_id",
+		note: "the id every batch carries (the wire's install), for a player to quote when asking for erasure; the same while opted out. TS makes it on first use, so it has one before init; before init or start the others have none: Rust None (Option<String>), C++ std::nullopt, C 0 from maywind_install_id(out, cap), Swift nil (String?), Godot an empty String",
+	},
+	{
 		ts: "-",
 		rust: "pause",
 		swift: "-",

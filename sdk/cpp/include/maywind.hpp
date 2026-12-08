@@ -161,6 +161,10 @@ inline void capture_panics() { maywind_capture_panics(); }
 inline void flush() { maywind_flush(); }
 inline void opt_out(bool off = true) { maywind_opt_out(off); }
 inline bool is_opted_out() { return maywind_is_opted_out(); }
+/// This install's id, sent with every batch, for a player asking you to erase what it sent; nothing before init.
+inline std::optional<std::string> install_id() {
+	return detail::read([](char *out, size_t cap) { return maywind_install_id(out, cap); });
+}
 inline void pause() { maywind_pause(); }
 inline void resume() { maywind_resume(); }
 inline void frame() { maywind_frame(); }

@@ -16,6 +16,8 @@ int main() {
 	maywind::design("too_early");
 	assert(!maywind::wait_ready(std::chrono::milliseconds(0)));
 	assert(maywind::config("speed", 1.5) == 1.5);
+	assert(!maywind::install_id());
+	assert(maywind_install_id(nullptr, 0) == 0);
 
 	assert(!maywind::init("", "1.0.0"));
 	// A failed assertion leaves the queue behind; each run needs a fresh directory.
@@ -100,6 +102,14 @@ int main() {
 	assert(!maywind::is_opted_out());
 	maywind::opt_out(true);
 	assert(maywind::is_opted_out());
+	// The id every batch carries, kept on disk, and the same while opted out; the C call says the room it needs.
+	auto id = maywind::install_id();
+	assert(id && id->size() == 32);
+	std::ifstream kept(dir / "mw_id");
+	std::string on_disk((std::istreambuf_iterator<char>(kept)), std::istreambuf_iterator<char>());
+	assert(on_disk.find(*id) == 0);
+	assert(maywind_install_id(nullptr, 0) == 33);
+	assert(maywind_install_id(small, sizeof small) == 33 && small[0] == 'x');
 	maywind::opt_out(false);
 	maywind::shutdown();
 	assert(std::filesystem::exists(dir / "mw_q"));  // what couldn't be sent waits on disk

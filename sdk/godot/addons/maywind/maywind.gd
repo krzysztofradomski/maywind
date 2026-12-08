@@ -261,6 +261,13 @@ func is_opted_out() -> bool:
 	return _opted_out
 
 
+## This install's id, sent with every batch: show it where a player can copy it, so they can ask you to erase what
+## this install sent (the game's Setup page in the admin erases an install by it). Empty before start; the same while
+## opted out.
+func install_id() -> String:
+	return _install
+
+
 ## Sends queued events now. Await it to know they went. Failed sends stay queued and are retried later.
 func flush() -> void:
 	if not _started or _sending:

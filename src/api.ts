@@ -12,7 +12,16 @@ import {
 	rolloutVariant,
 	saveExperiment,
 } from "./config.ts";
-import { eraseProject, listProjects, projectQuery, randomHex, renameProject, setUpGame } from "./db.ts";
+import {
+	eraseInstall,
+	eraseProject,
+	listProjects,
+	projectQuery,
+	RETENTION_DAYS,
+	randomHex,
+	setUpGame,
+	updateProject,
+} from "./db.ts";
 import { DEMO_ID, DEMO_PARTS, seedDemo, simulateLive } from "./demo.ts";
 import { changeStatus, type ErrorStatus, errorDetail, isStatus, listErrors, readChange, STATUSES } from "./errors.ts";
 import { eventPage, eventQuery, installPage, installQuery } from "./export.ts";
@@ -50,7 +59,7 @@ import {
 	type SegmentDef,
 	SegmentError,
 } from "./segments.ts";
-import { asText } from "./validate.ts";
+import { asText, ID } from "./validate.ts";
 
 export const json = (data: unknown, init?: { status?: number; headers?: Record<string, string> }) =>
 	Response.json(data, { ...init, headers: { "cache-control": "no-store", ...init?.headers } });
@@ -386,14 +395,47 @@ export async function demo(c: RouteCtx): Promise<Response> {
 	return json({ id: DEMO_ID, part, parts: DEMO_PARTS, done: part === DEMO_PARTS - 1 });
 }
 
-export async function renameGame(c: RouteCtx): Promise<Response> {
+// Renames a game, sets how long it keeps its events, or both: whichever the body names.
+export async function updateGame(c: RouteCtx): Promise<Response> {
 	const { req, env, game: g } = c;
 	const id = c.params.game;
+	const b = await body(req);
+	const change: { name?: string; retention?: number | null } = {};
+	if (b.name !== undefined) {
+		const name = asText(b.name).trim();
+		if (!name || name.length > 80) throw new HttpError(400, "Give the game a name (up to 80 characters).");
+		change.name = name;
+	}
+	if (b.retention_days !== undefined) {
+		const days = b.retention_days;
+		const { min, max } = RETENTION_DAYS;
+		if (days !== null && !(Number.isInteger(days) && typeof days === "number" && days >= min && days <= max))
+			throw new HttpError(
+				400,
+				`retention_days must be a whole number of days from ${min} to ${max}, or null to keep events.`,
+			);
+		change.retention = days;
+	}
+	if (change.name === undefined && change.retention === undefined)
+		throw new HttpError(400, "Send name, retention_days or both.");
+	await updateProject(env.DB, id, change);
+	return json({
+		...g,
+		...(change.name === undefined ? {} : { name: change.name }),
+		...(change.retention === undefined ? {} : { retention_days: change.retention }),
+	});
+}
 
-	const name = asText((await body(req)).name).trim();
-	if (!name || name.length > 80) throw new HttpError(400, "Give the game a name (up to 80 characters).");
-	await renameProject(env.DB, id, name);
-	return json({ ...g, name });
+// Erases one install of the game on request (a player asking for their data to go). The id is checked as the event
+// endpoint checks it; one the game holds nothing for is 404, so a typo isn't reported as done. The audit keeps the
+// id's SHA-256, never the id (src/routes.ts). A very heavy install answers more: true, and the caller asks again.
+export async function eraseGameInstall(c: RouteCtx): Promise<Response> {
+	const install = c.params.install;
+	if (!ID.test(install))
+		throw new HttpError(400, "An install id is 8 to 64 letters, digits, _ or -, as the game's SDK shows it.");
+	const done = await eraseInstall(c.env.DB, c.params.game, install);
+	if (!done.rows) throw new HttpError(404, "No such install in this game: nothing was erased.");
+	return json({ events: done.events, more: done.more });
 }
 
 export async function deleteGame(c: RouteCtx): Promise<Response> {

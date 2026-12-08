@@ -168,7 +168,8 @@ export const JOBS: Job[] = [
 	// its rendering (8, the test measures it), the batch that records its deliveries (1) and the From address (1):
 	// 1 + 2 * 11 = 23, so it fits after the pinned jobs. 3 channels each for two reports: 6 fetches.
 	{ name: "reports", every: 5, budget: 23, fetches: 6, run: (env, now) => runReports(env, now, 23, 6) },
-	// Housekeeping (src/jobs/prune.ts): chunked deletes of old rows, 13 queries at most; `more` while a chunk was full.
+	// Housekeeping (src/jobs/prune.ts): chunked deletes of old rows and of the events past each game's retention, 20
+	// queries at most; `more` while a chunk was full.
 	{ name: "prune", every: 24 * 60, at: 3, budget: PRUNE_BUDGET, run: runPrune },
 	exportJob(),
 ];

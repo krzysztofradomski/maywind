@@ -5,6 +5,7 @@ import {
 	cleanDetail,
 	cleanMessage,
 	type Fields,
+	INSTALL_ID,
 	isPlatform,
 	isRuntime,
 	MAX_BODY_BYTES,
@@ -22,7 +23,8 @@ import { MAX_AGE_MS, MAX_SKEW_MS } from "./refusals.ts";
 
 export { MAX_BODY_BYTES, MAX_EVENTS };
 
-export const ID = /^[A-Za-z0-9_-]{8,64}$/;
+/** Install and session ids (sdk/wire.ts). */
+export const ID = INSTALL_ID;
 // An SDK's own version, as semver: a batch from a build with anything else is not counted under its id, so the health
 // page's list of SDKs can't grow without bound.
 const SDK_VERSION = /^\d+\.\d+\.\d+([-+][0-9A-Za-z.]+)?$/;

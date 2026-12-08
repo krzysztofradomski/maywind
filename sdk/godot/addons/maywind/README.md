@@ -102,7 +102,11 @@ A `null` fallback takes the value as it is.
 await Maywind.flush()      # send now; what fails stays queued
 Maywind.opt_out(true)      # stop sending and drop the queue, remembered; opt_out(false) starts again
 Maywind.is_opted_out()
+Maywind.install_id()       # this install's id, sent with every batch; empty before start
 ```
+
+Show `install_id()` where a player can copy it, so they can ask you to erase their data: the game's Setup page in the
+admin erases an install by it.
 
 ## What it does by itself
 

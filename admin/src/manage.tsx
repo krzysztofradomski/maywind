@@ -1,6 +1,6 @@
 // Games, remote config, experiments, setup and sign-in.
 import { useEffect, useRef, useState } from "preact/hooks";
-import { MAX_EVENTS, MAX_EXPERIMENTS, STATUS } from "../../sdk/wire.ts";
+import { INSTALL_ID, MAX_EVENTS, MAX_EXPERIMENTS, STATUS } from "../../sdk/wire.ts";
 import { METRIC, type Unit } from "../../src/catalogue.ts";
 import {
 	type Comparison,
@@ -14,6 +14,7 @@ import {
 } from "../../src/explain.ts";
 import { EVENTS_RATE, MAX_AGE_MS, MAX_SKEW_MS, NAME_MAX } from "../../src/refusals.ts";
 import type { Audience, ConfigRule } from "../../src/resolve.ts";
+
 import { Spark } from "./charts.tsx";
 import {
 	ago,
@@ -1691,6 +1692,136 @@ function HealthCard({ gameId }: { gameId: string }) {
 
 // --- setup
 
+// How long a game keeps its events: the choices offered (the API takes any whole number from 7 to 3650 days, and a
+// period set through it that isn't one of these is shown as it is).
+const RETENTION_CHOICES = [30, 90, 180, 365, 730];
+
+function Retention({ gameId, days, saved }: { gameId: string; days: number | null; saved: () => void }) {
+	const [error, setError] = useState("");
+	const choices = days === null || RETENTION_CHOICES.includes(days) ? RETENTION_CHOICES : [...RETENTION_CHOICES, days];
+	return (
+		<div class="panel stack">
+			<h2>Data retention</h2>
+			<label class="field">
+				<span>Keep events</span>
+				<select
+					class="input"
+					value={days === null ? "" : String(days)}
+					onChange={async (e) => {
+						const value = e.currentTarget.value;
+						setError("");
+						try {
+							await api(`/games/${gameId}`, {
+								method: "PATCH",
+								body: { retention_days: value === "" ? null : Number(value) },
+							});
+							saved();
+						} catch (err) {
+							setError(err instanceof Error ? err.message : String(err));
+						}
+					}}
+				>
+					<option value="">Forever</option>
+					{choices
+						.sort((a, b) => a - b)
+						.map((d) => (
+							<option key={d} value={String(d)}>
+								{d} days
+							</option>
+						))}
+				</select>
+			</label>
+			<p class="muted">
+				{days === null
+					? "Events are kept until you delete the game."
+					: `Events older than ${days} days are deleted daily, at 03:00 UTC. Installs stay counted, so new installs and retention don't change; charts of older days show no events.`}
+			</p>
+			{error && (
+				<p class="err" role="alert">
+					{error}
+				</p>
+			)}
+		</div>
+	);
+}
+
+// Erasing one install on request: a player gives the id their game shows (installId() in the SDK).
+function EraseInstall({ gameId }: { gameId: string }) {
+	const [install, setInstall] = useState("");
+	const [busy, setBusy] = useState(false);
+	const [status, setStatus] = useState("");
+	const [error, setError] = useState("");
+	const erase = async () => {
+		const id = install.trim();
+		if (
+			!confirm(
+				`Erase install ${id}? Its events, first-seen record, A/B test groups and segment memberships are deleted. This can’t be undone.`,
+			)
+		)
+			return;
+		setBusy(true);
+		setStatus("");
+		setError("");
+		try {
+			let events = 0;
+			// A very heavy install is erased over several requests.
+			for (let more = true; more; ) {
+				const done = await api<{ events: number; more: boolean }>(`/games/${gameId}/installs/${id}/erase`, {
+					method: "POST",
+				});
+				events += done.events;
+				more = done.more;
+			}
+			setStatus(
+				`Erased install ${id}: ${events.toLocaleString()} ${events === 1 ? "event" : "events"} and its records.`,
+			);
+			setInstall("");
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			setError(message.startsWith("No such install") ? `No install ${id} in this game: nothing was erased.` : message);
+		} finally {
+			setBusy(false);
+		}
+	};
+	return (
+		<form
+			class="panel stack"
+			onSubmit={(e) => {
+				e.preventDefault();
+				void erase();
+			}}
+		>
+			<div>
+				<h2>Erase an install</h2>
+				<p>
+					When a player asks for their data to be erased, ask for the install id the game shows them (installId() in the
+					SDK). Its events and records go, in this game only. If the same install sends again, it is counted as a new
+					install.
+				</p>
+			</div>
+			<div class="row">
+				<input
+					class="input grow"
+					aria-label="Install id"
+					placeholder="Install id"
+					value={install}
+					maxLength={64}
+					onInput={(e) => setInstall(e.currentTarget.value)}
+				/>
+				<button type="submit" class="btn danger" disabled={busy || !INSTALL_ID.test(install.trim())}>
+					Erase install
+				</button>
+			</div>
+			<p role="status">{status}</p>
+			{error && (
+				<p class="err" role="alert">
+					{error}
+				</p>
+			)}
+		</form>
+	);
+}
+
 export function SetupPage() {
 	const { game, reloadGame, reloadGames, go, me } = useApp();
 	const [name, setName] = useState(game?.name ?? "");
@@ -1849,6 +1980,8 @@ export function SetupPage() {
 									<Code text={game.public_key ?? ""} />
 								</div>
 							</form>
+							<Retention gameId={game.id} days={game.retention_days} saved={reloadGame} />
+							<EraseInstall gameId={game.id} />
 							<form
 								class="panel stack"
 								onSubmit={async (e) => {

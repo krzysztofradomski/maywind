@@ -230,6 +230,13 @@ public enum Maywind {
 		shared.value?.locked { $0.optedOut } ?? false
 	}
 
+	/// This install's id, sent with every batch: show it where a player can copy it, so they can ask you to erase what
+	/// this install sent (the game's Setup page in the admin erases an install by it). nil before `start`; the same
+	/// while opted out.
+	public static func installId() -> String? {
+		shared.value?.install
+	}
+
 	static func push(_ e: Event) {
 		shared.value?.push(e)
 	}

@@ -344,6 +344,11 @@ pub extern "C" fn maywind_is_opted_out() -> bool {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn maywind_install_id(out: *mut c_char, cap: usize) -> usize {
+	maywind::install_id().map_or(0, |id| give(&id, out, cap))
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn maywind_pause() {
 	maywind::pause();
 }

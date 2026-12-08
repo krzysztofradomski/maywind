@@ -2,7 +2,17 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { append, batchedReads, eraseProject, projectQueries, projectQuery, setUpGame } from "../../src/db.ts";
+import {
+	append,
+	batchedReads,
+	type EventRow,
+	eraseInstall,
+	eraseProject,
+	projectQueries,
+	projectQuery,
+	pruneEvents,
+	setUpGame,
+} from "../../src/db.ts";
 import {
 	api,
 	batch,
@@ -428,4 +438,119 @@ test("projectQuery reads the game's own health through its view, and no one else
 	const rows = await projectQuery<{ reason: string }>(env.DB, "A", "SELECT reason FROM health");
 	assert.ok(rows.length > 0);
 	assert.deepEqual(await projectQuery(env.DB, "nobody", "SELECT reason FROM health"), []);
+});
+
+// --- erasing one install, and a game's retention period
+
+const stored = (install_id: string, day: string, type = "design"): EventRow => ({
+	install_id,
+	session_id: `${install_id}-s`,
+	platform: "windows",
+	runtime: "browser",
+	version: "1.0.0",
+	type,
+	name: type === "design" ? "tap" : null,
+	status: null,
+	value: null,
+	item: null,
+	currency: null,
+	fields: null,
+	detail: null,
+	fp: null,
+	country: null,
+	ts: Date.parse(`${day}T12:00:00Z`),
+	day,
+});
+// Every table with an install_id column: an erasure must reach each of them.
+const installTables = async () =>
+	(
+		await env.DB.prepare(
+			"SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE '%install_id%' ORDER BY name",
+		).all<{ name: string }>()
+	).results.map((r) => r.name);
+const rowsOf = async (table: string, game: string, install: string) =>
+	(
+		await oneRow<{ n: number }>(
+			`SELECT COUNT(*) AS n FROM ${table} WHERE project_id = ? AND install_id = ?`,
+			game,
+			install,
+		)
+	).n;
+
+test("eraseInstall removes the install everywhere and nothing else", async () => {
+	const tables = await installTables();
+	assert.deepEqual(tables, ["assignments", "events", "install_log", "segment_members"]);
+	const gone = "erase-gone-1",
+		kept = "erase-kept-1";
+	for (const game of ["A", "B"])
+		await append(
+			env.DB,
+			game,
+			[stored(gone, today), stored(gone, today, "session_start"), stored(kept, today)],
+			[
+				{ experiment: "erase_exp", install_id: gone, variant: "a", day: today },
+				{ experiment: "erase_exp", install_id: kept, variant: "b", day: today },
+			],
+		);
+	await env.DB.batch(
+		["A", "B"].flatMap((game) =>
+			[gone, kept].map((install) =>
+				env.DB.prepare("INSERT INTO segment_members VALUES (?, 'payers', ?)").bind(game, install),
+			),
+		),
+	);
+	for (const t of tables) assert.ok((await rowsOf(t, "A", gone)) > 0, `the test puts a row in ${t}`);
+
+	const erased = await eraseInstall(env.DB, "A", gone);
+	assert.deepEqual(erased, { events: 2, rows: 5, more: false });
+	for (const t of tables) {
+		assert.equal(await rowsOf(t, "A", gone), 0, `${t}: the install is gone`);
+		assert.ok((await rowsOf(t, "A", kept)) > 0, `${t}: another install of the game stays`);
+		assert.ok((await rowsOf(t, "B", gone)) > 0, `${t}: the same install id in another game stays`);
+	}
+	// Nothing of it is left: a second erasure finds nothing.
+	assert.deepEqual(await eraseInstall(env.DB, "A", gone), { events: 0, rows: 0, more: false });
+});
+
+test("eraseInstall deletes a heavy install's events in chunks, and says more while some are left", async () => {
+	const heavy = "erase-heavy-1";
+	await append(
+		env.DB,
+		"B",
+		Array.from({ length: 7 }, () => stored(heavy, today)),
+		[{ experiment: "erase_exp", install_id: heavy, variant: "a", day: today }],
+	);
+	// Two chunks of three a call: 7 events take three calls, the install's other rows go with the first.
+	const first = await eraseInstall(env.DB, "B", heavy, { chunk: 3, rounds: 2 });
+	assert.deepEqual(first, { events: 6, rows: 8, more: true });
+	assert.equal(await rowsOf("install_log", "B", heavy), 0, "it stops being an install at once");
+	assert.equal(await rowsOf("events", "B", heavy), 1);
+	assert.deepEqual(await eraseInstall(env.DB, "B", heavy, { chunk: 3, rounds: 2 }), {
+		events: 1,
+		rows: 1,
+		more: false,
+	});
+	assert.equal(await rowsOf("events", "B", heavy), 0);
+});
+
+test("retention deletes only days before the cut-off", async () => {
+	const day = (ago: number) => new Date(now - ago * 86_400_000).toISOString().slice(0, 10);
+	await append(env.DB, "A", [stored("keep-r-1", day(30)), stored("old-r-1", day(31)), stored("old-r-2", day(400))]);
+	await append(env.DB, "B", [stored("other-r-1", day(400))]);
+	const left = async (game: string) =>
+		(
+			await env.DB.prepare(
+				"SELECT install_id FROM events WHERE project_id = ? AND install_id LIKE '%-r-%' ORDER BY install_id",
+			)
+				.bind(game)
+				.all<{ install_id: string }>()
+		).results.map((r) => r.install_id);
+	// A chunk of one: the first call takes one old day's event, the second the other, the third finds none.
+	assert.equal(await pruneEvents(env.DB, "A", day(30), 1), 1);
+	assert.equal(await pruneEvents(env.DB, "A", day(30), 1), 1);
+	assert.equal(await pruneEvents(env.DB, "A", day(30), 1), 0);
+	assert.deepEqual(await left("A"), ["keep-r-1"]);
+	assert.deepEqual(await left("B"), ["other-r-1"], "another game's events stay");
+	// The installs stay: retention removes events, not who played.
+	assert.equal(await rowsOf("install_log", "A", "old-r-2"), 1);
 });

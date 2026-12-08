@@ -6,8 +6,13 @@
 // (SQLite gives a new row the largest rowid plus one), so an event that arrives while someone pages through a range, a
 // late one for its first day included, comes after the cursor and is returned once, on a later page. A cursor stays
 // right while the event it names is kept: deleting the newest rows lets SQLite hand their rowids out again, and VACUUM
-// may renumber a table without an INTEGER PRIMARY KEY. Today Maywind deletes events only with their game
-// (an erasure or a reset) and runs no VACUUM.
+// may renumber a table without an INTEGER PRIMARY KEY. Maywind runs no VACUUM, and deletes events with their game (an
+// erasure or a reset), past a game's retention period (the oldest days, never the newest rows) and when one install is
+// erased. Only the last can take the newest rows of the whole events table (every game's): when the install erased
+// sent the deployment's latest events and nothing has been written since, the next events reuse their rids, and a
+// cursor (a download's, or the export job's) already past them skips those next events. That is accepted: it needs an
+// erasure to land on the very latest events between two pages, and the fix (AUTOINCREMENT) would mean rebuilding the
+// events table.
 
 import { EVENT_TYPES } from "../sdk/wire.ts";
 import { projectQuery } from "./db.ts";

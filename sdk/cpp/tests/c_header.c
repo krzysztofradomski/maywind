@@ -26,5 +26,7 @@ int main(void) {
 	maywind_fields_free(fields);
 	maywind_fields_free(NULL);
 	printf("%d %zu\n", maywind_init("", "1", NULL, NULL), maywind_variant("x", variant, sizeof variant));
+	char install[64];
+	printf("%zu\n", maywind_install_id(install, sizeof install));
 	return 0;
 }

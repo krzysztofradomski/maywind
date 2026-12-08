@@ -435,6 +435,13 @@ pub fn is_opted_out() -> bool {
 	SDK.get().is_some_and(|c| lock(&c.state).opted_out)
 }
 
+/// This install's id, sent with every batch: show it where a player can copy it, so they can ask you to erase what
+/// this install sent (the game's Setup page in the admin erases an install by it). `None` before `init`; the same while
+/// opted out.
+pub fn install_id() -> Option<String> {
+	SDK.get().map(|c| c.install.clone())
+}
+
 /// Call when the game goes to the background or its window loses focus: ends the session, reports frame rate and
 /// sends what is queued. The browser tells the TS SDK this by itself; a native game has to say so.
 pub fn pause() {

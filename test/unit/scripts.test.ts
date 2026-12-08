@@ -56,6 +56,7 @@ test("the build writes everything the Worker serves", () => {
 		"variant",
 		"optOut",
 		"isOptedOut",
+		"installId",
 		"flush",
 		"ready",
 	]) {

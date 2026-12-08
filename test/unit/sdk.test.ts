@@ -1117,3 +1117,42 @@ test("sdk sends i, p, r, v on the config request, and ?k= on every event post", 
 	assert.ok(net.posts.length >= 1);
 	for (const p of net.posts) assert.equal(p.query, eventQuery(game.key), `${p.via} post carries the key`);
 });
+
+// --- the install id, for a player asking for their data to be erased
+
+test("installId() is the id every batch carries, kept across restarts, and opting out doesn't change it", async () => {
+	const game = await newGame();
+	const before = await load();
+	const early = before.installId();
+	assert.match(early, /^[0-9a-f]{32}$/, "there is one before init, so a settings screen can show it");
+	const sdk = await start(game);
+	sdk.design("hello");
+	await sdk.flush();
+	assert.equal(sdk.installId(), early);
+	assert.deepEqual([...new Set((await stored(game.id)).map((r) => r.install_id))], [early]);
+	sdk.optOut();
+	assert.equal(sdk.installId(), early, "an opted-out player can still ask for what was sent to be erased");
+	sdk.optOut(false);
+	assert.equal((await start(game)).installId(), early, "the same after a restart");
+});
+
+test("installId() stays the same within a page when storage refuses to keep it", async () => {
+	Object.assign(globalThis, {
+		localStorage: {
+			getItem: () => {
+				throw new Error("SecurityError");
+			},
+			setItem: () => {
+				throw new Error("SecurityError");
+			},
+			removeItem: () => {},
+		},
+	});
+	const game = await newGame();
+	const sdk = await start(game);
+	const id = sdk.installId();
+	sdk.design("private");
+	await sdk.flush();
+	assert.equal(sdk.installId(), id);
+	assert.deepEqual([...new Set((await stored(game.id)).map((r) => r.install_id))], [id]);
+});

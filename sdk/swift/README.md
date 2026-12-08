@@ -109,7 +109,11 @@ default back.
 await Maywind.flush()    // send now; what fails stays queued
 Maywind.optOut(true)     // stop sending and drop the queue, remembered; optOut(false) starts again
 Maywind.isOptedOut()
+Maywind.installId()      // this install's id, sent with every batch; nil before start
 ```
+
+Show `installId()` where a player can copy it, so they can ask you to erase their data: the game's Setup page in the
+admin erases an install by it.
 
 ## What it does by itself
 

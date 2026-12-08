@@ -1,6 +1,7 @@
 // The game store (a game is a "project" in table and function names): the one module that names the per-project tables.
 //   projectQuery   reads one project's rows         append        writes events for one project
 //   eraseProject   removes a project everywhere     setUpGame     creates one
+//   eraseInstall   removes one install of a project pruneEvents   deletes a project's events past its retention
 //
 // Reading. Each query sees pre-filtered views of ONE project:
 //   ev      = its events, each with its rid (the row's id, which grows as events are written: src/export.ts pages by it)
@@ -173,13 +174,19 @@ export async function replaceMembers(
 	return done.slice(1).reduce((n, r, i) => n + (i % 2 ? r.meta.changes : 0), 0);
 }
 
-export type Project = { id: string; name: string; public_key: string | null; created_at: number };
+export type Project = {
+	id: string;
+	name: string;
+	public_key: string | null;
+	created_at: number;
+	/** How many days of events the game keeps (RETENTION_DAYS); null keeps them until the game is deleted. */
+	retention_days: number | null;
+};
+const PROJECT_COLUMNS = "id, name, public_key, created_at, retention_days";
 
 // Every project, on purpose: callers keep only the games their principal sees (seesGame) before showing any.
 export async function listProjects(db: D1Database) {
-	const { results } = await db
-		.prepare("SELECT id, name, public_key, created_at FROM projects ORDER BY created_at")
-		.all<Project>();
+	const { results } = await db.prepare(`SELECT ${PROJECT_COLUMNS} FROM projects ORDER BY created_at`).all<Project>();
 	return results;
 }
 
@@ -208,10 +215,98 @@ export async function gamesAfter(
 }
 
 export const getProject = (db: D1Database, id: string) =>
-	db.prepare("SELECT id, name, public_key, created_at FROM projects WHERE id = ?").bind(id).first<Project>();
+	db.prepare(`SELECT ${PROJECT_COLUMNS} FROM projects WHERE id = ?`).bind(id).first<Project>();
 
-export const renameProject = (db: D1Database, id: string, name: string) =>
-	db.prepare("UPDATE projects SET name = ? WHERE id = ?").bind(name, id).run();
+/** Renames a game and sets its retention period, each only when given (undefined leaves it as it is). */
+export const updateProject = (
+	db: D1Database,
+	id: string,
+	{ name, retention }: { name?: string; retention?: number | null },
+) =>
+	db
+		.prepare(
+			"UPDATE projects SET name = CASE WHEN ?2 THEN ?3 ELSE name END, retention_days = CASE WHEN ?4 THEN ?5 ELSE retention_days END WHERE id = ?1",
+		)
+		.bind(id, name === undefined ? 0 : 1, name ?? null, retention === undefined ? 0 : 1, retention ?? null)
+		.run();
+
+// --- a game's retention period, and erasing one install
+
+/** The retention periods a game may choose, in days. */
+export const RETENTION_DAYS = { min: 7, max: 3650 } as const;
+/** Rows one delete takes at most: each one statement, like the housekeeping job's (src/jobs/prune.ts). */
+export const DELETE_CHUNK = 5000;
+
+/** The games with a retention period that still have events before their cut-off, with that cut-off (the first day
+ *  kept: `today` less the period). One read for the housekeeping job: the projects table, which holds a row per game,
+ *  and for each game with a period one seek into events_by_day; a game whose old days are gone is left out, so a run
+ *  never spends a query on it. */
+export async function retentionCuts(db: D1Database, today: string): Promise<{ id: string; before: string }[]> {
+	const { results } = await db
+		.prepare(
+			`SELECT id, before FROM (SELECT id, date(?1, '-' || retention_days || ' days') AS before FROM projects
+				WHERE retention_days IS NOT NULL) AS p
+			WHERE EXISTS (SELECT 1 FROM events WHERE project_id = p.id AND day < p.before) ORDER BY id`,
+		)
+		.bind(today)
+		.all<{ id: string; before: string }>();
+	return results;
+}
+
+/** Deletes up to `limit` of a game's events from days before `beforeDay` (YYYY-MM-DD), found by events_by_day; the
+ *  number deleted. A full chunk means more may be left. Installs, assignments and segment membership stay: retention
+ *  is about what happened, and the install's first-seen row is what keeps new installs and retention right. */
+export async function pruneEvents(db: D1Database, projectId: string, beforeDay: string, limit = DELETE_CHUNK) {
+	const { meta } = await db
+		.prepare("DELETE FROM events WHERE rowid IN (SELECT rowid FROM events WHERE project_id = ? AND day < ? LIMIT ?)")
+		.bind(projectId, beforeDay, limit)
+		.run();
+	return meta.changes;
+}
+
+/** Every table that holds an install's rows (an install_id column): an erasure deletes from each. */
+const INSTALL_TABLES = ["install_log", "assignments", "segment_members"] as const;
+/** Batches one erasure runs at most: a few of D1's 50 queries per invocation on Workers Free are the request's own. */
+const ERASE_ROUNDS = 20;
+
+/** Erases one install of one game: its events, its first-seen row, its A/B assignments and its segment membership.
+ *  Each round is one D1 batch (one transaction): a chunk of DELETE_CHUNK events, found by events_by_install, and the
+ *  install's other rows, which the first round already empties. An install with more events than `rounds` chunks
+ *  says `more`, and the caller asks again. A later batch from the same install is stored as a new install. */
+export async function eraseInstall(
+	db: D1Database,
+	projectId: string,
+	installId: string,
+	{ chunk = DELETE_CHUNK, rounds = ERASE_ROUNDS }: { chunk?: number; rounds?: number } = {},
+): Promise<{ events: number; rows: number; more: boolean }> {
+	if (!projectId || !installId) throw new Error("eraseInstall: projectId and installId are required");
+	let events = 0,
+		rows = 0,
+		more = true;
+	for (let round = 0; round < rounds && more; round++) {
+		const done = await db.batch([
+			db
+				.prepare(
+					"DELETE FROM events WHERE rowid IN (SELECT rowid FROM events WHERE project_id = ? AND install_id = ? LIMIT ?)",
+				)
+				.bind(projectId, installId, chunk),
+			...INSTALL_TABLES.map((t) =>
+				db.prepare(`DELETE FROM ${t} WHERE project_id = ? AND install_id = ?`).bind(projectId, installId),
+			),
+		]);
+		const taken = done[0].meta.changes;
+		events += taken;
+		rows += done.reduce((n, r) => n + r.meta.changes, 0);
+		more = taken >= chunk;
+	}
+	// Out of rounds after a full chunk: whether one is left, so that `more` is never a call that finds nothing.
+	if (more)
+		more = !!(await db
+			.prepare("SELECT 1 AS left FROM events WHERE project_id = ? AND install_id = ? LIMIT 1")
+			.bind(projectId, installId)
+			.first());
+	return { events, rows, more };
+}
 
 // Where a project's live config sits in KV (written by config.ts, read by the event endpoint).
 export const liveConfigKey = (projectId: string) => `cfg:${projectId}`;

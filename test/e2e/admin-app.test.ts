@@ -1103,6 +1103,59 @@ test("a game is renamed from setup, and deleted only after its name is typed", a
 	);
 });
 
+test("setup keeps a game's events for a chosen period, and erases one install only after warning it can't be undone", async (t) => {
+	const { id } = await server<Created>("/api/games", { method: "POST", body: { name: "Kept Game" } });
+	t.after(() => server(`/api/games/${id}`, { method: "DELETE", body: { confirm: "Kept Game" } }));
+	await append(env.DB, id, [sent("erase-me-0001", "design", "tap"), sent("erase-me-0001", "design", "tap")]);
+	await open(`#/g/${id}/setup`);
+	await until(() => /Set up Kept Game/.test(text()), "the setup page");
+	await settled();
+	type Read = { retention_days: number | null };
+	const keep = () => field("Keep events") as PageInput | undefined;
+	assert.equal(keep()?.value, "", "kept forever until someone chooses");
+	assert.deepEqual(
+		$$("option", keep()).map((o) => text(o)),
+		["Forever", "30 days", "90 days", "180 days", "365 days", "730 days"],
+	);
+	assert.match(text(), /Events are kept until you delete the game/);
+	await type("Keep events", "90");
+	// The sentence follows the saved game, so it changes once the save is done.
+	await until(() => /Events older than 90 days are deleted daily/.test(text()), "the period saved");
+	assert.equal((await server<Read>(`/api/games/${id}`)).retention_days, 90);
+
+	const asked: string[] = [];
+	let answer = false;
+	Object.assign(globalThis, {
+		confirm: (message: string) => {
+			asked.push(message);
+			return answer;
+		},
+	});
+	const erase = () => control("Erase install") as PageButton | undefined;
+	assert.equal(erase()?.disabled, true, "nothing to erase yet");
+	await type("Install id", "not an id");
+	assert.equal(erase()?.disabled, true, "only an install id the SDK would send");
+	await type("Install id", "erase-me-0001");
+	await click("Erase install");
+	assert.match(asked.at(-1) ?? "", /erase-me-0001.*can’t be undone/s);
+	assert.equal(lastRequest("/erase"), "", "declined: nothing sent");
+	answer = true;
+	await click("Erase install");
+	await until(() => /Erased install erase-me-0001: 2 events/.test(text()), "the result");
+	const left = await env.DB.prepare("SELECT COUNT(*) AS n FROM events WHERE project_id = ?")
+		.bind(id)
+		.first<{ n: number }>();
+	assert.equal(left?.n, 0);
+	// An install the game never saw says so.
+	await type("Install id", "erase-me-0002");
+	await click("Erase install");
+	await until(() => /No install erase-me-0002 in this game/.test(text($(".err"))), "the refusal");
+
+	await type("Keep events", "");
+	await until(() => /Events are kept until you delete the game/.test(text()), "kept forever again");
+	assert.equal((await server<Read>(`/api/games/${id}`)).retention_days, null);
+});
+
 test("a game, page or dashboard that does not exist says so and offers a way back", async () => {
 	await open("#/g/nope/overview");
 	await until(() => /No such game/.test(text()), "the message");
@@ -2928,6 +2981,7 @@ test("a widget for an unknown metric, a failed request and an empty period each 
 			name: "Paper Kites (demo)",
 			public_key: null,
 			ingest_url: "",
+			retention_days: null,
 			meta: {
 				platforms: [],
 				fields: {},

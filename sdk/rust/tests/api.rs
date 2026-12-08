@@ -10,6 +10,7 @@ fn every_call_in_the_api_table() {
 	maywind::design("too_early", None, None);
 	assert!(!maywind::wait_ready(Duration::ZERO));
 	assert_eq!(maywind::config("speed", 1.0), 1.0);
+	assert_eq!(maywind::install_id(), None);
 
 	let dir = std::env::temp_dir().join(format!("maywind-rs-api-{}", std::process::id()));
 	let options = |key: &str| {
@@ -138,6 +139,10 @@ fn every_call_in_the_api_table() {
 	assert!(!maywind::is_opted_out());
 	maywind::opt_out(true);
 	assert!(maywind::is_opted_out());
+	// The id every batch carries, kept on disk, and the same while opted out.
+	let id = maywind::install_id().expect("an install id after init");
+	assert_eq!(id.len(), 32);
+	assert_eq!(id, std::fs::read_to_string(dir.join("mw_id")).unwrap().trim());
 	maywind::opt_out(false);
 	maywind::shutdown();
 	assert!(dir.join("mw_q").exists(), "what couldn't be sent waits on disk");

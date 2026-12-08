@@ -2237,3 +2237,130 @@ test("POST /settings/export/test writes and deletes <prefix>/.maywind-test, and 
 	assert.equal(failed.body.error, "NoSuchBucket: The specified bucket does not exist");
 	assert.match(failed.body.fix ?? "", /bucket/);
 });
+
+// --- a game's retention period, and erasing one install on request
+
+test("a game's retention is 7 to 3650 days or forever, set by PATCH and read back with the game", async () => {
+	const made = (await api<Created>("/games", { method: "POST", body: { name: "Retained" } })).body;
+	type Read = { name: string; retention_days: number | null };
+	assert.equal((await api<Read>(`/games/${made.id}`)).body.retention_days, null, "kept forever by default");
+	const set = await api<Read>(`/games/${made.id}`, { method: "PATCH", body: { retention_days: 90 } });
+	assert.equal(set.status, 200);
+	assert.deepEqual([set.body.name, set.body.retention_days], ["Retained", 90]);
+	assert.equal((await api<Read>(`/games/${made.id}`)).body.retention_days, 90);
+	// A rename leaves the retention as it is, and both can go in one request.
+	await api(`/games/${made.id}`, { method: "PATCH", body: { name: "Retained 2" } });
+	assert.equal((await api<Read>(`/games/${made.id}`)).body.retention_days, 90);
+	const both = await api<Read>(`/games/${made.id}`, {
+		method: "PATCH",
+		body: { name: "Retained 3", retention_days: 7 },
+	});
+	assert.deepEqual([both.body.name, both.body.retention_days], ["Retained 3", 7]);
+	for (const bad of [6, 3651, 30.5, "30", true, -1, 0])
+		assert.equal(
+			(await api<Refusal>(`/games/${made.id}`, { method: "PATCH", body: { retention_days: bad } })).status,
+			400,
+			String(bad),
+		);
+	assert.equal((await api(`/games/${made.id}`, { method: "PATCH", body: {} })).status, 400, "nothing to change");
+	const forever = await api<Read>(`/games/${made.id}`, { method: "PATCH", body: { retention_days: null } });
+	assert.equal(forever.body.retention_days, null);
+	const audited = await oneRow<{ action: string; detail: string }>(
+		"SELECT action, detail FROM audit WHERE game = ? ORDER BY id DESC LIMIT 1",
+		made.id,
+	);
+	assert.deepEqual([audited.action, JSON.parse(audited.detail)], ["game.update", { retention_days: null }]);
+	await api(`/games/${made.id}`, { method: "DELETE", body: { confirm: "Retained 3" } });
+});
+
+const sha256 = async (text: string) =>
+	Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))).toString("hex");
+
+test("the audit row holds a hash, not the install id", async () => {
+	const install = "audit-erase-0001";
+	await post(batch({ install }));
+	const res = await api<{ events: number; more: boolean }>(`/games/A/installs/${install}/erase`, { method: "POST" });
+	assert.equal(res.status, 200);
+	assert.deepEqual(res.body, { events: 1, more: false });
+	const row = await oneRow<{ action: string; game: string; target: string; detail: string | null }>(
+		"SELECT action, game, target, detail FROM audit WHERE action = 'game.erase_install' ORDER BY id DESC LIMIT 1",
+	);
+	assert.deepEqual([row.action, row.game, row.target], ["game.erase_install", "A", await sha256(install)]);
+	const everything = JSON.stringify(
+		(await env.DB.prepare("SELECT * FROM audit").all<Record<string, unknown>>()).results,
+	);
+	assert.ok(!everything.includes(install), "the install id is nowhere in the audit log");
+});
+
+test("erasing an install: an unknown one is 404, a malformed one 400, and another game's install is out of reach", async () => {
+	assert.equal((await api<Refusal>("/games/A/installs/never-seen-01/erase", { method: "POST" })).status, 404);
+	for (const bad of ["short", "x".repeat(65), "has.dot-in-it", "sp%20ace-0001"])
+		assert.equal((await api<Refusal>(`/games/A/installs/${bad}/erase`, { method: "POST" })).status, 400, bad);
+	// install-000b sends to game B only: through A it is unknown, and B keeps its events.
+	const before = await count("B");
+	assert.equal((await api<Refusal>("/games/A/installs/install-000b/erase", { method: "POST" })).status, 404);
+	assert.equal(await count("B"), before);
+	// Nothing refused is audited.
+	const refused = await oneRow<{ n: number }>(
+		"SELECT COUNT(*) AS n FROM audit WHERE action = 'game.erase_install' AND target IN (?, ?)",
+		await sha256("never-seen-01"),
+		await sha256("install-000b"),
+	);
+	assert.equal(refused.n, 0);
+});
+
+const rowsFor = async (game: string, install: string) => {
+	const n = async (table: string) =>
+		(
+			await oneRow<{ n: number }>(
+				`SELECT COUNT(*) AS n FROM ${table} WHERE project_id = ? AND install_id = ?`,
+				game,
+				install,
+			)
+		).n;
+	return `${await n("events")} events, ${await n("install_log")} installs, ${await n("assignments")} assignments`;
+};
+
+test("erasing an install in a running experiment removes its assignment, its results recount, and a later batch is a new install", async () => {
+	const game = (await api<Created>("/games", { method: "POST", body: { name: "Erased in a test" } })).body;
+	const variants = [
+		{ name: "a", weight: 1, values: {} },
+		{ name: "b", weight: 1, values: {} },
+	];
+	await api(`/games/${game.id}/experiments`, { method: "PUT", body: { id: "erase_ab", status: "running", variants } });
+	const earlier = Date.now() - 3 * 86_400_000;
+	for (const install of ["erase-ab-gone", "erase-ab-kept"])
+		assert.equal((await post(batch({ key: game.key, install, ab: { erase_ab: "a" } }, { ts: earlier }))).status, 204);
+	type Listed = { experiments: { id: string; results: { variant: string; installs: number }[] }[] };
+	const installsIn = async () =>
+		(await api<Listed>(`/games/${game.id}/experiments`)).body.experiments
+			.find((e) => e.id === "erase_ab")
+			?.results.map((r) => [r.variant, r.installs]);
+	assert.deepEqual(await installsIn(), [
+		["a", 2],
+		["b", 0],
+	]);
+
+	const erased = await api(`/games/${game.id}/installs/erase-ab-gone/erase`, { method: "POST" });
+	assert.equal(erased.status, 200);
+	assert.equal(await rowsFor(game.id, "erase-ab-gone"), "0 events, 0 installs, 0 assignments");
+	assert.equal(await rowsFor(game.id, "erase-ab-kept"), "1 events, 1 installs, 1 assignments");
+	assert.deepEqual(await installsIn(), [
+		["a", 1],
+		["b", 0],
+	]);
+
+	// The game wasn't updated: the same install sends again, with the variant it kept. It is a new install from today.
+	assert.equal((await post(batch({ key: game.key, install: "erase-ab-gone", ab: { erase_ab: "a" } }))).status, 204);
+	assert.equal(await rowsFor(game.id, "erase-ab-gone"), "1 events, 1 installs, 1 assignments");
+	const first = await oneRow<{ first_day: string }>(
+		"SELECT first_day FROM install_log WHERE project_id = ? AND install_id = 'erase-ab-gone'",
+		game.id,
+	);
+	assert.equal(first.first_day, today);
+	assert.deepEqual(await installsIn(), [
+		["a", 2],
+		["b", 0],
+	]);
+	await api(`/games/${game.id}`, { method: "DELETE", body: { confirm: "Erased in a test" } });
+});

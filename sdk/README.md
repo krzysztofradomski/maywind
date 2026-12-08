@@ -120,13 +120,19 @@ const stop = maywind.onConfig(() => applySettings()); // whenever values arrive 
 maywind.variant("level6_difficulty"); // "control" | "easier" | null when the experiment isn't running
 ```
 
-### Sending, opting out
+### Sending, opting out, erasure
 
 ```ts
 await maywind.flush(); // send now; what fails stays queued
 maywind.optOut(true); // stop sending and drop the queue, remembered; optOut(false) starts again
 maywind.isOptedOut();
+maywind.installId(); // this install's id, sent with every batch
 ```
+
+To let players ask for their data to be erased, show `installId()` where they can copy it (a settings or privacy
+screen). The game's Setup page in the admin erases an install by that id: its events, first-seen record, A/B groups
+and segment memberships. It works before `init` and while opted out. Every native SDK has it too (`install_id()` in
+Rust, C++ and Godot, `maywind_install_id` in C, `Maywind.installId()` in Swift); there it is empty before start.
 
 ### What it does by itself
 

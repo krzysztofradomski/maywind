@@ -128,12 +128,19 @@ const randomId = () =>
 const save = () => store.set(Q, JSON.stringify(queue));
 const optedOut = () => store.get(OFF) === "1";
 
-function installId() {
-	let id = store.get(ID);
+// The id kept for this page too, so it stays the same where storage refuses to keep it (private mode).
+let kept = "";
+
+/** This install's id: random, made on first use and kept in the browser's storage, and sent with every batch. Show it
+ *  where a player can copy it (a settings or privacy screen) so they can ask you to erase what this install sent:
+ *  the game's Setup page in the admin erases an install by this id. Works before init and while opted out. */
+export function installId(): string {
+	let id = store.get(ID) || kept;
 	if (!id) {
 		id = randomId();
 		store.set(ID, id);
 	}
+	kept = id;
 	return id;
 }
 

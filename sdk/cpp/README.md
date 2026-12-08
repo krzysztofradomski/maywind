@@ -139,7 +139,11 @@ maywind::shutdown(); // before exit: ends the session and sends, waiting at most
 maywind::flush();    // send now and wait for the replies
 maywind::opt_out(true); // stop sending and drop the queue, remembered; opt_out(false) starts again
 maywind::is_opted_out();
+maywind::install_id(); // this install's id (std::optional), sent with every batch; C: maywind_install_id(out, cap)
 ```
+
+Show `install_id()` where a player can copy it, so they can ask you to erase their data: the game's Setup page in
+the admin erases an install by it.
 
 Each queued event gets `n`, its number within its session (0, then +1), so a batch sent again is stored once. Batches say `cpp/<this library's version>`, which the Health card on the Setup page shows. A process that forks after `init` shares its parent's session: call `init` after forking.
 
