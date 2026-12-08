@@ -13,9 +13,10 @@ function clean(value: unknown): unknown {
 	return value;
 }
 
+/** "system" is the deployment acting on its own (a scheduled job), with no person or token behind it. */
 export async function audit(
 	db: D1Database,
-	p: Principal,
+	p: Principal | "system",
 	action: string,
 	game: string | null,
 	target: string | null,
@@ -47,7 +48,15 @@ export async function audit(
 		}
 		await db
 			.prepare("INSERT INTO audit (ts, actor, actor_kind, game, action, target, detail) VALUES (?, ?, ?, ?, ?, ?, ?)")
-			.bind(Date.now(), p.kind === "admin_token" ? "admin_token" : p.id, p.kind, game, action, target, encoded)
+			.bind(
+				Date.now(),
+				p === "system" ? "system" : p.kind === "admin_token" ? "admin_token" : p.id,
+				p === "system" ? "system" : p.kind,
+				game,
+				action,
+				target,
+				encoded,
+			)
 			.run();
 	} catch (e) {
 		console.error(JSON.stringify({ message: "audit error", action, error: String(e) }));

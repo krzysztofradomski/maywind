@@ -184,14 +184,15 @@ export function daysToSample(
 const NONE: Comparison = { lift: null, low: null, high: null, p: null, chanceBetter: null };
 
 // The shared tail of both tests: the difference, its standard error unpooled (for the interval and the chance of being
-// better) and the standard error the p-value uses.
+// better) and the standard error the p-value uses. Two rates of 0% and 100% leave no unpooled variance, but the
+// direction is then certain: without it a variant failing every session would pass the guardrail.
 function judge(base: number, diff: number, se: number, seTest: number): Comparison {
 	return {
 		lift: base > 0 ? diff / base : null,
 		low: base > 0 && se > 0 ? (diff - Z_ALPHA * se) / base : null,
 		high: base > 0 && se > 0 ? (diff + Z_ALPHA * se) / base : null,
 		p: seTest > 0 ? twoSided(diff / seTest) : null,
-		chanceBetter: se > 0 ? normalCdf(diff / se) : null,
+		chanceBetter: se > 0 ? normalCdf(diff / se) : diff !== 0 ? Number(diff > 0) : null,
 	};
 }
 

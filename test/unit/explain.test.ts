@@ -191,6 +191,23 @@ test("explain refuses a winner that hurts error-free sessions", () => {
 	assert.ok(v.rows[1].guardrails.error_free.p! < 0.05);
 });
 
+test("explain refuses a winner whose every session fails, where the rates leave no variance", () => {
+	// 100% error-free against 0%: the unpooled standard error is 0, yet the direction is certain.
+	const v = explain(
+		[
+			d1("control", 800, 2000, { error_free: count(2000, 2000) }),
+			d1("easier", 960, 2000, { error_free: count(0, 2000) }),
+		],
+		D1,
+		100,
+		100,
+	);
+	assert.deepEqual([v.state, v.variant, v.action], ["guardrail", "easier", "investigate"]);
+	assert.match(v.sentence, /lowers Error-free sessions by 100%/);
+	assert.equal(compare(count(0, 100), count(100, 100)).chanceBetter, 1);
+	assert.equal(compare(count(100, 100), count(0, 100)).chanceBetter, 0);
+});
+
 test("explain says how many days are left from new installs per day", () => {
 	// 2389 per variant needed, 500 in each so far: 1889 more each. Half of 100 new installs a day join, split two
 	// ways: 76 days, and one more for the last of them to reach day 1.

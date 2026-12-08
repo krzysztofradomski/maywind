@@ -2,9 +2,10 @@
 
 import { EVENT_TYPES, NAME, PERF_BOOT, PERF_MEMORY, TS_SDK_VERSION } from "../sdk/wire.ts";
 import { DIM_LABEL, type Dim, MAX_HOURLY_DAYS, METRIC, SEGMENTS, type Unit } from "./catalogue.ts";
+import type { Experiment } from "./config.ts";
 import { projectQuery, today } from "./db.ts";
 import type { ErrorGroup, ErrorGroupDetail, ErrorStack, ErrorVersion } from "./error-types.ts";
-import type { ExperimentResults } from "./explain.ts";
+import { defaultPlan, type ExperimentResults, explain, type Verdict } from "./explain.ts";
 import { ERROR_ID, legacyErrorId } from "./fingerprint.ts";
 import {
 	compileSegment,
@@ -1796,8 +1797,8 @@ export type HealthReport = Awaited<ReturnType<typeof health>>;
 // --- A/B results: one row per variant
 
 /** One row per variant, in the experiment's order (the first is the control), counting each install from the day it
- *  was assigned to the day the test stopped (today while it runs). A variant no install was assigned to still gets its
- *  row of zeros. The sums and sums of squares feed the tests on means in src/explain.ts. */
+ *  was assigned to the day the test stopped (the day of `now` while it runs). A variant no install was assigned to
+ *  still gets its row of zeros. The sums and sums of squares feed the tests on means in src/explain.ts. */
 export async function experimentResults(
 	db: D1Database,
 	id: string,
@@ -1807,10 +1808,11 @@ export async function experimentResults(
 		variants: { name: string; weight: number }[];
 		stopped_at: number | null;
 	},
+	now = Date.now(),
 ): Promise<ExperimentResults> {
 	const goal = experiment.goal;
 	const prefix = goal?.endsWith("*") ?? false;
-	const until = new Date(experiment.stopped_at ?? Date.now()).toISOString().slice(0, 10);
+	const until = new Date(experiment.stopped_at ?? now).toISOString().slice(0, 10);
 	// Aliases no view has (arm, joined, sess, ...) keep each name in the outer query unambiguous. A session with an error
 	// or a critical error isn't error-free, as error_free_sessions counts it.
 	const rows = await projectQuery<Record<string, number | string | null>>(
@@ -1868,4 +1870,28 @@ export async function experimentResults(
 			completes_sq: num(r.done_sq),
 		};
 	});
+}
+
+/** The game's new installs a day over the 30 days to `now`, as new_installs counts them: how fast a test fills, for the
+ *  days a verdict says are left.
+ *  ponytail: the whole game's installs, not the experiment's audience; traffic is the only narrowing applied. */
+export async function newInstallsPerDay(db: D1Database, id: string, now = Date.now()): Promise<number> {
+	const to = iso(now);
+	const f: Filters = { from: addDays(to, -29), to, platform: null, runtime: null, version: null, country: null };
+	const installs = await runMetric({ db, id, f }, "new_installs");
+	return installs.kind === "series" ? (installs.total ?? 0) / 30 : 0;
+}
+
+/** An experiment's results and the verdict on them, under its saved plan (defaultPlan(goal) until it has one): what the
+ *  Experiments page shows and what the daily review acts on. One query. */
+export async function judgeExperiment(
+	db: D1Database,
+	id: string,
+	e: Experiment,
+	newInstallsPerDay: number,
+	now = Date.now(),
+): Promise<{ results: ExperimentResults; verdict: Verdict }> {
+	const results = await experimentResults(db, id, e, now);
+	const plan = e.plan ?? defaultPlan(e.goal);
+	return { results, verdict: explain(results, plan, newInstallsPerDay, e.traffic, e.goal, e.status === "stopped") };
 }
