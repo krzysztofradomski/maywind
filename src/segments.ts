@@ -40,6 +40,9 @@ export const MAX_COMPARED = 4;
 export const MAX_SEGMENT_VALUES = 40;
 const MAX_VALUES = 20;
 const MAX_WITHIN_DAYS = 365;
+/** How far back a did, did not, spent or field rule without within_days looks: this many days before the period's last
+ *  day, so no rule reads a game's whole history (R3-25). */
+export const DEFAULT_LOOKBACK_DAYS = 365;
 const MAX_TEXT = 500; // error messages are free text; everything else is a NAME
 /** The most bytes of JSON one event matcher sent from outside may take (retention's start and back, a widget's):
  *  far more than a matcher needs, and checked before the text is parsed. */
@@ -242,7 +245,15 @@ const P = "sg";
 // within_days counts back from :to, the period's last day, so a segment follows the period it is used with.
 const within = (values: Record<string, unknown>, col: string, days: number | undefined) =>
 	days === undefined ? [] : [`${col} > date(:to, ${slot(values, P, `-${days} day`)}) AND ${col} <= :to`];
+// The days a rule that reads events looks at: within_days if it has one, else DEFAULT_LOOKBACK_DAYS. The default is
+// a constant of this module, so it is written into the SQL and costs none of D1's 100 bound values.
+const lookback = (values: Record<string, unknown>, days: number | undefined) =>
+	days === undefined
+		? `day > date(:to, '-${DEFAULT_LOOKBACK_DAYS} day') AND day <= :to`
+		: within(values, "day", days)[0];
 
+// A rule that groups events by install groups by +install_id: grouping by the bare column makes SQLite walk
+// events_by_install, which is every event the game ever sent, instead of the type's index and a sort.
 function ruleSql(r: Rule, v: Record<string, unknown>): string {
 	switch (r.kind) {
 		case "attr":
@@ -255,36 +266,36 @@ function ruleSql(r: Rule, v: Record<string, unknown>): string {
 			return parts.join(" AND ");
 		}
 		case "did": {
-			const where = [matcherSql(r.event, P, v), ...within(v, "day", r.within_days)].join(" AND ");
+			const where = `${matcherSql(r.event, P, v)} AND ${lookback(v, r.within_days)}`;
 			const having = [
 				...(r.min !== undefined ? [`COUNT(*) >= ${slot(v, P, r.min)}`] : []),
 				...(r.max !== undefined ? [`COUNT(*) <= ${slot(v, P, r.max)}`] : []),
 			];
 			return having.length
-				? `install_id IN (SELECT install_id FROM ev WHERE ${where} GROUP BY install_id HAVING ${having.join(" AND ")})`
+				? `install_id IN (SELECT install_id FROM ev WHERE ${where} GROUP BY +install_id HAVING ${having.join(" AND ")})`
 				: `install_id IN (SELECT install_id FROM ev WHERE ${where})`;
 		}
 		case "did_not": {
-			const where = [matcherSql(r.event, P, v), ...within(v, "day", r.within_days)].join(" AND ");
+			const where = `${matcherSql(r.event, P, v)} AND ${lookback(v, r.within_days)}`;
 			return `install_id NOT IN (SELECT install_id FROM ev WHERE ${where})`;
 		}
 		case "spent": {
 			// An install that never paid has spent 0, so "spent < 5" keeps it and "spent >= 0" is everyone.
 			const cur = r.currency === undefined ? "" : ` AND currency = ${slot(v, P, r.currency)}`;
-			return `install_id IN (SELECT i.install_id FROM inst i LEFT JOIN (SELECT install_id, SUM(value) AS s FROM ev WHERE type = 'business'${cur} GROUP BY install_id) p ON p.install_id = i.install_id WHERE COALESCE(p.s, 0) ${SPENT_OP[r.op]} ${slot(v, P, r.amount)})`;
+			return `install_id IN (SELECT i.install_id FROM inst i LEFT JOIN (SELECT install_id, SUM(value) AS s FROM ev WHERE type = 'business'${cur} AND ${lookback(v, undefined)} GROUP BY +install_id) p ON p.install_id = i.install_id WHERE COALESCE(p.s, 0) ${SPENT_OP[r.op]} ${slot(v, P, r.amount)})`;
 		}
 		case "field": {
 			// The path is a value too: $."key" (quoted, so a dotted key is one key, not a nested one).
 			// > and < compare numbers only: in SQLite any text is greater than any number, so "lots" would be > 10.
 			const path = slot(v, P, `$."${r.field}"`);
 			const numeric = r.op === ">" || r.op === "<" ? ` AND json_type(fields, ${path}) IN ('integer', 'real')` : "";
-			return `install_id IN (SELECT install_id FROM ev WHERE ${matcherSql(r.event, P, v)}${numeric} AND json_extract(fields, ${path}) ${FIELD_OP[r.op]} ${slot(v, P, r.value)})`;
+			return `install_id IN (SELECT install_id FROM ev WHERE ${matcherSql(r.event, P, v)} AND ${lookback(v, undefined)}${numeric} AND json_extract(fields, ${path}) ${FIELD_OP[r.op]} ${slot(v, P, r.value)})`;
 		}
 	}
 }
 
 /** One SELECT of the install ids a checked segment matches, over the inst and ev views, with its values by name.
- *  It names :to (the period's last day) when a rule has within_days: the caller supplies it. */
+ *  It names :to (the period's last day) when a rule reads events or has within_days: the caller supplies it. */
 export function compileSegment(def: SegmentDef): { sql: string; values: Record<string, unknown> } {
 	const values: Record<string, unknown> = {};
 	const where = def.rules.map((r) => `(${ruleSql(r, values)})`).join(def.match === "any" ? " OR " : " AND ");

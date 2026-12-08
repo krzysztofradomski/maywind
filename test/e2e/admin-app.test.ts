@@ -1712,6 +1712,9 @@ test("the Segments page builds a segment rule by rule, counts its installs live,
 	await until(() => !$('[aria-label="Rule 7"]'), "the seventh rule gone");
 	await type("Match", "any");
 	assert.match(text($(".rules")), /counted back from the last day of the chart's period/i, "R3-12: within days");
+	// R3-25: a rule that reads events and has no within days still looks back only so far, and says how far.
+	for (const n of [4, 5, 6])
+		assert.match(text(await rule(n)), /365 days before the last day of the chart's period/, `rule ${n}'s lookback`);
 
 	const def = {
 		match: "any",

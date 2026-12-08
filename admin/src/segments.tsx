@@ -5,7 +5,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { STATUS } from "../../sdk/wire.ts";
-import type { Matcher, Rule, SegmentDef } from "../../src/segments.ts";
+import { DEFAULT_LOOKBACK_DAYS, type Matcher, type Rule, type SegmentDef } from "../../src/segments.ts";
 import { api, can, fmt, type Game, principal, type SavedSegment, useApi, useApp } from "./lib.ts";
 import { Icon } from "./widgets.tsx";
 
@@ -36,8 +36,11 @@ const FRESH: { [K in Kind]: Extract<Rule, { kind: K }> } = {
 	spent: { kind: "spent", op: ">=", amount: 0.01 },
 	field: { kind: "field", event: { type: "design" }, field: "", op: "=", value: "" },
 };
-// The two rules whose meaning is easy to get wrong, in plain words (R3-12).
+// The two rules whose meaning is easy to get wrong, in plain words (R3-12), and how far back a rule that reads events
+// looks when it isn't told (R3-25).
 const WITHIN = "Days are counted back from the last day of the chart's period.";
+const BEFORE = `${DEFAULT_LOOKBACK_DAYS} days before the last day of the chart's period`;
+const LOOKBACK = `${WITHIN} Left empty, it looks at the ${BEFORE}.`;
 const UNCONVERTED = "Without a currency, amounts in different currencies are added up as they are, without conversion.";
 
 const num = (v: string) => (v.trim() === "" ? undefined : Number(v));
@@ -279,7 +282,7 @@ function RuleRow({
 			);
 			break;
 		case "did":
-			hint = WITHIN;
+			hint = LOOKBACK;
 			fields = (
 				<>
 					<EventPick event={rule.event} off={off} set={(event) => set({ ...rule, event })} />
@@ -311,7 +314,7 @@ function RuleRow({
 			);
 			break;
 		case "did_not":
-			hint = WITHIN;
+			hint = LOOKBACK;
 			fields = (
 				<>
 					<EventPick event={rule.event} off={off} set={(event) => set({ ...rule, event })} />
@@ -327,7 +330,7 @@ function RuleRow({
 			);
 			break;
 		case "spent":
-			hint = UNCONVERTED;
+			hint = `Counts purchases in the ${BEFORE}. ${UNCONVERTED}`;
 			fields = (
 				<>
 					<Pick
@@ -360,7 +363,7 @@ function RuleRow({
 			);
 			break;
 		case "field":
-			hint = "A value of digits is compared as a number; > and < match only fields that hold numbers.";
+			hint = `Looks at the ${BEFORE}. A value of digits is compared as a number; > and < match only fields that hold numbers.`;
 			fields = (
 				<>
 					<EventPick event={rule.event} off={off} set={(event) => set({ ...rule, event })} />

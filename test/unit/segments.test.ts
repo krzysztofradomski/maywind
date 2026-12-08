@@ -4,12 +4,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { METRICS, type MetricDef } from "../../src/catalogue.ts";
+import { append, type EventRow } from "../../src/db.ts";
 import { addDays, type Ctx, runMetric, type SeriesResult } from "../../src/metrics.ts";
 import {
 	checkFunnel,
 	checkMatcher,
 	checkSegment,
 	compileSegment,
+	DEFAULT_LOOKBACK_DAYS,
 	type FunnelDef,
 	FunnelError,
 	MAX_SEGMENT_VALUES,
@@ -259,6 +261,82 @@ test("within_days follows the period's last day", async () => {
 	assert.equal(await dauTotal(id, fresh, then), 1);
 	assert.equal(await dauTotal(id, quiet), 1, "nothing in the 3 days before today");
 	assert.equal(await dauTotal(id, quiet, then), 0);
+});
+
+test(`a rule without within_days looks back ${DEFAULT_LOOKBACK_DAYS} days before the period's last day, no further`, async () => {
+	const { id } = await game("Lookback");
+	const old = now - 400 * DAY;
+	const row = (type: string, ts: number, more: Partial<EventRow> = {}): EventRow => ({
+		install_id: "install-lb",
+		session_id: `session-lb-${ts}`,
+		platform: "windows",
+		runtime: "browser",
+		version: "1.0.0",
+		type,
+		name: null,
+		status: null,
+		value: null,
+		item: null,
+		currency: null,
+		fields: null,
+		detail: null,
+		fp: null,
+		country: null,
+		ts,
+		day: new Date(ts).toISOString().slice(0, 10),
+		...more,
+	});
+	// 400 days ago the install bought, reached a stage and sent a field; today it only launched.
+	await append(env.DB, id, [
+		row("session_start", old),
+		row("business", old, { name: "pack", value: 10, currency: "USD" }),
+		row("design", old, { name: "old:thing", fields: JSON.stringify({ score: 5 }) }),
+		row("session_start", now),
+	]);
+	const oldDay = addDays(today, -400);
+	const then = { from: addDays(oldDay, -29), to: oldDay };
+	const one = (rule: Rule): SegmentDef => ({ match: "all", rules: [rule] });
+	const thing: Matcher = { type: "design", name: "old:thing" };
+	const rules: [string, SegmentDef, number][] = [
+		["did", one({ kind: "did", event: thing }), 0],
+		["did, at least once", one({ kind: "did", event: thing, min: 1 }), 0],
+		["did not", one({ kind: "did_not", event: thing }), 1],
+		["spent", one({ kind: "spent", op: ">=", amount: 10 }), 0],
+		["field", one({ kind: "field", event: thing, field: "score", op: "=", value: 5 }), 0],
+	];
+	for (const [why, def, today_] of rules) {
+		assert.equal(await dauTotal(id, def), today_, `${why}: 400 days before today is past the lookback`);
+		assert.equal(await dauTotal(id, def, then), 1 - today_, `${why}: a period ending that day reads it`);
+	}
+});
+
+test("spent and counted did rules read their event type's index, not every event the game sent", async () => {
+	const seen: { sql: string; args: unknown[] }[] = [];
+	// Only prepare(...).bind(...).all() is used by projectQuery, so the fake records those and passes them on.
+	const db = {
+		prepare: (sql: string) => ({
+			bind: (...args: unknown[]) => {
+				seen.push({ sql, args });
+				return env.DB.prepare(sql).bind(...args);
+			},
+		}),
+	} as unknown as D1Database;
+	for (const rule of [
+		{ kind: "spent", op: ">=", amount: 1 },
+		{ kind: "did", event: { type: "progress" }, min: 2 },
+		{ kind: "did", event: { type: "design", name: "shop:*" }, max: 3, within_days: 7 },
+	] satisfies Rule[]) {
+		seen.length = 0;
+		await runMetric({ db, id: "demo", f: period, segment: { match: "all", rules: [rule] } }, "dau");
+		assert.ok(seen.length > 0);
+		for (const { sql, args } of seen) {
+			const plan = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+				.bind(...args)
+				.all<{ detail: string }>();
+			const lines = plan.results.map((r) => r.detail);
+			assert.ok(!lines.some((l) => /events_by_install/.test(l)), `${rule.kind}: ${lines.join("\n")}`);
+		}
+	}
 });
 
 test("a segmented run and an unsegmented one never share a memo entry", async () => {

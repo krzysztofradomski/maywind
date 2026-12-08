@@ -286,6 +286,7 @@ A segment matches `all` of its rules or `any` of them, and has up to 10. An even
 
 - "Spent" without a currency adds amounts as they are across currencies, because Maywind has no exchange rates.
 - "Within N days" counts back from the last day of the chart's period.
+- A rule that reads events (did, did not, spent and field) without "within N days" looks at the 365 days before the last day of the chart's period, never further back.
 - Field rules with `>` or `<` match only fields stored as numbers. `=` and `!=` are strict about type, so the text "50" is not the number 50.
 
 ### Funnels
