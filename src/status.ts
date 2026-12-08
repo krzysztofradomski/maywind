@@ -17,6 +17,8 @@ const HISTORY_DAYS = 90;
 /** The latest check counts as current for this long: three missed heartbeats read as down. */
 const FRESH = 3 * SLOT;
 const KEY = "status:probe";
+/** How long the probe's key lasts, in seconds: an hour and 5 minutes, so it is written about once an hour. */
+const PROBE_TTL = 65 * 60;
 /** The setting that makes the page public: "public", or unset. */
 export const STATUS_SETTING = "status_page";
 /** Notes the page shows: every open one, and the resolved ones of the last 90 days, at most this many. */
@@ -35,14 +37,24 @@ async function timed(component: Component, probe: () => Promise<unknown>): Promi
 	return { component, ok, ms: Date.now() - began };
 }
 
-/** Checks each component, one after the other: intake writes the KV key status:probe and config reads it back, admin
- *  runs SELECT 1 on D1 and jobs writes job_runs (it touches the status job's own row), email and ai are there when
- *  their binding is (nothing is sent and no model is called) and are left out of the answer when it isn't, so a
- *  deployment without email shows no email row. A failed probe is a check that failed, never a throw. D1 queries: 2. */
+/** Checks each component, one after the other: config reads the KV key status:probe, and intake writes it when it is
+ *  missing (it lasts a little over an hour, so 288 beats a day make about 24 of Free's 1000 KV writes, not 288) and
+ *  passes while that read and write work. admin runs SELECT 1 on D1 and jobs writes job_runs (it touches the status
+ *  job's own row), email and ai are there when their binding is (nothing is sent and no model is called) and are left
+ *  out of the answer when it isn't, so a deployment without email shows no email row. A failed probe is a check that
+ *  failed, never a throw. D1 queries: 2. */
 export async function checkComponents(env: Env): Promise<Check[]> {
+	let stored: string | null = null;
+	const config = await timed("config", async () => {
+		stored = await env.KEYS.get(KEY);
+	});
+	const intake = await timed("intake", async () => {
+		if (!config.ok) throw new Error("the key store refused a read");
+		if (stored === null) await env.KEYS.put(KEY, String(Date.now()), { expirationTtl: PROBE_TTL });
+	});
 	const checks = [
-		await timed("intake", () => env.KEYS.put(KEY, String(Date.now()), { expirationTtl: 60 })),
-		await timed("config", () => env.KEYS.get(KEY)),
+		intake,
+		config,
 		await timed("admin", () => env.DB.prepare("SELECT 1").first()),
 		await timed("jobs", () =>
 			env.DB.prepare("UPDATE job_runs SET duration_ms = duration_ms WHERE name = 'status'").run(),

@@ -204,15 +204,33 @@ test("the heartbeat checks the components and writes one row each, within its bu
 	} finally {
 		Reflect.deleteProperty(env, "EMAIL");
 	}
-	// A KV that refuses a write reads as down, not as an error that stops the job.
-	const KEYS = new Proxy(env.KEYS, {
-		get(target, key) {
-			if (key === "put") return () => Promise.reject(new Error("no"));
-			const value: unknown = Reflect.get(target, key);
-			return typeof value === "function" ? value.bind(target) : value;
-		},
-	});
-	assert.equal((await checkComponents({ ...env, KEYS })).find((c) => c.component === "intake")?.ok, false);
+	// A KV that refuses a write (when the probe's key has expired) reads as down, not as an error that stops the job; so
+	// does one that refuses a read, for both.
+	const refusing = (method: "get" | "put") =>
+		new Proxy(env.KEYS, {
+			get(target, key) {
+				if (key === method) return () => Promise.reject(new Error("no"));
+				if (key === "get") return async () => null;
+				const value: unknown = Reflect.get(target, key);
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+	const state = async (KEYS: KVNamespace) =>
+		(await checkComponents({ ...env, KEYS })).filter((c) => c.component === "intake" || c.component === "config");
+	assert.deepEqual(
+		(await state(refusing("put"))).map((c) => [c.component, c.ok]),
+		[
+			["intake", false],
+			["config", true],
+		],
+	);
+	assert.deepEqual(
+		(await state(refusing("get"))).map((c) => [c.component, c.ok]),
+		[
+			["intake", false],
+			["config", false],
+		],
+	);
 
 	const job = statusJob();
 	assert.equal(job.every, 5);
@@ -233,6 +251,29 @@ test("the heartbeat checks the components and writes one row each, within its bu
 	assert.deepEqual(intake, { up: 2, first_ts: NOW, last_ts: NOW + SLOT, last_ok: 1 });
 	// The heartbeat no longer deletes anything: old days go with the daily housekeeping (src/jobs/prune.ts).
 	assert.ok(!recorded.sql.some((s) => /DELETE/i.test(s)), recorded.sql.join("\n"));
+});
+
+test("an hour of heartbeats writes the key store at most once", async () => {
+	// The probe's key is written only when missing, and lasts a little over an hour: 288 beats a day cost 24 writes of
+	// Free's 1000, not 288.
+	await env.KEYS.delete("status:probe");
+	let puts = 0;
+	const KEYS = new Proxy(env.KEYS, {
+		get(target, key) {
+			if (key === "put")
+				return (...args: Parameters<KVNamespace["put"]>) => {
+					puts++;
+					return target.put(...args);
+				};
+			const value: unknown = Reflect.get(target, key);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+	for (let i = 0; i < 12; i++) {
+		const checks = await checkComponents({ ...env, KEYS });
+		assert.ok(checks.find((c) => c.component === "intake")?.ok, `beat ${i}`);
+	}
+	assert.equal(puts, 1);
 });
 
 test("the same slot checked twice keeps the later answer and counts the slot once", async () => {
