@@ -631,6 +631,7 @@ test("the registry: the status heartbeat, the alert jobs, the segment membership
 			["segment-members", 1440, 2, 4, 0],
 			["experiment-review", 1440, 4, 18, 3],
 			["reports", 5, undefined, 31, 9],
+			["prune", 1440, 3, 12, 0],
 		],
 	);
 });
@@ -778,7 +779,7 @@ test("POST /api/jobs/run needs manage_team", async () => {
 		[unknown.status, unknown.body.error],
 		[
 			400,
-			"job is one of status, alerts-fast, alerts-daily, segment-members, experiment-review, reports, or leave it out to run the jobs that are due.",
+			"job is one of status, alerts-fast, alerts-daily, segment-members, experiment-review, reports, prune, or leave it out to run the jobs that are due.",
 		],
 	);
 	assert.equal((await run(scheduler, { part: 1 })).status, 400);
@@ -798,7 +799,88 @@ test("POST /api/jobs/run needs manage_team", async () => {
 			["segment-members", 1440, 2, 4, 0],
 			["experiment-review", 1440, 4, 18, 3],
 			["reports", 5, null, 31, 9],
+			["prune", 1440, 3, 12, 0],
 		],
 	);
 	assert.equal((await api("/jobs", { token: await apiToken("jobs-viewer", "viewer", "*", false) })).status, 403);
+});
+
+// The housekeeping job (src/jobs/prune.ts): each table has its own age, and a row just inside it stays.
+const DAYS = 24 * 60 * 60_000;
+const pruneJob = () => {
+	const job = JOBS.find((j) => j.name === "prune");
+	assert.ok(job, "the prune job is registered");
+	return job;
+};
+const rows = async (table: string) => (await oneRow<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`)).n;
+const clearHousekeeping = () =>
+	env.DB.batch(
+		["audit", "ingest_health", "shares", "invites", "api_tokens"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)),
+	);
+
+test("prune removes only rows past their age", async () => {
+	await clearHousekeeping();
+	const day = (ago: number) => new Date(now - ago * DAYS).toISOString().slice(0, 10);
+	const audit = (ts: number) =>
+		env.DB.prepare("INSERT INTO audit (ts, actor, actor_kind, action) VALUES (?, 'a', 'user', 'x')").bind(ts);
+	const health = (d: string) =>
+		env.DB.prepare("INSERT INTO ingest_health (project_id, day, reason, n) VALUES ('p', ?, 'r', 1)").bind(d);
+	const share = (id: string, expires: number | null, revoked: number | null) =>
+		env.DB.prepare(
+			"INSERT INTO shares (project_id, id, token_hash, dashboard, created_by, created_at, expires_at, revoked_at) VALUES ('p', ?1, ?1, 'd', 'u', 1, ?2, ?3)",
+		).bind(id, expires, revoked);
+	const invite = (hash: string, expires: number, used: number | null) =>
+		env.DB.prepare(
+			"INSERT INTO invites (token_hash, user_id, purpose, expires_at, used_at) VALUES (?, 'u', 'invite', ?, ?)",
+		).bind(hash, expires, used);
+	const token = (id: string, expires: number | null, revoked: number | null) =>
+		env.DB.prepare(
+			"INSERT INTO api_tokens (id, hash, name, role, games, created_at, expires_at, revoked_at) VALUES (?1, ?1, 'n', 'viewer', '*', 1, ?2, ?3)",
+		).bind(id, expires, revoked);
+	await env.DB.batch([
+		audit(now - 399 * DAYS),
+		audit(now - 401 * DAYS),
+		health(day(89)),
+		health(day(91)),
+		share("keep-expired", now - 29 * DAYS, null),
+		share("old-expired", now - 31 * DAYS, null),
+		share("keep-revoked", null, now - 29 * DAYS),
+		share("old-revoked", null, now - 31 * DAYS),
+		share("live", now + DAYS, null),
+		share("forever", null, null),
+		invite("used", now + DAYS, now - DAYS),
+		invite("expired", now - DAYS, null),
+		invite("pending", now + DAYS, null),
+		token("expired", now - DAYS, null),
+		token("live", now + DAYS, null),
+		token("forever", null, null),
+		token("revoked", null, now - DAYS),
+	]);
+	const outcome = await pruneJob().run(env, now);
+	assert.equal(typeof outcome === "string" ? false : outcome.more, false);
+	const left = async (sql: string) => (await env.DB.prepare(sql).all<{ k: string }>()).results.map((r) => r.k).sort();
+	assert.deepEqual(await left("SELECT CAST(ts AS TEXT) AS k FROM audit"), [String(now - 399 * DAYS)]);
+	assert.deepEqual(await left("SELECT day AS k FROM ingest_health"), [day(89)]);
+	assert.deepEqual(await left("SELECT id AS k FROM shares"), ["forever", "keep-expired", "keep-revoked", "live"]);
+	assert.deepEqual(await left("SELECT token_hash AS k FROM invites"), ["pending"]);
+	// An expired token goes; a revoked one stays, so revoking twice and the token list behave as before.
+	assert.deepEqual(await left("SELECT id AS k FROM api_tokens"), ["forever", "live", "revoked"]);
+});
+
+test("prune continues on the next run while a table still has a full chunk", async () => {
+	await clearHousekeeping();
+	// 5000 per chunk and at most 12 queries: 60000 old rows is more than one run can delete
+	// (one query for each of the five tables, then the audit chunks that were full: 8 chunks of 5000).
+	await env.DB.prepare(
+		`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60000)
+		INSERT INTO audit (ts, actor, actor_kind, action) SELECT ?, 'a', 'user', 'x' FROM n`,
+	)
+		.bind(now - 500 * DAYS)
+		.run();
+	const first = await pruneJob().run(env, now);
+	assert.ok(typeof first !== "string" && first.more, "a full chunk was still left");
+	assert.equal(await rows("audit"), 20000);
+	const second = await pruneJob().run(env, now);
+	assert.ok(typeof second !== "string" && !second.more, "the rest fitted");
+	assert.equal(await rows("audit"), 0);
 });

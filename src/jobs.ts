@@ -15,6 +15,7 @@ import { gamesAfter } from "./db.ts";
 import { runAlerts } from "./jobs/alerts.ts";
 import { reviewExperiments } from "./jobs/experiments.ts";
 import { refreshMembers } from "./jobs/members.ts";
+import { BUDGET as PRUNE_BUDGET, runPrune } from "./jobs/prune.ts";
 import { runReports } from "./jobs/reports.ts";
 import { runStatus } from "./jobs/status.ts";
 
@@ -148,6 +149,8 @@ export const JOBS: Job[] = [
 	// test measures it), the batch that records it with its deliveries (1) and the From address (1): 1 + 3 * 10 = 31.
 	// 3 channels each for three reports: 9 fetches.
 	{ name: "reports", every: 5, budget: 31, fetches: 9, run: (env, now) => runReports(env, now, 31, 9) },
+	// Housekeeping (src/jobs/prune.ts): chunked deletes of old rows, 12 queries at most; `more` while a chunk was full.
+	{ name: "prune", every: 24 * 60, at: 3, budget: PRUNE_BUDGET, run: runPrune },
 ];
 
 /** A tick's order: from the job its 5-minute period points at, then the rest in registry order, wrapping around. */
