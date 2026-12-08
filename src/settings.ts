@@ -1,6 +1,15 @@
 // The Settings routes: the From address for email, a test send, the channels notifications go to, the daily export,
 // the status page and the reporting currency revenue is converted into (src/fx.ts). Deployment-wide,
 // so each needs manage_team on every game (canManageDeployment). Delivery itself is src/notify.ts.
+import {
+	AI_DAILY_MESSAGES,
+	AI_DAILY_PER_MEMBER,
+	binding,
+	DEFAULT_DAILY_MESSAGES,
+	DEFAULT_DAILY_PER_MEMBER,
+	DEFAULT_MODEL,
+	limit,
+} from "./agent.ts";
 import { body, json } from "./api.ts";
 import { randomHex } from "./db.ts";
 import { CURRENCY_SETTING, ECB_CURRENCIES, FX_HISTORY, latestRates, refreshRates, reportingCurrency } from "./fx.ts";
@@ -380,4 +389,53 @@ export async function testExport(c: RouteCtx) {
 	} catch (error) {
 		return json({ ok: false, error: error instanceof Error ? error.message : String(error), fix: exportFix(error) });
 	}
+}
+
+// The AI card: Workers AI's binding and model, the daily message limits (settings rows src/agent.ts enforces) and
+// today's usage, the deployment's ('*') and the caller's own.
+const MAX_AI_LIMIT = 100_000;
+type Usage = { messages: number; input: number; output: number };
+
+async function aiView(c: RouteCtx) {
+	const db = c.env.DB;
+	const day = new Date().toISOString().slice(0, 10);
+	const [all, mine, rows] = await Promise.all([
+		limit(db, AI_DAILY_MESSAGES, DEFAULT_DAILY_MESSAGES),
+		limit(db, AI_DAILY_PER_MEMBER, DEFAULT_DAILY_PER_MEMBER),
+		db
+			.prepare("SELECT principal, messages, input, output FROM ai_usage WHERE day = ? AND principal IN ('*', ?)")
+			.bind(day, c.p.id ?? c.p.kind)
+			.all<Usage & { principal: string }>(),
+	]);
+	const used = (own: boolean): Usage => {
+		const row = rows.results.find((r) => (r.principal === "*") !== own);
+		return { messages: row?.messages ?? 0, input: row?.input ?? 0, output: row?.output ?? 0 };
+	};
+	return {
+		connected: binding(c.env) !== null,
+		model: c.env.AI_MODEL || DEFAULT_MODEL,
+		daily_messages: all,
+		daily_messages_per_member: mine,
+		today: used(false),
+		mine: used(true),
+	};
+}
+
+export async function readAi(c: RouteCtx) {
+	mayManage(c);
+	return json(await aiView(c));
+}
+
+export async function putAi(c: RouteCtx) {
+	mayManage(c);
+	const sent = await body(c.req);
+	const values = [sent.daily_messages, sent.daily_messages_per_member];
+	if (!values.every((v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= MAX_AI_LIMIT))
+		throw new HttpError(
+			400,
+			`Send daily_messages and daily_messages_per_member, each a whole number from 0 to ${MAX_AI_LIMIT} (0 turns the agent off).`,
+		);
+	await putSetting(c.env.DB, AI_DAILY_MESSAGES, String(values[0]));
+	await putSetting(c.env.DB, AI_DAILY_PER_MEMBER, String(values[1]));
+	return json(await aiView(c));
 }

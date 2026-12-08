@@ -149,6 +149,28 @@ export const ROUTES: Route[] = [
 		handler: settings.putCurrency,
 	},
 	{
+		method: "GET",
+		path: "/settings/ai",
+		need: "manage_team",
+		summary:
+			"Read the AI agent's settings: whether Workers AI is connected, the model in use (the AI_MODEL var), the two daily message limits, and today's messages and tokens for the deployment and for the caller. Needs access to every game.",
+		handler: settings.readAi,
+	},
+	{
+		method: "PUT",
+		path: "/settings/ai",
+		body: {
+			daily_messages:
+				"Agent messages the whole deployment may use per UTC day: a whole number from 0 to 100000. 0 turns the agent off.",
+			daily_messages_per_member:
+				"Agent messages each member (or API token) may use per UTC day: a whole number from 0 to 100000. 0 turns the agent off.",
+		},
+		need: "manage_team",
+		summary: "Set the AI agent's daily message limits. Answers like GET /settings/ai. Needs access to every game.",
+		audit: "settings.ai",
+		handler: settings.putAi,
+	},
+	{
 		method: "PUT",
 		path: "/settings/email",
 		body: { from: "The address mail comes from, on a domain onboarded in Email Service; null clears it." },

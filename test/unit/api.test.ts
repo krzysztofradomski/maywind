@@ -5,6 +5,7 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mock, type TestContext, test } from "node:test";
 import type { Dashboard } from "../../admin/src/lib.ts";
+import { AI_DAILY_MESSAGES, AI_DAILY_PER_MEMBER, DEFAULT_MODEL } from "../../src/agent.ts";
 import { hashPassword, userSession } from "../../src/auth.ts";
 import type { Experiment } from "../../src/config.ts";
 import { append, type EventRow } from "../../src/db.ts";
@@ -2491,4 +2492,94 @@ test("with a reporting currency a portfolio row's revenue is in it, whatever eac
 	);
 	await api(`/games/${usd}`, { method: "DELETE", body: { confirm: "Converted USD" } });
 	await api(`/games/${eur}`, { method: "DELETE", body: { confirm: "Converted EUR" } });
+});
+
+type AiView = {
+	connected: boolean;
+	model: string;
+	daily_messages: number;
+	daily_messages_per_member: number;
+	today: { messages: number; input: number; output: number };
+	mine: { messages: number; input: number; output: number };
+};
+
+test("AI limits are settable by owners only", async () => {
+	await env.DB.prepare("DELETE FROM ai_usage").run();
+	const first = await api<AiView>("/settings/ai");
+	assert.equal(first.status, 200);
+	assert.deepEqual(
+		[first.body.connected, first.body.daily_messages, first.body.daily_messages_per_member],
+		[false, 200, 50],
+		"no binding in tests; the defaults",
+	);
+	assert.equal(first.body.model, env.AI_MODEL || DEFAULT_MODEL);
+	const set = await api<AiView>("/settings/ai", {
+		method: "PUT",
+		body: { daily_messages: 30, daily_messages_per_member: 0 },
+	});
+	assert.equal(set.status, 200);
+	assert.deepEqual([set.body.daily_messages, set.body.daily_messages_per_member], [30, 0]);
+	assert.equal(await getSetting(env.DB, AI_DAILY_MESSAGES), "30");
+	assert.equal(await getSetting(env.DB, AI_DAILY_PER_MEMBER), "0");
+	const audit = await oneRow<{ detail: string }>(
+		"SELECT detail FROM audit WHERE action = 'settings.ai' ORDER BY id DESC LIMIT 1",
+	);
+	assert.match(audit.detail, /30/);
+	// A member without manage_team is refused, and nothing changes.
+	await account("ai-viewer");
+	const cookie = `mw_session=${await userSession(env, "ai-viewer", 0)}`;
+	const refused = await api("/settings/ai", {
+		method: "PUT",
+		token: null,
+		headers: { cookie },
+		body: { daily_messages: 1, daily_messages_per_member: 1 },
+	});
+	assert.equal(refused.status, 403);
+	assert.equal(await getSetting(env.DB, AI_DAILY_MESSAGES), "30");
+	// An admin of every game may set them.
+	await env.DB.prepare("UPDATE users SET role = 'admin', games = '*' WHERE id = 'ai-viewer'").run();
+	const admin = await api("/settings/ai", {
+		method: "PUT",
+		token: null,
+		headers: { cookie },
+		body: { daily_messages: 7, daily_messages_per_member: 3 },
+	});
+	assert.equal(admin.status, 200);
+	assert.equal(await getSetting(env.DB, AI_DAILY_MESSAGES), "7");
+	await putSetting(env.DB, AI_DAILY_MESSAGES, null);
+	await putSetting(env.DB, AI_DAILY_PER_MEMBER, null);
+});
+
+test("a bad AI limit is a 400 that says what to send", async () => {
+	for (const body of [
+		{},
+		{ daily_messages: 5 },
+		{ daily_messages: -1, daily_messages_per_member: 1 },
+		{ daily_messages: 1.5, daily_messages_per_member: 1 },
+		{ daily_messages: "10", daily_messages_per_member: 1 },
+		{ daily_messages: 100001, daily_messages_per_member: 1 },
+		{ daily_messages: 1, daily_messages_per_member: null },
+	]) {
+		const res = await api<Refusal>("/settings/ai", { method: "PUT", body });
+		assert.equal(res.status, 400, JSON.stringify(body));
+		assert.match(res.body.error, /whole number from 0 to 100000/);
+	}
+	assert.equal(await getSetting(env.DB, AI_DAILY_MESSAGES), null);
+});
+
+test("GET /settings/ai shows the limits and today's usage, the deployment's and the caller's", async () => {
+	await env.DB.prepare("DELETE FROM ai_usage").run();
+	const day = new Date().toISOString().slice(0, 10);
+	const row = "INSERT INTO ai_usage (day, principal, messages, input, output) VALUES (?, ?, ?, ?, ?)";
+	await env.DB.batch([
+		env.DB.prepare(row).bind(day, "*", 12, 3400, 560),
+		env.DB.prepare(row).bind(day, "admin_token", 5, 1000, 200),
+		env.DB.prepare(row).bind("2000-01-01", "*", 99, 1, 1),
+	]);
+	const view = await api<AiView>("/settings/ai");
+	assert.deepEqual(view.body.today, { messages: 12, input: 3400, output: 560 });
+	assert.deepEqual(view.body.mine, { messages: 5, input: 1000, output: 200 });
+	await env.DB.prepare("DELETE FROM ai_usage").run();
+	const empty = await api<AiView>("/settings/ai");
+	assert.deepEqual(empty.body.mine, { messages: 0, input: 0, output: 0 });
 });

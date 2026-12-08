@@ -46,8 +46,8 @@ const MAX_RESULT = 6000;
 // The daily limits: settings rows, with these defaults. A message is one answered question.
 export const AI_DAILY_MESSAGES = "ai_daily_messages";
 export const AI_DAILY_PER_MEMBER = "ai_daily_messages_per_member";
-const DEFAULT_DAILY_MESSAGES = 200;
-const DEFAULT_DAILY_PER_MEMBER = 50;
+export const DEFAULT_DAILY_MESSAGES = 200;
+export const DEFAULT_DAILY_PER_MEMBER = 50;
 
 // A chat is one Worker invocation, which may run 50 D1 queries on Workers Free (a batch counts once). Each tool's
 // worst case, measured in test/unit/agent.test.ts with its reads batched, is reserved before it runs, and reservations
@@ -220,7 +220,7 @@ const isRunner = (v: unknown): v is AiRunner =>
 	typeof v === "object" && v !== null && "run" in v && typeof v.run === "function";
 // The binding, if the deployment has one. The generated Env says it always does; a deployment can drop it, and celld
 // has none.
-function binding(env: Env): AiRunner | null {
+export function binding(env: Env): AiRunner | null {
 	const ai: unknown = Reflect.get(env, "AI");
 	return isRunner(ai) ? ai : null;
 }
@@ -460,7 +460,7 @@ function checkTurns(body: unknown): Turn[] {
 	return kept;
 }
 
-async function limit(db: D1Database, key: string, fallback: number): Promise<number> {
+export async function limit(db: D1Database, key: string, fallback: number): Promise<number> {
 	const value = await getSetting(db, key);
 	const n = Number(value);
 	return value === null || !Number.isInteger(n) || n < 0 ? fallback : n;

@@ -615,12 +615,103 @@ function DataCard() {
 	);
 }
 
-// What later updates add here. Said plainly, with nothing to click.
-function Later({ title, what }: { title: string; what: string }) {
+type AiUsage = { messages: number; input: number; output: number };
+type AiSetting = {
+	connected: boolean;
+	model: string;
+	daily_messages: number;
+	daily_messages_per_member: number;
+	today: AiUsage;
+	mine: AiUsage;
+};
+
+const usedToday = (u: AiUsage) =>
+	`${u.messages} ${u.messages === 1 ? "message" : "messages"}, ${u.input.toLocaleString()} tokens in, ${u.output.toLocaleString()} out`;
+
+// The agent: Workers AI through the `ai` binding, the model, and how many questions a day it may answer. 0 turns it off.
+function AiCard() {
+	const setting = useApi<AiSetting>("/settings/ai");
+	const ai = setting.data;
+	const [all, setAll] = useState("");
+	const [each, setEach] = useState("");
+	const change = useChange();
+	useEffect(() => {
+		if (!ai) return;
+		setAll(String(ai.daily_messages));
+		setEach(String(ai.daily_messages_per_member));
+	}, [ai?.daily_messages, ai?.daily_messages_per_member]);
 	return (
 		<section class="panel stack settings-card">
-			<h2>{title}</h2>
-			<p>{what} This is coming in a later update.</p>
+			<h2>AI</h2>
+			<p>
+				The agent in each game answers questions from its numbers, using your deployment's own Workers AI. It can
+				propose a config change, never make one.
+			</p>
+			{!ai ? (
+				setting.loading && <p role="status">Loading…</p>
+			) : (
+				<>
+					<p role="status">
+						{ai.connected
+							? "Workers AI is connected."
+							: 'Workers AI is not connected. Add "ai": { "binding": "AI" } to wrangler.jsonc and deploy again. celld has no Workers AI.'}
+					</p>
+					<p>
+						Model: <code>{ai.model}</code>. Set the AI_MODEL var in wrangler.jsonc to change it; empty uses the default.
+					</p>
+					<form
+						class="stack"
+						onSubmit={(e) => {
+							e.preventDefault();
+							void change.run(async () => {
+								await api("/settings/ai", {
+									method: "PUT",
+									body: { daily_messages: Number(all), daily_messages_per_member: Number(each) },
+								});
+								setting.reload();
+							});
+						}}
+					>
+						<label class="field">
+							<span>Messages a day, whole deployment</span>
+							<input
+								class="input"
+								type="number"
+								min="0"
+								max="100000"
+								step="1"
+								value={all}
+								onInput={(e) => setAll(e.currentTarget.value)}
+							/>
+						</label>
+						<label class="field">
+							<span>Messages a day, each member</span>
+							<input
+								class="input"
+								type="number"
+								min="0"
+								max="100000"
+								step="1"
+								value={each}
+								onInput={(e) => setEach(e.currentTarget.value)}
+							/>
+						</label>
+						<p class="sub">0 turns the agent off. The count starts again at 00:00 UTC.</p>
+						<div>
+							<button class="btn primary" type="submit" disabled={change.busy}>
+								Save limits
+							</button>
+						</div>
+						{change.error && (
+							<p class="err" role="alert">
+								{change.error}
+							</p>
+						)}
+					</form>
+					<p>Today, whole deployment: {usedToday(ai.today)}.</p>
+					<p>Today, you: {usedToday(ai.mine)}.</p>
+				</>
+			)}
 		</section>
 	);
 }
@@ -813,7 +904,7 @@ export function SettingsPage() {
 				<ChannelsCard mail={status.data?.email ?? null} />
 				<DataCard />
 				<CurrencyCard status={status} />
-				<Later title="AI" what="Which model answers questions about your games." />
+				<AiCard />
 				<StatusPageCard status={status} />
 			</div>
 		</>
