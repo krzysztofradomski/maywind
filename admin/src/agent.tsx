@@ -108,7 +108,7 @@ function Blocks({ blocks }: { blocks: Block[] }) {
 		</>
 	);
 }
-const Answer = ({ text }: { text: string }) => <Blocks blocks={parseMarkdown(text, location.origin)} />;
+const Answer = ({ game, text }: { game: string; text: string }) => <Blocks blocks={parseMarkdown(text, game)} />;
 
 // --- a proposed change
 
@@ -369,7 +369,7 @@ export function AgentDrawer({
 					) : (
 						<div key={at} class="turn assistant">
 							{it.steps.length > 0 && <Steps steps={it.steps} />}
-							<Answer text={it.text} />
+							<Answer game={game} text={it.text} />
 							{it.cards.map((c, i) => (
 								<ProposalCard key={i} game={game} card={c} change={(n) => change(at, n, i)} />
 							))}

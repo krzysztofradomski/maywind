@@ -550,40 +550,39 @@ test("a report's schedule reads as a sentence, and the form sends only what its 
 const flat = (inline: Inline[]): string =>
 	inline.map((n) => (n.t === "text" || n.t === "code" ? n.s : flat(n.c))).join("");
 
-test("links to other origins render as text", () => {
-	const origin = "http://admin.example";
+test("an answer links only to this game's pages; any other link renders as text", () => {
 	const [p] = parseMarkdown(
-		"See [the dashboard](#/g/demo/overview), [this page](http://admin.example/x), [elsewhere](https://evil.example/x), [script](javascript:alert(1)) and [data](data:text/html,x).",
-		origin,
+		"See [the dashboard](#/g/demo/overview), [another game](#/g/other/overview), [a look-alike](#/g/demo-2/x), [team](#/team), [this page](/api/me), [the admin](http://admin.example/x), [elsewhere](https://evil.example/x), [script](javascript:alert(1)) and [data](data:text/html,x).",
+		"demo",
 	);
 	assert.equal(p.t, "p");
 	const inline = p.t === "p" ? p.c : [];
 	const hrefs = inline.flatMap((n) => (n.t === "a" ? [n.href] : []));
-	assert.deepEqual(hrefs, ["#/g/demo/overview", "http://admin.example/x"]);
+	assert.deepEqual(hrefs, ["#/g/demo/overview"]);
 	assert.equal(
 		flat(inline),
-		"See the dashboard, this page, elsewhere, script and data.",
+		"See the dashboard, another game, a look-alike, team, this page, the admin, elsewhere, script and data.",
 		"the label stays, the address is dropped",
 	);
 });
 
 test("<img onerror> stays text", () => {
 	const raw = '<img src=x onerror="alert(1)"> and <script>alert(2)</script>';
-	const blocks = parseMarkdown(raw, "http://admin.example");
+	const blocks = parseMarkdown(raw, "demo");
 	assert.equal(blocks.length, 1);
 	const [p] = blocks;
 	const inline = p.t === "p" ? p.c : [];
 	assert.ok(inline.length === 1 && inline[0].t === "text");
 	assert.equal(flat(inline), raw);
 	// Even inside bold and a link label, markup is only ever text.
-	const [q] = parseMarkdown("**<b onclick=x>hi</b>** [<i>x</i>](#/a)", "http://admin.example");
+	const [q] = parseMarkdown("**<b onclick=x>hi</b>** [<i>x</i>](#/a)", "demo");
 	assert.equal(q.t === "p" ? flat(q.c) : "", "<b onclick=x>hi</b> <i>x</i>");
 });
 
 test("bold, lists and inline code are understood; nothing else is", () => {
 	const blocks = parseMarkdown(
 		"Day 1 retention is **31%**, down from `34%`.\n\nWatch:\n- level 3\n- level `5`\n\n1. first\n2. second\n\n*not italic*",
-		"http://admin.example",
+		"demo",
 	);
 	assert.deepEqual(
 		blocks.map((b) => b.t),
