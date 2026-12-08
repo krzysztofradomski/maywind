@@ -5,7 +5,14 @@
 
 import assert from "node:assert/strict";
 import { mock, type TestContext, test } from "node:test";
-import { checkAlertRule, evaluate, evaluationQueries, MAX_ALERTS, transition } from "../../src/alerts.ts";
+import {
+	checkAlertRule,
+	evaluate,
+	evaluationQueries,
+	MAX_ALERTS,
+	MAX_FAST_ALERTS,
+	transition,
+} from "../../src/alerts.ts";
 import { type Assignment, append, type EventRow } from "../../src/db.ts";
 import { putSetting, runDue } from "../../src/jobs.ts";
 import { api, type Created, countingQueries, env, oneRow, type Refusal, useWorker } from "../worker.ts";
@@ -459,6 +466,41 @@ test("alerts are added, listed, changed, checked, muted and deleted through the 
 	).body.id;
 	assert.equal((await api(`/games/${id}/alerts/${theirs}`, { method: "DELETE" })).status, 404);
 	await api(`/games/${other}`, { method: "DELETE", body: { confirm: "Other routes" } });
+});
+
+test(`a game has at most ${MAX_FAST_ALERTS} alerts checked every 5 minutes`, async () => {
+	const id = await newGame("Many fast");
+	const add = (rule: unknown) =>
+		api<{ id: string } & Refusal>(`/games/${id}/alerts`, { method: "POST", body: { name: "f", rule } });
+	const quiet = { kind: "quiet", hours: 6 };
+	for (let i = 0; i < MAX_FAST_ALERTS; i++) assert.equal((await add(quiet)).status, 201);
+	const refused = await add({ kind: "refusals", min: 5 });
+	const message = `A game has at most ${MAX_FAST_ALERTS} alerts checked every 5 minutes (quiet, refusals, thresholds over 1h). Delete one, or watch a 24h or 7d window, which is checked daily.`;
+	assert.deepEqual([refused.status, refused.body.error], [409, message]);
+	// A daily one still fits, but can't be changed into a sixth fast one.
+	const daily = await add({ kind: "new_error" });
+	assert.equal(daily.status, 201);
+	const changed = await api<Refusal>(`/games/${id}/alerts/${daily.body.id}`, {
+		method: "PUT",
+		body: { name: "f", rule: quiet },
+	});
+	assert.deepEqual([changed.status, changed.body.error], [409, message]);
+	// A fast one stays fast when edited; a missing one is still 404.
+	const fast = (await oneRow<{ id: string }>("SELECT id FROM alerts WHERE project_id = ? AND cadence = 'fast'", id)).id;
+	assert.equal(
+		(
+			await api(`/games/${id}/alerts/${fast}`, {
+				method: "PUT",
+				body: { name: "g", rule: { kind: "quiet", hours: 3 } },
+			})
+		).status,
+		200,
+	);
+	assert.equal(
+		(await api(`/games/${id}/alerts/al_nope`, { method: "PUT", body: { name: "g", rule: quiet } })).status,
+		404,
+	);
+	await api(`/games/${id}`, { method: "DELETE", body: { confirm: "Many fast" } });
 });
 
 test(`a game has at most ${MAX_ALERTS} alerts`, async () => {

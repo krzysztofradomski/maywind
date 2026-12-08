@@ -344,7 +344,7 @@ Alerts and reports tell people what happened without anyone opening the admin. B
 
 ### Alerts
 
-An alert is a rule over one game's numbers. Anyone who can analyse the game (editors and higher) makes them on the game's Alerts page, or with the API (`/api/games/<id>/alerts`). A game has up to 50. Each alert has a rule and up to 3 channels, and shows its state (ok or firing) with what its last check saw, in words.
+An alert is a rule over one game's numbers. Anyone who can analyse the game (editors and higher) makes them on the game's Alerts page, or with the API (`/api/games/<id>/alerts`). A game has up to 50, of which up to 5 are checked every 5 minutes. Each alert has a rule and up to 3 channels, and shows its state (ok or firing) with what its last check saw, in words.
 
 | Kind              | Fires when                                                                                                                                                                         | Checked                              |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
@@ -357,7 +357,7 @@ An alert is a rule over one game's numbers. Anyone who can analyse the game (edi
 | `regressed_error` | A resolved error group came back in a later version                                                                                                                                | Daily                                |
 | `experiment`      | A running experiment has an answer: winner, loser, no difference, a guardrail hurt or a broken split                                                                               | Daily                                |
 
-Metric rules (`threshold`, `change`, `anomaly`) take any metric that is one number a period, such as `dau`, `d1` or `errors`, and optionally a saved segment; they read the same runners the charts do. Daily checks run from 01:00 UTC. An `experiment` alert also receives the daily experiment review's "needs you" notice for its game.
+Metric rules (`threshold`, `change`, `anomaly`) take any metric that is one number a period, such as `dau`, `d1` or `errors`, and optionally a saved segment; they read the same runners the charts do. Daily checks run from 01:00 UTC. The 5-minute checks share one job across every game, the longest unchecked first and as many as a tick's budget allows, so the more 5-minute alerts the deployment has, the longer each waits between checks. An `experiment` alert also receives the daily experiment review's "needs you" notice for its game.
 
 **One notice, a reminder, back to normal.** The first check that fires tells the alert's channels. While it keeps firing it tells them again once a day ("Still firing"): a daily alert at its first check of each day, a 5-minute alert 24 hours after it last told them, and the first check that no longer fires says "Back to normal" once. A check that changes nothing sends nothing.
 
@@ -640,7 +640,7 @@ The counts are kept per day and per reason. The public demo game is left as it w
 - Two tabs of one game share one saved queue, and each overwrites the other's copy of it, so an event one tab queued but had not yet sent can be lost.
 - A game runs at most 10 A/B tests at once.
 - Revenue is summed per currency and dashboards show your most used one. There is no currency conversion.
-- A game has up to 50 alerts; a deployment has up to 20 reports and 20 channels, and an alert or report sends to at most 3 channels. A portfolio report shows 10 games.
+- A game has up to 50 alerts, 5 of them checked every 5 minutes; a deployment has up to 20 reports and 20 channels, and an alert or report sends to at most 3 channels. A portfolio report shows 10 games.
 - On the Workers Free plan the background jobs spend at most 45 D1 queries and 45 deliveries a tick, so the per-game jobs cover at most 288 games a day each; see [Running jobs without cron](#running-jobs-without-cron).
 - The status page's checks run inside the Worker, so it can't report a Worker that is down except as missing heartbeats.
 - A/B results compare each variant with the first by the method in [Experiments](#experiments) and need at least 30 installs per group.

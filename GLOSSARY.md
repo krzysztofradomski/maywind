@@ -224,7 +224,7 @@ _Avoid_: event log, activity feed, game events
 ### Alerts and reports
 
 **Alert**:
-A rule over one game's numbers, errors, refused batches or experiments that tells its channels when it starts to hold, again every 24 hours while it keeps holding, and once when it stops. It can be muted. A game has up to 50.
+A rule over one game's numbers, errors, refused batches or experiments that tells its channels when it starts to hold, again once a day while it keeps holding, and once when it stops. It can be muted. A game has up to 50, 5 of them checked every 5 minutes.
 _Avoid_: monitor, trigger, notification rule
 
 **Report**:

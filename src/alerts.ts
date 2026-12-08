@@ -43,6 +43,8 @@ import { getSaved } from "./saved.ts";
 import type { SegmentDef } from "./segments.ts";
 
 export const MAX_ALERTS = 50;
+/** Alerts a game may have that are checked every 5 minutes: they share the alerts-fast job across every game. */
+export const MAX_FAST_ALERTS = 5;
 const MAX_NAME = 80;
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -627,15 +629,21 @@ async function readAlert(c: RouteCtx) {
 const owner = (c: RouteCtx) =>
 	makerId(c, "Set up alerts while signed in: an alert reads what the member who set it up can see.");
 
-/** Adds an alert, at most MAX_ALERTS a game. */
+const FAST_FULL = `A game has at most ${MAX_FAST_ALERTS} alerts checked every 5 minutes (quiet, refusals, thresholds over 1h). Delete one, or watch a 24h or 7d window, which is checked daily.`;
+/** The condition that keeps a game's fast alerts within MAX_FAST_ALERTS, for an alert of cadence ?6 in game ?1, besides
+ *  alert ?2 when it is one of them already. */
+const FAST_ROOM = `(?6 <> 'fast' OR (SELECT COUNT(*) FROM alerts WHERE project_id = ?1 AND cadence = 'fast' AND id <> ?2) < ${MAX_FAST_ALERTS})`;
+
+/** Adds an alert, at most MAX_ALERTS a game and MAX_FAST_ALERTS of them fast. */
 export async function create(c: RouteCtx) {
 	const by = owner(c);
 	const { name, rule, channels } = await readAlert(c);
 	const id = `al_${randomHex(8)}`;
-	// The limit is checked in the insert itself, so two at once can't both take the last place.
+	// The limits are checked in the insert itself, so two at once can't both take the last place.
 	const { meta } = await c.env.DB.prepare(
 		`INSERT INTO alerts (project_id, id, name, rule, channels, cadence, origin, created_by, created_at)
-		SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE (SELECT COUNT(*) FROM alerts WHERE project_id = ?1) < ?10`,
+		SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE (SELECT COUNT(*) FROM alerts WHERE project_id = ?1) < ?10
+			AND ${FAST_ROOM}`,
 	)
 		.bind(
 			c.params.game,
@@ -650,7 +658,10 @@ export async function create(c: RouteCtx) {
 			MAX_ALERTS,
 		)
 		.run();
-	if (!meta.changes) throw new HttpError(409, `A game has at most ${MAX_ALERTS} alerts. Delete one to add another.`);
+	if (!meta.changes) {
+		if (cadenceOf(rule) === "fast" && !(await hasFastRoom(c, id))) throw new HttpError(409, FAST_FULL);
+		throw new HttpError(409, `A game has at most ${MAX_ALERTS} alerts. Delete one to add another.`);
+	}
 	c.params.alert = id;
 	return json({ id, alert: shown(await alertRow(c)) }, { status: 201 });
 }
@@ -666,7 +677,7 @@ export async function update(c: RouteCtx) {
 			last_checked = CASE WHEN rule = ?4 THEN last_checked END,
 			last_value = CASE WHEN rule = ?4 THEN last_value END, last_sentence = CASE WHEN rule = ?4 THEN last_sentence END,
 			memo = CASE WHEN rule = ?4 THEN memo END, rule = ?4, cadence = ?6
-		WHERE project_id = ?1 AND id = ?2`,
+		WHERE project_id = ?1 AND id = ?2 AND ${FAST_ROOM}`,
 	)
 		.bind(
 			c.params.game,
@@ -679,8 +690,24 @@ export async function update(c: RouteCtx) {
 			by,
 		)
 		.run();
-	if (!meta.changes) throw new HttpError(404, "No such alert.");
+	if (!meta.changes) {
+		// Not changed: either there is no such alert, or there was no room for it as a fast one.
+		const here = await c.env.DB.prepare("SELECT 1 AS here FROM alerts WHERE project_id = ? AND id = ?")
+			.bind(c.params.game, c.params.alert)
+			.first();
+		throw here ? new HttpError(409, FAST_FULL) : new HttpError(404, "No such alert.");
+	}
 	return json({ alert: shown(await alertRow(c)) });
+}
+
+// Whether the game has room for another fast alert besides `id`: what a refused insert reads to say which limit it hit.
+async function hasFastRoom(c: RouteCtx, id: string): Promise<boolean> {
+	const row = await c.env.DB.prepare(
+		"SELECT COUNT(*) AS n FROM alerts WHERE project_id = ? AND cadence = 'fast' AND id <> ?",
+	)
+		.bind(c.params.game, id)
+		.first<{ n: number }>();
+	return (row?.n ?? 0) < MAX_FAST_ALERTS;
 }
 
 /** Mutes an alert for `hours` (it is still checked, and tells no one), or unmutes it with 0. */
