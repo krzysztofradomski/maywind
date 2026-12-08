@@ -45,15 +45,16 @@ export async function runAlerts(
 	budget: number,
 	fetches: number,
 ): Promise<{ outcome: string; more: boolean }> {
-	// ponytail: no index on (cadence, last_checked), since a game's tables lead with project_id: this reads the whole
-	// alerts table, at most 50 rows a game. An index without project_id first if there are thousands of games.
+	// Across games, by alerts_due (cadence, last_checked, created_at, id): the one index on a game's table that doesn't
+	// lead with project_id, so this read walks the alerts due in order and stops at the limit, never the whole table.
+	// (NULL sorts first, so the never-checked come first.)
 	const { results } = await env.DB.prepare(
 		`SELECT a.project_id, a.id, a.name, a.rule, a.state, a.since, a.last_notified, a.muted_until, a.memo, a.origin,
 			p.name AS game_name, s.name AS segment_name, s.def AS segment_def, ${channelRowsOf()}
 		FROM alerts AS a JOIN projects AS p ON p.id = a.project_id
 		LEFT JOIN segments AS s ON s.project_id = a.project_id AND s.id = json_extract(a.rule, '$.segment')
 		WHERE a.cadence = ?1 AND (a.last_checked IS NULL OR a.last_checked < ?2)
-		ORDER BY a.last_checked IS NOT NULL, a.last_checked, a.created_at, a.id LIMIT ?3`,
+		ORDER BY a.last_checked, a.created_at, a.id LIMIT ?3`,
 	)
 		.bind(cadence, since, budget)
 		.all<Due>();

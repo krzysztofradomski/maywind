@@ -59,7 +59,7 @@ for (const table of [
 	"job_runs",
 	"settings",
 	"channels",
-	"status_checks",
+	"status_days",
 	"status_notes",
 ]) {
 	test(`projectQuery refuses the deployment-wide ${table} table`, async () => {

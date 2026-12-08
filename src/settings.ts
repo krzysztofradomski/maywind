@@ -22,7 +22,7 @@ import {
 } from "./notify.ts";
 import { canManageDeployment } from "./roles.ts";
 import type { RouteCtx } from "./routes.ts";
-import { notesQuery, STATUS_SETTING } from "./status.ts";
+import { forgetStatus, notesQuery, STATUS_SETTING } from "./status.ts";
 import type { StatusNote } from "./status-shape.ts";
 
 type Row = Channel & {
@@ -67,6 +67,7 @@ export async function putStatusPage(c: RouteCtx) {
 	const { public: shown } = await body(c.req);
 	if (typeof shown !== "boolean") throw new HttpError(400, "Send public as true or false.");
 	await putSetting(c.env.DB, STATUS_SETTING, shown ? "public" : null);
+	await forgetStatus(c.url.origin);
 	return json({ public: shown });
 }
 

@@ -2,7 +2,7 @@
 // reads any more, so they don't grow for ever. It works across games (deployment housekeeping), straight on the
 // database rather than through projectQuery, and every delete is bounded by the row's age.
 //
-// status_checks isn't here: the status job prunes it past 91 days at each beat (src/jobs/status.ts).
+// The status page's days (status_days) go past 91 days, one more than the page shows, by the key's range on day.
 // Revoked API tokens stay (a revoked token is refused whether its row is there or not, but the token list shows it);
 // expired ones go, which refuses them the same way. Unexpired unused invites stay.
 //
@@ -12,8 +12,8 @@
 
 const DAY = 24 * 60 * 60_000;
 const CHUNK = 5000;
-/** D1 queries one run spends: the five tables once, then seven more chunks for whichever are still full. */
-export const BUDGET = 12;
+/** D1 queries one run spends: the six tables once, then seven more chunks for whichever are still full. */
+export const BUDGET = 13;
 const TIME_MS = 10_000;
 
 type Target = {
@@ -45,6 +45,11 @@ const TARGETS: Target[] = [
 		old: (now) => ({ where: "used_at IS NOT NULL OR expires_at < ?", values: [now] }),
 	},
 	{ table: "api_tokens", key: "rowid", old: (now) => ({ where: "expires_at < ?", values: [now] }) },
+	{
+		table: "status_days",
+		key: "day, component",
+		old: (now) => ({ where: "day < ?", values: [new Date(now - 91 * DAY).toISOString().slice(0, 10)] }),
+	},
 ];
 
 export async function runPrune(env: Env, now: number): Promise<{ outcome: string; more: boolean }> {

@@ -10,3 +10,6 @@ CREATE TABLE alerts (project_id TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT N
   channels TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'ok', since INTEGER, last_notified INTEGER,
   muted_until INTEGER, created_by TEXT NOT NULL, cadence TEXT NOT NULL, last_checked INTEGER, last_value REAL,
   last_sentence TEXT, memo TEXT, origin TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (project_id, id));
+-- The alert jobs' read of the alerts due, across games (src/jobs/alerts.ts): in the order they are checked, so the read
+-- stops at its limit. The one index on a game's table that doesn't lead with project_id; it names no game's data.
+CREATE INDEX alerts_due ON alerts (cadence, last_checked, created_at, id);

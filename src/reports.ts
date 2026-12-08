@@ -515,7 +515,8 @@ export type ReportRow = {
 const SELECT_ROWS = `SELECT r.id, r.project_id, r.name, r.schedule, r.content, r.channels, r.last_sent, r.last_error,
 	r.created_by, r.created_at, r.origin, u.name AS user_name, u.role AS user_role, u.games AS user_games,
 	u.disabled_at AS user_disabled, ${"{CHANNELS}"}
-	FROM reports AS r LEFT JOIN users AS u ON r.created_by = 'user:' || u.id`;
+	FROM reports AS r
+	LEFT JOIN users AS u ON u.id = CASE WHEN r.created_by LIKE 'user:%' THEN substr(r.created_by, 6) END`;
 const selectRows = () => SELECT_ROWS.replace("{CHANNELS}", channelRowsSql("r"));
 
 /** Every report, the longest unsent first: what the job looks through. One query. */

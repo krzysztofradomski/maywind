@@ -1,0 +1,182 @@
+// The query plans of what runs all day: every statement the 5-minute jobs and the public status page send to D1,
+// recorded as they run and explained by SQLite against the migrations' schema. A plan that scans a table growing with
+// the deployment (events, audit, alerts, status_days…) reads all of it on every tick or page load, and D1 Free's
+// 5 million rows read a day would run out, stopping the whole deployment's database.
+
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { mock, test } from "node:test";
+import { append, type EventRow } from "../../src/db.ts";
+import { JOBS, putSetting, runDue } from "../../src/jobs.ts";
+import { api, type Created, env, handle, useWorker } from "../worker.ts";
+
+useWorker({ seed: true });
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+/** Tables a plan may read whole, each bounded by something other than the deployment's growth. */
+const SMALL: Record<string, string> = {
+	job_runs: "one row per registered job",
+	settings: "a handful of deployment-wide keys",
+	channels: "at most 20 channels (MAX_CHANNELS)",
+	reports: "at most 20 reports in the deployment",
+	status_notes: "at most 100 notes",
+	projects: "one row per game, read whole only by a portfolio report: at most 20 reports, each once per slot",
+};
+
+// The schema, in a database of its own, to explain the statements against.
+const schema = new DatabaseSync(":memory:");
+for (const file of readdirSync("migrations").sort()) schema.exec(readFileSync(`migrations/${file}`, "utf8"));
+const tables = new Set(
+	(schema.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map(
+		(r) => r.name,
+	),
+);
+
+/** The real tables a statement's plan reads whole. An alias in the plan is resolved through the statement's own
+ *  FROM and JOIN clauses; a CTE, a subquery or json_each isn't a table. */
+function scans(sql: string): string[] {
+	const plan = schema.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[];
+	const found: string[] = [];
+	for (const { detail } of plan) {
+		const m = /^SCAN (\w+)/.exec(detail);
+		if (!m) continue;
+		const name = m[1];
+		if (tables.has(name)) {
+			found.push(name);
+			continue;
+		}
+		const aliased = new RegExp(`\\b(?:FROM|JOIN)\\s+(\\w+)\\s+(?:AS\\s+)?${name}\\b`, "i").exec(sql);
+		if (aliased && tables.has(aliased[1])) found.push(aliased[1]);
+	}
+	return found;
+}
+
+// The bindings with a D1 that records every statement prepared on it.
+function recording(): { env: Env; sql: Set<string> } {
+	const sql = new Set<string>();
+	const DB = new Proxy(env.DB, {
+		get(target, key) {
+			if (key === "prepare")
+				return (text: string) => {
+					sql.add(text);
+					return target.prepare(text);
+				};
+			const value: unknown = Reflect.get(target, key);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+	return { env: { ...env, DB }, sql };
+}
+
+const event = (install: string, ts: number, over: Partial<EventRow> = {}): EventRow => ({
+	install_id: install,
+	session_id: `s-${install}`,
+	platform: "windows",
+	runtime: "browser",
+	version: "1.0.0",
+	type: "progress",
+	name: "level-1",
+	status: "complete",
+	value: null,
+	item: null,
+	currency: null,
+	fields: null,
+	detail: null,
+	fp: null,
+	country: null,
+	ts,
+	day: new Date(ts).toISOString().slice(0, 10),
+	...over,
+});
+
+test("no statement the 5-minute jobs or the public status page run reads a growing table whole", async (t) => {
+	const fake = mock.method(globalThis, "fetch", async () => new Response("ok"));
+	t.after(() => fake.mock.restore());
+	const now = Math.floor(Date.now() / (5 * MINUTE)) * 5 * MINUTE;
+	// A game with events, alerts of every fast kind and a few daily ones, and reports, all due.
+	const game = (await api<Created>("/games", { method: "POST", body: { name: "Planned" } })).body.id;
+	await append(env.DB, game, [
+		event("p1", now - 7 * HOUR),
+		event("p2", now - 2 * DAY),
+		event("p2", now - 2 * DAY, { type: "error", status: "error", name: "boom", fp: "00000000000000aa" }),
+	]);
+	const ch = (
+		await api<{ id: string }>("/channels", {
+			method: "POST",
+			body: { name: "Plans hook", kind: "webhook", target: "https://hooks.example.com/plans" },
+		})
+	).body.id;
+	const rules = [
+		{ kind: "quiet", hours: 6 },
+		{ kind: "refusals", min: 1 },
+		{ kind: "threshold", metric: "errors", window: "1h", op: ">", value: 0 },
+		{ kind: "threshold", metric: "dau", window: "24h", op: "<", value: 100 },
+		{ kind: "new_error" },
+		{ kind: "regressed_error" },
+		{ kind: "anomaly", metric: "dau", sd: 3 },
+		{ kind: "change", metric: "errors", window: "24h", pct: 10 },
+	];
+	for (const [i, rule] of rules.entries()) {
+		const made = await api(`/games/${game}/alerts`, {
+			method: "POST",
+			body: { name: `plan ${i}`, rule, channels: [ch] },
+		});
+		assert.equal(made.status, 201, JSON.stringify(rule));
+	}
+	const schedule = { every: "day", hour: 0 };
+	const content = { summary: true, findings: true, experiments: true, errors: true };
+	assert.equal(
+		(
+			await api(`/games/${game}/reports`, {
+				method: "POST",
+				body: { name: "Plan daily", schedule, content, channels: [ch] },
+			})
+		).status,
+		201,
+	);
+	assert.equal(
+		(
+			await api("/reports", {
+				method: "POST",
+				body: { name: "Plan portfolio", schedule, content: { summary: true, findings: true }, channels: [ch] },
+			})
+		).status,
+		201,
+	);
+
+	const recorded = recording();
+	// The runner itself, then every 5-minute job, on a tick where their work is due; the daily alerts too, as they
+	// share the alert job's statements. The reports wait for their first slot, a day on.
+	for (const job of JOBS.filter((j) => j.every === 5 || j.name === "alerts-daily"))
+		for (const at of [now, now + DAY + 5 * MINUTE]) {
+			const ran = await runDue(recorded.env, at, job.name);
+			assert.ok(
+				ran.every((r) => r.ok),
+				JSON.stringify(ran),
+			);
+		}
+	// The public page, on the admin's host with the setting and on STATUS_HOST.
+	await putSetting(env.DB, "status_page", "public");
+	try {
+		for (const path of ["/status.json", "/status/"]) {
+			await handle(new Request(`http://x${path}`), recorded.env);
+			await handle(new Request(`http://status.example.test${path}`), {
+				...recorded.env,
+				STATUS_HOST: "status.example.test",
+			});
+		}
+	} finally {
+		await putSetting(env.DB, "status_page", null);
+	}
+
+	assert.ok(recorded.sql.size > 20, `${recorded.sql.size} statements recorded`);
+	const problems: string[] = [];
+	for (const sql of recorded.sql)
+		for (const table of scans(sql))
+			if (!(table in SMALL)) problems.push(`${table}: ${sql.replace(/\s+/g, " ").slice(0, 300)}`);
+	assert.deepEqual(problems, []);
+});

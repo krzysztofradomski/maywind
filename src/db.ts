@@ -19,7 +19,7 @@ const SCOPE = [
 	"mem AS (SELECT * FROM segment_members WHERE project_id = ?1)",
 ].join(", ");
 // Every table keyed by project_id. The read guard and eraseProject both come from this list: add a new table here.
-// Deployment-wide tables users, invites, api_tokens, audit, dashboard_templates, job_runs, settings, channels, status_checks and status_notes are
+// Deployment-wide tables users, invites, api_tokens, audit, dashboard_templates, job_runs, settings, channels, status_days and status_notes are
 // refused by the read guard but not erased with a game. Alerts and reports belong to a game: erased with it, kept by a
 // reset. A portfolio report (project_id NULL) is deployment-wide: no game's erasure touches it.
 const PROJECT_TABLES = [
@@ -42,7 +42,7 @@ const PROJECT_TABLES = [
 // dashboard, its alerts and reports). Everything recorded, and everything derived from it (error groups, segment membership), goes.
 const KEPT_ON_RESET: readonly string[] = ["dashboards", "segments", "funnels", "shares", "alerts", "reports"];
 const FORBIDDEN = new RegExp(
-	`\\b(${PROJECT_TABLES.join("|")}|projects|users|invites|api_tokens|audit|dashboard_templates|job_runs|settings|channels|status_checks|status_notes|sqlite_\\w*|attach|pragma)\\b|;`,
+	`\\b(${PROJECT_TABLES.join("|")}|projects|users|invites|api_tokens|audit|dashboard_templates|job_runs|settings|channels|status_days|status_notes|sqlite_\\w*|attach|pragma)\\b|;`,
 	"i",
 );
 

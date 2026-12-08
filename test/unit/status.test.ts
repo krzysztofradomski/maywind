@@ -2,11 +2,22 @@
 // component from one check every 5 minutes, incident notes, and who may see it.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { hashPassword } from "../../src/auth.ts";
 import { JOBS, PER_JOB, putSetting, runDue, TICK_BUDGET } from "../../src/jobs.ts";
-import { checkComponents, statusPage } from "../../src/status.ts";
-import { api, type Created, countingQueries, env, handle, oneRow, send, useWorker } from "../worker.ts";
+import { beat, checkComponents, statusPage } from "../../src/status.ts";
+import { COMPONENTS, type Component } from "../../src/status-shape.ts";
+import {
+	api,
+	type Created,
+	countingQueries,
+	countingStatements,
+	env,
+	handle,
+	oneRow,
+	send,
+	useWorker,
+} from "../worker.ts";
 
 useWorker();
 
@@ -19,21 +30,15 @@ const NOW = Date.parse("2030-03-15T12:00:00Z");
 type Page = Awaited<ReturnType<typeof statusPage>>;
 type Day = Page["components"][number]["days"][number];
 
-// One check per slot from `from` to `to` (exclusive), each up unless `down` says otherwise.
-async function beats(component: string, from: number, to: number, down: (ts: number) => boolean = () => false) {
+// One heartbeat per slot from `from` to `to` (exclusive), recorded as the status job records it, each up unless
+// `down` says otherwise.
+async function beats(component: Component, from: number, to: number, down: (ts: number) => boolean = () => false) {
 	const statements: D1PreparedStatement[] = [];
-	for (let ts = from; ts < to; ts += SLOT)
-		statements.push(
-			env.DB.prepare("INSERT OR REPLACE INTO status_checks (ts, component, ok, ms) VALUES (?, ?, ?, 1)").bind(
-				ts,
-				component,
-				down(ts) ? 0 : 1,
-			),
-		);
-	for (let i = 0; i < statements.length; i += 90) await env.DB.batch(statements.slice(i, i + 90));
+	for (let ts = from; ts < to; ts += SLOT) statements.push(...beat(env.DB, [{ component, ok: !down(ts), ms: 1 }], ts));
+	for (let i = 0; i < statements.length; i += 500) await env.DB.batch(statements.slice(i, i + 500));
 }
 const reset = () =>
-	env.DB.batch([env.DB.prepare("DELETE FROM status_checks"), env.DB.prepare("DELETE FROM status_notes")]);
+	env.DB.batch([env.DB.prepare("DELETE FROM status_days"), env.DB.prepare("DELETE FROM status_notes")]);
 const component = (page: Page, name: string) => {
 	const found = page.components.find((c) => c.name === name);
 	assert.ok(found, `no component ${name}`);
@@ -44,7 +49,7 @@ const dayOf = (days: Day[], at: number) => {
 	assert.ok(found, "no such day");
 	return found;
 };
-const count = async () => (await oneRow<{ n: number }>("SELECT COUNT(*) AS n FROM status_checks")).n;
+const count = async () => (await oneRow<{ n: number }>("SELECT COUNT(*) AS n FROM status_days")).n;
 const statusJob = () => {
 	const job = JOBS.find((j) => j.name === "status");
 	assert.ok(job, "the status job is registered");
@@ -215,21 +220,64 @@ test("the heartbeat checks the components and writes one row each, within its bu
 	const outcome = await job.run(counted.env, NOW);
 	assert.ok(typeof outcome === "string" && outcome.startsWith("4 components"), JSON.stringify(outcome));
 	assert.ok(counted.count() <= job.budget, `${counted.count()} queries, budget ${job.budget}`);
+	// One row per component and day, however many beats the day has.
 	assert.equal(await count(), 4);
-	// The slot is the 5 minutes the time falls in; the same slot twice is one row.
+	// The slot is the 5 minutes the time falls in; the same slot twice counts once, and its later check is the one kept.
 	await job.run(env, NOW + 60_000);
+	const recorded = countingStatements();
+	await job.run(recorded.env, NOW + SLOT);
 	assert.equal(await count(), 4);
-	assert.equal((await oneRow<{ ts: number }>("SELECT MIN(ts) AS ts FROM status_checks")).ts % SLOT, 0);
+	const intake = await oneRow<{ up: number; first_ts: number; last_ts: number; last_ok: number }>(
+		"SELECT up, first_ts, last_ts, last_ok FROM status_days WHERE component = 'intake'",
+	);
+	assert.deepEqual(intake, { up: 2, first_ts: NOW, last_ts: NOW + SLOT, last_ok: 1 });
+	// The heartbeat no longer deletes anything: old days go with the daily housekeeping (src/jobs/prune.ts).
+	assert.ok(!recorded.sql.some((s) => /DELETE/i.test(s)), recorded.sql.join("\n"));
 });
 
-test("the heartbeat drops checks older than 90 days", async () => {
+test("the same slot checked twice keeps the later answer and counts the slot once", async () => {
 	await reset();
-	await beats("intake", NOW - 100 * DAY, NOW - 99 * DAY);
-	await statusJob().run(env, NOW);
-	assert.equal(
-		(await oneRow<{ n: number }>("SELECT COUNT(*) AS n FROM status_checks WHERE ts < ?", NOW - 91 * DAY)).n,
-		0,
-	);
+	await env.DB.batch(beat(env.DB, [{ component: "admin", ok: true, ms: 1 }], NOW));
+	await env.DB.batch(beat(env.DB, [{ component: "admin", ok: false, ms: 1 }], NOW + 60_000));
+	assert.deepEqual(await oneRow("SELECT up, last_ok FROM status_days WHERE component = 'admin'"), {
+		up: 0,
+		last_ok: 0,
+	});
+	await env.DB.batch(beat(env.DB, [{ component: "admin", ok: true, ms: 1 }], NOW + 2 * 60_000));
+	assert.deepEqual(await oneRow("SELECT up, last_ok FROM status_days WHERE component = 'admin'"), {
+		up: 1,
+		last_ok: 1,
+	});
+});
+
+test("the page reads one row per component and day, never the beats", async () => {
+	await reset();
+	// 100 days of every component, as 100 days of heartbeats leave them (the housekeeping would have dropped the oldest).
+	await env.DB.prepare(
+		`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 99)
+		INSERT INTO status_days (day, component, up, first_ts, last_ts, last_ok)
+		SELECT date(?1 / 1000 - i * 86400, 'unixepoch'), c.value, 144, ?1 - i * 86400000, ?1 - i * 86400000, 1
+		FROM n, json_each(?2) AS c`,
+	)
+		.bind(NOW, JSON.stringify(COMPONENTS))
+		.run();
+	let rowsRead = 0;
+	const DB = new Proxy(env.DB, {
+		get(target, key) {
+			if (key === "batch")
+				return async (statements: D1PreparedStatement[]) => {
+					const results = await target.batch(statements);
+					for (const r of results) rowsRead += r.meta.rows_read;
+					return results;
+				};
+			const value: unknown = Reflect.get(target, key);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+	const page = await statusPage(DB, NOW);
+	assert.equal(page.components.length, 6);
+	// 6 components by 90 days at most, and the notes.
+	assert.ok(rowsRead <= 6 * 91 + 50, `${rowsRead} rows read`);
 });
 
 test("the status job fits a tick alone, and runs through the runner", async () => {
@@ -282,4 +330,66 @@ test("PUT /settings/status_page needs manage_team on every game, and is audited"
 	await api("/settings/status_page", { method: "PUT", body: { public: false } });
 	assert.equal((await send("/status.json")).status, 404);
 	assert.equal((await api<{ status_page: { public: boolean } }>("/settings")).body.status_page.public, false);
+});
+
+// The Cache API as caches.default holds it on Workers: a response per URL. Node has none, so the test puts this one in
+// place (Object.assign) and takes it away again.
+function edgeCache(t: TestContext) {
+	const stored = new Map<string, Response>();
+	const keyOf = (key: RequestInfo | URL) => (key instanceof Request ? key.url : String(key));
+	const cache = {
+		match: async (key: RequestInfo | URL) => stored.get(keyOf(key))?.clone(),
+		put: async (key: RequestInfo | URL, res: Response) => {
+			stored.set(keyOf(key), res.clone());
+		},
+		delete: async (key: RequestInfo | URL) => stored.delete(keyOf(key)),
+	};
+	Object.assign(globalThis, { caches: { default: cache } });
+	t.after(() => Reflect.deleteProperty(globalThis, "caches"));
+	return stored;
+}
+
+test("the public page costs one D1 batch a minute: the edge cache keeps its answer, a 404 too, for 60 s", async (t) => {
+	await reset();
+	await putSetting(env.DB, "status_page", null);
+	const stored = edgeCache(t);
+	const counted = countingQueries();
+	const get = (path: string, bindings: Env = counted.env, host = "x") =>
+		handle(new Request(`http://${host}${path}`), bindings);
+	// Private: the 404 is kept too, so a stranger polling it costs nothing.
+	assert.equal((await get("/status.json")).status, 404);
+	assert.ok(counted.count() <= 1, `${counted.count()} queries`);
+	const before = counted.count();
+	const again = await get("/status.json");
+	assert.equal(again.status, 404);
+	assert.equal(again.headers.get("cache-control"), "public, max-age=60");
+	assert.equal((await get("/status/")).status, 404);
+	assert.equal((await get("/status/")).status, 404);
+	assert.ok(counted.count() <= before + 1, `${counted.count() - before} more queries`);
+	assert.ok(stored.has("http://x/status.json") && stored.has("http://x/status/"), [...stored.keys()].join());
+	// Switching the page on forgets this host's answers, so the admin sees the change at once.
+	assert.equal((await api("/settings/status_page", { method: "PUT", body: { public: true } })).status, 200);
+	try {
+		assert.equal(stored.size, 0, [...stored.keys()].join());
+		await beats("intake", Date.now() - HOUR, Date.now());
+		const start = counted.count();
+		const first = await get("/status.json");
+		assert.equal(first.status, 200);
+		assert.equal(counted.count() - start, 1, "one batch: the setting, the days and the notes");
+		const body = await first.text();
+		assert.equal(await (await get("/status.json")).text(), body);
+		assert.equal(counted.count() - start, 1, "the second load came from the cache");
+		// The page's files need only the visibility, kept the same way.
+		const files = counted.count();
+		await get("/status/");
+		await get("/status/main.js");
+		assert.ok(counted.count() - files <= 1, `${counted.count() - files} queries`);
+		// Keyed by host: another hostname has answers of its own.
+		const own = { ...counted.env, STATUS_HOST: "status.example.test" };
+		assert.equal((await get("/status.json", own, "status.example.test")).status, 200);
+		assert.ok(stored.has("http://status.example.test/status.json"));
+	} finally {
+		await api("/settings/status_page", { method: "PUT", body: { public: false } });
+	}
+	assert.equal((await get("/status.json")).status, 404, "switched off: forgotten again");
 });

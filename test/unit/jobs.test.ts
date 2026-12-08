@@ -631,7 +631,7 @@ test("the registry: the status heartbeat, the alert jobs, the segment membership
 			["segment-members", 1440, 2, 4, 0],
 			["experiment-review", 1440, 4, 18, 3],
 			["reports", 5, undefined, 31, 9],
-			["prune", 1440, 3, 12, 0],
+			["prune", 1440, 3, 13, 0],
 		],
 	);
 });
@@ -799,7 +799,7 @@ test("POST /api/jobs/run needs manage_team", async () => {
 			["segment-members", 1440, 2, 4, 0],
 			["experiment-review", 1440, 4, 18, 3],
 			["reports", 5, null, 31, 9],
-			["prune", 1440, 3, 12, 0],
+			["prune", 1440, 3, 13, 0],
 		],
 	);
 	assert.equal((await api("/jobs", { token: await apiToken("jobs-viewer", "viewer", "*", false) })).status, 403);
@@ -815,7 +815,9 @@ const pruneJob = () => {
 const rows = async (table: string) => (await oneRow<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`)).n;
 const clearHousekeeping = () =>
 	env.DB.batch(
-		["audit", "ingest_health", "shares", "invites", "api_tokens"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)),
+		["audit", "ingest_health", "shares", "invites", "api_tokens", "status_days"].map((t) =>
+			env.DB.prepare(`DELETE FROM ${t}`),
+		),
 	);
 
 test("prune removes only rows past their age", async () => {
@@ -823,6 +825,10 @@ test("prune removes only rows past their age", async () => {
 	const day = (ago: number) => new Date(now - ago * DAYS).toISOString().slice(0, 10);
 	const audit = (ts: number) =>
 		env.DB.prepare("INSERT INTO audit (ts, actor, actor_kind, action) VALUES (?, 'a', 'user', 'x')").bind(ts);
+	const statusDay = (d: string) =>
+		env.DB.prepare(
+			"INSERT INTO status_days (day, component, up, first_ts, last_ts, last_ok) VALUES (?, 'intake', 1, 0, 0, 1)",
+		).bind(d);
 	const health = (d: string) =>
 		env.DB.prepare("INSERT INTO ingest_health (project_id, day, reason, n) VALUES ('p', ?, 'r', 1)").bind(d);
 	const share = (id: string, expires: number | null, revoked: number | null) =>
@@ -855,9 +861,12 @@ test("prune removes only rows past their age", async () => {
 		token("live", now + DAYS, null),
 		token("forever", null, null),
 		token("revoked", null, now - DAYS),
+		statusDay(day(90)),
+		statusDay(day(92)),
 	]);
 	const outcome = await pruneJob().run(env, now);
 	assert.equal(typeof outcome === "string" ? false : outcome.more, false);
+	// The status page shows 90 days: the 91st is kept so the oldest it draws is whole.
 	const left = async (sql: string) => (await env.DB.prepare(sql).all<{ k: string }>()).results.map((r) => r.k).sort();
 	assert.deepEqual(await left("SELECT CAST(ts AS TEXT) AS k FROM audit"), [String(now - 399 * DAYS)]);
 	assert.deepEqual(await left("SELECT day AS k FROM ingest_health"), [day(89)]);
@@ -865,12 +874,13 @@ test("prune removes only rows past their age", async () => {
 	assert.deepEqual(await left("SELECT token_hash AS k FROM invites"), ["pending"]);
 	// An expired token goes; a revoked one stays, so revoking twice and the token list behave as before.
 	assert.deepEqual(await left("SELECT id AS k FROM api_tokens"), ["forever", "live", "revoked"]);
+	assert.deepEqual(await left("SELECT day AS k FROM status_days"), [day(90)]);
 });
 
 test("prune continues on the next run while a table still has a full chunk", async () => {
 	await clearHousekeeping();
-	// 5000 per chunk and at most 12 queries: 60000 old rows is more than one run can delete
-	// (one query for each of the five tables, then the audit chunks that were full: 8 chunks of 5000).
+	// 5000 per chunk and at most 13 queries: 60000 old rows is more than one run can delete
+	// (one query for each of the six tables, then the audit chunks that were full: 8 chunks of 5000).
 	await env.DB.prepare(
 		`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60000)
 		INSERT INTO audit (ts, actor, actor_kind, action) SELECT ?, 'a', 'user', 'x' FROM n`,
