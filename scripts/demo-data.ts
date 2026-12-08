@@ -10,7 +10,7 @@ import { DEMO_PERIODS, type DemoIndex, demoKey, type ReelEvent } from "../admin/
 import { addDays, type Filters, query } from "../admin/src/lib.ts";
 import { DEMO_RETENTION, OVERVIEW, PRESETS } from "../admin/src/presets.ts";
 import { METRIC, SEGMENTS } from "../src/catalogue.ts";
-import { DEMO_ID, DEMO_PARTS, seedDemo, simulateLive } from "../src/demo.ts";
+import { DEMO_ERRORS, DEMO_ID, DEMO_PARTS, seedDemo, simulateLive } from "../src/demo.ts";
 import { fingerprint } from "../src/fingerprint.ts";
 import worker from "../src/index.ts";
 
@@ -63,52 +63,21 @@ const DEMO_FUNNELS = [
 	},
 ];
 
-// The demo game's errors, as the Errors page shows them: the three the generator makes get a stack and a fingerprint
-// (the generator sends none), and two have been looked at. TypeError was resolved in 1.0.1 and has come back in later
-// versions (regressed); the WebGL crash was resolved once 1.1.1 shipped (resolved, and quiet since).
-const DEMO_ERRORS = [
-	{
-		message: "WebGL: CONTEXT_LOST_WEBGL: loseContext: context lost",
-		detail:
-			"Error: WebGL: CONTEXT_LOST_WEBGL: loseContext: context lost\n    at Renderer.draw (render.ts:212:9)\n    at Game.frame (game.ts:88:5)\n    at loop (main.ts:31:3)",
-		fields: { stage: "level-06", fps: 12 },
-		resolved: { daysAgo: 10, versions: ["1.1.0"], note: "Fixed in 1.1.1: the context is recreated after it is lost." },
-	},
-	{
-		message: "TypeError: Cannot read properties of undefined (reading 'position')",
-		detail:
-			"TypeError: Cannot read properties of undefined (reading 'position')\n    at Kite.update (kite.ts:57:21)\n    at World.step (world.ts:140:13)\n    at loop (main.ts:31:3)",
-		fields: { stage: "level-04" },
-		resolved: { daysAgo: 28, versions: ["1.0.0", "1.0.1"], note: "Guarded the lookup in Kite.update." },
-	},
-	{
-		message: "Audio playback was blocked until the first tap",
-		detail:
-			"NotAllowedError: play() failed because the user didn't interact with the document first.\n    at AudioBus.play (audio.ts:73:11)\n    at Menu.open (menu.ts:19:7)",
-		fields: null,
-		resolved: null,
-	},
-];
-
-async function demoErrors(sqlite: DatabaseSync) {
-	const stamp = sqlite.prepare(
-		"UPDATE events SET fp = ?, detail = ?, fields = ? WHERE project_id = ? AND type = 'error' AND name = ?",
-	);
+// Which errors have been looked at: the generator's errors already carry their stacks and fingerprints, so only the
+// resolutions (made by a person in the real app) are added.
+async function resolveDemoErrors(sqlite: DatabaseSync) {
 	const resolve = sqlite.prepare(
 		"INSERT INTO error_groups (project_id, fp, status, resolved_at, resolved_versions, note) VALUES (?, ?, 'resolved', ?, ?, ?)",
 	);
-	for (const e of DEMO_ERRORS) {
-		const fp = await fingerprint(e.message, e.detail);
-		stamp.run(fp, e.detail, e.fields && JSON.stringify(e.fields), DEMO_ID, e.message);
+	for (const e of DEMO_ERRORS)
 		if (e.resolved)
 			resolve.run(
 				DEMO_ID,
-				fp,
+				await fingerprint(e.message, e.detail),
 				Date.now() - e.resolved.daysAgo * 86400000,
 				JSON.stringify(e.resolved.versions),
 				e.resolved.note,
 			);
-	}
 }
 
 export async function buildDemoData(out: string) {
@@ -133,7 +102,7 @@ export async function buildDemoData(out: string) {
 	} as unknown as Env;
 
 	for (let part = 0; part < DEMO_PARTS; part++) await seedDemo(env, part);
-	await demoErrors(sqlite);
+	await resolveDemoErrors(sqlite);
 
 	const ask = async (path: string, init: { method: string; body: unknown } = { method: "GET", body: undefined }) => {
 		const res = await worker.fetch(

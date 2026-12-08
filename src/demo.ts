@@ -4,6 +4,7 @@
 import { PERF_BOOT, PERF_MEMORY } from "../sdk/wire.ts";
 import { publishConfig, saveExperiment } from "./config.ts";
 import { type Assignment, append, type EventRow, eraseProject, projectQuery, setUpGame } from "./db.ts";
+import { fingerprint } from "./fingerprint.ts";
 
 export const DEMO_ID = "demo";
 const DEMO_KEY = "pk_demo";
@@ -63,6 +64,40 @@ const COUNTRIES: [string, number][] = [
 // How likely a player is to come back: browser players least, desktop app players (Steam) most.
 const returns = (p: Player) =>
 	p.runtime === "browser" ? 0.36 : p.platform === "ios" ? 0.47 : p.platform === "android" ? 0.4 : 0.52;
+// The heroes a player picks from, and the difficulty their level has reached: sent as fields on purchases and
+// custom events. Both follow from the player alone, so they draw nothing from the random stream.
+const HEROES = ["kiya", "tomo", "wren", "oku"];
+const heroOf = (id: string) =>
+	HEROES[Array.from(id, (c) => c.charCodeAt(0)).reduce((n, c) => n + c, 0) % HEROES.length];
+const difficultyOf = (level: number) => (level >= 8 ? "hard" : level >= 4 ? "normal" : "easy");
+
+// The errors the generator makes, with the stack each arrives with (the generator sends the message only; seedDemo adds
+// the rest, and its fingerprint from the Worker's own code). TypeError was fixed in 1.0.1 and is back in later
+// versions (a regression); the WebGL crash was fixed in 1.1.1; the audio warning has never been looked at.
+export const DEMO_ERRORS = [
+	{
+		message: "WebGL: CONTEXT_LOST_WEBGL: loseContext: context lost",
+		detail:
+			"Error: WebGL: CONTEXT_LOST_WEBGL: loseContext: context lost\n    at Renderer.draw (render.ts:212:9)\n    at Game.frame (game.ts:88:5)\n    at loop (main.ts:31:3)",
+		fields: { stage: "level-06", fps: 12 },
+		resolved: { daysAgo: 10, versions: ["1.1.0"], note: "Fixed in 1.1.1: the context is recreated after it is lost." },
+	},
+	{
+		message: "TypeError: Cannot read properties of undefined (reading 'position')",
+		detail:
+			"TypeError: Cannot read properties of undefined (reading 'position')\n    at Kite.update (kite.ts:57:21)\n    at World.step (world.ts:140:13)\n    at loop (main.ts:31:3)",
+		fields: { stage: "level-04" },
+		resolved: { daysAgo: 28, versions: ["1.0.0", "1.0.1"], note: "Guarded the lookup in Kite.update." },
+	},
+	{
+		message: "Audio playback was blocked until the first tap",
+		detail:
+			"NotAllowedError: play() failed because the user didn't interact with the document first.\n    at AudioBus.play (audio.ts:73:11)\n    at Menu.open (menu.ts:19:7)",
+		fields: null,
+		resolved: null,
+	},
+];
+
 const WIN = [0.97, 0.95, 0.93, 0.9, 0.87, 0.34, 0.86, 0.84, 0.82, 0.8, 0.78, 0.76];
 const PACKS: [[string, number], number][] = [
 	[["coin_pack_small", 1.99], 60],
@@ -105,6 +140,7 @@ function session(
 	const sid = `${p.id}-${Math.floor(r() * 1e9).toString(36)}`.padEnd(8, "0");
 	let t = t0;
 	const day = () => new Date(t).toISOString().slice(0, 10);
+	const play = { hero: heroOf(p.id), difficulty: difficultyOf(p.level) };
 	const ev = (
 		type: string,
 		name: string | null = null,
@@ -127,7 +163,7 @@ function session(
 			value,
 			item,
 			currency,
-			fields: null,
+			fields: type === "business" || type === "design" ? JSON.stringify(play) : null,
 			detail: null,
 			fp: null,
 			country: p.country,
@@ -287,6 +323,16 @@ export async function seedDemo(env: Env, part: number) {
 				free = session(r, p, version, t0, dayEnd, n === 0 && s === 0, [8000, 70000], rows) + 120000;
 			});
 		}
+	}
+	// The generator names its errors only; each gets its stack, fields and the Worker's own fingerprint.
+	for (const e of DEMO_ERRORS) {
+		const fp = await fingerprint(e.message, e.detail);
+		for (const row of rows)
+			if (row.type === "error" && row.name === e.message) {
+				row.detail = e.detail;
+				row.fp = fp;
+				row.fields = e.fields && JSON.stringify(e.fields);
+			}
 	}
 	await append(db, DEMO_ID, rows, assigned, { generated: true });
 
