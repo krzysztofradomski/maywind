@@ -15,6 +15,7 @@ import {
 	MAX_ROUNDS,
 	MAX_TURN,
 	type Proposal,
+	REQUEST_QUERIES,
 	TOOL_BUDGET,
 	TOOL_QUERIES,
 	toolCalls,
@@ -328,6 +329,29 @@ test("over the daily budget answers 429 and doesn't call the model", async (t) =
 	assert.equal(ai.calls.length, 2);
 });
 
+test("parallel chats can't pass the daily limit together", async (t) => {
+	await resetBudget();
+	t.after(resetBudget);
+	await putSetting(env.DB, AI_DAILY_PER_MEMBER, "1");
+	// A slow model: every request has checked the budget long before any answer comes back.
+	const ai = script([says("Fine.")]);
+	const slow = Object.assign({}, ai, {
+		run: async (model: string, inputs: Sent) => {
+			await new Promise((r) => setTimeout(r, 100));
+			return ai.run(model, inputs);
+		},
+	});
+	bind(t, slow);
+	const answers = await Promise.all([1, 2, 3].map((n) => ask(user(`Question ${n}`))));
+	assert.deepEqual(
+		answers.map((a) => a.status).sort((a, b) => a - b),
+		[200, 429, 429],
+	);
+	assert.equal(ai.calls.length, 1, "the model ran once");
+	assert.deepEqual({ ...(await usage("admin_token")) }, { messages: 1, input: 1200, output: 30 });
+	assert.deepEqual({ ...(await usage("*")) }, { messages: 1, input: 1200, output: 30 }, "refused ones are given back");
+});
+
 test("a Workers AI error is explained and not charged to the budget", async (t) => {
 	await resetBudget();
 	t.after(resetBudget);
@@ -454,7 +478,8 @@ test("past the query budget a tool answers that it is used up, and a chat stays 
 	const ran = r.steps.filter((s) => !/query budget/.test(s.error ?? "")).length;
 	assert.equal(ran, Math.floor(TOOL_BUDGET / TOOL_QUERIES.get_metric));
 	assert.ok(r.steps.some((s) => /query budget for this question is used up/.test(s.error ?? "")));
-	assert.ok(counted.count() <= 40, `${counted.count()} queries`);
+	assert.ok(TOOL_BUDGET + REQUEST_QUERIES <= 40, "the worst case leaves 10 of D1's 50 to spare");
+	assert.ok(counted.count() <= TOOL_BUDGET + REQUEST_QUERIES, `${counted.count()} queries`);
 	assert.ok(TOOL_BUDGET >= 3 * TOOL_QUERIES.get_metric, "room for a few questions to the metric engine");
 	console.log(`a chat at its query budget ran ${counted.count()} D1 queries`);
 });

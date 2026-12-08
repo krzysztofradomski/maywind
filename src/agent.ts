@@ -51,9 +51,11 @@ const DEFAULT_DAILY_PER_MEMBER = 50;
 
 // A chat is one Worker invocation, which may run 50 D1 queries on Workers Free (a batch counts once). Each tool's
 // worst case, measured in test/unit/agent.test.ts with its reads batched, is reserved before it runs, and reservations
-// stop at TOOL_BUDGET. Around them a chat runs at most 7 more: sign-in (3, for an API token a member made, used first
-// today), the game (1), its name for the prompt (1), the budget's reads in one batch (1) and the charge in one batch
-// (1). So a chat stays within 37, under the 40 that leaves room to spare.
+// stop at TOOL_BUDGET. Around them a chat runs at most REQUEST_QUERIES more: sign-in (3, for an API token a member made,
+// used first today), the game (1), its name for the prompt (1), the daily limits' reads in one batch (1), the message's
+// reservation in one batch (1), and then its tokens or its giving back in one batch (1). So a chat stays within 38,
+// under the 40 that leaves room to spare.
+export const REQUEST_QUERIES = 8;
 export const TOOL_QUERIES: Record<string, number> = {
 	get_game_report: 6,
 	get_metric: 9,
@@ -464,31 +466,56 @@ async function limit(db: D1Database, key: string, fallback: number): Promise<num
 	return value === null || !Number.isInteger(n) || n < 0 ? fallback : n;
 }
 
-const CHARGE =
-	"INSERT INTO ai_usage (day, principal, messages, input, output) VALUES (?, ?, 1, ?, ?) ON CONFLICT (day, principal) DO UPDATE SET messages = messages + 1, input = input + excluded.input, output = output + excluded.output";
+// One message for a usage row, taken only while it is under the limit (?3): a first row only when the limit allows one,
+// a later one only while its count is below it. Two chats racing for the last message can't both get it.
+const RESERVE =
+	"INSERT INTO ai_usage (day, principal, messages, input, output) SELECT ?1, ?2, 1, 0, 0 WHERE ?3 > 0 ON CONFLICT (day, principal) DO UPDATE SET messages = messages + 1 WHERE messages < ?3";
+// A reserved message given back, and the row gone if that leaves it empty.
+const GIVE_BACK = [
+	"UPDATE ai_usage SET messages = messages - 1 WHERE day = ? AND principal = ?",
+	"DELETE FROM ai_usage WHERE day = ? AND principal = ? AND messages = 0 AND input = 0 AND output = 0",
+];
+const ADD_TOKENS = "UPDATE ai_usage SET input = input + ?, output = output + ? WHERE day = ? AND principal = ?";
 
-/** The chat route: the daily limits first, then the answer, and only an answer is counted, for the principal (a member,
- *  an API token, or the admin token) and for the deployment, in one batch. */
+/** The chat route. One message is reserved for the principal (a member, an API token, or the admin token) and for the
+ *  deployment before the model runs, in one batch, each only while under its daily limit; a chat that gets no answer
+ *  gives it back. The answer's tokens are added after. */
 export async function agentRoute(c: RouteCtx): Promise<Response> {
 	const turns = checkTurns(await c.req.json().catch(() => null));
 	if (!binding(c.env)) throw new HttpError(503, NO_AI);
+	const db = c.env.DB;
 	const who = c.p.id ?? c.p.kind;
 	const day = today();
-	const db = batchedReads(c.env.DB);
-	const [all, mine, { results }] = await Promise.all([
-		limit(db, AI_DAILY_MESSAGES, DEFAULT_DAILY_MESSAGES),
-		limit(db, AI_DAILY_PER_MEMBER, DEFAULT_DAILY_PER_MEMBER),
-		db
-			.prepare("SELECT principal, messages FROM ai_usage WHERE day = ? AND principal IN ('*', ?)")
-			.bind(day, who)
-			.all<{ principal: string; messages: number }>(),
+	const reads = batchedReads(db);
+	const [all, mine] = await Promise.all([
+		limit(reads, AI_DAILY_MESSAGES, DEFAULT_DAILY_MESSAGES),
+		limit(reads, AI_DAILY_PER_MEMBER, DEFAULT_DAILY_PER_MEMBER),
 	]);
-	const used = (k: string) => results.find((r) => r.principal === k)?.messages ?? 0;
-	const again = "An owner or admin can raise it in Settings → AI; the count starts again at 00:00 UTC.";
-	if (used("*") >= all) throw new HttpError(429, `This deployment has used today's ${all} agent messages. ${again}`);
-	if (used(who) >= mine) throw new HttpError(429, `You've used today's ${mine} agent messages. ${again}`);
-	const reply = await chat(c.env, c.p, c.params.game, turns, c.url.origin);
-	const tokens = reply.usage ?? { input: 0, output: 0 };
-	await c.env.DB.batch([who, "*"].map((k) => c.env.DB.prepare(CHARGE).bind(day, k, tokens.input, tokens.output)));
+	const rows: [string, number][] = [
+		["*", all],
+		[who, mine],
+	];
+	const taken = await db.batch(rows.map(([k, max]) => db.prepare(RESERVE).bind(day, k, max)));
+	const reserved = rows.filter((_, i) => taken[i].meta.changes > 0).map(([k]) => k);
+	const giveBack = () => db.batch(reserved.flatMap((k) => GIVE_BACK.map((sql) => db.prepare(sql).bind(day, k))));
+	if (reserved.length < rows.length) {
+		if (reserved.length) await giveBack();
+		const again = "An owner or admin can raise it in Settings → AI; the count starts again at 00:00 UTC.";
+		throw new HttpError(
+			429,
+			reserved.includes("*")
+				? `You've used today's ${mine} agent messages. ${again}`
+				: `This deployment has used today's ${all} agent messages. ${again}`,
+		);
+	}
+	let reply: AgentReply;
+	try {
+		reply = await chat(c.env, c.p, c.params.game, turns, c.url.origin);
+	} catch (e) {
+		await giveBack();
+		throw e;
+	}
+	const tokens = reply.usage;
+	if (tokens) await db.batch(rows.map(([k]) => db.prepare(ADD_TOKENS).bind(tokens.input, tokens.output, day, k)));
 	return Response.json(reply, { headers: { "cache-control": "no-store" } });
 }
