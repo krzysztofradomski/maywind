@@ -40,6 +40,9 @@ export const MAX_ROUNDS = 6;
 export const MAX_HISTORY = 8;
 /** One turn's text, at most. */
 export const MAX_TURN = 4000;
+/** The turns a request may send, at most: the model reads only the last MAX_HISTORY, and the admin sends no more than
+ *  those, but another client may send the whole conversation. This bounds the request at about 800 KB. */
+export const MAX_TURNS = 200;
 /** A tool result the model reads, at most, in characters. */
 export const MAX_RESULT = 6000;
 
@@ -512,10 +515,15 @@ export async function chat(
 // reads the last MAX_HISTORY of them, from a user turn.
 function checkTurns(body: unknown): Turn[] {
 	const list = record(body)?.messages;
-	if (!Array.isArray(list) || !list.length || list.length > 100)
+	if (!Array.isArray(list) || !list.length)
 		throw new HttpError(
 			400,
 			'Send { "messages": [{ "role": "user", "content": "..." }] }: the conversation so far, oldest first, ending with the question.',
+		);
+	if (list.length > MAX_TURNS)
+		throw new HttpError(
+			400,
+			`Send at most ${MAX_TURNS} messages: the model reads only the last ${MAX_HISTORY}, so the earlier ones can be left out.`,
 		);
 	const turns = list.map((m: unknown): Turn => {
 		const t = record(m);

@@ -32,6 +32,9 @@ const SUGGESTIONS = [
 	"Why did revenue change?",
 ];
 
+// The turns the model reads (MAX_HISTORY in src/agent.ts): the request carries no more.
+const HISTORY = 8;
+
 const key = (game: string) => `mw_agent:${game}`;
 const isItems = (v: unknown): v is Item[] =>
 	Array.isArray(v) &&
@@ -281,9 +284,13 @@ export function AgentDrawer({
 		setItems(asked);
 		setDraft("");
 		setBusy(true);
-		const messages = asked.flatMap((i) =>
-			(i.role === "user" || i.role === "assistant") && i.text ? [{ role: i.role, content: i.text.slice(0, 4000) }] : [],
-		);
+		const messages = asked
+			.flatMap((i) =>
+				(i.role === "user" || i.role === "assistant") && i.text
+					? [{ role: i.role, content: i.text.slice(0, 4000) }]
+					: [],
+			)
+			.slice(-HISTORY);
 		let next: Item;
 		try {
 			const r = await api<Reply>(`/games/${game}/agent`, { method: "POST", body: { messages } });

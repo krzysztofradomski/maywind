@@ -3589,6 +3589,25 @@ test("ask a question, see the answer and the steps", async (t) => {
 	await until(() => win.sessionStorage.getItem("mw_agent:demo") === null, "the history to be forgotten");
 });
 
+test("a long conversation sends only its last turns", async (t) => {
+	const calls = workersAi(t, [modelSays("Still here.")]);
+	await open("#/g/demo/overview");
+	await loaded("Daily active installs");
+	// More turns than a request may carry, kept from before.
+	const earlier = Array.from({ length: 300 }, (_, i) =>
+		i % 2 ? { role: "assistant", text: `answer ${i}`, steps: [], cards: [] } : { role: "user", text: `question ${i}` },
+	);
+	win.sessionStorage.setItem("mw_agent:demo", JSON.stringify(earlier));
+	await click("Ask the agent", $(".side"));
+	await until(drawer, "the drawer");
+	await ask("And now?");
+	await until(() => /Still here/.test(text($$(".turn.assistant", drawer()).at(-1))), "the answer");
+	assert.equal($(".turn.error", drawer()), null);
+	const sent = calls[0].messages.slice(1).map((m) => m.content);
+	assert.equal(sent.at(-1), "And now?");
+	assert.ok(sent.length <= 8, `${sent.length} turns`);
+});
+
 test("the drawer opens with Ctrl+J and from Ask about this, with the question to edit", async (t) => {
 	workersAi(t, [modelSays("Fine.")]);
 	await open("#/g/demo/overview");

@@ -15,6 +15,7 @@ import {
 	MAX_HISTORY,
 	MAX_ROUNDS,
 	MAX_TURN,
+	MAX_TURNS,
 	type Proposal,
 	REQUEST_QUERIES,
 	TOOL_BUDGET,
@@ -354,6 +355,18 @@ test("the request is checked: user and assistant turns of text, the last 8 kept"
 		sent.slice(1).map((m) => m.content),
 		["turn 4", "turn 5", "turn 6", "turn 7", "turn 8", "turn 9", "turn 10"],
 	);
+	// A long conversation is taken, up to a bound on what a request may carry.
+	const turns = (n: number) =>
+		Array.from({ length: n }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `turn ${i}` }));
+	assert.equal(MAX_TURNS, 200);
+	const longest = await ask(turns(MAX_TURNS - 1));
+	assert.equal(longest.status, 200);
+	assert.equal(ai.calls[1].inputs.messages.at(-1)?.content, `turn ${MAX_TURNS - 2}`);
+	assert.ok(ai.calls[1].inputs.messages.length <= MAX_HISTORY + 1);
+	const over = await ask(turns(MAX_TURNS + 1));
+	assert.equal(over.status, 400);
+	assert.match(over.body.error, /at most 200 messages/);
+	assert.equal(ai.calls.length, 2);
 });
 
 test("over the daily budget answers 429 and doesn't call the model", async (t) => {
