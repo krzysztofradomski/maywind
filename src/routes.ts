@@ -166,16 +166,6 @@ export const ROUTES: Route[] = [
 	{ method: "GET", path: "/me", need: "read", summary: "Read the signed-in account.", handler: (c) => api.me(c) },
 	{ method: "GET", path: "/games", need: "read", summary: "List visible games.", handler: (c) => api.games(c) },
 	{
-		method: "GET",
-		path: "/portfolio",
-		query: {
-			days: "7 (the default) or 30: the period to total, set against the one before it. Anything else answers 400.",
-		},
-		need: "read",
-		summary: "Read every visible game's headline numbers side by side.",
-		handler: (c) => api.portfolio(c),
-	},
-	{
 		method: "POST",
 		path: "/games",
 		body: {
@@ -226,6 +216,17 @@ export const ROUTES: Route[] = [
 		need: "read",
 		summary: "Read game headlines and findings.",
 		handler: (c) => api.gameSummary(c),
+	},
+	{
+		method: "GET",
+		path: "/games/:game/portfolio",
+		query: {
+			days: "7 (the default) or 30: the period to total, set against the one before it. Anything else answers 400.",
+		},
+		need: "read",
+		summary:
+			"Read one game's row of the Portfolio: its headline numbers for the last 7 or 30 days and the period before, and its main currency. Ask once per game from GET /games.",
+		handler: (c) => api.portfolioRow(c),
 	},
 	{
 		method: "POST",

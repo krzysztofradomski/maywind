@@ -16,6 +16,8 @@ import {
 	type Filters,
 	fmt,
 	hourlyGrain,
+	type PortfolioRow,
+	portfolioTotals,
 	quadrant,
 	query,
 	range,
@@ -381,6 +383,50 @@ test("the public demo's Explore offers only charts it has answers for", () => {
 	assert.deepEqual(charts.get("custom_funnel"), [null, "platform", "runtime", "version", "country"]);
 	assert.deepEqual(charts.get("event_count"), ["name"], "split by name: its chart always is");
 	assert.equal(charts.has("field_value_dist"), false, "the demo game sends no fields");
+});
+
+test("the portfolio's Total adds counts across games and revenue within each currency only", () => {
+	const row = (
+		id: string,
+		currency: string,
+		now: Record<string, number | null>,
+		before: Record<string, number | null>,
+	) => ({ id, name: id, days: 7, from: "", to: "", currency, current: now, previous: before }) satisfies PortfolioRow;
+	const totals = portfolioTotals([
+		row(
+			"a",
+			"USD",
+			{ dau: 10, new_installs: 2, sessions: 30, revenue: 2.5 },
+			{ dau: 8, new_installs: 1, sessions: 20, revenue: 0 },
+		),
+		row(
+			"b",
+			"EUR",
+			{ dau: 5, new_installs: null, sessions: 7, revenue: 4 },
+			{ dau: 1, new_installs: 3, sessions: 2, revenue: 1 },
+		),
+		row(
+			"c",
+			"USD",
+			{ dau: 1, new_installs: 1, sessions: 1, revenue: 1 },
+			{ dau: 0, new_installs: 0, sessions: 0, revenue: 2 },
+		),
+		// Nobody paid in this one in either period: its currency is left out.
+		row(
+			"d",
+			"JPY",
+			{ dau: 1, new_installs: 0, sessions: 1, revenue: 0 },
+			{ dau: 0, new_installs: 0, sessions: 0, revenue: null },
+		),
+	]);
+	assert.deepEqual(totals.dau, { current: 17, previous: 9 });
+	assert.deepEqual(totals.new_installs, { current: 3, previous: 4 }, "a missing figure counts as none");
+	assert.deepEqual(totals.sessions, { current: 39, previous: 22 });
+	assert.deepEqual(totals.revenue, [
+		{ currency: "USD", current: 3.5, previous: 2 },
+		{ currency: "EUR", current: 4, previous: 1 },
+	]);
+	assert.deepEqual(portfolioTotals([]).revenue, []);
 });
 
 test("a portfolio change is coloured by which way is good, and a missing earlier value shows as a dash", () => {

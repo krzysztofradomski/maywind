@@ -14,6 +14,7 @@ import {
 	type Created,
 	call,
 	count,
+	countingStatements,
 	env,
 	handle,
 	post,
@@ -1507,7 +1508,7 @@ test("a template saved in game A creates the same layout in game B", async () =>
 	assert.deepEqual(audited, ["template.save", "template.save", "template.delete"]);
 });
 
-test("portfolio lists only games the viewer sees, with current and previous figures", async () => {
+test("a portfolio row is one game's figures for the period and the one before, each currency its own", async () => {
 	const t1 = Date.now(),
 		t0 = Math.max(t1 - 4000, t1 - (t1 % 86400000)); // both today (UTC)
 	const money = async (name: string, currency: string, value: number) => {
@@ -1528,56 +1529,69 @@ test("portfolio lists only games the viewer sees, with current and previous figu
 	const usd = await money("Portfolio USD", "USD", 2.5);
 	const eur = await money("Portfolio EUR", "EUR", 4);
 	type Figures = Record<string, number | null>;
-	type Portfolio = {
+	type Row = {
+		id: string;
+		name: string;
 		days: number;
-		games: { id: string; name: string; currency: string; current: Figures; previous: Figures; week: number[] }[];
-		totals: {
-			dau: { current: number; previous: number };
-			new_installs: { current: number; previous: number };
-			sessions: { current: number; previous: number };
-			revenue: { currency: string; current: number; previous: number }[];
-		};
+		from: string;
+		to: string;
+		currency: string;
+		current: Figures;
+		previous: Figures;
 	};
-	const all = await api<Portfolio>("/portfolio?days=30");
-	assert.equal(all.status, 200);
-	assert.equal(all.body.days, 30);
-	const row = (id: string) => all.body.games.find((g) => g.id === id);
+	const row = await api<Row>(`/games/${usd}/portfolio?days=30`);
+	assert.equal(row.status, 200);
 	assert.deepEqual(
-		[row(usd)?.currency, row(usd)?.current.revenue, row(usd)?.previous.revenue, row(usd)?.week.length],
-		["USD", 2.5, 0, 7],
+		[row.body.id, row.body.name, row.body.days, row.body.currency, row.body.current.revenue, row.body.previous.revenue],
+		[usd, "Portfolio USD", 30, "USD", 2.5, 0],
 	);
-	assert.equal(row(eur)?.current.revenue, 4);
-	// Each currency is its own total: 2.5 USD and 4 EUR are never added together.
-	const by = Object.fromEntries(all.body.totals.revenue.map((r) => [r.currency, r.current]));
-	assert.deepEqual([by.USD, by.EUR], [2.5, 4]);
-	for (const key of ["dau", "new_installs", "d1", "d7", "sessions", "revenue", "error_free_sessions"])
-		assert.ok(key in (row(usd)?.current ?? {}) && key in (row(usd)?.previous ?? {}), key);
-	assert.equal(
-		all.body.totals.sessions.current,
-		all.body.games.reduce((n, g) => n + (g.current.sessions ?? 0), 0),
+	assert.deepEqual(Object.keys(row.body.current).sort(), [
+		"d1",
+		"d7",
+		"dau",
+		"error_free_sessions",
+		"new_installs",
+		"revenue",
+		"sessions",
+	]);
+	assert.deepEqual(Object.keys(row.body.previous).sort(), Object.keys(row.body.current).sort());
+	assert.deepEqual(
+		[(await api<Row>(`/games/${eur}/portfolio`)).body.currency, (await api<Row>(`/games/${eur}/portfolio`)).body.days],
+		["EUR", 7],
+		"a week unless asked",
 	);
-	assert.equal((await api<Portfolio>("/portfolio")).body.days, 7, "a week unless asked");
+	// The row and the game's Overview are the same numbers.
+	const overview = await api<{ current: Figures }>(`/games/${usd}/summary?from=${row.body.from}&to=${row.body.to}`);
+	assert.equal(overview.body.current.sessions, row.body.current.sessions);
 
-	// A viewer limited to one game sees that game only.
+	// A viewer limited to one game reads that game's row only; there is no list of every game's figures.
 	const token = "mw_pf_viewer_secret";
 	await env.DB.prepare(
 		"INSERT INTO api_tokens (id, hash, name, role, games, write, created_at) VALUES ('pf_viewer', ?, 'v', 'viewer', ?, 0, 0)",
 	)
 		.bind(await hashOf(token), JSON.stringify([usd]))
 		.run();
-	const mine = await api<Portfolio>("/portfolio", { token });
-	assert.deepEqual(
-		mine.body.games.map((g) => g.id),
-		[usd],
-	);
-	assert.deepEqual(
-		mine.body.totals.revenue.map((r) => r.currency),
-		["USD"],
-	);
+	assert.equal((await api(`/games/${usd}/portfolio`, { token })).status, 200);
+	assert.equal((await api(`/games/${eur}/portfolio`, { token })).status, 404);
+	assert.equal((await api("/portfolio")).status, 404);
 
 	// Only a week or a month: anything else is the caller's mistake, never a 500.
 	for (const days of ["14", "0", "-7", "abc", "7.5", "", "7&days=30"])
-		assert.equal((await api(`/portfolio?days=${days}`)).status, 400, days);
+		assert.equal((await api(`/games/${usd}/portfolio?days=${days}`)).status, 400, days);
 	await api(`/games/${usd}`, { method: "DELETE", body: { confirm: "Portfolio USD" } });
 	await api(`/games/${eur}`, { method: "DELETE", body: { confirm: "Portfolio EUR" } });
+});
+
+// R3-24: D1 runs at most 50 queries per Worker invocation on Workers Free. The Portfolio asks one row per request so
+// that its cost doesn't grow with the number of games, and the Overview is the biggest read a page makes.
+test("a portfolio row and the Overview each stay under D1's 50 queries per invocation", async () => {
+	for (const path of ["/games/A/portfolio?days=30", "/games/A/summary"]) {
+		const counted = countingStatements();
+		const res = await handle(
+			new Request(`http://x/api${path}`, { headers: { authorization: "Bearer s3cret" } }),
+			counted.env,
+		);
+		assert.equal(res.status, 200, path);
+		assert.ok(counted.count() > 0 && counted.count() < 50, `${path}: ${counted.count()} statements`);
+	}
 });

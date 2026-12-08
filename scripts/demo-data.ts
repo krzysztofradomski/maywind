@@ -213,7 +213,7 @@ export async function buildDemoData(out: string) {
 	const index: Omit<DemoIndex, "reel" | "reelMs"> = {
 		generated: today,
 		games: await ask("/games"),
-		portfolio: { 7: await ask("/portfolio?days=7"), 30: await ask("/portfolio?days=30") },
+		portfolio: { 7: await ask(`${game}/portfolio?days=7`), 30: await ask(`${game}/portfolio?days=30`) },
 		game: (await ask(game)) as { id: string },
 		health: await ask(`${game}/health`),
 		segments: (await ask(`${game}/segments`)) as DemoIndex["segments"],

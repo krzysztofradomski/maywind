@@ -296,21 +296,43 @@ export type HealthReport = {
 	}[];
 };
 export type GameListItem = { id: string; name: string; created_at: number; week: number[] };
-/** GET /portfolio: one row a game, with the figures of the period and of the one before it. */
-export type Portfolio = {
-	days: 7 | 30;
-	games: {
-		id: string;
-		name: string;
-		currency: string;
-		current: Record<string, number | null>;
-		previous: Record<string, number | null>;
-		week: number[];
-	}[];
-	totals: Record<"dau" | "new_installs" | "sessions", { current: number; previous: number }> & {
-		revenue: { currency: string; current: number; previous: number }[];
-	};
+/** GET /games/<id>/portfolio: one game's row, with the figures of the period and of the one before it. */
+export type PortfolioRow = {
+	id: string;
+	name: string;
+	days: number;
+	from: string;
+	to: string;
+	currency: string;
+	current: Record<string, number | null>;
+	previous: Record<string, number | null>;
 };
+type Sum = { current: number; previous: number };
+export type PortfolioTotals = Record<"dau" | "new_installs" | "sessions", Sum> & {
+	revenue: ({ currency: string } & Sum)[];
+};
+
+/** The Portfolio's Total row, from its game rows: counts add up across games; revenue adds up within one currency
+ *  only, and a currency nobody earned in is left out. */
+export function portfolioTotals(rows: PortfolioRow[]): PortfolioTotals {
+	const add = (key: "dau" | "new_installs" | "sessions") => ({
+		current: rows.reduce((n, r) => n + (r.current[key] ?? 0), 0),
+		previous: rows.reduce((n, r) => n + (r.previous[key] ?? 0), 0),
+	});
+	const money = new Map<string, Sum>();
+	for (const r of rows) {
+		const [now, before] = [r.current.revenue ?? 0, r.previous.revenue ?? 0];
+		if (!now && !before) continue;
+		const sum = money.get(r.currency) ?? { current: 0, previous: 0 };
+		money.set(r.currency, { current: sum.current + now, previous: sum.previous + before });
+	}
+	return {
+		dau: add("dau"),
+		new_installs: add("new_installs"),
+		sessions: add("sessions"),
+		revenue: [...money].map(([currency, sum]) => ({ currency, ...sum })),
+	};
+}
 export type Filters = {
 	days: number;
 	from?: string;

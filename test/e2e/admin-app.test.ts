@@ -660,8 +660,13 @@ test("sort the portfolio by revenue", async () => {
 	assert.ok(order().indexOf("Sort Low") < order().indexOf("Sort High"));
 	// The totals add each currency by itself, and the period can change.
 	assert.match(text($(".portfolio tfoot")), /Total/);
+	// Each game's row is a request of its own (R3-24): one summary per request, however many games there are.
+	const asked = (days: number) =>
+		requests.filter((r) => /^GET \/api\/games\/[^/]+\/portfolio\?/.test(r) && r.endsWith(`days=${days}`));
+	assert.ok(asked(7).length >= names.length, "a request per game");
+	assert.ok(!requests.some((r) => r.startsWith("GET /api/portfolio")), "no request for every game at once");
 	await click("30 days");
-	await until(() => lastRequest("/api/portfolio") === "GET /api/portfolio?days=30", "the month's figures");
+	await until(() => asked(30).length >= names.length && $(".portfolio tfoot"), "the month's figures");
 });
 
 test("the setup page's test event works when games send to another address than the admin's", async () => {

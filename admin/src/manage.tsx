@@ -14,9 +14,11 @@ import {
 	fmt,
 	focusNow,
 	type HealthReport,
-	type Portfolio,
+	type PortfolioRow,
+	portfolioTotals,
 	principal,
 	useApi,
+	useApis,
 	useApp,
 } from "./lib.ts";
 import { Code, Icon } from "./widgets.tsx";
@@ -241,19 +243,24 @@ function Figure(p: { now: number | null; before: number | null; id: string; unit
 
 // Every game the viewer sees, side by side: the period's headline numbers against the period before, coloured by which
 // way is good news for each metric. The Total row adds counts up; revenue adds up per currency, never across them.
+// The games and their sparklines come from the games list; each game's figures are a request of their own (R3-24), so
+// no request reads more than one game's summary however many games there are.
 // ponytail: revenue sorts by its raw number, so two currencies compare as if equal; phase 6 converts them.
 function PortfolioTable() {
+	const { games } = useApp();
 	const [days, setDays] = useState<7 | 30>(7);
-	const { data, error } = useApi<Portfolio>(`/portfolio?days=${days}`);
+	const { data: figures, error } = useApis<PortfolioRow>(games.map((g) => `/games/${g.id}/portfolio?days=${days}`));
 	const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
-	if (error && !data)
+	if (error)
 		return (
 			<p class="note bad" role="alert">
 				{error}
 			</p>
 		);
-	if (!data) return <p class="muted">Loading…</p>;
-	const value = (g: Portfolio["games"][number], key: string) => (key === "name" ? g.name : g.current[key]);
+	if (games.length && !figures) return <p class="muted">Loading…</p>;
+	const week = new Map(games.map((g) => [g.id, g.week]));
+	const data = { games: figures ?? [], totals: portfolioTotals(figures ?? []) };
+	const value = (g: PortfolioRow, key: string) => (key === "name" ? g.name : g.current[key]);
 	const rows = sort
 		? [...data.games].sort((a, b) => {
 				const [x, y] = [value(a, sort.key), value(b, sort.key)];
@@ -312,7 +319,7 @@ function PortfolioTable() {
 										</td>
 									))}
 									<td>
-										<Spark values={g.week} width={110} height={28} />
+										<Spark values={week.get(g.id) ?? []} width={110} height={28} />
 									</td>
 								</tr>
 							))}

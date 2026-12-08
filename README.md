@@ -318,7 +318,7 @@ An editor or higher, signed in, can share a custom dashboard read-only (a built-
 
 ### Portfolio
 
-The Games page shows every game you can see side by side: active installs, new installs, day 1 and day 7 retention, sessions, revenue and error-free sessions, each against the period before, for the last 7 or 30 days, with a 7-day sparkline. The Total row adds counts across games, and revenue within one currency only.
+The Games page shows every game you can see side by side: active installs, new installs, day 1 and day 7 retention, sessions, revenue and error-free sessions, each against the period before, for the last 7 or 30 days, with a 7-day sparkline. The Total row adds counts across games, and revenue within one currency only. Each game's row is a request of its own (`GET /api/games/<id>/portfolio`), so the page stays within D1's queries per request however many games there are.
 
 ## How it is built
 

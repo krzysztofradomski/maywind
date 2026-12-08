@@ -44,6 +44,24 @@ export async function oneRow<T = Record<string, unknown>>(sql: string, ...values
 	return found;
 }
 
+// The bindings with a D1 that counts the statements prepared on it, for a query budget: D1 runs at most 50 queries
+// per Worker invocation on Workers Free (1000 on Paid), and each statement of a batch counts.
+export function countingStatements(): { env: Env; count: () => number } {
+	let n = 0;
+	const DB = new Proxy(env.DB, {
+		get(target, key) {
+			if (key === "prepare")
+				return (sql: string) => {
+					n++;
+					return target.prepare(sql);
+				};
+			const value: unknown = Reflect.get(target, key);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+	return { env: { ...env, DB }, count: () => n };
+}
+
 type Init = { method?: string; body?: unknown; token?: string | null; headers?: Record<string, string> };
 // The admin API as the token holder. T is the shape of the JSON the test goes on to read.
 export const api = async <T = unknown>(
