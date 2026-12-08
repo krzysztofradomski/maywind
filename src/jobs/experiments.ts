@@ -5,7 +5,15 @@
 // ponytail: called from tests only until phase 5's job runner registers it (daily).
 
 import { audit } from "../audit.ts";
-import { type Experiment, getConfig, listExperiments, rolloutVariant, saveExperiment } from "../config.ts";
+import {
+	commitRollout,
+	type Experiment,
+	getConfig,
+	healLive,
+	listExperiments,
+	publishLive,
+	saveExperiment,
+} from "../config.ts";
 import type { Verdict } from "../explain.ts";
 import { judgeExperiment, newInstallsPerDay } from "../metrics.ts";
 
@@ -16,17 +24,19 @@ type Notify = (env: Env, projectId: string, text: string) => Promise<void>;
 // experiment.needs_attention, which the job writes for every notice, is the notice.
 const auditOnly: Notify = async () => {};
 
-/** Rollouts and stops one run may make; the rest wait for the next day's run. A rollout costs about 13 statements and a
+/** Rollouts and stops one run may make; the rest wait for the next day's run. A rollout costs about 9 statements and a
  *  game runs at most MAX_EXPERIMENTS (10) experiments, so two keep a run within D1's 50 statements per invocation:
- *  1 list + 1 new installs + 10 results + 1 notices read + 2 × 13 + 8 notices = 47 at worst (the test measures it).
+ *  1 list + 1 live config check + 1 new installs + 10 results + 1 notices read + 2 × 9 + 8 notices = 40 at worst (the
+ *  test measures it), and 2 more when the live config is written again.
  *  ponytail: a third clear answer on the same day waits a day; a cheaper rollout or the paid plan's 1000 lifts it. */
 const ACTS_PER_RUN = 2;
 
 /** Verdicts no one should act on unseen. */
 const ATTENTION: readonly Verdict["state"][] = ["guardrail", "broken_split"];
 
-/** Reviews the game's running experiments with auto set in their plan, as of `now`. A winner is rolled out to everyone
- *  under "rollout" (version-guarded; a retry only stops it) and stopped under "stop"; a loser or no difference is
+/** Reviews the game's running experiments with auto set in their plan, as of `now`. First, a live config left behind D1
+ *  by a failed KV write is written again. A winner is rolled out under "rollout" (version-guarded), to everyone, or to
+ *  the test's audience as the rule exp:<id> when it had one, and stopped under "stop"; a loser or no difference is
  *  stopped under either, since rolling out the control changes nothing. A guardrail or a broken split is never acted
  *  on: `notify` is called once per experiment and state. One experiment failing leaves the others to run. Returns the
  *  number of actions taken: rollouts, stops and notices. */
@@ -36,9 +46,14 @@ export async function reviewExperiments(
 	now: number,
 	notify: Notify = auditOnly,
 ): Promise<number> {
-	const auto = (await listExperiments(env.DB, projectId)).filter(
-		(e) => e.status === "running" && e.plan && e.plan.auto !== "off",
-	);
+	const all = await listExperiments(env.DB, projectId);
+	// A live config a failed KV write left behind D1 (after a rollout or a stop) is put right first.
+	try {
+		await healLive(env.DB, env.KEYS, projectId, all);
+	} catch (error) {
+		failed(projectId, null, error);
+	}
+	const auto = all.filter((e) => e.status === "running" && e.plan && e.plan.auto !== "off");
 	if (!auto.length) return 0;
 	const perDay = await newInstallsPerDay(env.DB, projectId, now);
 	const judged: { e: Experiment; verdict: Verdict }[] = [];
@@ -71,14 +86,18 @@ export async function reviewExperiments(
 				if (acts >= ACTS_PER_RUN) continue;
 				acts++;
 				if (verdict.state === "winner" && verdict.variant && e.plan?.auto === "rollout") {
+					// A test that had an audience keeps its winner to that audience: a rule exp:<id> at 100%.
 					const { version } = await getConfig(env.DB, projectId);
-					const done = await rolloutVariant(env.DB, env.KEYS, projectId, e.id, verdict.variant, 100, version);
+					const done = await commitRollout(env.DB, projectId, e.id, verdict.variant, 100, version, e.audience !== null);
 					await audit(env.DB, "system", "experiment.rollout", projectId, e.id, {
 						variant: verdict.variant,
 						percent: 100,
 						version: done.config,
 						state: verdict.state,
 					});
+					actions++;
+					// If this write fails, D1 and the audit log already have the rollout; the next run's healLive writes it.
+					await publishLive(env.DB, env.KEYS, projectId);
 				} else {
 					// Left out, the audience, traffic and plan keep what is saved.
 					await saveExperiment(env.DB, env.KEYS, projectId, {
@@ -92,8 +111,8 @@ export async function reviewExperiments(
 						state: verdict.state,
 						variant: verdict.variant,
 					});
+					actions++;
 				}
-				actions++;
 			}
 		} catch (error) {
 			failed(projectId, e, error);
@@ -116,8 +135,13 @@ async function noticesSince(db: D1Database, projectId: string, since: number): P
 	return new Set(results.map((r) => noticeKey(r.target ?? "", r.state ?? "")));
 }
 
-function failed(projectId: string, e: Experiment, error: unknown) {
+function failed(projectId: string, e: Experiment | null, error: unknown) {
 	console.error(
-		JSON.stringify({ message: "experiment review error", game: projectId, experiment: e.id, error: String(error) }),
+		JSON.stringify({
+			message: "experiment review error",
+			game: projectId,
+			experiment: e?.id ?? null,
+			error: String(error),
+		}),
 	);
 }

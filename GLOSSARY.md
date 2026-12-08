@@ -164,7 +164,7 @@ Who a config rule or an experiment applies to: platforms, runtimes, versions and
 _Avoid_: targeting, cohort
 
 **Rollout**:
-The whole percent of an audience's installs that get a rule, chosen by a stable hash of the install so the same installs stay in as the percent grows. Also sending an experiment's winning variant to everyone or to a share of players.
+The whole percent of an audience's installs that get a rule, chosen by a stable hash of the install so the same installs stay in as the percent grows. Also sending an experiment's winning variant to everyone or to a share of players (of the experiment's audience, when it had one).
 _Avoid_: traffic (the share of an audience that is in an experiment)
 
 **Verdict**:

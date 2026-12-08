@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MAX_EXPERIMENTS } from "../../sdk/wire.ts";
-import { type Assignment, append, type EventRow } from "../../src/db.ts";
+import { type Assignment, append, type EventRow, liveConfigKey } from "../../src/db.ts";
 import { reviewExperiments } from "../../src/jobs/experiments.ts";
 import { api, type Created, countingStatements, env, now, today, useWorker } from "../worker.ts";
 
@@ -39,7 +39,7 @@ const event = (install: string, type: string, name: string, status: string | nul
 // fast. The arms say how many installs each variant has, how many of them reached the goal "win", and whether every
 // session of theirs had an error. Every install is in every experiment, in the same arm.
 async function game(
-	experiments: { id: string; auto: string | null; values?: Record<string, unknown> }[],
+	experiments: { id: string; auto: string | null; values?: Record<string, unknown>; audience?: unknown }[],
 	control: Arm,
 	fast: Arm,
 ) {
@@ -56,6 +56,7 @@ async function game(
 				{ name: "fast", weight: 1, values: e.values ?? { speed: 3 } },
 			],
 			...(e.auto ? { plan: { primary: "goal", mde: 0.1, auto: e.auto } } : {}),
+			...(e.audience ? { audience: e.audience } : {}),
 		};
 		assert.equal((await api(`/games/${id}/experiments`, { method: "PUT", body })).status, 200);
 	}
@@ -248,4 +249,65 @@ test(`${MAX_EXPERIMENTS} experiments stay within D1's 50 statements a run`, asyn
 	}
 	assert.deepEqual(rolled, [2, 2, 2, 2, 2]);
 	assert.equal((await configOf(id)).version, 1 + MAX_EXPERIMENTS);
+});
+
+test("an automatic rollout keeps an audience-limited test's winner to that audience", async () => {
+	const ios = { match: "all", conditions: [{ attr: "platform", op: "is", values: ["ios"] }] };
+	const id = await game([{ id: "pace", auto: "rollout", audience: ios }], ...WINS);
+	assert.equal(await reviewExperiments(env, id, Date.now()), 1);
+	const config = (
+		await api<{ version: number; values: Record<string, unknown>; rules: unknown[] }>(`/games/${id}/config`)
+	).body;
+	assert.deepEqual(config.values, { speed: 1 }, "the base values stay");
+	assert.deepEqual(config.rules, [
+		{ id: "exp:pace", name: "pace: fast", audience: ios, rollout: 100, values: { speed: 3 } },
+	]);
+	assert.equal(await statusOf(id), "stopped");
+});
+
+// The bindings with a KV that counts its writes and fails them while `down` is set.
+function flakyKv() {
+	const state = { down: true, puts: 0 };
+	const KEYS = new Proxy(env.KEYS, {
+		get(target, name) {
+			if (name === "put")
+				return (k: string, v: string) => {
+					state.puts++;
+					if (state.down) throw new Error("429 Too Many Requests");
+					return target.put(k, v);
+				};
+			const value: unknown = Reflect.get(target, name);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+	return { env: { ...env, KEYS }, state };
+}
+const liveOf = async (game: string) =>
+	(await env.KEYS.get<{ v: number; experiments: { id: string }[] }>(liveConfigKey(game), "json")) ?? {
+		v: 0,
+		experiments: [],
+	};
+
+test("a live config a failed KV write left behind is republished by the next run", async () => {
+	const id = await game([{ id: "pace", auto: "rollout" }], ...WINS);
+	const kv = flakyKv();
+	await reviewExperiments(kv.env, id, Date.now());
+	assert.deepEqual([(await configOf(id)).version, await statusOf(id)], [2, "stopped"], "D1 has the rollout");
+	assert.deepEqual(
+		(await auditOf(id)).map((e) => e.action),
+		["experiment.rollout"],
+		"and so does the audit log",
+	);
+	const stale = await liveOf(id);
+	assert.deepEqual([stale.v, stale.experiments.map((e) => e.id)], [1, ["pace"]], "KV still serves the test");
+
+	// The next run finds KV behind D1 and writes it once; the run after finds nothing to do.
+	kv.state.down = false;
+	kv.state.puts = 0;
+	assert.equal(await reviewExperiments(kv.env, id, Date.now()), 0);
+	assert.equal(kv.state.puts, 1);
+	const healed = await liveOf(id);
+	assert.deepEqual([healed.v, healed.experiments], [2, []]);
+	await reviewExperiments(kv.env, id, Date.now());
+	assert.equal(kv.state.puts, 1, "a live config in step with D1 isn't written again");
 });

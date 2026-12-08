@@ -398,16 +398,71 @@ test("rollout at 20% adds a rule", async () => {
 	assert.match(tooLong.body.error, /100%/);
 });
 
-test("a retry after a failed stop doesn't publish twice", async () => {
+// The bindings with a KV that records each key written, and fails every write when `failing` is set.
+function recordingKv(failing = false) {
+	const puts: string[] = [];
+	const KEYS = new Proxy(env.KEYS, {
+		get(target, name) {
+			if (name === "put")
+				return (k: string, v: string) => {
+					puts.push(k);
+					if (failing) throw new Error("429 Too Many Requests");
+					return target.put(k, v);
+				};
+			const value: unknown = Reflect.get(target, name);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+	return { env: { ...env, KEYS }, puts };
+}
+const rolloutWith = (bindings: Env, game: string, body: Record<string, unknown>) =>
+	handle(
+		new Request(`http://x/api/games/${game}/experiments/pace/rollout`, {
+			method: "POST",
+			body: JSON.stringify(body),
+			headers: { authorization: "Bearer s3cret" },
+		}),
+		bindings,
+	);
+
+// KV takes one write a second per key: a rollout writes the live config once, after the new config and the stop are
+// in D1 together. A failed write leaves D1 right, and the same request again (or the daily review) republishes.
+test("a rollout writes the live config once, and a failed write is put right by a retry", async () => {
+	for (const percent of [100, 20]) {
+		const { id, key } = await racing();
+		const kv = recordingKv();
+		const done = await rolloutWith(kv.env, id, { variant: "fast", percent, expected_version: 1 });
+		assert.equal(done.status, 200);
+		assert.equal(kv.puts.length, 1, `KV writes at ${percent}%`);
+		assert.deepEqual([(await served(key)).v, (await served(key)).experiments], [2, []]);
+	}
+
 	const { id, key } = await racing();
-	// The config publish lands, then stopping the experiment fails.
+	const down = recordingKv(true);
+	const failed = await rolloutWith(down.env, id, { variant: "fast", percent: 100, expected_version: 1 });
+	assert.equal(failed.status, 500);
+	assert.deepEqual([(await configOf(id)).version, await statusOf(id)], [2, "stopped"], "D1 has both");
+	assert.deepEqual(
+		(await served(key)).experiments.map((e) => e.id),
+		["pace"],
+		"KV still serves the test",
+	);
+	const retried = await rollout(id, { variant: "fast", percent: 100, expected_version: 2 });
+	assert.equal(retried.status, 200, retried.body.error);
+	assert.equal(retried.body.config, 2, "nothing new to publish");
+	assert.deepEqual(await served(key), { v: 2, values: { speed: 3, title: "Hi", bonus: true }, experiments: [] });
+});
+
+test("a rollout whose stop fails publishes nothing, and a retry publishes once", async () => {
+	const { id, key } = await racing();
+	// Stopping the experiment fails when D1 runs it: the new config is in the same batch, so it is rolled back too.
 	const DB = new Proxy(env.DB, {
 		get(target, name) {
 			if (name === "prepare")
-				return (sql: string) => {
-					if (sql.startsWith("UPDATE experiments")) throw new Error("D1 went away");
-					return target.prepare(sql);
-				};
+				return (sql: string) =>
+					target.prepare(
+						sql.startsWith("UPDATE experiments") ? "UPDATE experiments SET status = ?1 WHERE no_such = ?2 AND ?3" : sql,
+					);
 			const value: unknown = Reflect.get(target, name);
 			return typeof value === "function" ? value.bind(target) : value;
 		},
@@ -422,9 +477,9 @@ test("a retry after a failed stop doesn't publish twice", async () => {
 		{ ...env, DB },
 	);
 	assert.equal(failed.status, 500);
-	assert.deepEqual([(await configOf(id)).version, await statusOf(id)], [2, "running"]);
+	assert.deepEqual([(await configOf(id)).version, await statusOf(id)], [1, "running"], "neither landed");
 
-	// The same request again: the rule is there, so it only stops the experiment.
+	// The same request again publishes once and stops the experiment.
 	const retried = await rollout(id, body);
 	assert.equal(retried.status, 200, retried.body.error);
 	assert.deepEqual([retried.body.config, retried.body.experiment.status], [2, "stopped"]);
@@ -437,6 +492,26 @@ test("a retry after a failed stop doesn't publish twice", async () => {
 	assert.equal(after.rules.length, 1);
 	assert.deepEqual((await served(key)).experiments, []);
 	assert.equal((await rollout(id, body)).body.config, 2, "and again: still nothing to publish");
+});
+
+test("a rollout below 100% carries the experiment's audience; at 100% it joins the base values", async () => {
+	const ios = { match: "all", conditions: [{ attr: "platform", op: "is", values: ["ios"] }] };
+	const { id } = await racing();
+	await api(`/games/${id}/experiments`, { method: "PUT", body: { ...pace, id: "ios_pace", audience: ios } });
+	const part = await rollout(id, { variant: "fast", percent: 20, expected_version: 1 }, "ios_pace");
+	assert.equal(part.status, 200, part.body.error);
+	assert.deepEqual((await configOf(id)).rules, [
+		{ id: "exp:ios_pace", name: "Pace: fast", audience: ios, rollout: 20, values: { speed: 3, bonus: true } },
+	]);
+	assert.equal(
+		(await rollout(id, { variant: "fast", percent: 20, expected_version: 2 }, "ios_pace")).body.config,
+		2,
+		"the same rollout again publishes nothing",
+	);
+	const all = await rollout(id, { variant: "fast", percent: 100, expected_version: 2 }, "ios_pace");
+	assert.equal(all.status, 200, all.body.error);
+	const after = await configOf(id);
+	assert.deepEqual([after.values, after.rules], [{ speed: 3, title: "Hi", bonus: true }, []]);
 });
 
 test("a stale expected_version is refused with the current one", async () => {

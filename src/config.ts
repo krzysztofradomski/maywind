@@ -79,8 +79,9 @@ export async function listExperiments(db: D1Database, projectId: string): Promis
 }
 
 // What GET /v1/c resolves for each install (src/targeting.ts): current values and rules plus the running experiments
-// with their audience and traffic. The SDK picks variants itself.
-async function publishLive(db: D1Database, kv: KVNamespace, projectId: string) {
+// with their audience and traffic. The SDK picks variants itself. KV takes one write a second per key, so each change
+// writes it once, after everything it changes is in D1.
+export async function publishLive(db: D1Database, kv: KVNamespace, projectId: string) {
 	const [config, experiments] = await Promise.all([getConfig(db, projectId), listExperiments(db, projectId)]);
 	const live: LiveDoc = {
 		v: config.version,
@@ -92,6 +93,31 @@ async function publishLive(db: D1Database, kv: KVNamespace, projectId: string) {
 	};
 	await kv.put(liveConfigKey(projectId), JSON.stringify(live));
 	return live;
+}
+
+/** Writes the live config again when the copy in KV is behind D1: an older config version, or not the experiments
+ *  D1 says are running (a KV write that failed after D1 changed). `experiments` is the game's list, already read.
+ *  Returns whether it wrote. */
+export async function healLive(
+	db: D1Database,
+	kv: KVNamespace,
+	projectId: string,
+	experiments: Experiment[],
+): Promise<boolean> {
+	const live = await kv.get<Partial<LiveDoc>>(liveConfigKey(projectId), "json");
+	const latest = await db
+		.prepare("SELECT MAX(version) AS v FROM configs WHERE project_id = ?")
+		.bind(projectId)
+		.first<{ v: number | null }>();
+	const ids = (list: { id: string }[]) =>
+		list
+			.map((e) => e.id)
+			.sort()
+			.join("\n");
+	const running = ids(experiments.filter((e) => e.status === "running"));
+	if ((live?.v ?? 0) >= (latest?.v ?? 0) && ids(live?.experiments ?? []) === running) return false;
+	await publishLive(db, kv, projectId);
+	return true;
 }
 
 function checkVersion(current: number, expected: number) {
@@ -256,12 +282,18 @@ export async function saveExperiment(
 type Published = { values: Values; rules: ConfigRule[] };
 
 // The config with `variant` rolled out to `percent` of installs, or null when it already is. At 100% its values join
-// the base values (and an earlier partial rollout's rule goes); below, a rule exp:<id> carries them, for everyone the
-// percentage reaches: the test's audience isn't carried over, so the Config page shows plainly who gets them.
-function rolledOut(current: Published, e: Experiment, variant: Variant, percent: number): Published | null {
+// the base values (and an earlier partial rollout's rule goes); below, or at 100% when `asRule` says so, a rule
+// exp:<id> carries them, for the test's audience (everyone when it had none) up to the percentage.
+function rolledOut(
+	current: Published,
+	e: Experiment,
+	variant: Variant,
+	percent: number,
+	asRule: boolean,
+): Published | null {
 	const id = `exp:${e.id}`;
 	const others = current.rules.filter((r) => r.id !== id);
-	if (percent === 100) {
+	if (percent === 100 && !asRule) {
 		const values = { ...current.values, ...variant.values };
 		const same = JSON.stringify(values) === JSON.stringify(current.values) && others.length === current.rules.length;
 		return same ? null : { values, rules: others };
@@ -273,7 +305,7 @@ function rolledOut(current: Published, e: Experiment, variant: Variant, percent:
 	const had = current.rules.find((r) => r.id === id);
 	if (
 		had &&
-		had.audience === null &&
+		JSON.stringify(had.audience) === JSON.stringify(e.audience) &&
 		had.rollout === percent &&
 		JSON.stringify(had.values) === JSON.stringify(variant.values)
 	)
@@ -285,16 +317,16 @@ function rolledOut(current: Published, e: Experiment, variant: Variant, percent:
 	const rule: ConfigRule = {
 		id,
 		name: `${e.name}: ${variant.name}`.slice(0, 80),
-		audience: null,
+		audience: e.audience,
 		rollout: percent,
 		values: variant.values,
 	};
 	return { values: current.values, rules: had ? current.rules.map((r) => (r === had ? rule : r)) : [...others, rule] };
 }
 
-/** Gives a variant's values to `percent` of installs and stops its experiment. The config is published first, guarded
- *  by expectedVersion, and the experiment stopped after: if the stop fails, the same call again finds the config
- *  already rolled out, publishes nothing and only stops it. */
+/** Gives a variant's values to `percent` of installs and stops its experiment, then writes the live config once. If
+ *  that write fails, D1 already has both: the same call again publishes nothing new and writes the live config, and
+ *  the daily review (healLive) does the same. */
 export async function rolloutVariant(
 	db: D1Database,
 	kv: KVNamespace,
@@ -303,6 +335,24 @@ export async function rolloutVariant(
 	variant: unknown,
 	percent: unknown,
 	expectedVersion: unknown,
+): Promise<{ config: number; experiment: Experiment }> {
+	const done = await commitRollout(db, projectId, experimentId, variant, percent, expectedVersion);
+	await publishLive(db, kv, projectId);
+	return done;
+}
+
+/** A rollout in D1 alone: the new config version, guarded by expectedVersion, and the experiment's stop go in one
+ *  batch, so neither lands without the other. The caller writes the live config (publishLive). `asRule` keeps a 100%
+ *  rollout to the test's audience as the rule exp:<id> rather than the base values (the daily review's rollout of a
+ *  test that had an audience). */
+export async function commitRollout(
+	db: D1Database,
+	projectId: string,
+	experimentId: string,
+	variant: unknown,
+	percent: unknown,
+	expectedVersion: unknown,
+	asRule = false,
 ): Promise<{ config: number; experiment: Experiment }> {
 	const experiment = (await listExperiments(db, projectId)).find((e) => e.id === experimentId);
 	if (!experiment)
@@ -316,20 +366,32 @@ export async function rolloutVariant(
 	if (typeof expectedVersion !== "number")
 		throw new ConfigError("expected_version is the config version you read, so a rollout never overwrites a change.");
 	const current = await getConfig(db, projectId);
-	const next = rolledOut(current, experiment, chosen, percent);
-	let version = current.version;
-	if (next) {
-		checkVersion(current.version, expectedVersion);
-		const note = `Rolled out “${chosen.name}” of ${experiment.id} to ${percent}%`;
-		version = (await publishConfig(db, kv, projectId, next.values, note, current.version, next.rules)).version;
-	}
-	await db
+	const next = rolledOut(current, experiment, chosen, percent, asRule);
+	const now = Date.now();
+	const stop = db
 		.prepare(
 			"UPDATE experiments SET status = 'stopped', stopped_at = COALESCE(stopped_at, ?) WHERE project_id = ? AND id = ?",
 		)
-		.bind(Date.now(), projectId, experiment.id)
-		.run();
-	await publishLive(db, kv, projectId);
+		.bind(now, projectId, experiment.id);
+	let version = current.version;
+	if (next) {
+		checkVersion(current.version, expectedVersion);
+		const values = checkValues(next.values);
+		const rules = checkRules(next.rules);
+		version = current.version + 1;
+		const note = `Rolled out “${chosen.name}” of ${experiment.id} to ${percent}%`;
+		// No ON CONFLICT here: a version someone else published at the same moment fails the batch, stop included.
+		const insert = db
+			.prepare("INSERT INTO configs (project_id, version, json, rules, note, published_at) VALUES (?, ?, ?, ?, ?, ?)")
+			.bind(projectId, version, JSON.stringify(values), JSON.stringify(rules), note, now);
+		try {
+			await db.batch([insert, stop]);
+		} catch (error) {
+			if (/UNIQUE|constraint/i.test(String(error)))
+				throw new ConfigError("Someone else published at the same moment. Read the config again and retry.");
+			throw error;
+		}
+	} else await stop.run();
 	const stopped = (await listExperiments(db, projectId)).find((e) => e.id === experiment.id);
 	return { config: version, experiment: stopped ?? experiment };
 }
