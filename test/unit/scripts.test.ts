@@ -83,6 +83,19 @@ test("the project's own code is TypeScript: no JavaScript files, no scripts writ
 		);
 });
 
+test("deploy:site runs the whole build, whose site checks fail it, before it deploys", () => {
+	const pkg: { scripts: Record<string, string> } = JSON.parse(readFileSync("package.json", "utf8"));
+	assert.equal(pkg.scripts["deploy:site"], "pnpm run build && wrangler deploy -c wrangler.site.jsonc");
+	assert.match(pkg.scripts.build, /^node scripts\/build\.ts && /, "the build runs scripts/build.ts first");
+	const build = readFileSync("scripts/build.ts", "utf8");
+	// buildSite throws on a page that breaks the site's rules (checkPages); a broken link fails the build here.
+	assert.match(build, /const site = await buildSite\(\);\nif \(site\.broken\.length\) throw /);
+	assert.match(
+		readFileSync("scripts/site.ts", "utf8"),
+		/const problems = checkPages\(html\);\n\tif \(problems\.length\) throw /,
+	);
+});
+
 // A stand-in for pnpm that writes down how it was called, so the script runs without touching any database.
 function fakePnpm() {
 	const dir = mkdtempSync(join(tmpdir(), "maywind-scripts-"));
