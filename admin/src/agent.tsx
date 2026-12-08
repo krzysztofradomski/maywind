@@ -32,6 +32,10 @@ const SUGGESTIONS = [
 	"Why did revenue change?",
 ];
 
+// How long to wait for an answer. A slow one takes about half a minute (six rounds of Workers AI); past this the
+// request was most likely lost, and the drawer says so instead of waiting on it for good.
+const ANSWER_TIMEOUT = 120_000;
+const NO_ANSWER = "No answer after 2 minutes. Workers AI may be slow, or the request was lost: ask again.";
 // The turns the model reads (MAX_HISTORY in src/agent.ts): the request carries no more.
 const HISTORY = 8;
 
@@ -308,7 +312,11 @@ export function AgentDrawer({
 			.slice(-HISTORY);
 		let next: Item;
 		try {
-			const r = await api<Reply>(`/games/${game}/agent`, { method: "POST", body: { messages } });
+			const r = await api<Reply>(`/games/${game}/agent`, {
+				method: "POST",
+				body: { messages },
+				signal: AbortSignal.timeout(ANSWER_TIMEOUT),
+			});
 			next = {
 				role: "assistant",
 				text: r.reply,
@@ -316,7 +324,8 @@ export function AgentDrawer({
 				cards: r.proposals.map((proposal) => ({ proposal, state: "open" })),
 			};
 		} catch (e) {
-			next = { role: "error", text: e instanceof Error ? e.message : String(e) };
+			const lost = e instanceof DOMException && e.name === "TimeoutError";
+			next = { role: "error", text: lost ? NO_ANSWER : e instanceof Error ? e.message : String(e) };
 		}
 		if (mine !== round.current) return;
 		setItems((now) => [...now, next]);

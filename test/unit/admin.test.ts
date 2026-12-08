@@ -566,6 +566,16 @@ test("an answer links only to this game's pages; any other link renders as text"
 	);
 });
 
+test("a bare address of this game's page becomes a link; another game's stays text", () => {
+	const [p] = parseMarkdown("Details: #/g/demo/d/retention. Not #/g/other/overview or #/team.", "demo");
+	const inline = p.t === "p" ? p.c : [];
+	assert.deepEqual(
+		inline.flatMap((n) => (n.t === "a" ? [[n.href, flat(n.c)]] : [])),
+		[["#/g/demo/d/retention", "#/g/demo/d/retention"]],
+	);
+	assert.equal(flat(inline), "Details: #/g/demo/d/retention. Not #/g/other/overview or #/team.");
+});
+
 test("<img onerror> stays text", () => {
 	const raw = '<img src=x onerror="alert(1)"> and <script>alert(2)</script>';
 	const blocks = parseMarkdown(raw, "demo");

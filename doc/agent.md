@@ -237,6 +237,8 @@ From the eval and the code, as of 2026-12-08:
   don't work with the agent as it is. Only the default scored 9 of 10.
 - **Thinking out loud.** gemma sometimes puts its working before the answer ("The user wants…", "Final response:"),
   as it did once in the rerun. The numbers are still checked; the answer is just longer.
+- **Saying it proposed.** In the browser check a model once wrote "I've proposed a change" without calling
+  `propose_config_change`. No card shows then, and nothing can be applied: only a card is a proposal.
 - **One game at a time.** It can't read another game, and says so.
 - **Proposals are config only.** It doesn't create experiments, change alerts or edit dashboards.
 - **No memory between tabs.** The conversation lives in the browser tab.

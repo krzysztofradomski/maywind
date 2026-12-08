@@ -39,7 +39,10 @@ export const readAsShareLink = (token: string) => {
 	shareToken = token;
 };
 
-export async function api<T = unknown>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
+export async function api<T = unknown>(
+	path: string,
+	init?: { method?: string; body?: unknown; signal?: AbortSignal },
+): Promise<T> {
 	if (demo && path !== "/me") return demoApi<T>(path, init?.method);
 	const res = await fetch(`/api${path}`, {
 		method: init?.method ?? "GET",
@@ -49,6 +52,7 @@ export async function api<T = unknown>(path: string, init?: { method?: string; b
 		},
 		body: init?.body === undefined ? undefined : JSON.stringify(init.body),
 		credentials: shareToken ? "omit" : "same-origin",
+		signal: init?.signal,
 	});
 	const data = await res.json().catch(() => ({}));
 	if (!res.ok) {
