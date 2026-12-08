@@ -2198,7 +2198,7 @@ test("PUT /settings/export refuses what it can't use: a private endpoint, a bad 
 	assert.match(await refused({ endpoint: undefined }), /endpoint/);
 	assert.match(await refused({ bucket: "" }), /bucket/);
 	assert.match(await refused({ region: "" }), /region/);
-	for (const prefix of ["/raw", "a/../b", "..", "x".repeat(201), "sp ace", 5])
+	for (const prefix of ["/raw", "a/../b", "..", ".", "./raw", "a/./b", "raw/.", "a//b", "x".repeat(201), "sp ace", 5])
 		assert.match(await refused({ prefix }), /prefix/, String(prefix));
 	assert.match(await refused({ games: ["no-such-game"] }), /no-such-game/);
 	assert.match(await refused({ games: "some" }), /games/);

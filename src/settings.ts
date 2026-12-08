@@ -304,16 +304,16 @@ function checkEndpoint(value: unknown): string {
 }
 
 function checkPrefix(value: unknown): string {
-	const usage = `Send prefix as a path in the bucket, up to ${MAX_PREFIX} characters of letters, digits, . _ - and /, without a leading slash or "..", or "" for the bucket's root.`;
+	const usage = `Send prefix as a path in the bucket, up to ${MAX_PREFIX} characters of letters, digits, . _ - and /, without a leading slash, an empty part (//) or a part that is "." or "..", or "" for the bucket's root.`;
 	if (value === undefined || value === null) return "";
 	if (typeof value !== "string") throw new HttpError(400, usage);
 	const prefix = value.trim().replace(/\/+$/, "");
+	// Each part between slashes is a name: a store may resolve "." and ".." as a file system would, or keep "" as a key.
+	const parts = prefix.split("/");
 	if (
 		prefix.length > MAX_PREFIX ||
 		!PREFIX.test(prefix) ||
-		prefix.startsWith("/") ||
-		prefix.includes("..") ||
-		prefix.includes("//")
+		(prefix !== "" && parts.some((p) => p === "" || p === "." || p === ".."))
 	)
 		throw new HttpError(400, usage);
 	return prefix;
