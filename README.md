@@ -362,7 +362,7 @@ curl 'https://your-maywind.example/api/games/GAME_ID/events?from=2026-12-01&to=2
 
 ### Download
 
-The Data page downloads any range of a game's events as CSV (for a spreadsheet, with the event's `fields` as one JSON column) or NDJSON (for a warehouse). The browser pages through the API above and writes the file itself, so it works on any plan.
+The Data page downloads any range of a game's events as CSV (for a spreadsheet, with the event's `fields` as one JSON column) or NDJSON (for a warehouse). The browser pages through the API above and writes the file itself, 2,000 events a request: a size chosen to keep each request within Workers Free's 10 ms of CPU, not measured there.
 
 ### Bucket export
 

@@ -25,6 +25,9 @@ export type RawEvent = {
 export const MAX_PAGE = 10_000;
 /** The default page. */
 export const PAGE = 1000;
+/** The page the admin's download asks for: small enough that making one page's file stays near Workers Free's 10 ms of
+ *  CPU a request. Chosen for that, not measured there. */
+export const DOWNLOAD_PAGE = 2000;
 /** The longest range one paging covers: from and to at most this many days apart. */
 export const MAX_RANGE_DAYS = 92;
 

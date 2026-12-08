@@ -4,7 +4,7 @@
 // never sits whole in one reply. Cancel stops after the page in hand, and nothing is saved.
 import { useRef, useState } from "preact/hooks";
 import { EVENT_TYPES } from "../../sdk/wire.ts";
-import { MAX_PAGE, MAX_RANGE_DAYS, type RawEvent, toCsv, toNdjson } from "../../src/export-files.ts";
+import { DOWNLOAD_PAGE, MAX_RANGE_DAYS, type RawEvent, toCsv, toNdjson } from "../../src/export-files.ts";
 import { addDays, api, useApp } from "./lib.ts";
 
 type Format = "csv" | "ndjson";
@@ -86,7 +86,7 @@ export function DataPage() {
 			let after: string | null = null;
 			for (;;) {
 				const page: Page = await api<Page>(
-					`/games/${game.id}/events?from=${from}&to=${to}${only}&limit=${MAX_PAGE}${after === null ? "" : `&after=${encodeURIComponent(after)}`}`,
+					`/games/${game.id}/events?from=${from}&to=${to}${only}&limit=${DOWNLOAD_PAGE}${after === null ? "" : `&after=${encodeURIComponent(after)}`}`,
 				);
 				const text = format === "csv" ? toCsv(page.events, after === null) : toNdjson(page.events);
 				if (text) await sink.write(text);
@@ -119,7 +119,7 @@ export function DataPage() {
 					<p class="sub">
 						Every event this game has stored, as a file: CSV for a spreadsheet, NDJSON for a warehouse such as BigQuery,
 						DuckDB or ClickHouse. Days are UTC, by each event's own time; a download covers at most {MAX_RANGE_DAYS}{" "}
-						days and is fetched {MAX_PAGE.toLocaleString()} events at a time.
+						days and is fetched {DOWNLOAD_PAGE.toLocaleString()} events at a time.
 					</p>
 				</div>
 			</div>

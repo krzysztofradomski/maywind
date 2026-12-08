@@ -706,7 +706,7 @@ test("the Data page downloads a range of events as CSV, page by page, when the b
 		"a formula is neutralised",
 	);
 	assert.match(text($("[role=status]")), new RegExp(`Saved ${expected.length.toLocaleString()} events`));
-	const asked = requests.filter((r) => r.startsWith(`GET /api/games/demo/events?from=${day}&to=${day}&limit=10000`));
+	const asked = requests.filter((r) => r.startsWith(`GET /api/games/demo/events?from=${day}&to=${day}&limit=2000`));
 	assert.ok(asked.length > 1, `${asked.length} pages`);
 	assert.ok(!asked[0].includes("after="), "the first page starts at the range");
 	assert.ok(
@@ -776,7 +776,7 @@ test("the Data page writes NDJSON of the chosen types through the save picker, a
 	const expected = await eventsOf("demo", day, day, "error");
 	assert.ok(expected.length > 0);
 	assert.deepEqual(rows, expected);
-	assert.ok(lastRequest(`GET /api/games/demo/events?from=${day}&to=${day}&types=error&limit=10000`));
+	assert.ok(lastRequest(`GET /api/games/demo/events?from=${day}&to=${day}&types=error&limit=2000`));
 });
 
 // --- reports
