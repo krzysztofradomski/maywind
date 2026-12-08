@@ -8,9 +8,19 @@
 		"scripts/*.ts",
 		"admin/theme.ts", // sets the theme before first paint
 		"example/main.ts", // the SDK example page's script
+		"status/main.ts", // the public status page's script
 		"test/*/*.test.ts"
 	],
-	"project": ["src/**", "admin/src/**", "example/*.ts", "sdk/*.ts", "site/*.ts", "scripts/**", "test/**"],
+	"project": [
+		"src/**",
+		"admin/src/**",
+		"example/*.ts",
+		"status/*.ts",
+		"sdk/*.ts",
+		"site/*.ts",
+		"scripts/**",
+		"test/**"
+	],
 	// The workflow linters come from Homebrew or the pipeline, and celld (scripts/celld.ts) from its own installer,
 	// not from npm.
 	"ignoreBinaries": ["actionlint", "zizmor", "celld"],

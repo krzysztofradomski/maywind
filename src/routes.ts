@@ -143,6 +143,45 @@ export const ROUTES: Route[] = [
 		handler: settings.testEmail,
 	},
 	{
+		method: "PUT",
+		path: "/settings/status_page",
+		body: { public: "true to serve the public status page at /status/ and /status.json, false to stop." },
+		need: "manage_team",
+		summary:
+			"Make the public status page (uptime of event collection, remote config, the admin and the jobs over 90 days, and incident notes; nothing about any game) public or not. Needs access to every game.",
+		audit: "settings.status_page",
+		handler: settings.putStatusPage,
+	},
+	{
+		method: "POST",
+		path: "/status/notes",
+		body: {
+			title: "What happened, up to 120 characters.",
+			body: "Details for readers of the status page, up to 2000 characters.",
+		},
+		need: "manage_team",
+		summary:
+			"Add an incident note to the status page; it shows there until resolved. At most 100 notes. Needs access to every game.",
+		audit: "status.note_create",
+		handler: settings.createNote,
+	},
+	{
+		method: "POST",
+		path: "/status/notes/:note/resolve",
+		need: "manage_team",
+		summary: "Mark a status note resolved (it moves to the resolved notes). Needs access to every game.",
+		audit: "status.note_resolve",
+		handler: settings.resolveNote,
+	},
+	{
+		method: "DELETE",
+		path: "/status/notes/:note",
+		need: "manage_team",
+		summary: "Delete a status note. Needs access to every game.",
+		audit: "status.note_delete",
+		handler: settings.deleteNote,
+	},
+	{
 		method: "GET",
 		path: "/channels",
 		need: "manage_team",
@@ -955,6 +994,7 @@ const CREATIONS = new Set([
 	"channel.create",
 	"alert.create",
 	"report.create",
+	"status.note_create",
 ]);
 
 export async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
@@ -1016,6 +1056,7 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 			params.channel ??
 			params.alert ??
 			params.report ??
+			params.note ??
 			null;
 		// A creation has no id in its address: read it from the reply. The token or link itself is never stored.
 		if (CREATIONS.has(route.audit)) {
@@ -1023,6 +1064,7 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 				.clone()
 				.json<{ id?: unknown }>()
 				.catch(() => ({}));
+			if (typeof made.id === "number") target = String(made.id);
 			if (typeof made.id === "string") {
 				if (route.audit !== "game.create" && route.audit !== "demo.load") target = made.id;
 				else game = made.id;

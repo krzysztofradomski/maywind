@@ -126,6 +126,44 @@ test("the admin app is served with its content policy, on any path, and its file
 	assert.equal(example.headers.get("x-frame-options"), "DENY");
 });
 
+test("status: private until Settings makes it public, then its page, script and JSON are served with the heartbeat's checks", async () => {
+	// Private: the Worker answers (not the admin app's catch-all page).
+	for (const path of ["/status.json", "/status/", "/status/main.js"]) assert.equal((await get(path)).status, 404, path);
+	assert.equal((await admin("/settings/status_page", { method: "PUT", body: { public: true } })).status, 200);
+	try {
+		const ran = await admin<{ ran: { name: string; ok: boolean }[] }>("/jobs/run", {
+			method: "POST",
+			body: { job: "status" },
+		});
+		assert.deepEqual(
+			ran.body.ran.map((r) => [r.name, r.ok]),
+			[["status", true]],
+		);
+		const page = await get("/status/");
+		assert.equal(page.status, 200);
+		assert.match(await page.text(), /<script type="module" src="main\.js"><\/script>/);
+		assert.match(page.headers.get("content-security-policy") ?? "", /script-src 'self'(;|$)/);
+		assert.equal(page.headers.get("x-frame-options"), "DENY");
+		assert.match((await get("/status/main.js")).headers.get("content-type") ?? "", /javascript/);
+		const json = await get("/status.json");
+		assert.equal(json.status, 200);
+		assert.equal(json.headers.get("cache-control"), "public, max-age=60");
+		const status = await json.json<{ components: { name: string; now: string }[]; notes: unknown[] }>();
+		assert.deepEqual(
+			status.components.map((c) => [c.name, c.now]),
+			[
+				["intake", "up"],
+				["config", "up"],
+				["admin", "up"],
+				["jobs", "up"],
+			],
+		);
+	} finally {
+		await admin("/settings/status_page", { method: "PUT", body: { public: false } });
+	}
+	assert.equal((await get("/status.json")).status, 404);
+});
+
 test("the admin API turns away strangers and lets the token holder in, by header or by cookie", async () => {
 	assert.equal((await get("/api/games")).status, 401);
 	assert.equal((await get("/api/games", { headers: { authorization: "Bearer wrong" } })).status, 401);

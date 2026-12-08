@@ -108,7 +108,7 @@ for (const route of ROUTES) {
 						? canAddGames(principal)
 						: route.method !== "GET" && route.path === "/templates/:template"
 							? canEditTemplates(principal)
-							: /^\/(jobs|settings|channels|reports)\b/.test(route.path)
+							: /^\/(jobs|settings|channels|reports|status)\b/.test(route.path)
 								? canManageDeployment(principal)
 								: can(principal, need, route.path === "/demo" ? DEMO_ID : "A");
 			// Team handlers resolve these placeholder ids after the dispatcher grants access.
@@ -123,6 +123,8 @@ for (const route of ROUTES) {
 				"/games/:game/shares/:share",
 				"/templates/:template",
 				"/channels/:channel",
+				"/status/notes/:note",
+				"/status/notes/:note/resolve",
 				"/channels/:channel/test",
 				"/games/:game/alerts/:alert",
 				"/games/:game/alerts/:alert/check",

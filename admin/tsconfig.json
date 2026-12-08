@@ -13,5 +13,13 @@
 		"skipLibCheck": true,
 		"types": []
 	},
-	"include": ["src", "theme.ts", "../example", "../src/catalogue.ts", "../src/refusals.ts"]
+	"include": [
+		"src",
+		"theme.ts",
+		"../example",
+		"../status",
+		"../src/status-shape.ts",
+		"../src/catalogue.ts",
+		"../src/refusals.ts"
+	]
 }

@@ -3,7 +3,7 @@
 import { body, json } from "./api.ts";
 import { randomHex } from "./db.ts";
 import { HttpError } from "./http.ts";
-import { putSetting } from "./jobs.ts";
+import { getSetting, putSetting } from "./jobs.ts";
 import {
 	BINDING_FIX,
 	CHANNEL_KINDS,
@@ -22,6 +22,8 @@ import {
 } from "./notify.ts";
 import { canManageDeployment } from "./roles.ts";
 import type { RouteCtx } from "./routes.ts";
+import { notesQuery, STATUS_SETTING } from "./status.ts";
+import type { StatusNote } from "./status-shape.ts";
 
 type Row = Channel & {
 	created_at: number;
@@ -48,8 +50,68 @@ const testMessage = (c: RouteCtx): Message => ({
 
 export async function read(c: RouteCtx) {
 	mayManage(c);
-	// status_page: filled by the status page (a later task of phase 5).
-	return json({ email: await mailStatus(c.env, c.env.DB, c.url.hostname), status_page: null });
+	const [email, visible, notes] = await Promise.all([
+		mailStatus(c.env, c.env.DB, c.url.hostname),
+		getSetting(c.env.DB, STATUS_SETTING),
+		notesQuery(c.env.DB, Date.now()).all<StatusNote>(),
+	]);
+	// The status page: whether the setting makes it public, the hostname that always serves it (if any), and its notes.
+	return json({
+		email,
+		status_page: { public: visible === "public", host: c.env.STATUS_HOST || null, notes: notes.results },
+	});
+}
+
+export async function putStatusPage(c: RouteCtx) {
+	mayManage(c);
+	const { public: shown } = await body(c.req);
+	if (typeof shown !== "boolean") throw new HttpError(400, "Send public as true or false.");
+	await putSetting(c.env.DB, STATUS_SETTING, shown ? "public" : null);
+	return json({ public: shown });
+}
+
+/** The most notes kept: the page shows 50, and delete clears the rest. */
+const MAX_NOTES = 100;
+
+export async function createNote(c: RouteCtx) {
+	mayManage(c);
+	const b = await body(c.req);
+	const title = typeof b.title === "string" ? b.title.trim() : "";
+	const text = typeof b.body === "string" ? b.body.trim() : "";
+	if (!title || title.length > 120) throw new HttpError(400, "Send title as text, up to 120 characters.");
+	if (!text || text.length > 2000) throw new HttpError(400, "Send body as text, up to 2000 characters.");
+	// The limit is checked in the insert itself, so two at once can't both take the last place.
+	const { meta } = await c.env.DB.prepare(
+		"INSERT INTO status_notes (ts, title, body) SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM status_notes) < ?",
+	)
+		.bind(Date.now(), title, text, MAX_NOTES)
+		.run();
+	if (!meta.changes)
+		throw new HttpError(409, `A deployment keeps at most ${MAX_NOTES} status notes. Delete one to add another.`);
+	return json({ id: meta.last_row_id }, { status: 201 });
+}
+
+// The note's id from the address: whole numbers only, anything else is no note.
+function noteId(c: RouteCtx): number {
+	if (!/^\d{1,15}$/.test(c.params.note)) throw new HttpError(404, "No such note.");
+	return Number(c.params.note);
+}
+
+export async function resolveNote(c: RouteCtx) {
+	mayManage(c);
+	// Resolving twice keeps the first time.
+	const { meta } = await c.env.DB.prepare("UPDATE status_notes SET resolved_at = COALESCE(resolved_at, ?) WHERE id = ?")
+		.bind(Date.now(), noteId(c))
+		.run();
+	if (!meta.changes) throw new HttpError(404, "No such note.");
+	return json({ ok: true });
+}
+
+export async function deleteNote(c: RouteCtx) {
+	mayManage(c);
+	const { meta } = await c.env.DB.prepare("DELETE FROM status_notes WHERE id = ?").bind(noteId(c)).run();
+	if (!meta.changes) throw new HttpError(404, "No such note.");
+	return json({ ok: true });
 }
 
 export async function putEmail(c: RouteCtx) {

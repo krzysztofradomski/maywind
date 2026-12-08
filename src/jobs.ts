@@ -16,6 +16,7 @@ import { runAlerts } from "./jobs/alerts.ts";
 import { reviewExperiments } from "./jobs/experiments.ts";
 import { refreshMembers } from "./jobs/members.ts";
 import { runReports } from "./jobs/reports.ts";
+import { runStatus } from "./jobs/status.ts";
 
 const MINUTE = 60_000;
 /** D1 queries one tick may spend: 50 on Workers Free, 5 kept spare. */
@@ -120,6 +121,10 @@ function alertJob(
 /** The registry, in the order a tick goes through it from the job its rotation starts with. Each job fits a tick on
  *  its own (the test checks it): its budget, PER_JOB and the read of job_runs within TICK_BUDGET. */
 export const JOBS: Job[] = [
+	// The status heartbeat (src/jobs/status.ts): the probes' SELECT 1 (1) and job_runs write (1), then one batch of the
+	// rows (1). KV: a put and a get. First in the registry, so in a tick that doesn't start with it, it still comes
+	// before the jobs that would use up the budget; and it needs 3 + PER_JOB, little enough to fit after most of them.
+	{ name: "status", every: 5, budget: 3, run: runStatus },
 	// 1 read of the due alerts, then the worst fast alert: a threshold over 1h (2), its state written with the
 	// deliveries' records (1) and the From address (1). 3 channels each for two alerts.
 	alertJob("alerts-fast", "fast", 5, undefined, 5, 6),

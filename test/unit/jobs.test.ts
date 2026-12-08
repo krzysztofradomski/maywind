@@ -621,10 +621,11 @@ test("settings hold a value per key, and null removes it", async () => {
 	assert.equal(await getSetting(env.DB, "mail.from"), null);
 });
 
-test("the registry: the alert jobs, the segment membership refresh and the experiment review, and the reports", () => {
+test("the registry: the status heartbeat, the alert jobs, the segment membership refresh and the experiment review, and the reports", () => {
 	assert.deepEqual(
 		JOBS.map((j) => [j.name, j.every, j.at, j.budget, j.fetches ?? 0]),
 		[
+			["status", 5, undefined, 3, 0],
 			["alerts-fast", 5, undefined, 5, 6],
 			["alerts-daily", 1440, 1, 9, 12],
 			["segment-members", 1440, 2, 4, 0],
@@ -777,7 +778,7 @@ test("POST /api/jobs/run needs manage_team", async () => {
 		[unknown.status, unknown.body.error],
 		[
 			400,
-			"job is one of alerts-fast, alerts-daily, segment-members, experiment-review, reports, or leave it out to run the jobs that are due.",
+			"job is one of status, alerts-fast, alerts-daily, segment-members, experiment-review, reports, or leave it out to run the jobs that are due.",
 		],
 	);
 	assert.equal((await run(scheduler, { part: 1 })).status, 400);
@@ -791,6 +792,7 @@ test("POST /api/jobs/run needs manage_team", async () => {
 	assert.deepEqual(
 		listed.body.jobs.map((j) => [j.name, j.every, j.at, j.budget, j.fetches]),
 		[
+			["status", 5, null, 3, 0],
 			["alerts-fast", 5, null, 5, 6],
 			["alerts-daily", 1440, 1, 9, 12],
 			["segment-members", 1440, 2, 4, 0],

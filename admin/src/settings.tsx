@@ -45,7 +45,10 @@ function Outcome({ result, worked }: { result: Delivery | null; worked: string }
 	);
 }
 
-type Status = ReturnType<typeof useApi<{ email: MailStatus }>>;
+type Note = { id: number; ts: number; title: string; body: string; resolved_at: number | null };
+type StatusPageSetting = { public: boolean; host: string | null; notes: Note[] };
+type Settings = { email: MailStatus; status_page: StatusPageSetting };
+type Status = ReturnType<typeof useApi<Settings>>;
 
 function EmailCard({ status }: { status: Status }) {
 	const mail = status.data?.email ?? null;
@@ -323,8 +326,181 @@ function Later({ title, what }: { title: string; what: string }) {
 	);
 }
 
+function NoteRow({ note, reload }: { note: Note; reload: () => void }) {
+	const [confirming, setConfirming] = useState(false);
+	const change = useChange();
+	return (
+		<article class="stack channel">
+			<h3>{note.title}</h3>
+			<p class="muted">
+				{note.resolved_at === null
+					? `Open since ${new Date(note.ts).toLocaleString()}`
+					: `Resolved ${new Date(note.resolved_at).toLocaleString()}`}
+			</p>
+			<p>{note.body}</p>
+			{confirming ? (
+				<div class="row">
+					<span>Delete {note.title}?</span>
+					<button
+						class="btn danger"
+						type="button"
+						disabled={change.busy}
+						onClick={() =>
+							change.run(async () => {
+								await api(`/status/notes/${note.id}`, { method: "DELETE" });
+								reload();
+							})
+						}
+					>
+						Confirm delete
+					</button>
+					<button class="btn" type="button" disabled={change.busy} onClick={() => setConfirming(false)}>
+						Cancel
+					</button>
+				</div>
+			) : (
+				<div class="row">
+					{note.resolved_at === null && (
+						<button
+							class="btn"
+							type="button"
+							disabled={change.busy}
+							onClick={() =>
+								change.run(async () => {
+									await api(`/status/notes/${note.id}/resolve`, { method: "POST" });
+									reload();
+								})
+							}
+						>
+							Resolve
+						</button>
+					)}
+					<button class="btn" type="button" onClick={() => setConfirming(true)}>
+						Delete
+					</button>
+				</div>
+			)}
+			{change.error && (
+				<p class="err" role="alert">
+					{change.error}
+				</p>
+			)}
+		</article>
+	);
+}
+
+function StatusPageCard({ status }: { status: Status }) {
+	const page = status.data?.status_page ?? null;
+	const [title, setTitle] = useState("");
+	const [text, setText] = useState("");
+	const toggle = useChange();
+	const add = useChange();
+	// Its own hostname when STATUS_HOST is set, otherwise this deployment's /status/.
+	const address = page ? (page.host ? `https://${page.host}/status/` : `${location.origin}/status/`) : "";
+	return (
+		<section class="panel stack settings-card">
+			<h2>Status page</h2>
+			<p>
+				A public page that shows whether event collection, remote config, the admin and the background jobs are up, with
+				90 days of uptime and the incident notes below. It says nothing about any game.
+			</p>
+			{!page ? (
+				status.loading && <p role="status">Loading…</p>
+			) : (
+				<>
+					<label class="row">
+						<input
+							type="checkbox"
+							checked={page.public}
+							disabled={toggle.busy}
+							onChange={(e) => {
+								const shown = e.currentTarget.checked;
+								void toggle.run(async () => {
+									await api("/settings/status_page", { method: "PUT", body: { public: shown } });
+									status.reload();
+								});
+							}}
+						/>
+						<span>Make the status page public</span>
+					</label>
+					{toggle.error && (
+						<p class="err" role="alert">
+							{toggle.error}
+						</p>
+					)}
+					<p>
+						{page.public || page.host ? (
+							<>
+								Public at{" "}
+								<a class="mono" href={address} target="_blank" rel="noreferrer">
+									{address}
+								</a>
+							</>
+						) : (
+							<>
+								Not public. Once it is, it is at <span class="mono">{address}</span>.
+							</>
+						)}
+					</p>
+					<h3>Incident notes</h3>
+					<form
+						class="stack"
+						onSubmit={(e) => {
+							e.preventDefault();
+							void add.run(async () => {
+								await api("/status/notes", { method: "POST", body: { title: title.trim(), body: text.trim() } });
+								setTitle("");
+								setText("");
+								status.reload();
+							});
+						}}
+					>
+						<label class="field">
+							<span>Title</span>
+							<input
+								class="input"
+								required
+								maxLength={120}
+								value={title}
+								onInput={(e) => setTitle(e.currentTarget.value)}
+							/>
+						</label>
+						<label class="field">
+							<span>What happened</span>
+							<textarea
+								class="input"
+								required
+								maxLength={2000}
+								rows={3}
+								value={text}
+								onInput={(e) => setText(e.currentTarget.value)}
+							/>
+						</label>
+						<div class="row">
+							<button class="btn primary" type="submit" disabled={add.busy}>
+								Add note
+							</button>
+						</div>
+						{add.error && (
+							<p class="err" role="alert">
+								{add.error}
+							</p>
+						)}
+					</form>
+					<div class="stack channel-list">
+						{page.notes.length === 0 && <p>No notes yet.</p>}
+						{page.notes.map((n) => (
+							<NoteRow key={n.id} note={n} reload={status.reload} />
+						))}
+					</div>
+				</>
+			)}
+		</section>
+	);
+}
+
 export function SettingsPage() {
-	const status = useApi<{ email: MailStatus }>("/settings");
+	const status = useApi<Settings>("/settings");
 	return (
 		<>
 			<div class="head">
@@ -338,7 +514,7 @@ export function SettingsPage() {
 				<ChannelsCard mail={status.data?.email ?? null} />
 				<Later title="Data" what="How long events are kept, and exporting them." />
 				<Later title="AI" what="Which model answers questions about your games." />
-				<Later title="Status page" what="A public page that shows whether event collection is up." />
+				<StatusPageCard status={status} />
 			</div>
 		</>
 	);

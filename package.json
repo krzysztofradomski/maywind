@@ -66,6 +66,9 @@
 			"DEMO_HOST": {
 				"description": "Leave empty. A hostname on which the admin opens for anyone as a demo with made-up data. It reads static files, never the database."
 			},
+			"STATUS_HOST": {
+				"description": "Leave empty. A hostname on which the public status page (uptime and incident notes) is always served. Without it, Settings has a switch that makes it public."
+			},
 			"DEMO_READ_ONLY": {
 				"description": "Leave empty. Set to true if other people can reach this deployment and the demo game should not take events from outside."
 			}

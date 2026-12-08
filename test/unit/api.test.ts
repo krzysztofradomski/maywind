@@ -1781,7 +1781,7 @@ test("the verdict judges a test by its saved plan, and a stopped one says it sto
 
 type Settings = {
 	email: { binding: boolean; from: string | null; suggested: string | null; ready: boolean; fix: string | null };
-	status_page: null;
+	status_page: { public: boolean; host: string | null; notes: unknown[] };
 };
 type Listed = {
 	id: string;
@@ -1822,7 +1822,7 @@ test("GET /settings shows the mail status, and PUT /settings/email sets and clea
 	assert.equal(before.status, 200);
 	assert.equal(before.body.email.binding, false);
 	assert.match(before.body.email.fix ?? "", /"send_email"/);
-	assert.equal(before.body.status_page, null);
+	assert.deepEqual(before.body.status_page, { public: false, host: null, notes: [] });
 	emailBinding(t);
 	for (const from of ["nope", "a@b", "two@example.com, more@example.com", 5])
 		assert.equal((await api("/settings/email", { method: "PUT", body: { from } })).status, 400, String(from));

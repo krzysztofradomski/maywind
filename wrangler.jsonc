@@ -11,7 +11,7 @@
 		"directory": "./public",
 		"binding": "ASSETS",
 		"not_found_handling": "single-page-application",
-		"run_worker_first": ["/v1/*", "/api/*", "/mcp"]
+		"run_worker_first": ["/v1/*", "/api/*", "/mcp", "/status.json", "/status/*"]
 	},
 	"d1_databases": [
 		// The Deploy to Cloudflare button creates this and fills in the id. By hand: `wrangler d1 create maywind`.
@@ -43,7 +43,11 @@
 		// data. That data comes from static files made at build time (scripts/demo-data.ts): the demo never
 		// reads the database, and its address serves no game's data. Route the hostname to this Worker as well.
 		// Empty: no public demo.
-		"DEMO_HOST": ""
+		"DEMO_HOST": "",
+		// A hostname, for example "status.example.com", on which /status/ and /status.json are public whatever the
+		// Settings toggle says (the status page: uptime and incident notes, nothing about any game). Route the hostname
+		// to this Worker as well. Empty: only the toggle in Settings makes the status page public.
+		"STATUS_HOST": ""
 	},
 	"secrets": { "required": ["ADMIN_TOKEN"] },
 	// Optional: email (alerts, reports, invite links) through Cloudflare Email Service. Uncommenting this gives the

@@ -478,7 +478,7 @@ test("configure From, send a test, see it worked", async (t) => {
 	const email = () => $$("section.panel").find((s) => text($("h2", s)) === "Email");
 	await until(() => /no Email Service binding/.test(text(email())), "the missing binding");
 	assert.match(text(email()), /"send_email": \[\{ "name": "EMAIL" \}\]/);
-	for (const later of ["Data", "AI", "Status page"])
+	for (const later of ["Data", "AI"])
 		assert.ok(
 			$$("section.panel").some((s) => text($("h2", s)) === later && /later update/.test(text(s))),
 			later,
@@ -525,6 +525,30 @@ test("a channel is added with its secret shown once, tested, and deleted", async
 	await click("Confirm delete", $(".channel-list", card()));
 	await until(() => /No channels yet/.test(text(card())), "the channel gone");
 	assert.ok(lastRequest("DELETE /api/channels/"));
+});
+
+test("the status page is made public, and a note is added, resolved and deleted", async (t) => {
+	t.after(async () => {
+		await server("/api/settings/status_page", { method: "PUT", body: { public: false } });
+	});
+	await open("#/settings");
+	const card = () => $$("section.panel").find((s) => text($("h2", s)) === "Status page");
+	await until(() => card() && /Not public/.test(text(card())), "the page not public");
+	await settled();
+	await check("Make the status page public", true, card());
+	await until(() => /Public at/.test(text(card())), "the address shown");
+	assert.match(text(card()), /\/status\//);
+	assert.equal(lastRequest("PUT /api/settings/status_page"), "PUT /api/settings/status_page");
+	await type("Title", "Slow intake", card());
+	await type("What happened", "Events arrive late.", card());
+	await click("Add note", card());
+	await until(() => /Open since/.test(text($(".channel-list", card()))), "the note listed");
+	await click("Resolve", $(".channel-list", card()));
+	await until(() => /Resolved/.test(text($(".channel-list", card()))), "the note resolved");
+	await click("Delete", $(".channel-list", card()));
+	await click("Confirm delete", $(".channel-list", card()));
+	await until(() => /No notes yet/.test(text(card())), "the note gone");
+	assert.ok(lastRequest("DELETE /api/status/notes/"));
 });
 
 // --- alerts

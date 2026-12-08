@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width,initial-scale=1">
+		<meta name="color-scheme" content="light dark">
+		<title>Status</title>
+		<style>
+		:root {
+			color-scheme: light dark;
+			--bg: #f7f2e8;
+			--fg: #102743;
+			--muted: #4a5f78;
+			--line: #d9d2c2;
+			--up: #2f8f4e;
+			--part: #d99a1c;
+			--down: #c8402f;
+			--none: #cfc9bb;
+		}
+		@media (prefers-color-scheme: dark) {
+			:root {
+				--bg: #0f1b2b;
+				--fg: #e8edf4;
+				--muted: #9fb0c5;
+				--line: #263a54;
+				--up: #3fb868;
+				--part: #e0a93a;
+				--down: #e5604f;
+				--none: #34475f;
+			}
+		}
+		body {
+			max-width: 720px;
+			margin: 40px auto;
+			padding: 0 20px;
+			font:
+				16px / 1.5 system-ui,
+				sans-serif;
+			color: var(--fg);
+			background: var(--bg);
+		}
+		h1 {
+			font-size: 1.6rem;
+			margin: 0 0 4px;
+		}
+		h2 {
+			font-size: 1.1rem;
+			margin: 32px 0 8px;
+		}
+		.summary {
+			margin: 0 0 24px;
+			font-weight: 600;
+		}
+		.summary.down {
+			color: var(--down);
+		}
+		.summary.up {
+			color: var(--up);
+		}
+		.component {
+			padding: 14px 0;
+			border-top: 1px solid var(--line);
+		}
+		.head {
+			display: flex;
+			justify-content: space-between;
+			gap: 12px;
+			font-weight: 600;
+		}
+		.state {
+			font-weight: 600;
+		}
+		.state.up {
+			color: var(--up);
+		}
+		.state.down {
+			color: var(--down);
+		}
+		.bars {
+			display: grid;
+			grid-template-columns: repeat(90, 1fr);
+			gap: 2px;
+			margin: 8px 0 4px;
+		}
+		.bar {
+			height: 28px;
+			border-radius: 2px;
+			background: var(--none);
+		}
+		.bar.up {
+			background: var(--up);
+		}
+		.bar.part {
+			background: var(--part);
+		}
+		.bar.down {
+			background: var(--down);
+		}
+		.axis {
+			display: flex;
+			justify-content: space-between;
+			color: var(--muted);
+			font-size: 0.8rem;
+		}
+		.note {
+			padding: 10px 0;
+			border-top: 1px solid var(--line);
+		}
+		.note h3 {
+			font-size: 1rem;
+			margin: 0;
+		}
+		.note p {
+			margin: 4px 0 0;
+			white-space: pre-wrap;
+		}
+		.when {
+			color: var(--muted);
+			font-size: 0.85rem;
+		}
+		.muted {
+			color: var(--muted);
+		}
+		</style>
+	</head>
+	<body>
+		<main>
+			<h1>Status</h1>
+			<p id="summary" class="summary" role="status">Loading…</p>
+			<div id="components"></div>
+			<section id="open-notes" hidden>
+				<h2>Open incidents</h2>
+				<div id="open-list"></div>
+			</section>
+			<section id="resolved-notes" hidden>
+				<h2>Resolved incidents</h2>
+				<div id="resolved-list"></div>
+			</section>
+		</main>
+		<script type="module" src="main.js"></script>
+	</body>
+</html>

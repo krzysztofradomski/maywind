@@ -79,6 +79,11 @@ await script("example/main.ts", "public/example", "main.js", "es", {
 	build: { minify: false },
 });
 
+// The public status page (status/): its script is built like the example's, and loaded only from its own address.
+mkdirSync("public/status", { recursive: true });
+cpSync("status/index.html", "public/status/index.html");
+await script("status/main.ts", "public/status", "main.js", "es");
+
 // The landing page (site/) shares the wind field and the fonts with the admin.
 // A classic script, not a module, so the page also works when opened straight from disk.
 await script("site/hero.ts", "site", "hero.js", "iife");
