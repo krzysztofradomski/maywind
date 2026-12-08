@@ -60,8 +60,9 @@ const QUOTED = 200;
 const ANSWERS: readonly string[] = ["winner", "loser", "no_difference", "guardrail", "broken_split"];
 
 /** The most D1 queries evaluate spends on a rule: what the alert jobs budget for it. The test that runs every kind
- *  measures them: a metric's runner takes at most 3 (arpdau and arppu; 2 by the hour), the error groups 4 and a
- *  regression check 6. */
+ *  measures them: a metric's runner takes at most 3 (arpdau and arppu; 2 by the hour), the error groups 4, a
+ *  regression check 6 and the experiments 4 (their list, the new installs, the reporting currency with its rates, and
+ *  one batch of every running experiment's results). */
 export function evaluationQueries(rule: AlertRule): number {
 	switch (rule.kind) {
 		case "threshold":
@@ -78,7 +79,7 @@ export function evaluationQueries(rule: AlertRule): number {
 		case "regressed_error":
 			return 6;
 		case "experiment":
-			return 3;
+			return 4;
 	}
 }
 

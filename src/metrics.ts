@@ -13,6 +13,7 @@ import {
 	converter,
 	convertSql,
 	factors,
+	loadConversion,
 	loadRates,
 	reportingCurrency,
 } from "./fx.ts";
@@ -2043,11 +2044,30 @@ type Judged = {
 	id: string;
 	goal: string | null;
 	variants: { name: string; weight: number }[];
+	/** Where its revenue's conversion starts (with a reporting currency); left out, the day it stopped or today. */
+	started_at?: number | null;
 	stopped_at: number | null;
 	/** A draft has no installs yet: its rows of zeros need no query. */
 	status?: "draft" | "running" | "stopped";
 };
 type ResultRow = Record<string, number | string | null>;
+
+/** The days a judged experiment counts: from its start to the day it stopped (today, while it runs). */
+const judgedDays = (e: Judged, now: number) => {
+	const end = e.stopped_at ?? now;
+	return { from: iso(Math.min(e.started_at ?? end, end)), until: iso(end) };
+};
+
+/** The conversion the experiments' revenue needs, over the days they count: one query (loadConversion). */
+async function experimentMoney(db: D1Database, list: Judged[], now: number): Promise<Converter | null> {
+	const days = list.filter((e) => e.status !== "draft").map((e) => judgedDays(e, now));
+	if (!days.length) return null;
+	// biome-ignore lint/complexity/useMathMinMax: days are "2026-12-03" strings; Math.min would turn them into NaN
+	const from = days.map((d) => d.from).reduce((a, b) => (a < b ? a : b));
+	// biome-ignore lint/complexity/useMathMinMax: as above
+	const until = days.map((d) => d.until).reduce((a, b) => (a > b ? a : b));
+	return loadConversion(db, from, until);
+}
 
 /** One row per variant, in the experiment's order (the first is the control), counting each install from the day it
  *  was assigned to the day the test stopped (the day of `now` while it runs). A variant no install was assigned to
@@ -2058,16 +2078,33 @@ export async function experimentResults(
 	experiment: Judged,
 	now = Date.now(),
 ): Promise<ExperimentResults> {
-	const read = resultsRead(experiment, now);
+	const money = await experimentMoney(db, [experiment], now);
+	const read = resultsRead(experiment, now, money);
 	return resultsOf(experiment, read ? await projectQuery<ResultRow>(db, id, read.sql, read.values) : []);
 }
 
+// What a purchase adds to an install's revenue. With a reporting currency, each purchase converted at its currency's
+// factor for its day (convertSql's factors, looked up by day and currency: the events here are sought by install, not
+// by day), a currency without a rate adding nothing. Without one, only the game's main currency: its most frequent
+// purchase currency over the 120 days to now, the one the admin's A/B tests page labels revenue with (meta's money),
+// read through events_by_type_ts.
+const MAIN_MONEY = `main AS (SELECT currency FROM ev WHERE type = 'business' AND ts >= :money_since
+	GROUP BY currency ORDER BY COUNT(*) DESC, currency LIMIT 1)`;
+const revenueSql = (money: Converter | null) =>
+	money
+		? `SUM(CASE WHEN e.type = 'business' THEN e.value * json_extract(:fx, '$."' || e.day || '".k.' || e.currency) END)`
+		: "SUM(CASE WHEN e.type = 'business' AND e.currency = (SELECT currency FROM main) THEN e.value ELSE 0 END)";
+
 // The read behind experimentResults, or null for a draft.
-function resultsRead(experiment: Judged, now: number): { sql: string; values: Record<string, unknown> } | null {
+function resultsRead(
+	experiment: Judged,
+	now: number,
+	money: Converter | null,
+): { sql: string; values: Record<string, unknown> } | null {
 	if (experiment.status === "draft") return null;
 	const goal = experiment.goal;
 	const prefix = goal?.endsWith("*") ?? false;
-	const until = new Date(experiment.stopped_at ?? now).toISOString().slice(0, 10);
+	const { from, until } = judgedDays(experiment, now);
 	// The last day an install may have joined to count for day 1 or day 7: that day must be over. While the test runs,
 	// today isn't, so one day earlier; a stopped test counts its stop day, with events up to the stop.
 	const running = experiment.stopped_at === null ? 1 : 0;
@@ -2075,12 +2112,13 @@ function resultsRead(experiment: Judged, now: number): { sql: string; values: Re
 	// or a critical error isn't error-free, as error_free_sessions counts it.
 	return {
 		sql: `WITH a AS (SELECT install_id, variant, day FROM asg WHERE experiment = :experiment AND day <= :until),
+       ${money ? "" : `${MAIN_MONEY},`}
        per AS (
          SELECT a.variant AS arm, a.day AS joined,
            COUNT(DISTINCT e.session_id) AS sess,
            COUNT(DISTINCT CASE WHEN e.type = 'error' AND e.status IN ('error', 'critical') THEN e.session_id END) AS bad,
            MAX(e.day = date(a.day, '+1 day')) AS back1, MAX(e.day = date(a.day, '+7 day')) AS back7,
-           COALESCE(SUM(CASE WHEN e.type = 'business' THEN e.value ELSE 0 END), 0) AS rev,
+           COALESCE(${revenueSql(money)}, 0) AS rev,
            MAX(e.type = 'business') AS paid,
            MAX(e.type = 'design' AND :goal IS NOT NULL AND (CASE WHEN :goal_is_prefix THEN substr(e.name, 1, length(:goal)) = :goal ELSE e.name = :goal END)) AS hit,
            COALESCE(SUM(e.type = 'progress' AND e.status = 'complete'), 0) AS done
@@ -2099,6 +2137,7 @@ function resultsRead(experiment: Judged, now: number): { sql: string; values: Re
 			d7_by: addDays(until, -7 - running),
 			goal: goal ? (prefix ? goal.slice(0, -1) : goal) : null,
 			goal_is_prefix: prefix ? 1 : 0,
+			...(money ? { fx: factors(money, dayList(from, until)) } : { money_since: Date.parse(addDays(iso(now), -120)) }),
 		},
 	};
 }
@@ -2171,7 +2210,8 @@ export async function judgeExperiments(
 	newInstallsPerDay: number,
 	now = Date.now(),
 ): Promise<{ e: Experiment; verdict: Verdict }[]> {
-	const reads = list.map((e) => resultsRead(e, now));
+	const money = await experimentMoney(db, list, now);
+	const reads = list.map((e) => resultsRead(e, now, money));
 	const rows = await projectQueries<ResultRow>(
 		db,
 		id,

@@ -1457,7 +1457,9 @@ export function ExperimentsPage() {
 														{x.goal && <Rate c={r?.goal ?? none} vs={vs((y) => y.goal)} />}
 														<Rate c={r?.payers ?? none} vs={vs((y) => y.payers)} />
 														<td>{fmt(r?.sessions_per_install ?? 0, "number")}</td>
-														<td>{fmt(r?.revenue_per_install ?? 0, "money", game.meta.money[0])}</td>
+														<td>
+															{fmt(r?.revenue_per_install ?? 0, "money", game.meta.reporting ?? game.meta.money[0])}
+														</td>
 													</tr>
 												);
 											})}

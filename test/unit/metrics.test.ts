@@ -8,6 +8,7 @@ import { PERF_BOOT, PERF_MEMORY } from "../../sdk/wire.ts";
 import { type Dim, METRICS } from "../../src/catalogue.ts";
 import { append, type EventRow } from "../../src/db.ts";
 import { DEMO_PARTS } from "../../src/demo.ts";
+import type { ExperimentResults } from "../../src/explain.ts";
 import { ERROR_ID } from "../../src/fingerprint.ts";
 import { CURRENCY_SETTING, parseEcb, storeRates } from "../../src/fx.ts";
 import { putSetting } from "../../src/jobs.ts";
@@ -2115,6 +2116,47 @@ test("the summary's period before the first stored rate converts at the earliest
 	assert.deepEqual([s.body.current.revenue, s.body.previous.revenue], [10, 11]);
 	assert.equal(s.body.note, undefined);
 	assert.match(s.body.previous_note ?? "", /period before .*ARS/);
+});
+
+test("an experiment's revenue converts with a reporting currency, and without one counts only the main currency", async (t) => {
+	await withRates(t);
+	const g = await bought("Experiment money", [
+		// control: 1700 JPY and 12.5 USD on Friday (170 and 1.25 a euro): 10 EUR each. b: 12.5 USD.
+		["xm-c1", "2026-11-27", "JPY", 1700],
+		["xm-c1", "2026-11-27", "USD", 12.5],
+		["xm-b1", "2026-11-27", "USD", 12.5],
+	]);
+	await append(
+		env.DB,
+		g.id,
+		[],
+		[
+			{ experiment: "money", install_id: "xm-c1", variant: "control", day: "2026-11-27" },
+			{ experiment: "money", install_id: "xm-b1", variant: "b", day: "2026-11-27" },
+		],
+	);
+	const experiment = {
+		id: "money",
+		goal: null,
+		variants: [
+			{ name: "control", weight: 1 },
+			{ name: "b", weight: 1 },
+		],
+		started_at: Date.parse("2026-11-27T00:00Z"),
+		stopped_at: Date.parse("2026-11-30T12:00Z"),
+	};
+	const at = Date.parse("2026-12-01T12:00Z");
+	const money = (rows: ExperimentResults) => rows.map((r) => [r.variant, r.revenue, r.revenue_sq, r.payers.n]);
+	// No reporting currency: the game's main currency (USD, its most frequent purchase), never yen added to dollars.
+	assert.deepEqual(money(await experimentResults(env.DB, g.id, experiment, at)), [
+		["control", 12.5, 156.25, 1],
+		["b", 12.5, 156.25, 1],
+	]);
+	await putSetting(env.DB, CURRENCY_SETTING, "EUR");
+	assert.deepEqual(money(await experimentResults(env.DB, g.id, experiment, at)), [
+		["control", 20, 400, 1],
+		["b", 10, 100, 1],
+	]);
 });
 
 test("no reporting currency keeps per-currency revenue as before", async (t) => {

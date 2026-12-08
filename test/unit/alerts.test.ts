@@ -331,6 +331,18 @@ test("each kind stays within the D1 queries the alert jobs budget for it", async
 		{ kind: "experiment" },
 	] as const;
 	await api(`/games/${id}/errors/00000000000000bb`, { method: "PATCH", body: { status: "resolved" } });
+	// A running experiment, so the experiment rule judges one: its results read and the conversion of their revenue.
+	const experiment = {
+		id: "budget",
+		name: "Budget",
+		goal: null,
+		status: "running",
+		variants: [
+			{ name: "control", weight: 1, values: {} },
+			{ name: "b", weight: 1, values: { speed: 2 } },
+		],
+	};
+	assert.equal((await api(`/games/${id}/experiments`, { method: "PUT", body: experiment })).status, 200);
 	// The jobs read the reporting currency with the alerts due (src/jobs/alerts.ts): unset, or set, when revenue is
 	// converted at the ECB's rates.
 	for (const reporting of [null, "EUR"])

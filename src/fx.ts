@@ -166,6 +166,23 @@ export async function loadRates(db: D1Database, from: string, to: string): Promi
 	return results;
 }
 
+/** The converter into the reporting currency for the days from `from` to `to`, or null when none is set: the setting
+ *  and the rates read in one batch (one query), for a caller with no metric context to remember the setting in. */
+export async function loadConversion(db: D1Database, from: string, to: string): Promise<Converter | null> {
+	const [setting, rates] = await db.batch<Record<string, unknown>>([
+		db.prepare("SELECT value FROM settings WHERE key = ?").bind(CURRENCY_SETTING),
+		db.prepare(RATES_SQL).bind(JSON.stringify(ECB_CURRENCIES.filter((c) => c !== "EUR")), from, to),
+	]);
+	const target = setting.results[0]?.value;
+	if (typeof target !== "string") return null;
+	const rows = rates.results.map((r) => ({
+		currency: String(r.currency),
+		day: String(r.day),
+		per_eur: Number(r.per_eur),
+	}));
+	return converter(rows, target);
+}
+
 export type Converter = {
 	/** The reporting currency. */
 	to: string;

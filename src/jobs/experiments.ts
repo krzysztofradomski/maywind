@@ -22,9 +22,10 @@ import { notifyExperimentAlerts } from "./alerts.ts";
 type Notify = (env: Env, projectId: string, text: string) => Promise<void>;
 
 /** Rollouts and stops one run may make, and notices it may give; the rest wait for the next day's run. The review
- *  shares a tick with the other jobs (src/jobs.ts), so a run spends at most 16 D1 queries: 1 list + 1 new installs +
- *  1 batch of every experiment's results + 1 notices read, then one rollout (8; a stop is 6, and writing a live config
- *  left behind again, done only by a run that acts on nothing, 3), and one notice (4: the experiment alerts' channels,
+ *  shares a tick with the other jobs (src/jobs.ts), so a run spends at most 17 D1 queries: 1 list + 1 new installs +
+ *  1 read of the reporting currency with its rates + 1 batch of every experiment's results + 1 notices read, then one
+ *  rollout (8; a stop is 6, and writing a live config left behind again, done only by a run that acts on nothing, 3),
+ *  and one notice (4: the experiment alerts' channels,
  *  the From address, the deliveries' records, the audit entry), sent to at most 3 channels.
  *  ponytail: a second clear answer on the same day waits a day; the paid plan's 1000 queries a tick would lift it. */
 const ACTS_PER_RUN = 1;

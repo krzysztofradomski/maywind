@@ -154,13 +154,13 @@ export const JOBS: Job[] = [
 	alertJob("alerts-daily", "daily", 24 * 60, 1, 10, 12),
 	// Segment membership for config rules and experiment audiences: one read of the saved segments, one batch.
 	perGame("segment-members", 2, 2, async (env, game) => `${await refreshMembers(env, game)} memberships`),
-	// The experiment review: at worst 16 queries and a notice to 3 channels (src/jobs/experiments.ts; the test
+	// The experiment review: at worst 17 queries and a notice to 3 channels (src/jobs/experiments.ts; the test
 	// measures it).
 	{
 		...perGame(
 			"experiment-review",
 			4,
-			16,
+			17,
 			async (env, game, now) => `${await reviewExperiments(env, game, now)} actions`,
 		),
 		fetches: 3,
