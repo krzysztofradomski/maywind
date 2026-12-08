@@ -32,6 +32,7 @@ import {
 } from "../../admin/src/lib.ts";
 import { type Inline, parseMarkdown } from "../../admin/src/markdown.ts";
 import { demoCharts, OVERVIEW, PRESETS, RETENTION_DEFAULT } from "../../admin/src/presets.ts";
+import { proposalDiff } from "../../admin/src/proposal.ts";
 import { describeSchedule, EMPTY, reportBody } from "../../admin/src/report-draft.ts";
 import { METRIC } from "../../src/catalogue.ts";
 
@@ -593,4 +594,29 @@ test("bold, lists and inline code are understood; nothing else is", () => {
 	assert.deepEqual(ul.t === "ul" ? ul.items.map(flat) : [], ["level 3", "level 5"]);
 	assert.deepEqual(ol.t === "ol" ? ol.items.map(flat) : [], ["first", "second"]);
 	assert.equal(last.t === "p" ? flat(last.c) : "", "*not italic*");
+});
+
+test("a proposal's diff treats every key as its own, and never shortens a value", () => {
+	const long = "x".repeat(300);
+	const live = { version: 3, values: { coins: 100, motd: "hi" }, rules: [] };
+	const rows = proposalDiff(live, { values: { coins: 100, motd: long, constructor: 1, toString: "x" } });
+	assert.deepEqual(
+		rows.map((r) => [r.kind, r.name]),
+		[
+			["Changed", "motd"],
+			["Added", "constructor"],
+			["Added", "toString"],
+		],
+	);
+	assert.ok(rows[0].detail.includes(long), "the whole new value is shown");
+	// A key named __proto__ arrives as JSON: an own key, which is added like any other.
+	const own: Record<string, unknown> = JSON.parse('{"__proto__": 2}');
+	assert.deepEqual(
+		proposalDiff({ version: 1, values: {}, rules: [] }, { values: own }).map((r) => [r.kind, r.name]),
+		[["Added", "__proto__"]],
+	);
+	assert.deepEqual(
+		proposalDiff({ version: 1, values: { constructor: 1 }, rules: [] }, { values: {} }).map((r) => [r.kind, r.name]),
+		[["Removed", "constructor"]],
+	);
 });

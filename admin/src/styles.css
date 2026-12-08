@@ -1815,6 +1815,8 @@ table.data tr[aria-current="true"] td {
 	border-radius: 7px;
 	border-left: 3px solid var(--line-2);
 	background: var(--sunk);
+	/* Values are shown whole (admin/src/proposal.ts): long ones wrap. */
+	overflow-wrap: anywhere;
 }
 .agent .diff li.added {
 	border-left-color: var(--up);

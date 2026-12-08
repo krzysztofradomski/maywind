@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, useApi } from "./lib.ts";
 import { type Block, type Inline, parseMarkdown } from "./markdown.ts";
+import { type Live, proposalDiff, type Rule } from "./proposal.ts";
 import { Icon } from "./widgets.tsx";
 
 type Step = { tool: string; args: Record<string, unknown>; summary: string; error?: string };
@@ -17,8 +18,6 @@ type Proposal = {
 	summary: string;
 	allowed: boolean;
 };
-type Rule = { id: string; name?: string; rollout?: number; [more: string]: unknown };
-type Live = { version: number; values: Record<string, unknown>; rules: Rule[] };
 type Card = { proposal: Proposal; state: "open" | "applied" | "dismissed"; version?: number };
 type Item =
 	| { role: "user"; text: string }
@@ -110,43 +109,12 @@ const Answer = ({ text }: { text: string }) => <Blocks blocks={parseMarkdown(tex
 
 // --- a proposed change
 
-const show = (v: unknown) => {
-	const s = JSON.stringify(v) ?? "undefined";
-	return s.length > 80 ? `${s.slice(0, 79)}…` : s;
-};
-type Row = { kind: "Added" | "Changed" | "Removed"; name: string; detail: string };
-
-/** What publishing the proposal would change in the live config, key by key and rule by rule. */
-function diff(live: Live, p: Proposal): Row[] {
-	const rows: Row[] = [];
-	for (const [k, v] of Object.entries(p.values)) {
-		if (!(k in live.values)) rows.push({ kind: "Added", name: k, detail: show(v) });
-		else if (JSON.stringify(live.values[k]) !== JSON.stringify(v))
-			rows.push({ kind: "Changed", name: k, detail: `${show(live.values[k])} → ${show(v)}` });
-	}
-	for (const k of Object.keys(live.values))
-		if (!(k in p.values)) rows.push({ kind: "Removed", name: k, detail: show(live.values[k]) });
-	if (p.rules) {
-		const was = new Map(live.rules.map((r) => [r.id, r]));
-		const now = new Map(p.rules.map((r) => [r.id, r]));
-		const label = (r: Rule) => `rule “${r.name ?? r.id}”`;
-		for (const r of p.rules) {
-			const old = was.get(r.id);
-			if (!old) rows.push({ kind: "Added", name: label(r), detail: show(r) });
-			else if (JSON.stringify(old) !== JSON.stringify(r))
-				rows.push({ kind: "Changed", name: label(r), detail: `${show(old)} → ${show(r)}` });
-		}
-		for (const r of live.rules) if (!now.has(r.id)) rows.push({ kind: "Removed", name: label(r), detail: show(r) });
-	}
-	return rows;
-}
-
 function ProposalCard({ game, card, change }: { game: string; card: Card; change: (c: Card) => void }) {
 	const { proposal: p } = card;
 	const live = useApi<Live>(card.state === "open" ? `/games/${game}/config` : null);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
-	const rows = live.data ? diff(live.data, p) : null;
+	const rows = live.data ? proposalDiff(live.data, p) : null;
 	const apply = async () => {
 		setBusy(true);
 		setError("");
@@ -234,7 +202,7 @@ function Steps({ steps }: { steps: Step[] }) {
 						{s.error && <span class="flag"> · failed</span>}
 					</summary>
 					<p>
-						<code>{s.tool}</code> <code>{show(s.args)}</code>
+						<code>{s.tool}</code> <code>{JSON.stringify(s.args)}</code>
 					</p>
 					{s.error && <p class="err">{s.error}</p>}
 				</details>
