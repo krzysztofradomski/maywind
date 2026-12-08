@@ -37,6 +37,7 @@
 		"esbuild": "0.28.2",
 		"happy-dom": "^21.0.4",
 		"knip": "6.50.0",
+		"marked": "^18.4.0",
 		"oxlint": "1.96.0",
 		"oxlint-tsgolint": "7.0.2009",
 		"typescript": "^7.0.2",

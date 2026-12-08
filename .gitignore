@@ -3,8 +3,6 @@ node_modules/
 .dev.vars
 sdk/dist/
 /public/
-site/hero.js
-site/fonts/
 .DS_Store
 preview/
 test/.build/
@@ -29,3 +27,12 @@ sdk/godot/.godot/
 # C++ builds
 sdk/cpp/build/
 sdk/cpp/target/
+
+# The website: site/ is what maywind.app serves, built from content/ by scripts/site.ts (and the scripts and fonts by
+# scripts/build.ts). Only these files in it are sources.
+/site/*
+!/site/hero.ts
+!/site/site.ts
+!/site/site.css
+!/site/shots/
+!/site/.assetsignore

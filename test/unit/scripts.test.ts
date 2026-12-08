@@ -76,7 +76,9 @@ test("the project's own code is TypeScript: no JavaScript files, no scripts writ
 	for (const page of tracked.filter((f) => f.endsWith(".html")))
 		assert.doesNotMatch(
 			readFileSync(page, "utf8"),
-			/<script(?![^>]*\bsrc=)[^>]*>|\son[a-z]+\s*=/i,
+			// The one script without src a page may hold is application/ld+json: data for search engines that no
+			// browser runs (the FAQ's questions, for example).
+			/<script(?![^>]*\bsrc=)(?![^>]*\btype="application\/ld\+json")[^>]*>|\son[a-z]+\s*=/i,
 			`${page}: scripts live in .ts files, loaded with src`,
 		);
 });

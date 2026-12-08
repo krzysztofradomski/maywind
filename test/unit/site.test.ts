@@ -1,12 +1,294 @@
-// The landing page (site/): everything it links to exists, nothing loads from another origin, and its hero script
-// draws the lanes it promises.
+// The website (site/, built from content/ by scripts/site.ts): every page has what a search engine and a visitor
+// need, every internal link lands, nothing loads from another origin, and the landing page's hero script draws the
+// lanes it promises.
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { type HTMLElement as PageElement, Window } from "happy-dom";
+import { buildSite, checkLinks, navigation, type Page, readPage, render, zip } from "../../scripts/site.ts";
 
+// The build has run before the tests (pnpm test builds first); this builds the site again for its result.
+const result = await buildSite();
+const facts: Record<string, unknown> = JSON.parse(readFileSync("content/facts.json", "utf8"));
+const layout = readFileSync("content/_layout.html", "utf8");
 const html = readFileSync("site/index.html", "utf8");
+
+/** Every built page, by its address: site/docs/index.html is /docs/. */
+const built = (dir = "site", at = "/"): Map<string, string> => {
+	const out = new Map<string, string>();
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		if (entry.isDirectory()) for (const [k, v] of built(join(dir, entry.name), `${at}${entry.name}/`)) out.set(k, v);
+		else if (entry.name === "index.html") out.set(at, readFileSync(join(dir, entry.name), "utf8"));
+	}
+	return out;
+};
+const pages = built();
+const fake = (body: string, more: Partial<Page> = {}): Page => ({
+	path: "/docs/test/",
+	title: "A test page",
+	description: "A page made up for a test.",
+	section: "Getting started",
+	body,
+	...more,
+});
+const nav = navigation([fake("")]);
+/** The visible text of a page, tags dropped and spaces joined, as a reader (or a search engine) sees it. */
+const text = (h: string) =>
+	h
+		.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, " ")
+		.replace(/<[^>]+>/g, " ")
+		.replace(/&nbsp;/g, " ")
+		.replace(/&#39;|&apos;/g, "'")
+		.replace(/\s+/g, " ");
+
+test("every page has one h1, a title, a description of at most 160 characters, a canonical address and OG tags", async () => {
+	assert.ok(result.pages >= 8, `${result.pages} pages built`);
+	assert.equal(pages.size, result.pages, "every page the build counts is in site/");
+	for (const [path, h] of pages) {
+		const w = new Window({ url: `https://maywind.app${path}` });
+		w.document.write(h);
+		const d = w.document;
+		assert.equal(d.querySelectorAll("h1").length, 1, `${path}: one h1`);
+		assert.ok(d.title.trim().length > 0, `${path}: a title`);
+		const description = d.querySelector('meta[name="description"]')?.getAttribute("content") ?? "";
+		assert.ok(description.length > 20 && description.length <= 160, `${path}: description of ${description.length}`);
+		assert.equal(d.querySelector('link[rel="canonical"]')?.getAttribute("href"), `https://maywind.app${path}`, path);
+		for (const og of ["og:title", "og:description", "og:url", "og:image", "og:type"])
+			assert.ok(d.querySelector(`meta[property="${og}"]`)?.getAttribute("content"), `${path}: ${og}`);
+		assert.equal(d.documentElement.getAttribute("lang"), "en", path);
+		assert.ok(d.querySelector('meta[name="viewport"]'), `${path}: viewport`);
+		// Both themes: the stylesheet holds both palettes and the script picks one before first paint.
+		assert.ok(d.querySelector('link[rel="stylesheet"][href="/site.css"]'), `${path}: the site stylesheet`);
+		assert.ok(d.querySelector("head script[src='/site.js']:not([defer]):not([async])"), `${path}: theme set early`);
+		assert.ok(d.querySelector("button.theme-toggle"), `${path}: a theme switch`);
+		await w.happyDOM.close();
+	}
+	const css = readFileSync("site/site.css", "utf8");
+	assert.match(css, /:root\s*\{[^}]*color-scheme: light/, "a light palette");
+	assert.match(css, /:root\[data-theme="dark"\]\s*\{[^}]*color-scheme: dark/, "a dark palette");
+});
+
+test("no internal link or anchor is broken", () => {
+	assert.deepEqual(result.broken, []);
+	// And the checker would see one: a missing page, a missing heading, and a missing file.
+	const broken = checkLinks(
+		new Map([
+			["/", '<a href="/docs/">ok</a><a href="/nope/">x</a><a href="#here">ok</a><h2 id="here">Here</h2>'],
+			["/docs/", '<a href="/#there">x</a><a href="../#here">ok</a><img src="/missing.webp"><a href="/llms.txt">ok</a>'],
+			["/llms.txt", ""],
+			["/fine/", '<a href="https://example.com/nope/">ok</a><a href="mailto:x@y.z">ok</a>'],
+		]),
+	);
+	assert.deepEqual(broken, ["/ → /nope/", "/docs/ → /#there", "/docs/ → /missing.webp"]);
+});
+
+test("an unresolved or empty fact fails the build, and a known one is written in", () => {
+	assert.throws(() => render(fake("{{fact:nope}}"), layout, nav, {}), /fact:nope/);
+	assert.throws(() => render(fake("Hi {{fact:empty}}"), layout, nav, { empty: "" }), /fact:empty/);
+	assert.throws(() => render(fake("ok", { description: "{{fact:nope}}" }), layout, nav, {}), /fact:nope/);
+	assert.match(
+		render(fake("Write to {{fact:contact_general}}."), layout, nav, facts),
+		/Write to <a href="mailto:hello@maywind\.app">hello@maywind\.app<\/a>\./,
+	);
+});
+
+test("no external scripts, no cookies, no inline scripts except ld+json", () => {
+	assert.doesNotMatch(
+		readFileSync("site/site.js", "utf8"),
+		/document\.cookie|https?:\/\//,
+		"the site script sets no cookies and asks no other origin",
+	);
+	for (const [path, h] of pages) {
+		for (const [tag] of h.matchAll(/<script\b[^>]*>/g)) {
+			// ld+json is data for search engines, never run: the one script a page may carry inside it.
+			if (/type="application\/ld\+json"/.test(tag)) continue;
+			assert.match(tag, /\ssrc="\/[a-z]/, `${path}: ${tag} loads a file of this site`);
+		}
+		assert.doesNotMatch(h, /\son[a-z]+\s*=/i, `${path}: no inline event handlers`);
+		for (const [, url] of h.matchAll(/\s(?:src|srcset|poster|data)="([^"]+)"/g))
+			assert.doesNotMatch(url, /^(https?:)?\/\//, `${path}: ${url} would be fetched from another origin`);
+		for (const [tag] of h.matchAll(/<link\b[^>]*>/g))
+			if (/rel="(stylesheet|preload|icon|manifest|modulepreload|prefetch|preconnect|dns-prefetch)"/.test(tag))
+				assert.doesNotMatch(tag, /href="(https?:)?\/\//, `${path}: ${tag}`);
+	}
+});
+
+test("the landing page gets the shared header and footer", () => {
+	assert.doesNotMatch(html, /<!--#(header|footer)-->/, "both slots are filled");
+	const part = (h: string, tag: string) =>
+		h.match(new RegExp(`<${tag} class="site-${tag}"[\\s\\S]*?</${tag}>`))?.[0].replace(/ aria-current="page"/g, "");
+	for (const tag of ["header", "footer"]) {
+		const landing = part(html, tag);
+		assert.ok(landing, `the landing page has the site ${tag}`);
+		assert.equal(landing, part(pages.get("/docs/") ?? "", tag), `the same ${tag} as the docs`);
+	}
+	assert.match(html, /<section id="see">/, "and keeps its own body");
+});
+
+test("the navigation lists only pages that exist, and the status link lands on the self-hosting docs", () => {
+	const header = html.match(/<header class="site-header"[\s\S]*?<\/header>/)?.[0] ?? "";
+	const footer = html.match(/<footer class="site-footer"[\s\S]*?<\/footer>/)?.[0] ?? "";
+	for (const [, href] of `${header}${footer}`.matchAll(/href="(\/[^"#]*)/g))
+		assert.ok(pages.has(href) || existsSync(`site${href}`), `${href} is linked and exists`);
+	assert.match(header, /href="\/docs\/"/, "the docs are in the header");
+	assert.match(
+		footer,
+		/href="\/docs\/self-hosting\/#status-page"[^>]*>Status</,
+		"Status goes to the status page section",
+	);
+	// A page that isn't written yet is left out, never shown as coming soon.
+	const few = navigation([fake("", { path: "/docs/", title: "Docs" })]);
+	const out = render(fake("", { path: "/docs/" }), layout, few, facts);
+	assert.doesNotMatch(out, /href="\/pricing\/"|href="\/faq\/"/);
+	assert.match(out, /href="\/docs\/"/);
+});
+
+test("legal pages say Draft until a lawyer has reviewed them", () => {
+	const terms = fake("The terms.", { path: "/legal/terms/", section: "Legal", title: "Terms" });
+	assert.match(render(terms, layout, nav, { ...facts, legal_reviewed: false }), /class="draft"[^>]*>[\s\S]*?Draft/);
+	assert.doesNotMatch(render(terms, layout, nav, { ...facts, legal_reviewed: true }), /class="draft"/);
+	assert.doesNotMatch(render(fake("Docs."), layout, nav, facts), /class="draft"/, "other pages are not drafts");
+});
+
+test("a comparison page needs the date it was checked and its sources", () => {
+	const page = fake("Maywind and them.", { path: "/compare/them/", section: "Compare" });
+	assert.throws(() => render(page, layout, nav, facts), /checked/);
+	assert.throws(() => render({ ...page, checked: "2026-12-03" }, layout, nav, facts), /sources/);
+	const out = render({ ...page, checked: "2026-12-03", sources: ["https://example.com/pricing"] }, layout, nav, facts);
+	assert.match(out, /Checked on 2026-12-03/);
+	assert.match(out, /href="https:\/\/example\.com\/pricing"/);
+});
+
+test("no page calls Maywind open source", () => {
+	// Maywind is source-available (FSL-1.1-MIT). The words may describe someone else's project, each named here.
+	const allowed = ["celld , Deno's open-source runtime for Workers apps"];
+	for (const [path, h] of pages) {
+		let t = text(h);
+		for (const a of allowed) t = t.replaceAll(a, "");
+		assert.doesNotMatch(t, /open[\s-]source/i, `${path} says "open source"`);
+	}
+	assert.match(text(html), /celld , Deno's open-source runtime/, "the allowed sentence is still there to allow");
+});
+
+test("pages are written in Markdown with front matter; headings get anchors and tables scroll", () => {
+	const dir = mkdtempSync(join(tmpdir(), "maywind-site-"));
+	const file = join(dir, "page.md");
+	writeFileSync(
+		file,
+		"---\ntitle: Funnels\ndescription: Where players stop.\nsection: Analysis\norder: 3\nsources:\n- https://a.example\n- https://b.example\n---\n\n## Make a funnel\n\n| a | b |\n| - | - |\n| 1 | 2 |\n",
+	);
+	const page = readPage(file, dir);
+	assert.deepEqual(
+		{ ...page, body: page.body.trim() },
+		{
+			path: "/page/",
+			title: "Funnels",
+			description: "Where players stop.",
+			section: "Analysis",
+			order: 3,
+			sources: ["https://a.example", "https://b.example"],
+			body: "## Make a funnel\n\n| a | b |\n| - | - |\n| 1 | 2 |",
+		},
+	);
+	writeFileSync(file, "---\ntitle: x\ntypo: y\n---\n");
+	assert.throws(() => readPage(file, dir), /typo/, "an unknown key is a mistake");
+	const out = render(page, layout, nav, facts);
+	assert.match(out, /<h2 id="make-a-funnel">/);
+	assert.match(out, /<div class="table"><table>/);
+	assert.match(readFileSync("site/site.css", "utf8"), /\.table\s*\{[^}]*overflow-x: auto/);
+});
+
+test("an FAQ page carries its questions as FAQPage data for search engines", () => {
+	const faq = fake("## About\n\n### What is it?\n\nGame analytics </script> you run.\n\n### Is it free?\n\nYes.\n", {
+		path: "/faq/",
+		faq: true,
+	});
+	const out = render(faq, layout, nav, facts);
+	const json = out.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)?.[1] ?? "";
+	assert.doesNotMatch(json, /<\//, "the data cannot close its script element");
+	const data: { "@type": string; mainEntity: { name: string; acceptedAnswer: { text: string } }[] } = JSON.parse(json);
+	assert.equal(data["@type"], "FAQPage");
+	assert.deepEqual(
+		data.mainEntity.map((q) => [q.name, q.acceptedAnswer.text]),
+		[
+			["What is it?", "Game analytics </script> you run."],
+			["Is it free?", "Yes."],
+		],
+	);
+});
+
+test("the build can pack files into a zip, for the press kit", () => {
+	const dir = mkdtempSync(join(tmpdir(), "maywind-zip-"));
+	const file = join(dir, "kit.zip");
+	writeFileSync(
+		file,
+		zip([
+			{ name: "logo.svg", data: Buffer.from("<svg/>") },
+			{ name: "shots/overview.webp", data: readFileSync("site/shots/overview.webp") },
+		]),
+	);
+	assert.match(execFileSync("unzip", ["-t", file], { encoding: "utf8" }), /No errors detected/);
+	assert.deepEqual(execFileSync("unzip", ["-Z1", file], { encoding: "utf8" }).trim().split("\n"), [
+		"logo.svg",
+		"shots/overview.webp",
+	]);
+});
+
+test("the site script sets the theme, opens the menu, adds copy buttons and searches the docs", async () => {
+	const w = new Window({ url: "https://maywind.app/docs/" });
+	w.document.write(render(fake("```sh\nnpm i maywind\n```\n", { path: "/docs/" }), layout, nav, facts));
+	const store = new Map([["mw_theme", "dark"]]);
+	const copied: string[] = [];
+	const index = [
+		{ title: "Funnels", path: "/docs/funnels/", section: "Analysis", text: "Where players stop playing." },
+		{ title: "Retention", path: "/docs/retention/", section: "Analysis", text: "Who comes back." },
+	];
+	const globals = {
+		document: w.document,
+		localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) },
+		matchMedia: () => ({ matches: false }),
+		navigator: { clipboard: { writeText: async (s: string) => void copied.push(s) } },
+		fetch: async (url: string) => {
+			assert.equal(url, "/search-index.json");
+			return { ok: true, json: async () => index };
+		},
+	};
+	// oxlint-disable-next-line typescript/no-implied-eval -- runs the built site script as a browser would, with these globals
+	new Function(...Object.keys(globals), readFileSync("site/site.js", "utf8"))(...Object.values(globals));
+	const d = w.document;
+	assert.equal(d.documentElement.dataset.theme, "dark", "the stored theme, before first paint");
+	d.querySelector<PageElement>("button.theme-toggle")?.click();
+	assert.equal(d.documentElement.dataset.theme, "light");
+	assert.equal(store.get("mw_theme"), "light", "and remembered");
+
+	const toggle = d.querySelector<PageElement>("button.menu-toggle");
+	toggle?.click();
+	assert.equal(toggle?.getAttribute("aria-expanded"), "true", "the collapsed menu opens");
+
+	const copy = d.querySelector<PageElement>("pre button.copy");
+	assert.ok(copy, "a copy button on the code block");
+	copy.click();
+	await new Promise((r) => setTimeout(r, 0));
+	assert.deepEqual(copied, ["npm i maywind"]);
+
+	const form = d.querySelector<PageElement>("form.docs-search");
+	assert.ok(form && !form.hidden, "search shows once the script runs");
+	const input = d.querySelector<PageElement & { value: string }>("form.docs-search input");
+	assert.ok(input);
+	input.value = "players stop";
+	input.dispatchEvent(new w.Event("input"));
+	await new Promise((r) => setTimeout(r, 10));
+	assert.deepEqual(
+		[...d.querySelectorAll("form.docs-search .results a")].map((a) => a.getAttribute("href")),
+		["/docs/funnels/"],
+	);
+	await w.happyDOM.close();
+});
+
 const page = () => {
 	const w = new Window({ url: "https://maywind.app/" });
 	w.document.write(html);

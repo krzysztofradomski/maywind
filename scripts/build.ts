@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { build, type InlineConfig } from "vite";
 import { buildDemoData } from "./demo-data.ts";
+import { buildSite } from "./site.ts";
 
 const watch = process.argv.includes("--watch");
 rmSync("public", { recursive: true, force: true });
@@ -84,9 +85,10 @@ mkdirSync("public/status", { recursive: true });
 cpSync("status/index.html", "public/status/index.html");
 await script("status/main.ts", "public/status", "main.js", "es");
 
-// The landing page (site/) shares the wind field and the fonts with the admin.
-// A classic script, not a module, so the page also works when opened straight from disk.
+// The website (site/, from content/ by scripts/site.ts). The landing page shares the wind field and the fonts with
+// the admin. Classic scripts, not modules, so a page also works when opened straight from disk.
 await script("site/hero.ts", "site", "hero.js", "iife");
+await script("site/site.ts", "site", "site.js", "iife");
 mkdirSync("site/fonts", { recursive: true });
 cpSync(
 	"node_modules/@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-standard-normal.woff2",
@@ -97,3 +99,6 @@ cpSync(
 	"node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2",
 	"site/fonts/geist-mono.woff2",
 );
+const site = await buildSite();
+if (site.broken.length) throw new Error(`site: links that lead nowhere:\n${site.broken.join("\n")}`);
+console.log(`site: ${site.pages} pages`);

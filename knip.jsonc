@@ -5,6 +5,7 @@
 	"entry": [
 		"sdk/maywind.ts", // the SDK
 		"site/hero.ts", // the landing page's script
+		"site/site.ts", // the website's script: theme, menu, copy buttons, docs search
 		"scripts/*.ts",
 		"admin/theme.ts", // sets the theme before first paint
 		"example/main.ts", // the SDK example page's script

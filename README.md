@@ -563,7 +563,7 @@ The jobs: `status` (every 5 minutes), `alerts-fast` (every 5 minutes), `alerts-d
 | `admin/src/funnels.tsx`, `errors.tsx`       | The Funnels page, and the Errors page with its groups, stacks, statuses and notes                                                                                              |
 | `sdk/maywind.ts`                            | The SDK. The build inlines `sdk/wire.ts`, so what ships is one file                                                                                                            |
 | `migrations/`                               | D1 schema. `project_id` is on every per-game row and leads every index. Deployment-wide tables (`users`, `dashboard_templates`, ...) are named in `src/db.ts`                  |
-| `site/`, `wrangler.site.jsonc`              | The maywind.app landing page (`pnpm run deploy:site`)                                                                                                                          |
+| `content/`, `site/`, `scripts/site.ts`      | The maywind.app website: Markdown pages and facts in `content/`, built into `site/` with one layout and a link check (`pnpm run deploy:site`)                                  |
 | `admin/theme.ts`, `example/`                | The script that sets the admin's theme before first paint, and the SDK example page with its script                                                                            |
 | `admin/src/demo.ts`, `scripts/demo-data.ts` | The public demo: a mock adapter in the app, and the build step that makes its canned data without any Cloudflare database                                                      |
 | `scripts/celld.ts`, `scripts/celld-dev.ts`  | Running on celld: the config and deploy steps, and the local entry that applies migrations ([doc/celld.md](doc/celld.md))                                                      |
@@ -609,7 +609,7 @@ Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm r
 | `fingerprint.test.ts`                           | Error fingerprints: the same bug groups across builds, players and platforms (JavaScript, Rust and Apple stacks)                  |
 | `contract.test.ts`                              | `sdk/contract.json` is up to date, its cases are the TS SDK's answers, and every SDK's API test calls every call it should        |
 | `admin.test.ts`                                 | The admin app's helpers and built-in dashboards                                                                                   |
-| `site.test.ts`                                  | The landing page                                                                                                                  |
+| `site.test.ts`                                  | The website: tags, links and anchors, facts, drafts, sources, no third-party scripts                                              |
 | `scripts.test.ts`                               | What the build writes and what `create-project` does                                                                              |
 | `limit.test.ts`                                 | Rate limits where there is no Cloudflare binding, and the caller's address they count by                                          |
 | `celld.test.ts`, `celld-dev.test.ts`            | The config and deploy steps for celld, and the local celld entry that applies migrations                                          |

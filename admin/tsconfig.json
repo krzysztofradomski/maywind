@@ -18,6 +18,7 @@
 		"theme.ts",
 		"../example",
 		"../status",
+		"../site",
 		"../src/status-shape.ts",
 		"../src/catalogue.ts",
 		"../src/refusals.ts"
