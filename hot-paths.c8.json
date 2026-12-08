@@ -12,6 +12,7 @@
 		"src/metrics.ts",
 		"src/segments.ts",
 		"src/targeting.ts",
+		"src/resolve.ts",
 		"public/sdk/maywind.js"
 	],
 	"per-file": true,
