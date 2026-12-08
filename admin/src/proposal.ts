@@ -21,7 +21,8 @@ export function proposalDiff(live: Live, p: { values: Record<string, unknown>; r
 	if (p.rules) {
 		const was = new Map(live.rules.map((r) => [r.id, r]));
 		const now = new Map(p.rules.map((r) => [r.id, r]));
-		const label = (r: Rule) => `rule “${r.name ?? r.id}”`;
+		// The model chooses names, and two rules may share one: the id says which rule it is.
+		const label = (r: Rule) => (r.name ? `rule “${r.name}” (${r.id})` : `rule (${r.id})`);
 		for (const r of p.rules) {
 			const old = was.get(r.id);
 			if (!old) rows.push({ kind: "Added", name: label(r), detail: show(r) });

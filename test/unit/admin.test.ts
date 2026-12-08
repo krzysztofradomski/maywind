@@ -620,6 +620,26 @@ test("a proposal's diff treats every key as its own, and never shortens a value"
 	);
 });
 
+test("a rule's row names it and its id: a name alone is the model's to choose", () => {
+	const live = { version: 1, values: {}, rules: [{ id: "ios_boost", name: "iOS boost", rollout: 50 }] };
+	const rows = proposalDiff(live, {
+		values: {},
+		rules: [
+			{ id: "ios_boost", name: "iOS boost", rollout: 100 },
+			{ id: "new_one", name: "iOS boost", rollout: 5 },
+			{ id: "bare", rollout: 1 },
+		],
+	});
+	assert.deepEqual(
+		rows.map((r) => [r.kind, r.name]),
+		[
+			["Changed", "rule “iOS boost” (ios_boost)"],
+			["Added", "rule “iOS boost” (new_one)"],
+			["Added", "rule (bare)"],
+		],
+	);
+});
+
 test("a proposal that only reorders the rules shows the new order as its own row", () => {
 	const a = { id: "a", name: "Alpha", rollout: 50 };
 	const b = { id: "b", name: "Beta", rollout: 10 };
