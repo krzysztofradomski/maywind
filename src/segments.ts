@@ -63,7 +63,8 @@ const KINDS = ["attr", "first_seen", "did", "did_not", "spent", "field"] as cons
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
-const isDate = (v: unknown): v is string =>
+/** A real calendar day as YYYY-MM-DD: one that round-trips, so 2026-13-01 and 2026-02-31 are not. */
+export const isDate = (v: unknown): v is string =>
 	typeof v === "string" &&
 	/^\d{4}-\d{2}-\d{2}$/.test(v) &&
 	!Number.isNaN(Date.parse(v)) &&

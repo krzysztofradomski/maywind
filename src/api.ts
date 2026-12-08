@@ -33,6 +33,7 @@ import {
 	checkMatcher,
 	checkSegment,
 	type FunnelDef,
+	isDate,
 	MAX_COMPARED,
 	MAX_MATCHER_BYTES,
 	type SegmentDef,
@@ -43,13 +44,14 @@ import { asText } from "./validate.ts";
 export const json = (data: unknown, init?: { status?: number; headers?: Record<string, string> }) =>
 	Response.json(data, { ...init, headers: { "cache-control": "no-store", ...init?.headers } });
 
-const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const BAD_RANGE = "from and to must be YYYY-MM-DD days, from before to.";
 
 function filters(p: URLSearchParams): Filters {
 	const to = p.get("to") ?? today();
+	// Real calendar days only: 2026-13-01 can't be counted back from, and 2026-02-31 must not quietly become 3 March.
+	if (!isDate(to)) throw new HttpError(400, BAD_RANGE);
 	const from = p.get("from") ?? addDays(to, -29);
-	if (!DAY_RE.test(from) || !DAY_RE.test(to) || from > to)
-		throw new HttpError(400, "from and to must be YYYY-MM-DD days, from before to.");
+	if (!isDate(from) || from > to) throw new HttpError(400, BAD_RANGE);
 	if (Date.parse(to) - Date.parse(from) > 366 * 86400000) throw new HttpError(400, "The range can be at most a year.");
 	const platform = p.get("platform") || null;
 	if (platform && !isPlatform(platform)) throw new HttpError(400, `platform must be one of ${PLATFORMS.join(", ")}.`);

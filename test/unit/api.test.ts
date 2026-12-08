@@ -540,6 +540,31 @@ test("a saved segment narrows the metric route", async () => {
 	assert.deepEqual((await api<{ segments: Saved[] }>("/games/A/segments")).body.segments, []);
 });
 
+test("an impossible calendar day answers 400, never a 500 or a quiet move to another day", async () => {
+	const matcher = (m: object) => encodeURIComponent(JSON.stringify(m));
+	const retention = `start=${matcher({ type: "session_start" })}&back=${matcher({ type: "session_start" })}`;
+	for (const path of [
+		"/games/A/errors",
+		"/games/A/errors/0123456789abcdef",
+		`/games/A/metrics/event_retention?${retention}`,
+		"/games/A/summary",
+		"/games/A/metrics/dau",
+	])
+		for (const days of [
+			"from=2026-11-01&to=2026-13-01",
+			"from=2026-02-31&to=2026-03-05",
+			"from=2026-03-01&to=2026-02-30",
+		]) {
+			const sep = path.includes("?") ? "&" : "?";
+			const res = await api<Refusal>(`${path}${sep}${days}`);
+			assert.deepEqual(
+				[res.status, res.body.error],
+				[400, "from and to must be YYYY-MM-DD days, from before to."],
+				`${path} ${days}`,
+			);
+		}
+});
+
 test("an unknown segment id answers 404 with how to list segments", async () => {
 	for (const path of [
 		"/games/A/metrics/dau?segment=nope",
