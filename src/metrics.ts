@@ -186,6 +186,13 @@ async function fxOf(c: Ctx, from = c.f.from, to = c.f.to): Promise<Converter | n
 	return converter(await memoized(c, `fx\n${from}\n${to}`, () => loadRates(c.db, from, to)), target);
 }
 
+/** The currency a purchase money metric's figures are in: the reporting currency, every currency converted into it, or
+ *  without one the currency narrowed to (event) or the period's main one, as it is. */
+export async function moneyIn(c: Ctx): Promise<{ currency: string; converted: boolean }> {
+	const reporting = await reportingOf(c);
+	return reporting ? { currency: reporting, converted: true } : { currency: await mainCurrency(c), converted: false };
+}
+
 /** The currency a money metric is narrowed to (event, like "USD"), or null for all of them. */
 const picked = (c: Ctx) => (c.event && /^[A-Z]{3}$/.test(c.event) ? c.event : null);
 

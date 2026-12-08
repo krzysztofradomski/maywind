@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { can, type Principal, type Role, userSession } from "../../src/auth.ts";
+import { CURRENCY_SETTING } from "../../src/fx.ts";
+import { putSetting } from "../../src/jobs.ts";
 import type { Summary } from "../../src/metrics.ts";
 import { canAddGames } from "../../src/roles.ts";
 import {
@@ -148,6 +150,28 @@ test("an agent and the admin get the same numbers for the same question", async 
 	).body;
 	assert.deepEqual(viaMcp.series, viaApi.series);
 	assert.equal(viaMcp.metric.id, "revenue");
+});
+
+test("get_metric says which currency money is in, and whether it was converted", async (t) => {
+	type Money = { currency?: string | null; converted?: boolean; total: number };
+	const days = { game: "demo", days: 14 };
+	const own = (await call<Money>("get_metric", { ...days, metric: "revenue" })).structuredContent;
+	const report = (await call<{ currency: string }>("get_game_report", days)).structuredContent;
+	assert.deepEqual([own.currency, own.converted], [report.currency, false], "the game's main currency, as it is");
+	const picked = (await call<Money>("get_metric", { ...days, metric: "arppu", event: "EUR" })).structuredContent;
+	assert.deepEqual([picked.currency, picked.converted], ["EUR", false]);
+	const dau = (await call<Money>("get_metric", { ...days, metric: "dau" })).structuredContent;
+	assert.ok(!("currency" in dau) && !("converted" in dau), "a count has no currency");
+
+	await putSetting(env.DB, CURRENCY_SETTING, "GBP");
+	t.after(() => putSetting(env.DB, CURRENCY_SETTING, null));
+	const converted = (await call<Money>("get_metric", { ...days, metric: "revenue" })).structuredContent;
+	assert.deepEqual([converted.currency, converted.converted], ["GBP", true]);
+	type Described = { name: string; inputSchema: { properties: Record<string, { description?: string }> } };
+	const { tools } = (await mcp<{ tools: Described[] }>("tools/list", {})).body.result;
+	const event = tools.find((x) => x.name === "get_metric")?.inputSchema.properties.event.description ?? "";
+	assert.match(event, /reporting currency/);
+	assert.match(event, /currency and converted/);
 });
 
 test("mcp errors tell the agent what to do next", async () => {

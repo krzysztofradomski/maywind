@@ -19,6 +19,7 @@ import {
 	judgeExperiment,
 	MetricError,
 	meta,
+	moneyIn,
 	newInstallsPerDay,
 	runMetric,
 	type SeriesResult,
@@ -180,7 +181,10 @@ const TOOLS = [
 				event: {
 					type: "string",
 					description:
-						'For custom-event metrics: the event name, or a prefix ending in "*". For currency metrics: the currency.',
+						'For custom-event metrics: the event name, or a prefix ending in "*". ' +
+						'For revenue and spend metrics: a currency code like "USD", to count only purchases in it; omitted, the game\'s main currency, ' +
+						"or with a reporting currency set every currency converted into it. The reply's currency and converted say which. " +
+						'For in-game currency metrics (resource_earned, resource_spent): the in-game currency\'s name, like "gold".',
 				},
 				segment: {
 					type: "string",
@@ -650,10 +654,15 @@ async function callTool(env: Env, name: string, args: Json, origin: string, prin
 							: "This game has sent no custom events."),
 				);
 			}
+			// Purchase money says its currency and whether every currency was converted into it; ad revenue is summed as
+			// the ad network sent it, with no currency.
+			const money =
+				def.unit !== "money" ? {} : id === "ad_revenue" ? { currency: null, converted: false } : await moneyIn(c);
 			return {
 				game,
 				metric: { id, title: def.title, unit: def.unit, definition: def.about },
 				...shown(c),
+				...money,
 				breakdown: c.dim,
 				event,
 				segment: segment && { id: segment.id, name: segment.name },
