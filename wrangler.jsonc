@@ -35,6 +35,10 @@
 		// Requests carrying a share link (a public dashboard's reads), per address.
 		{ "name": "SHARE_LIMITER", "namespace_id": "1003", "simple": { "limit": 300, "period": 60 } }
 	],
+	// Workers AI, for the admin's agent (the chat that answers questions about a game). Optional at run time: without
+	// it (on celld, or a deployment that removes this) the admin hides the chat and says how to turn it on. It runs on
+	// this account's Workers AI neurons.
+	"ai": { "binding": "AI" },
 	"vars": {
 		// Address put into the SDK snippet. Leave empty to use the address the admin is opened on.
 		"INGEST_URL": "",
@@ -49,7 +53,11 @@
 		// A hostname, for example "status.example.com", on which /status/ and /status.json are public whatever the
 		// Settings toggle says (the status page: uptime and incident notes, nothing about any game). Route the hostname
 		// to this Worker as well. Empty: only the toggle in Settings makes the status page public.
-		"STATUS_HOST": ""
+		"STATUS_HOST": "",
+		// The Workers AI model the agent runs on: a text generation model with function calling from the catalogue
+		// (developers.cloudflare.com/workers-ai/models/). Provisional: the agent eval (Phase 7, Task 6) sets the
+		// default to the cheapest model that passes it.
+		"AI_MODEL": "@cf/google/gemma-4-26b-a4b-it"
 	},
 	"secrets": { "required": ["ADMIN_TOKEN"] },
 	// Optional: email (alerts, reports, invite links) through Cloudflare Email Service. Uncommenting this gives the
@@ -99,7 +107,14 @@
 				{ "name": "SHARE_LIMITER", "namespace_id": "1003", "simple": { "limit": 300, "period": 60 } }
 			],
 			// "STATUS_HOST": "status.maywind.app" goes in these vars together with the status route above (see there).
-			"vars": { "INGEST_URL": "https://in.maywind.app", "DEMO_READ_ONLY": "true", "DEMO_HOST": "demo.maywind.app" },
+			"vars": {
+				"INGEST_URL": "https://in.maywind.app",
+				"DEMO_READ_ONLY": "true",
+				"DEMO_HOST": "demo.maywind.app",
+				"AI_MODEL": "@cf/google/gemma-4-26b-a4b-it"
+			},
+			// Bindings aren't inherited: Workers AI for the agent, as above.
+			"ai": { "binding": "AI" },
 			"secrets": { "required": ["ADMIN_TOKEN"] },
 			// Bindings aren't inherited: uncomment this too for email on the hosted deployment (see send_email above).
 			// "send_email": [{ "name": "EMAIL" }],

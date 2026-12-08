@@ -3,23 +3,21 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { after, afterEach, before, beforeEach, type TestContext, test } from "node:test";
-import { getPlatformProxy } from "wrangler";
 import type { Options } from "../../sdk/maywind.ts";
 import { isPlatform, SDK_ID } from "../../sdk/wire.ts";
-import { type Created, handle } from "../worker.ts";
+import { type Created, handle, localBindings, type Platform } from "../worker.ts";
 
 type Sdk = typeof import("../../sdk/maywind.ts");
 const ENDPOINT = "https://mw.test";
 const realFetch = globalThis.fetch,
 	realSetInterval = globalThis.setInterval,
 	realWarn = console.warn;
-let proxy: Awaited<ReturnType<typeof getPlatformProxy<Env>>>,
+let proxy: Platform,
 	env: Env,
 	n = 0;
 
 before(async () => {
-	proxy = await getPlatformProxy<Env>({ configPath: "wrangler.jsonc", persist: false });
-	env = { ...proxy.env, ADMIN_TOKEN: "s3cret", INGEST_URL: "" };
+	({ proxy, env } = await localBindings());
 	const sql = readdirSync("migrations")
 		.sort()
 		.map((f) => readFileSync(`migrations/${f}`, "utf8"))

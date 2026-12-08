@@ -8,7 +8,9 @@ import { getPlatformProxy } from "wrangler";
 import { DEMO_PARTS } from "../src/demo.ts";
 import worker from "../src/index.ts";
 
-export let proxy: Awaited<ReturnType<typeof getPlatformProxy<Env>>>;
+// The local stand-in for Cloudflare's runtime that holds the bindings: dispose of it after the tests.
+export type Platform = Awaited<ReturnType<typeof getPlatformProxy<Env>>>;
+export let proxy: Platform;
 export let env: Env;
 export const now = Date.now();
 export const today = new Date(now).toISOString().slice(0, 10);
@@ -139,14 +141,24 @@ export async function mcp<T = unknown>(
 export const call = async <S = Record<string, unknown>>(name: string, args: Record<string, unknown>) =>
 	(await mcp<ToolResult<S>>("tools/call", { name, arguments: args })).body.result;
 
+// The bindings from wrangler.jsonc, local and in memory, with the test token. Workers AI only runs on Cloudflare, so
+// its binding would need a Cloudflare login: tests run without it, as a deployment without the binding does, and a
+// test that needs the agent puts a fake env.AI in place.
+export async function localBindings(token = "s3cret") {
+	const local = await getPlatformProxy<Env>({ configPath: "wrangler.jsonc", persist: false, remoteBindings: false });
+	const bindings: Env = { ...local.env, ADMIN_TOKEN: token, INGEST_URL: "" };
+	// With remote bindings off the proxy still hands out an AI stub that can't run anything: drop it.
+	Reflect.deleteProperty(bindings, "AI");
+	return { proxy: local, env: bindings };
+}
+
 // Boots the Worker's bindings with two games, A (key pk_a) and B (key pk_b).
 //   seed: A gets one completed level from install-0001, which is in variant "fast" of the experiment speed_test;
 //         B gets an error "only-in-B" and a custom event "b-secret". Tests use these to prove one game never sees another's rows.
 //   demo: the demo game "Paper Kites" is loaded as well (its first and last parts: enough for every metric).
 export function useWorker({ seed = false, demo = false } = {}) {
 	before(async () => {
-		proxy = await getPlatformProxy<Env>({ configPath: "wrangler.jsonc", persist: false });
-		env = { ...proxy.env, ADMIN_TOKEN: "s3cret", INGEST_URL: "" };
+		({ proxy, env } = await localBindings());
 		const sql = readdirSync("migrations")
 			.sort()
 			.map((f) => readFileSync(`migrations/${f}`, "utf8"))

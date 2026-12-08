@@ -15,7 +15,6 @@ import {
 } from "happy-dom";
 import type { ComponentChild } from "preact";
 import { build } from "vite";
-import { getPlatformProxy } from "wrangler";
 import { type App, addDays, type Dashboard, fmt, type Game, type GameListItem } from "../../admin/src/lib.ts";
 import { MAX_EVENTS, MAX_EXPERIMENTS, STATUS } from "../../sdk/wire.ts";
 import { METRIC, type Unit } from "../../src/catalogue.ts";
@@ -27,7 +26,7 @@ import type { RawEvent } from "../../src/export.ts";
 import type { HistogramResult, Insight, SeriesResult, Summary } from "../../src/metrics.ts";
 import { EVENTS_RATE, MAX_AGE_MS, MAX_SKEW_MS, NAME_MAX, REFUSAL_REASONS } from "../../src/refusals.ts";
 import type { Audience, ConfigRule } from "../../src/resolve.ts";
-import { type Created, handle, now, type Served, today } from "../worker.ts";
+import { type Created, handle, localBindings, now, type Platform, type Served, today } from "../worker.ts";
 
 // What the tests read from the Worker's replies.
 type Games = { games: GameListItem[] };
@@ -38,7 +37,7 @@ type Tests = {
 };
 
 const OUT = "test/.build";
-let proxy: Awaited<ReturnType<typeof getPlatformProxy<Env>>>,
+let proxy: Platform,
 	env: Env,
 	win: Window,
 	opened = false,
@@ -55,8 +54,7 @@ let proxy: Awaited<ReturnType<typeof getPlatformProxy<Env>>>,
 // --- the Worker, with the demo game loaded
 
 before(async () => {
-	proxy = await getPlatformProxy<Env>({ configPath: "wrangler.jsonc", persist: false });
-	env = { ...proxy.env, ADMIN_TOKEN: "s3cret", INGEST_URL: "" };
+	({ proxy, env } = await localBindings());
 	const sql = readdirSync("migrations")
 		.sort()
 		.map((f) => readFileSync(`migrations/${f}`, "utf8"))

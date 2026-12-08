@@ -4,11 +4,10 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
-import { getPlatformProxy } from "wrangler";
-import { handle, now, type Rpc, today } from "../worker.ts";
+import { handle, localBindings, now, type Platform, type Rpc, today } from "../worker.ts";
 
 const TOKEN = "s3cret";
-let proxy: Awaited<ReturnType<typeof getPlatformProxy<Env>>>;
+let proxy: Platform;
 let env: Env;
 
 async function apply(files: string[]) {
@@ -24,8 +23,7 @@ async function apply(files: string[]) {
 }
 
 before(async () => {
-	proxy = await getPlatformProxy<Env>({ configPath: "wrangler.jsonc", persist: false });
-	env = { ...proxy.env, ADMIN_TOKEN: TOKEN, INGEST_URL: "" };
+	({ proxy, env } = await localBindings(TOKEN));
 	const migrations = readdirSync("migrations").sort();
 	// The last migration before accounts.
 	const before0004 = migrations.filter((f) => f < "0004");

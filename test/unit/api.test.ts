@@ -364,7 +364,7 @@ test("a user signs in with email and password and gets their own role", async ()
 		games: ["A"],
 		ingest_url: "http://x",
 		demo_id: "demo",
-		features: { email: false },
+		features: { email: false, ai: false },
 	});
 	const auth = { token: null, headers: { cookie: cookie.split(";")[0] } };
 	const games = await api<{ games: { id: string }[] }>("/games", auth);
@@ -1882,6 +1882,16 @@ test("GET /settings shows the mail status, and PUT /settings/email sets and clea
 	const cleared = await api<Settings["email"]>("/settings/email", { method: "PUT", body: { from: null } });
 	assert.deepEqual([cleared.body.from, cleared.body.ready], [null, false]);
 	assert.equal((await api<{ features: { email: boolean } }>("/me")).body.features.email, false);
+});
+
+// Workers AI is optional: the tests run without it (test/worker.ts), and a deployment can have it or not.
+test("features.ai follows the binding", async (t) => {
+	const ai = async () => (await api<{ features: { ai: boolean } }>("/me")).body.features.ai;
+	assert.equal(env.AI, undefined, "the test harness starts without Workers AI");
+	assert.equal(await ai(), false);
+	Object.assign(env, { AI: { run: async () => ({ response: "" }) } });
+	t.after(() => Reflect.deleteProperty(env, "AI"));
+	assert.equal(await ai(), true);
 });
 
 test("POST /settings/email/test sends to the given address and says it worked; without To the admin token is asked for one", async (t) => {

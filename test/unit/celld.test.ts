@@ -47,6 +47,17 @@ test("celld gets wrangler.jsonc without the keys it refuses, and nothing else ch
 	assert.equal(out.main, "src/index.ts");
 });
 
+// celld 0.6.3 has no Workers AI (docs/cloudflare-compat.md: "Workers AI | No"), so the agent's binding stays behind
+// and the admin shows how to get the agent, as on any deployment without it. AI_MODEL is a plain var and goes along.
+test("Workers AI stays behind on celld", () => {
+	assert.deepEqual(rawConfig.ai, { binding: "AI" });
+	assert.deepEqual(rawConfig.env?.hosted?.ai, { binding: "AI" }, "and the hosted deployment has it too");
+	const out = celldConfig(rawConfig);
+	assert.ok(!("ai" in out));
+	assert.ok(rawConfig.vars?.AI_MODEL);
+	assert.deepEqual(out.vars, rawConfig.vars);
+});
+
 // celld 0.6.3 takes triggers (a `celld deploy --dry-run` with the cron passes), so the 5-minute tick goes with it.
 test("the job runner's cron trigger goes to celld as it is", () => {
 	const cron = { crons: ["*/5 * * * *"] };

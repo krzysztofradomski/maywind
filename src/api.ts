@@ -314,7 +314,12 @@ export async function me(c: RouteCtx): Promise<Response> {
 		ingest_url: c.env.INGEST_URL || c.url.origin,
 		demo_id: DEMO_ID,
 		// email: mail can go out (the Email Service binding and a From address), so invite links are emailed too.
-		features: { email: (await mailStatus(c.env, c.env.DB, c.url.hostname)).ready },
+		// ai: the Workers AI binding is there, so the admin offers the agent. The generated Env says it always is, but a
+		// deployment can drop it from wrangler.jsonc, and celld has none.
+		features: {
+			email: (await mailStatus(c.env, c.env.DB, c.url.hostname)).ready,
+			ai: Reflect.get(c.env, "AI") !== undefined,
+		},
 	});
 }
 

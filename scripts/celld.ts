@@ -10,8 +10,9 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { experimental_readRawConfig, type Unstable_RawConfig } from "wrangler";
 
 // Keys celld refuses. The rate limits fall back to src/limit.ts and the token goes in vars; the hosted env and
-// observability are Cloudflare's. Any other key celld doesn't know stops its deploy loudly, so this is no allowlist.
-const UNSUPPORTED = ["ratelimits", "secrets", "env", "observability", "routes", "workers_dev", "preview_urls"];
+// observability are Cloudflare's; celld has no Workers AI, so the admin hides the agent and says how to get it. Any
+// other key celld doesn't know stops its deploy loudly, so this is no allowlist.
+const UNSUPPORTED = ["ratelimits", "secrets", "env", "observability", "routes", "workers_dev", "preview_urls", "ai"];
 
 export function celldConfig(
 	raw: Unstable_RawConfig,

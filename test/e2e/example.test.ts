@@ -6,13 +6,11 @@ import { resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { type HTMLElement as PageElement, Window } from "happy-dom";
-import { getPlatformProxy } from "wrangler";
-import { handle } from "../worker.ts";
+import { handle, localBindings, type Platform } from "../worker.ts";
 
-let proxy: Awaited<ReturnType<typeof getPlatformProxy<Env>>>, env: Env;
+let proxy: Platform, env: Env;
 before(async () => {
-	proxy = await getPlatformProxy<Env>({ configPath: "wrangler.jsonc", persist: false });
-	env = { ...proxy.env, ADMIN_TOKEN: "s3cret", INGEST_URL: "" };
+	({ proxy, env } = await localBindings());
 	const sql = readdirSync("migrations")
 		.sort()
 		.map((f) => readFileSync(`migrations/${f}`, "utf8"))

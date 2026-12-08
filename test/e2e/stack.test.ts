@@ -53,6 +53,8 @@ before(async () => {
 			"exec",
 			"wrangler",
 			"dev",
+			// Remote bindings off: Workers AI would need a Cloudflare login, and the stack runs without it.
+			"--local",
 			"--port",
 			String(port),
 			"--inspector-port",
@@ -156,6 +158,9 @@ test("status: private until Settings makes it public, then its page, script and 
 				["config", "up"],
 				["admin", "up"],
 				["jobs", "up"],
+				// wrangler.jsonc has the Workers AI binding, and the heartbeat reports a binding by its presence (it
+				// never runs the model), so it shows even under `wrangler dev --local`.
+				["ai", "up"],
 			],
 		);
 	} finally {

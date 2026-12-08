@@ -77,6 +77,12 @@
 			},
 			"EXPORT_S3_SECRET": {
 				"description": "Optional. The secret of that access key. Kept as a Worker secret: never stored in the database or shown."
+			},
+			"AI": {
+				"description": "Workers AI, for the admin's agent: a chat that answers questions about your games from their numbers and proposes config changes you apply. It uses this account's Workers AI neurons (a free daily allowance, then paid)."
+			},
+			"AI_MODEL": {
+				"description": "The Workers AI model the agent runs on. Keep the default, or pick another text generation model with function calling from the Workers AI catalogue."
 			}
 		}
 	},
