@@ -180,8 +180,9 @@ free allocation covers about 78 answers a day. Beyond that Workers Paid charges 
 
 ### Can I use Claude, ChatGPT or Cursor?
 
-Yes, through the MCP server at `/mcp`, with an API token. Any MCP client that speaks Streamable HTTP can connect. See
-[AI agent and MCP](/product/ai/).
+Claude and Cursor, yes: through the MCP server at `/mcp`, with an API token. Any MCP client that speaks Streamable HTTP
+and lets you set a request header can connect. ChatGPT can't connect directly today: it offers OAuth or no
+authentication, and Maywind's MCP server takes a bearer token. See [the MCP setup](/docs/ai/mcp/#chatgpt).
 
 ## Platforms and SDKs
 

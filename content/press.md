@@ -29,7 +29,7 @@ screenshots of the admin.
 | Price      | Free to self-host, with every feature. The customer pays Cloudflare for what they use. Hosted plans: {{fact:hosted_plans}}                          |
 | SDKs       | TypeScript (web, itch.io, Capacitor, Electron, Tauri), Rust, Swift, Godot, C and C++                                                                |
 | Metrics    | 67 on nine dashboards                                                                                                                               |
-| AI         | An agent in the admin on Workers AI, and an MCP server for Claude, ChatGPT, Cursor and other clients                                                |
+| AI         | An agent in the admin on Workers AI, and an MCP server for Claude, Cursor and other clients                                                         |
 | Privacy    | No IP addresses or user agents stored. Installs are random ids, not people                                                                          |
 | Source     | [{{fact:repository}}]({{fact:repository}})                                                                                                          |
 | Website    | [maywind.app](https://maywind.app)                                                                                                                  |

@@ -1,7 +1,7 @@
 ---
 
 title: AI agent and MCP
-description: Ask where players quit in plain words, in the admin or from Claude, ChatGPT or Cursor. It runs on your own Workers AI and proposes changes without making them.
+description: Ask where players quit in plain words, in the admin or from Claude or Cursor. It runs on your own Workers AI and proposes changes without making them.
 section: Product
 order: 3
 ---
@@ -33,7 +33,9 @@ The MCP server lives at `/mcp`, behind an API token. It has eight tools, one per
 claude mcp add --transport http maywind https://your-maywind.example/mcp --header "Authorization: Bearer mw_…"
 ```
 
-Any MCP client that speaks Streamable HTTP can connect. Your own client does publish a config change when you tell it
+Any MCP client that speaks Streamable HTTP and lets you set a request header can connect, Claude and Cursor among them.
+ChatGPT can't connect directly today: it offers OAuth or no authentication, and Maywind takes a bearer token (see
+[the MCP setup](/docs/ai/mcp/#chatgpt)). Your own client does publish a config change when you tell it
 to, so give its token only the role you want it to have.
 
 ## What it costs
