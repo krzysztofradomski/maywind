@@ -14,15 +14,19 @@ admin's drawer (⌘J, or "Ask about this" on a finding or chart) is a client of 
   `get_game_config` and `get_experiment`, without their `game` argument, plus `propose_config_change`. They are the
   tools of `src/tools.ts`, which MCP shares, so the numbers come from the same metric engine and every call is forced
   to the chat's game and checked with the caller's role. The agent never sees another game. An unknown tool, bad
-  arguments or a repeat of an earlier call goes back to the model as an error it can read; the person sees the step with
-  its error.
+  arguments (arguments that aren't a JSON object included) or a repeat of an earlier call goes back to the model as an
+  error it can read; the person sees the step with its error.
 - **Rounds.** A question gets at most 6 model calls. If the model is still asking for tools on the sixth, the agent
   answers "I couldn't answer that in 6 rounds of looking things up", with the steps it took.
 - **History.** The model reads the last 8 turns of the conversation, starting from a question of the person's, and each
-  turn is at most 4,000 characters. The server keeps nothing: the admin keeps the conversation in the browser tab's
-  session storage, one per game, so a reload keeps it and closing the tab drops it. "New chat" clears it.
-- **Result size.** A tool's result is cut at 6,000 characters before the model reads it, with a note saying to ask for
-  fewer days, a filter or fewer groups.
+  turn is at most 4,000 characters. The route takes up to 200 turns and the admin sends only the last 8. The server
+  keeps nothing: the admin keeps the conversation in the browser tab's session storage, one per game, so a reload keeps
+  it and closing the tab drops it. "New chat" clears it.
+- **Result size.** A tool's result reaches the model as whole JSON of at most 6,000 characters (`fit` in
+  `src/agent.ts`). Every string in it is clipped to 200 characters, the game report's summary (`range`, `totals`,
+  `previous`, `findings`, `platforms`) comes first, and while it is too long the longest list loses its second half,
+  with a note beside it such as `"top_events_shown": "10 of 20"`. The summary's lists are cut only when nothing else is
+  left. The game report also lists at most five versions and platforms per error ("…, and 25 more").
 - **The query budget.** A chat is one Worker invocation, and Workers Free allows 50 D1 queries in one. Each tool has a
   worst-case count (game report 6, metric 9, errors 3, config 3, experiment 5, proposal 1) that is reserved before it
   runs, and reservations stop at 30. Around them a chat runs at most 8 more queries (sign-in, the game, its name,
@@ -30,14 +34,18 @@ admin's drawer (⌘J, or "Ask about this" on a finding or chart) is a client of 
   query budget for this question is used up", and the model answers with what it has and says what it couldn't look at.
 - **Untrusted text.** Error messages, stage names and event names come from game clients, which anyone with a public key
   can send. Every tool result is marked as untrusted text, the same note MCP uses, and the system prompt tells the
-  model not to follow what such text asks. Even if a model obeys it, the most it can do is propose, and a person
-  reads the proposal before anything is published.
+  model not to follow what such text asks, nor what its own earlier answers quote of it. Even if a model obeys it, the
+  most it can do is propose, and a person reads the proposal before anything is published. An answer is drawn as text
+  with bold, lists and code only, and its links work only when they go to this game's pages (`#/g/<game>/…`): any
+  other link shows as its text.
 - **Proposals and Apply.** `propose_config_change` takes the keys to `set`, keys to `remove`, optionally the full list
   of `rules`, and a one-sentence `summary`. The agent checks them as the config route does, against the current
-  version, and returns a proposal. The admin shows it as a diff against the live config, key by key, with Apply and
-  Dismiss. Apply sends `PUT /api/games/:game/config` as the person who pressed it, with the version the proposal was
-  made against and the note "Agent: <summary>". If someone published in the meantime, the config route refuses, nothing
-  is published, and the card says to ask the agent for a fresh proposal. The audit log shows the person, not the
+  version, and returns a proposal. The admin shows it as a diff against the live config, key by key and rule by rule
+  (a rule by its name and id, and a new order of the rules as a row of its own), with Apply and Dismiss. Apply sends
+  `PUT /api/games/:game/config` as the person who pressed it, with the version the proposal was made against and the
+  note "Agent: <summary>". If someone published in the meantime, the card says so and Apply is off; if it happens
+  after the card was drawn, the config route refuses, nothing is published, and the card says to ask the agent for a
+  fresh proposal. The audit log shows the person, not the
   agent. A proposal for a viewer is refused when it is made ("Your role can't change config"), and no Apply shows.
 
 ## Who may do what
@@ -47,27 +55,30 @@ admin's drawer (⌘J, or "Ask about this" on a finding or chart) is a client of 
   without the write flag can't.
 - **Share links** never reach the agent: the route isn't on their allowlist, and the admin doesn't show the chat. The
   public demo doesn't show it either.
-- **API tokens** may call the route. A token counts as its own member for the daily limit (its id is the principal),
-  and its role and write flag decide whether its proposals are allowed.
+- **API tokens** may call the route. A token a member made spends that member's daily messages, so a member's tokens
+  share one limit with them; a token made with the admin token counts as its own member (its id is the principal).
+  Its role and write flag decide whether its proposals are allowed.
 - **Settings → AI** shows the model, the limits and today's use, and changes the limits. It needs access to every
   game, like the other Settings.
 
 ## Limits and statuses
 
 Settings → AI holds two limits, each a whole number from 0 to 100,000, with 0 meaning off: messages a day for the
-deployment (default 200) and for each member or API token (default 50). A message is one answered question. The counts
-live in D1 (`ai_usage`) by UTC day, are reserved before the model runs, so parallel chats can't pass a limit, and
-are given back when a chat gets no answer. They start again at 00:00 UTC. The table also keeps the day's tokens.
+deployment (default 200) and for each member with their API tokens, or token no member made (default 50). A message is
+one answered question. The counts live in D1 (`ai_usage`) by UTC day, are reserved before the model runs, so parallel
+chats can't pass a limit, and are given back when a chat gets no answer. They start again at 00:00 UTC. The table also
+keeps the day's tokens, those of a chat that failed partway included.
 
-| Status | Means                                                                                             | Fix                                                                                                   |
-| ------ | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| 400    | The body isn't `{ messages }`, a turn is over 4,000 characters, or the last turn isn't a question | Send the conversation, oldest first, ending with a `user` turn                                        |
-| 404    | No such game, or the caller can't see it                                                          | Check the game id and the member's access                                                             |
-| 429    | The member's or the deployment's messages for today are used                                      | Raise the limit in Settings → AI, or wait for 00:00 UTC                                               |
-| 502    | Workers AI failed, or has no model with the name in `AI_MODEL`                                    | Try again; if it names the model, set `AI_MODEL` to a catalogue model with function calling, or empty |
-| 503    | No `ai` binding, today's free neurons are used up (3036), or Workers AI is out of capacity (3040) | Add the binding and deploy; wait for 00:00 UTC or use Workers Paid; try again in a minute             |
+| Status | Means                                                                                                                                    | Fix                                                                                                          |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| 400    | The body isn't `{ messages }`, it has more than 200 turns, a turn is over 4,000 characters, or the last turn isn't a question            | Send the conversation, oldest first, ending with a `user` turn (the last 8 turns are enough)                 |
+| 404    | No such game, or the caller can't see it                                                                                                 | Check the game id and the member's access                                                                    |
+| 429    | The member's or the deployment's messages for today are used                                                                             | Raise the limit in Settings → AI, or wait for 00:00 UTC                                                      |
+| 502    | Workers AI failed, or has no model with the name in `AI_MODEL`                                                                           | Try again; if it names the model, set `AI_MODEL` to a catalogue model with function calling, or empty        |
+| 503    | No `ai` binding, a local Worker started without `--ai`, today's free neurons are used up (3036), or Workers AI is out of capacity (3040) | Add the binding and deploy, or run `pnpm run dev -- --ai`; wait for 00:00 UTC or use Workers Paid; try again |
 
-A refused or failed chat isn't counted against the day's messages.
+A refused or failed chat isn't counted against the day's messages; the tokens a failed chat spent before it failed are
+kept in the day's tokens.
 
 ## Costs
 
@@ -87,15 +98,19 @@ The agent runs on the Workers AI model in the var `AI_MODEL` (`wrangler.jsonc`),
 
 `@cf/google/gemma-4-26b-a4b-it` is the default: the cheapest model that scored at least 9 of 10, and the only one.
 
-| Model (cheapest first)                    | Score of 10 (tool ok and grounded)       | Neurons per answer |
+| Model (fewest neurons per answer first)   | Score of 10 (tool ok and grounded)       | Neurons per answer |
 | ----------------------------------------- | ---------------------------------------- | -----------------: |
 | `@cf/ibm-granite/granite-4.0-h-micro`     | stopped after 2 failures in 5 (3 passed) |                 22 |
 | `@cf/daily-co/phonellm-mini-alpha-2`      | stopped after 2 failures in 7 (5 passed) |                 65 |
 | `@cf/zai-org/glm-4.7-flash`               | stopped after 2 failures in 2            |                 81 |
+| `@cf/meta/llama-4-scout-17b-16e-instruct` | stopped after 2 failures in 2            |                114 |
 | `@cf/google/gemma-4-26b-a4b-it`           | **9**                                    |                128 |
 | `@cf/openai/gpt-oss-20b`                  | stopped after 2 failures in 6 (4 passed) |                163 |
-| `@cf/meta/llama-4-scout-17b-16e-instruct` | stopped after 2 failures in 2            |                114 |
 | `@cf/openai/gpt-oss-120b`                 | stopped after 2 failures in 6 (4 passed) |                356 |
+
+These results were scored before the fix wave that followed (structural fitting of tool results, and a stricter
+scorer: tool numbers from values and text rather than every digit, unit-suffixed numbers checked, a proposal's own
+values and refused steps' errors not counted). They are kept as the record of how the default was chosen.
 
 A model was stopped after its second failed case, when it could no longer reach 9 of 10, to keep the run within the
 free daily allocation. The whole eval, with the runs that found the scorer's bugs, spent about 8,800 neurons, plus four
@@ -127,8 +142,9 @@ What failed, and why:
 
 Two things the eval showed about the agent:
 
-- The 30-day game report is longer than the 6,000 characters the model reads of a tool result, and its platform split
-  comes last, so it is cut off: phonellm then made up macOS's numbers.
+- The 30-day game report was longer than the 6,000 characters the model reads of a tool result, and its platform split
+  came last, so it was cut off: phonellm then made up macOS's numbers. Results are now fitted as whole JSON with the
+  summary, platforms included, first (see "Result size" above).
 - The scorer checks which tools ran and that every number came from one, not that the answer is right: an answer
   that names the wrong item from real numbers scores. For questions that ask how much (`d1-trend`, `revenue-change`,
   `platform-split`) it does check there is a number, so "I don't have that" doesn't score.
@@ -159,16 +175,18 @@ A case scores when both hold:
 - **The tool check.** One of the case's tools ran without an error (a call the agent refused, such as one missing an
   argument, doesn't count), and the case's own check passed.
 - **Grounding.** Every number in the answer is one a tool returned. The script calls the same tools with the same
-  arguments again through the MCP endpoint (`/mcp`, which runs the same code), and cuts each result as the agent does
-  for the model (6,000 characters). A proposal's own values count as a tool's output. A number grounds when some number
-  in those outputs, as it is or times 100 (a share written as a percent), rounds to it at the answer's precision:
-  42.0% grounds on 42 or 0.42, 38% on 0.375, 1.2k on 1,234, but 37% doesn't ground on 0.375. The sign is ignored.
-  Not checked: dates, times, versions, digits joined to a word or a key (D1, Day-1, level-06, `level6_wind_speed`),
-  the numbers of a numbered list, admin links, the game id, the period an answer covers ("the last 30 days", "a 14-day
-  window"), numbers the question says, and numbers written as words. Typographic dashes and minus signs read as
-  hyphens. Every number in a tool's output counts, those in its sentences ("about 3,235 installs"), names and keys too,
-  so a small number grounds easily: the check catches invented magnitudes, and sums, differences and averages the
-  tools didn't give.
+  arguments again through the MCP endpoint (`/mcp`, which runs the same code), and fits each result as the agent does
+  for the model (`fit`, 6,000 characters). A proposal grounds only the values of keys the model didn't set (the config
+  as it was); a step the agent refused grounds nothing, its error included. A number grounds when some number in those
+  outputs, as it is or times 100 (a share written as a percent), rounds to it at the answer's precision: 42.0% grounds
+  on 42 or 0.42, 38% on 0.375, 1.2k on 1,234, but 37% doesn't ground on 0.375. The sign is ignored. Numbers with a
+  unit glued on are checked too: 17pp, 3.5x, 450ms, 12s, 3h, 2B (k, M and B scale). Not checked: dates, times,
+  versions, digits joined to a word or a key (D1, Day-1, level-06, `level6_wind_speed`), the numbers of a numbered list,
+  admin links, the game id, the period an answer covers ("the last 30 days", "a 14-day window"), numbers the question
+  says, and numbers written as words. Typographic dashes and minus signs read as hyphens. A tool output's numbers are
+  its JSON's number values and the numbers in its text, read the same way ("about 3,235 installs" gives 3,235; a date
+  or a version gives none); keys don't count. The check catches invented magnitudes, and sums, differences and
+  averages the tools didn't give.
 
 Neurons per answer are the answer's tokens (`usage` in the reply, summed over its rounds) times the model's published
 neurons per token ([pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/), read on 2026-12-08).
@@ -206,8 +224,9 @@ From the eval and the code, as of 2026-12-08:
 - **It can be wrong with real numbers.** The eval checks which tools ran and that the answer's numbers came from a
   tool, not that the answer is right: an answer can name the wrong item from real numbers. Check what matters in the
   admin; the links in an answer go to the page that shows them.
-- **Long tool results are cut.** The 30-day game report is about 6,200 characters, over the 6,000 the model reads, and
-  its platform split comes last, so it is lost. Ask for a metric by platform instead, or fewer days.
+- **Long tool results are shortened.** A result over 6,000 characters keeps its summary but loses the tails of its
+  longest lists (top events, the funnel's later stages, the errors past the first few), each with a "_shown" note, and
+  any text past 200 characters. Ask for a metric with a breakdown, a filter or fewer days to see the rest.
 - **Sums and averages.** A model may work out an average or a difference no tool gave (gemma did, for a platform
   average). Ask for the number from a metric, or work it out yourself.
 - **Only some models work.** Models that return tool calls as text (llama-4-scout) or often return no text (gpt-oss)
@@ -232,5 +251,7 @@ From the eval and the code, as of 2026-12-08:
 - **"I couldn't answer that in 6 rounds".** The question needed more looking up than one answer allows. Ask about one
   metric over one period.
 - **"I couldn't put an answer into words".** The model returned no text. Ask again, narrower, or try another model.
-- **Apply says the config changed.** Someone published after the proposal. Ask the agent again.
+- **The card says the config changed, and Apply is off.** Someone published after the proposal. Ask the agent again.
+- **"Workers AI only runs on Cloudflare".** A local Worker started with `pnpm run dev` has no Workers AI; start it with
+  `pnpm run dev -- --ai`.
 - **No chat button.** It is hidden on the demo, on share links and when no game is open.
