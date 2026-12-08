@@ -80,8 +80,10 @@ estimates that at 1,000, 10,000 and 100,000 daily installs.
 
 ### Can I run it on Cloudflare's free plan?
 
-For a small game, yes. At about 470 daily installs the Free plan's daily limit on D1 writes is reached. See
-[pricing](/pricing/) for the numbers and how they were measured.
+For a small game, yes. D1 reads run out first: each 30-day Overview load reads about 16,500 rows for each daily install,
+so the Free plan's 5 million rows a day last for one load a day up to about 300 daily installs, or ten loads a day up to
+about 30. Writes run out later, at about 470. See [pricing](/pricing/#what-cloudflare-charges) for the arithmetic and
+how the numbers were measured.
 
 ### Is there a startup discount?
 

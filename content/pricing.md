@@ -49,9 +49,20 @@ charts over 7 days instead of 30, chart reads fall to about a quarter. Shorter r
 too, and the daily bucket export lets you do heavy analysis in your own warehouse instead.
 
 **On the Free plan** Workers allows 100,000 requests, D1 allows 5 M rows read and 100,000 rows written, and KV allows
-100,000 reads and 1,000 writes, each a day. At about 210 rows written per daily install, writes run out at about 470
-daily installs. A game below that, with a few charts a day, can stay on Free. Past a limit, Cloudflare refuses further
-queries until the next day.
+100,000 reads and 1,000 writes, each a day. **Reads run out first**, because each chart reads the events in its window
+again:
+
+- A daily install sends about 19 events a day, so a 30-day window holds about 19 × 30 = 570 events for each daily
+  install.
+- The Overview's summary reads about 29 rows for each event in a 30-day window: 29 × 570 ≈ 16,500 rows for each daily
+  install, every time the Overview is opened.
+- 5 M rows a day ÷ 16,500 ≈ 300. So one 30-day Overview load a day uses all of Free's reads at about **300 daily
+  installs**, and the 10 loads a day assumed below at about **30**. With the 50 chart loads as well (about 2 rows for each
+  event, so 50 × 2 × 570 = 57,000 more rows per daily install) it is about **20**.
+
+Writes would run out later, at about 470 daily installs (about 210 rows written per daily install: 100,000 ÷ 210 ≈ 470).
+Reading 7-day charts instead of 30-day ones, and opening them less often, moves the read limit up. Past a limit,
+Cloudflare refuses further queries until the next day.
 
 Not included: Workers CPU time (30 M ms a month are included and each further million costs $0.02; Maywind's use was not
 measured), storage (about 350 bytes per event with its indexes; the first 5 GB are included, then $0.75 per GB a
@@ -129,8 +140,11 @@ bill, shown above.
 
 ### Can I reach the Free plan's limits?
 
-Yes. Writes are the first to run out, at about 470 daily installs. Maywind's background jobs are built to fit the Free
-plan's per-request limits, and the [self-hosting docs](/docs/self-hosting/) say where it stops fitting.
+Yes, and reads run out first. Each 30-day Overview load reads about 16,500 rows for each daily install, so Free's 5 M
+reads a day last for one load a day up to about 300 daily installs, or ten loads a day up to about 30. Writes run out
+later, at about 470 daily installs. The [arithmetic is above](#what-cloudflare-charges). Maywind's background jobs are
+built to fit the Free plan's per-request limits, and the [self-hosting docs](/docs/self-hosting/) say where it stops
+fitting.
 
 ### Is there a startup programme or discount?
 
