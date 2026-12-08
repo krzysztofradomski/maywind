@@ -186,6 +186,15 @@ const gets = (e: LiveExperiment, ask: ConfigAsk, members: Set<string>) =>
 		inAudience(e.audience, ask, members) &&
 		inRollout(ask.install, `${e.id}:traffic`, e.traffic));
 
+/** The saved segments a live rule or running experiment names, each once: the ones the daily refresh writes members
+ *  for, and when there are none GET /v1/c reads no membership. */
+export function segmentsOf(live: LiveDoc): string[] {
+	const named = new Set<string>();
+	for (const { audience } of [...live.rules, ...live.experiments])
+		for (const c of audience?.conditions ?? []) if ("segment" in c) named.add(c.segment);
+	return [...named];
+}
+
 /** Whether any answer depends on who asks: then an answer for an install is private to it. */
 export const targeted = (live: LiveDoc): boolean => live.rules.length > 0 || !live.experiments.every(forEveryone);
 

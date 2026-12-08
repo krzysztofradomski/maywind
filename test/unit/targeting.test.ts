@@ -14,6 +14,7 @@ import {
 	type LiveDoc,
 	readLive,
 	resolve,
+	segmentsOf,
 	targeted,
 	versionCmp,
 } from "../../src/targeting.ts";
@@ -170,6 +171,21 @@ test("a document written before rules existed reads as no rules, no audience and
 	assert.equal(targeted(doc({ rules: [rule()] })), true);
 	assert.equal(targeted(doc({ experiments: [{ id: "e", variants: two, audience: null, traffic: 50 }] })), true);
 	assert.equal(targeted(doc({ experiments: [{ id: "e", variants: two, audience: aud(), traffic: 100 }] })), true);
+});
+
+test("segmentsOf lists the saved segments a live rule or running experiment names, once each", () => {
+	const payers: Condition = { segment: "payers" };
+	const whales: Condition = { segment: "whales" };
+	const ios: Condition = { attr: "platform", op: "is", values: ["ios"] };
+	assert.deepEqual(segmentsOf(doc({ rules: [rule({ audience: aud(ios) }), rule()] })), []);
+	const live = doc({
+		rules: [rule({ audience: { match: "any", conditions: [ios, payers] } }), rule({ audience: aud(payers) })],
+		experiments: [
+			{ id: "e", variants: two, audience: aud(whales, ios), traffic: 100 },
+			{ id: "f", variants: two, audience: null, traffic: 100 },
+		],
+	});
+	assert.deepEqual(segmentsOf(live), ["payers", "whales"]);
 });
 
 test("checkRules keeps what a rule needs and refuses the rest with a message that says what to fix", () => {

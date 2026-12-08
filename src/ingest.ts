@@ -21,11 +21,11 @@ import {
 	redact,
 } from "../sdk/wire.ts";
 import { liveConfig } from "./config.ts";
-import { append, recordHealth } from "./db.ts";
+import { append, projectQuery, recordHealth } from "./db.ts";
 import { DEMO_ID } from "./demo.ts";
 import { fingerprint } from "./fingerprint.ts";
 import { allowed, EVENTS } from "./limit.ts";
-import { readLive, resolve, targeted } from "./targeting.ts";
+import { type LiveDoc, readLive, resolve, segmentsOf, targeted } from "./targeting.ts";
 import { ID, VERSION, validate } from "./validate.ts";
 
 // Reads at most `limit` bytes so an oversized or endless body can't exhaust memory.
@@ -229,6 +229,20 @@ export function configAsk(url: URL, req: Request): ConfigAsk {
 	};
 }
 
+// The saved segments the asking install is in, as of the last daily refresh (src/jobs/members.ts). Read only when an
+// answer can depend on them: a live rule or experiment names a segment and the install said who it is. Then it is one
+// read of the install's own rows, by the key's leading columns.
+async function membership(env: Env, projectId: string, live: LiveDoc, ask: ConfigAsk): Promise<Set<string>> {
+	if (ask.install === null || !segmentsOf(live).length) return new Set();
+	const rows = await projectQuery<{ segment: string }>(
+		env.DB,
+		projectId,
+		"SELECT segment FROM mem WHERE install_id = :i",
+		{ i: ask.install },
+	);
+	return new Set(rows.map((r) => r.segment));
+}
+
 async function config(req: Request, url: URL, env: Env): Promise<Response> {
 	const key = url.searchParams.get("k") ?? "";
 	if (!key || key.length > 64) return reply(400, "pass your project key as ?k=");
@@ -236,8 +250,7 @@ async function config(req: Request, url: URL, env: Env): Promise<Response> {
 	if (projectId instanceof Response) return projectId;
 	const ask = configAsk(url, req);
 	const live = readLive(await liveConfig(env.KEYS, projectId));
-	// Segment membership is read in phase 4 Task 2; until then a segment condition matches nobody.
-	const answer = resolve(live, ask, new Set());
+	const answer = resolve(live, ask, await membership(env, projectId, live, ask));
 	// A shared cache may keep an answer only when it is everyone's: no rules or audiences, or an SDK that doesn't say
 	// who it is.
 	const perInstall = ask.install !== null && targeted(live);

@@ -11,7 +11,21 @@ import {
 	MAX_MESSAGE,
 } from "../../sdk/wire.ts";
 import { configAsk, limitedNoted, shouldNoteLimited } from "../../src/ingest.ts";
-import { api, batch, type Created, count, env, handle, now, oneRow, post, send, today, useWorker } from "../worker.ts";
+import {
+	api,
+	batch,
+	type Created,
+	count,
+	countingStatements,
+	env,
+	handle,
+	now,
+	oneRow,
+	post,
+	send,
+	today,
+	useWorker,
+} from "../worker.ts";
 
 useWorker({ seed: false });
 
@@ -416,6 +430,38 @@ test("GET /v1/c with i,p resolves and is private; with k only it is public and u
 		assert.deepEqual(res.body, { v: 1, values: { speed: 1, title: "Hi" }, experiments: [] }, old);
 	}
 	assert.equal((await env.KEYS.get(`cfg:${id}`))?.includes("ios_speed"), true, "the rules stay in the live document");
+});
+
+test("no segment rules means no D1 read on /v1/c", async () => {
+	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Segment reads" } })).body;
+	const ios = { match: "all", conditions: [{ attr: "platform", op: "is", values: ["ios"] }] };
+	const payers = { match: "all", conditions: [{ segment: "payers" }] };
+	const publish = async (audience: unknown) =>
+		assert.equal(
+			(
+				await api(`/games/${id}/config`, {
+					method: "PUT",
+					body: { values: { price: 2 }, rules: [{ id: "r", audience, rollout: 100, values: { price: 1 } }] },
+				})
+			).status,
+			200,
+		);
+	// The statements one GET /v1/c prepares on D1.
+	const reads = async (q: string) => {
+		const watched = countingStatements();
+		const res = await handle(new Request(`http://x/v1/c?k=${key}${q}`), watched.env);
+		assert.equal(res.status, 200);
+		return watched.sql;
+	};
+
+	await publish(ios);
+	assert.deepEqual(await reads("&i=install-seg1&p=ios"), [], "rules without a segment read no membership");
+	await publish(payers);
+	assert.deepEqual(await reads(""), [], "an old SDK isn't targeted, so its membership isn't read");
+	assert.deepEqual(await reads("&i=bad%20id&p=ios"), [], "nor is an install id the batch rules refuse");
+	const one = await reads("&i=install-seg1&p=ios");
+	assert.equal(one.length, 1, "a segment rule and an install id: one read");
+	assert.match(one[0], /SELECT segment FROM mem WHERE install_id = \?2$/);
 });
 
 test("a live document written before rules existed is served as it was, to every install, publicly", async () => {

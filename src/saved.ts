@@ -4,6 +4,7 @@
 // check.
 
 import { NAME } from "../sdk/wire.ts";
+import { forgetMembers } from "./db.ts";
 import { checkFunnel, checkSegment, type FunnelDef, type SegmentDef } from "./segments.ts";
 import { asText } from "./validate.ts";
 
@@ -63,6 +64,9 @@ export async function putSaved<K extends SavedKind>(
 	return saved;
 }
 
+/** Deletes one definition. A segment's daily membership goes with it, in the same transaction, so a config rule or
+ *  experiment that still names it matches nobody from now on, not from the next refresh. */
 export async function deleteSaved(db: D1Database, kind: SavedKind, projectId: string, id: string) {
-	await db.prepare(`DELETE FROM ${TABLE[kind]} WHERE project_id = ? AND id = ?`).bind(projectId, id).run();
+	const del = db.prepare(`DELETE FROM ${TABLE[kind]} WHERE project_id = ? AND id = ?`).bind(projectId, id);
+	await db.batch(kind === "segment" ? [del, forgetMembers(db, projectId, id)] : [del]);
 }

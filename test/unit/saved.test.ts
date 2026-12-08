@@ -78,3 +78,24 @@ test("a funnel is stored per game as its checked copy, apart from segments", asy
 	await deleteSaved(env.DB, "funnel", "A", "shop");
 	assert.deepEqual(await listSaved(env.DB, "funnel", "A"), []);
 });
+
+test("deleting a segment removes its daily membership in that game only", async () => {
+	await putSaved(env.DB, "segment", "A", "gone", "Going", WINDOWS);
+	const add = (game: string, segment: string) =>
+		env.DB.prepare("INSERT INTO segment_members (project_id, segment, install_id) VALUES (?, ?, 'install-0001')")
+			.bind(game, segment)
+			.run();
+	await add("A", "gone");
+	await add("A", "kept");
+	await add("B", "gone");
+	const left = async () =>
+		(
+			await env.DB.prepare("SELECT project_id || ':' || segment AS m FROM segment_members ORDER BY m").all<{
+				m: string;
+			}>()
+		).results.map((r) => r.m);
+	await deleteSaved(env.DB, "funnel", "A", "gone");
+	assert.deepEqual(await left(), ["A:gone", "A:kept", "B:gone"], "a funnel of the same id isn't the segment");
+	await deleteSaved(env.DB, "segment", "A", "gone");
+	assert.deepEqual(await left(), ["A:kept", "B:gone"]);
+});

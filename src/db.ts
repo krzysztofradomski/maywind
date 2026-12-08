@@ -43,12 +43,8 @@ const FORBIDDEN = new RegExp(
 	"i",
 );
 
-export async function projectQuery<T = Record<string, unknown>>(
-	db: D1Database,
-	projectId: string,
-	sql: string,
-	values: Record<string, unknown> = {},
-): Promise<T[]> {
+// A query over one project's views: the guard, then its :names numbered as slots after ?1 (the project).
+function scoped(projectId: string, sql: string, values: Record<string, unknown>) {
 	if (!projectId) throw new Error("projectQuery: projectId is required");
 	if (FORBIDDEN.test(sql))
 		throw new Error("projectQuery: use the ev, inst, asg, project, health and mem views, not tables");
@@ -57,16 +53,57 @@ export async function projectQuery<T = Record<string, unknown>>(
 	// String literals and -- comments are matched first and passed through, so a colon inside them stays text.
 	const body = sql.trim().replace(/'(?:[^']|'')*'|--[^\n]*|:([a-z_][a-z0-9_]*)/gi, (text, name?: string) => {
 		if (name === undefined) return text;
-		if (!(name in values)) throw new Error(`projectQuery: no value for :${name}`);
+		if (!Object.hasOwn(values, name)) throw new Error(`projectQuery: no value for :${name}`);
 		if (!names.includes(name)) names.push(name);
 		return `?${names.indexOf(name) + 2}`; // ?1 is the project
 	});
+	return { body, binds: [projectId, ...names.map((n) => values[n] ?? null)] };
+}
+
+export async function projectQuery<T = Record<string, unknown>>(
+	db: D1Database,
+	projectId: string,
+	sql: string,
+	values: Record<string, unknown> = {},
+): Promise<T[]> {
+	const { body, binds } = scoped(projectId, sql, values);
 	const full = /^with\s/i.test(body) ? `WITH ${SCOPE}, ${body.slice(5)}` : `WITH ${SCOPE} ${body}`;
 	const { results } = await db
 		.prepare(full)
-		.bind(projectId, ...names.map((n) => values[n] ?? null))
+		.bind(...binds)
 		.all<T>();
 	return results;
+}
+
+// --- segment membership: which saved segments each recently active install is in, read on GET /v1/c through mem
+
+/** Removes one segment's members: batched with the segment's own delete, so a deleted segment matches nobody at once. */
+export const forgetMembers = (db: D1Database, projectId: string, segment: string) =>
+	db.prepare("DELETE FROM segment_members WHERE project_id = ? AND segment = ?").bind(projectId, segment);
+
+/** Replaces the game's whole membership: each segment gets the installs its `select` picks (a SELECT of install_id
+ *  over the views, values by name, as projectQuery takes them), and every other segment's rows go. It is one batch,
+ *  so one transaction and one of D1's queries per invocation: a reader sees the old rows or the new, never none.
+ *  Each segment is written by one INSERT … SELECT, so its values are bound once however many installs match.
+ *  Returns the rows written. */
+export async function replaceMembers(
+	db: D1Database,
+	projectId: string,
+	picks: { segment: string; select: string; values: Record<string, unknown> }[],
+): Promise<number> {
+	const others = db
+		.prepare("DELETE FROM segment_members WHERE project_id = ? AND segment NOT IN (SELECT value FROM json_each(?))")
+		.bind(projectId, JSON.stringify(picks.map((p) => p.segment)));
+	const writes = picks.flatMap((p) => {
+		const { body, binds } = scoped(projectId, p.select, p.values);
+		// The segment's id takes the slot after the select's own values.
+		const insert = `WITH ${SCOPE} INSERT INTO segment_members (project_id, segment, install_id)
+			SELECT ?1, ?${binds.length + 1}, install_id FROM (${body})`;
+		return [forgetMembers(db, projectId, p.segment), db.prepare(insert).bind(...binds, p.segment)];
+	});
+	const done = await db.batch([others, ...writes]);
+	// Every second write is an insert.
+	return done.slice(1).reduce((n, r, i) => n + (i % 2 ? r.meta.changes : 0), 0);
 }
 
 export type Project = { id: string; name: string; public_key: string | null; created_at: number };
