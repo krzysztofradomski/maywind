@@ -340,7 +340,57 @@ The Games page shows every game you can see side by side: daily active (the aver
 
 ### Reporting currency
 
-Settings > Reporting currency picks one currency for revenue across the deployment, from the euro and the currencies the European Central Bank publishes a daily rate for (`PUT /api/settings/currency` with `{ "currency": "USD" }`, or `null` to keep each currency separate; it needs `manage_team`). Every purchase is then converted at the ECB's rate for its day, or the latest one before it on weekends and holidays, and revenue, ARPDAU, ARPPU, revenue per install, best sellers, spend per paying install, the summary, alerts, reports, the MCP report and the Portfolio's Total are all in that currency. A purchase in a currency the ECB doesn't publish is left out, and the result's note names the currency. Setting it fetches the ECB's last 90 days of rates at once; the `fx` job then fetches the day's rates at 16:30 UTC. Those requests are plain downloads of the ECB's public files and send nothing about your games or players. Unset, nothing is fetched and revenue stays in each currency, as before.
+Settings > Reporting currency picks one currency for revenue across the deployment, from the euro and the currencies the European Central Bank publishes a daily rate for (`PUT /api/settings/currency` with `{ "currency": "USD" }`, or `null` to keep each currency separate; it needs `manage_team`). Every purchase is then converted at the ECB's rate for its day, or the latest one before it on weekends and holidays, and revenue, ARPDAU, ARPPU, revenue per install, best sellers, spend per paying install, the summary, alerts, reports, the MCP report and the Portfolio's Total are all in that currency. A purchase in a currency the ECB doesn't publish is left out, and the result's note names the currency. Setting it fetches the ECB's last 90 days of rates at once; the `fx` job then fetches the day's rates at 16:30 UTC. Those requests are plain downloads of the ECB's public files and send nothing about your games or players. Unset, nothing is fetched and revenue stays in each currency, as before. The raw events API, the downloads and the bucket export are never converted: each event keeps its own `currency` and `value`.
+
+## Data
+
+Your data is yours: read it through the API, download it, or have it written to your own bucket every day.
+
+### Raw events API
+
+`GET /api/games/<game>/events` returns a game's events a page at a time, in the order they arrived: `{ "events": [...], "next": 12345 }`. `from` and `to` (UTC days, `YYYY-MM-DD`, by each event's own time) are required and at most 92 days apart; `types` narrows to some event types (comma-separated); `limit` is 1 to 10,000 and defaults to 1,000. Ask again with `after=<next>` and the same range until `next` is `null`. A page reads `limit` of the game's events and returns the ones in your range and types, so it can hold fewer than `limit`, even none, while `next` is set: keep going until `next` is `null`. An event that arrives while you page comes once, on a later page. It needs an API token or session that may analyse the game (see [API tokens](#api-tokens)).
+
+```bash
+curl 'https://your-maywind.example/api/games/GAME_ID/events?from=2026-12-01&to=2026-12-07&types=business&limit=1000' \
+  --header 'Authorization: Bearer mw_…'
+# { "events": [ { "rid": 1042, "install": "…", "type": "business", … } ], "next": 2041 }
+curl 'https://your-maywind.example/api/games/GAME_ID/events?from=2026-12-01&to=2026-12-07&types=business&limit=1000&after=2041' \
+  --header 'Authorization: Bearer mw_…'
+```
+
+`GET /api/games/<game>/installs` pages a game's installs the same way, by install id (`after` is the previous `next`, an install id). Every field of an event and an install is listed in [doc/data.md](doc/data.md).
+
+### Download
+
+The Data page downloads any range of a game's events as CSV (for a spreadsheet, with the event's `fields` as one JSON column) or NDJSON (for a warehouse). The browser pages through the API above and writes the file itself, so it works on any plan.
+
+### Bucket export
+
+Every day at 02:00 UTC the `export` job writes each selected game's events of the day before, and the installs first seen that day, to your own bucket as gzipped NDJSON:
+
+```
+<prefix>/<game>/events/YYYY/MM/DD-0001.ndjson.gz
+<prefix>/<game>/installs/YYYY/MM/DD-0001.ndjson.gz
+```
+
+A file holds at most 50,000 events; a bigger day has `-0002`, `-0003`… The installs files are each day's new installs, so together they are the install log. The fields and recipes for BigQuery, DuckDB, ClickHouse and Metabase are in [doc/data.md](doc/data.md).
+
+Set it up:
+
+1. Make a bucket, and a key that can write to it: an R2 API token with Object Read & Write, an AWS IAM user, or a Google Cloud Storage HMAC key.
+2. Put the key in the Worker's secrets (they are never saved in Settings): `pnpm exec wrangler secret put EXPORT_S3_KEY_ID` and `pnpm exec wrangler secret put EXPORT_S3_SECRET`. On celld, set both in the environment of `pnpm run deploy:celld` ([doc/celld.md](doc/celld.md)).
+3. In Settings > Data choose the target and fill in the bucket. For an S3-compatible store, the endpoint is the store's https origin (`https://s3.eu-west-1.amazonaws.com`, `https://<account id>.r2.cloudflarestorage.com` or `https://storage.googleapis.com`), the bucket, and the region (`auto` for R2 and Google Cloud Storage). Choose a prefix and the games to export (every game by default). Or use R2 through a binding: `pnpm exec wrangler r2 bucket create maywind-exports`, uncomment the `r2_buckets` block in `wrangler.jsonc`, deploy again, and choose R2.
+4. Press Test: it writes `<prefix>/.maywind-test` and deletes it, and says what to fix when it can't.
+
+Settings > Data shows the last run: the day, the files written, and the error with what to do about it. A day may take several runs; each run writes at most 10 files and the job comes back to the same game until the day is done.
+
+### Retention
+
+Each game keeps its events for as long as you choose (7 to 3650 days, or forever), set on the game's Setup page (`PATCH /api/games/<game>` with `retention_days`). The daily `prune` job deletes the events of days before the cut-off; installs stay. Export a day to your bucket first if you want to keep it: the export runs the day after, long before any retention period.
+
+### Erasing an install
+
+When a player asks for their data to be erased, ask them for their install id: show `installId()` where they can copy it (the TypeScript SDK; `installId()` in Swift, `install_id()` in Rust and C++, `Maywind.install_id()` in Godot). On the game's Setup page, Erase an install deletes that install's events, its first-seen record, its A/B assignments and its segment membership in that game (`POST /api/games/<game>/installs/<install>/erase`; it can't be undone). A very heavy install may need the call repeated: the answer's `more` says so. If the same install sends again it is counted as a new install. The audit log keeps the id's SHA-256, not the id. Events already exported to your bucket are yours to delete there.
 
 ## Alerts, reports and notifications
 
@@ -648,7 +698,11 @@ The counts are kept per day and per reason. The public demo game is left as it w
 
 - Two tabs of one game share one saved queue, and each overwrites the other's copy of it, so an event one tab queued but had not yet sent can be lost.
 - A game runs at most 10 A/B tests at once.
-- Without a [reporting currency](#reporting-currency), revenue is summed per currency and dashboards show your most used one. With one, purchases in a currency the ECB doesn't publish are left out, and the chart's note names them.
+- Unless a [reporting currency](#reporting-currency) is set, revenue is summed per currency and dashboards show your most used one. With one, purchases in a currency the ECB doesn't publish are left out, and the chart's note names them. Some revenue stays unconverted even then: the revenue ranking of a breakdown by event field, an experiment's revenue, and a segment's "spent" rule.
+- The bucket export needs Workers Paid beyond small games: Workers Free allows 10 ms of CPU per invocation, and gzipping a page of 10,000 events can exceed it. The download in the browser works on Free.
+- Events that arrive for a day after its export ran are not exported (a phone that was offline sends them late). The Data page's download covers them.
+- A day whose export failed is not tried again: its error is on the last run in Settings > Data, and the next day is exported. Download the missing day from the Data page.
+- A paging cursor (a download's, or the export's) can skip an event if the erasure of an install removed the deployment's very newest events between two pages and new events then reused their row numbers.
 - A game has up to 50 alerts, 5 of them checked every 5 minutes; a deployment has up to 20 reports and 20 channels, and an alert or report sends to at most 3 channels. A portfolio report shows 10 games.
 - On the Workers Free plan the background jobs spend at most 45 D1 queries and 45 deliveries a tick, so the per-game jobs cover at most 288 games a day each; see [Running jobs without cron](#running-jobs-without-cron).
 - The status page's checks run inside the Worker, so it can't report a Worker that is down except as missing heartbeats.

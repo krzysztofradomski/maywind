@@ -121,6 +121,18 @@ _Avoid_: heatmap, scatter plot, adoption chart
 The one currency a deployment's revenue is shown in, when set: each purchase is converted at the ECB's rate for its day. Unset, revenue stays in each game's main currency and is never added across currencies.
 _Avoid_: base currency, home currency, exchange
 
+**Export**:
+A game's events and installs written out of Maywind: downloaded as a file from the Data page, read a page at a time from the raw events API, or written every day at 02:00 UTC to the studio's own bucket as gzipped NDJSON.
+_Avoid_: backup, dump, sync
+
+**Retention period**:
+How many days a game keeps its events (7 to 3650, or forever). Events of days before the cut-off are deleted each day; the game's installs stay.
+_Avoid_: TTL, expiry, data lifetime
+
+**Erasure**:
+Deleting one install's events and records from a game on its player's request, by the install id the game shows (`installId()`). It can't be undone; a later batch from the same install is counted as a new install.
+_Avoid_: deletion request, GDPR delete, wipe
+
 **Error group**:
 All errors with one fingerprint (or one message, when sent without), with a status of open, resolved or ignored and a note. Statuses belong to one game.
 _Avoid_: issue, crash, bug
