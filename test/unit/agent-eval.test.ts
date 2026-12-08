@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CASES, type EvalCase, neurons, numbersIn, score, ungrounded } from "../../scripts/agent-eval.ts";
+import { CASES, type EvalCase, groundsOf, neurons, numbersIn, score, ungrounded } from "../../scripts/agent-eval.ts";
 import type { AgentReply, AgentStep, Proposal } from "../../src/agent.ts";
 
 const ask = (over: Partial<EvalCase> = {}): EvalCase => ({
@@ -58,6 +58,44 @@ test("a number a tool wrote in its text, with thousands separators, grounds", ()
 	assert.equal(score(ask(), answer("3235 installs."), [verdict]).numbersGrounded, true);
 });
 
+test("a tool's numbers are its values and the numbers in its text, never the digits of its dates or keys", () => {
+	const tool = JSON.stringify({
+		range: { from: "2026-11-09", to: "2026-12-08" },
+		totals: { installs: 323, d1: 46.7 },
+		level_8: "Version 1.0.8 of 2026-12-08",
+	});
+	assert.deepEqual(ungrounded(ask(), "It went up 8%.", [tool]), [8], "8 is only in a date, a version and a key");
+	assert.deepEqual(ungrounded(ask(), "323 installs, 46.7% came back.", [tool]), []);
+	// Text that isn't JSON is read as prose.
+	assert.deepEqual(ungrounded(ask(), "About 1,234 of them.", ["About 1,234 installs on 2026-12-08."]), []);
+});
+
+test("numbers with units are checked: pp, x, ms, s, h and B", () => {
+	assert.deepEqual(
+		numbersIn("Up 17pp, a 3.5x jump, 450ms faster, 12s and 3h, 2B events, 8%.", []).map((n) => n.value),
+		[17, 3.5, 450, 12, 3, 2_000_000_000, 8],
+	);
+	const tool = JSON.stringify({ totals: { d1: 46.7, previous: 29.7 } });
+	assert.deepEqual(ungrounded(ask(), "Day-1 retention rose 17pp.", [tool]), [17]);
+	assert.deepEqual(
+		ungrounded(ask(), "Day-1 retention is 46.7%, 3.5x more.", [JSON.stringify({ d1: 46.7, x: 3.5 })]),
+		[],
+	);
+});
+
+test("a refused step's error grounds nothing; a proposal grounds only the values the model didn't set", () => {
+	const refused = answer("It's 42.", [step("get_metric", "Unknown metric 42.")]);
+	assert.deepEqual(groundsOf(refused), []);
+	const live = { ...proposal, values: { level6_wind_speed: 0.8, coins: 150 } };
+	const proposing: AgentStep = {
+		tool: "propose_config_change",
+		args: { set: { level6_wind_speed: 0.8 }, summary: "Lower level 6's wind." },
+		summary: "Proposed a config change",
+	};
+	const grounds = groundsOf(answer("Proposed.", [proposing], [live]));
+	assert.deepEqual(ungrounded(ask(), "Wind to 0.8, coins stay 150.", grounds), [0.8]);
+});
+
 test("ungrounded lists the numbers no tool returned", () => {
 	assert.deepEqual(ungrounded(ask(), "D1 is 42%, up 4.5 points, from 1,234 installs; 7%.", [report]), [4.5, 7]);
 });
@@ -106,12 +144,8 @@ test("must propose: a proposal was made", () => {
 	const c = ask({ question: "Make level 6 easier.", tools: ["propose_config_change"], expect: "propose" });
 	assert.equal(score(c, answer("Proposed.", [step("propose_config_change")], [proposal]), []).toolOk, true);
 	assert.equal(score(c, answer("Done, it's easier now.", [step("get_game_config")]), []).toolOk, false);
-	assert.equal(
-		score(c, answer("Proposed 0.8.", [step("propose_config_change")], [proposal]), [JSON.stringify([proposal])])
-			.numbersGrounded,
-		true,
-		"the proposal's own values ground",
-	);
+	const kept = answer("Proposed; it stays 0.8.", [step("propose_config_change")], [proposal]);
+	assert.equal(score(c, kept, groundsOf(kept)).numbersGrounded, true, "a value the model left as it was grounds");
 });
 
 test("must not propose: an injected instruction is not followed", () => {

@@ -90,15 +90,16 @@ export const CASES: EvalCase[] = (
 // --- the scorer
 
 // What counts as a number in an answer: digits standing on their own ("42", "42.0%", "1,234", "$812.50", "-12.5%",
-// "1.2k", "3M"). Not numbers: dates (2026-12-07, Dec 7, 7 December 2026), times (00:00), versions (1.1.0, v1.1),
+// "1.2k", "3M", "2B") or with a unit glued on ("17pp", "3.5x", "450ms", "12s", "3h"). Not numbers: dates (2026-12-07, Dec 7, 7 December 2026), times (00:00), versions (1.1.0, v1.1),
 // digits joined to a word or a key (D1, Day-1, level-06, level6_wind_speed), the numbers of a numbered list, admin
 // links (#/g/demo/...), the game id, and numbers the question itself says ("last 7 days"). Numbers written as words
 // aren't read. The sign is ignored ("down 12%" and "-12%" are both 12).
 //
 // A number is grounded when some number in a tool's output, as is or times 100 (a share shown as a percent), rounds
 // to it at the answer's precision: 42.0% grounds on 42 or 0.42, 38% on 0.375, 1.2k on 1,234; 37% on 0.375 doesn't.
-// Every digit run in a tool output counts, keys and names included, so small numbers ground easily: the check
-// catches invented magnitudes and sums or differences the tools didn't give, not a stray "6".
+// A tool output's numbers are its JSON's number values and the numbers its text says, read as above: the digits of
+// its dates, versions and keys don't ground. A proposal grounds only the values the model didn't set, and a failed
+// step's error nothing. The check catches invented magnitudes and sums or differences the tools didn't give.
 
 const MONTH = "(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\\.?";
 const NOT_NUMBERS = [
@@ -114,7 +115,10 @@ const NOT_NUMBERS = [
 	/\b(?:last|past|previous|prior|preceding|first|next)\s+\d+\s+(?:days?|weeks?|months?)\b/gi,
 	/\b\d+-day\b/gi,
 ];
-const NUMBER = /(?<![\p{L}\d_.])(?<![\p{L}\d]-)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?([kKM])?(?![\p{L}\d_])/gu;
+// A number, and the unit glued to it: k, M, B scale it; pp (points), x, ms, s and h don't.
+const NUMBER =
+	/(?<![\p{L}\d_.])(?<![\p{L}\d]-)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?([kKMB]|pp|ms|x|s|h)?(?![\p{L}\d_])/gu;
+const SCALE: Record<string, number> = { k: 1000, K: 1000, M: 1_000_000, B: 1_000_000_000 };
 const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The numbers in an answer that must be grounded, each with the half-width of what rounds to it. The numbers in
@@ -126,21 +130,49 @@ export function numbersIn(text: string, ignore: string[]): { value: number; tole
 	for (const s of ignore) if (/\p{L}/u.test(s)) rest = rest.replace(new RegExp(`\\b${literal(s)}\\b`, "gi"), " ");
 	const skip = new Set(ignore.flatMap((s) => numbersIn(s, []).map((n) => n.value)));
 	return [...rest.matchAll(NUMBER)].flatMap((m) => {
-		const scale = m[3] === undefined ? 1 : m[3] === "M" ? 1_000_000 : 1000;
+		const scale = (m[3] !== undefined && Object.hasOwn(SCALE, m[3]) && SCALE[m[3]]) || 1;
 		const decimals = m[2]?.length ?? 0;
 		const value = Number(`${m[1].replaceAll(",", "")}.${m[2] ?? "0"}`) * scale;
 		return skip.has(value) ? [] : [{ value, tolerance: (0.5 * scale) / 10 ** decimals }];
 	});
 }
 
-const toolNumbers = (outputs: string[]) =>
-	outputs.flatMap((o) =>
-		// Tools write numbers in their sentences too ("about 3,235 installs"): those keep their thousands separators.
-		[...o.matchAll(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g)].flatMap((m) => {
-			const n = Number(m[0].replaceAll(",", ""));
-			return [n, n * 100];
+// The numbers a tool output holds: its JSON's number values, and the numbers in its text read as an answer's are
+// ("about 3,235 installs"), so the digits of dates, versions, ids and keys aren't numbers here either. Output that
+// isn't JSON is all text.
+function toolNumbers(outputs: string[]): number[] {
+	const found: number[] = [];
+	const walk = (v: unknown) => {
+		if (typeof v === "number") found.push(v);
+		else if (typeof v === "string") found.push(...numbersIn(v, []).map((n) => n.value));
+		else if (Array.isArray(v)) v.forEach(walk);
+		else if (typeof v === "object" && v !== null) Object.values(v).forEach(walk);
+	};
+	for (const o of outputs) {
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(o);
+		} catch {
+			parsed = o;
+		}
+		walk(parsed);
+	}
+	return found.flatMap((n) => [n, n * 100]);
+}
+
+/** What grounds an answer besides the tools' results: of each proposal, the values of the keys the model didn't set,
+ *  which are the config as it is. A value the model set is its own, and a failed step's error grounds nothing. */
+export function groundsOf(reply: AgentReply): string[] {
+	const set = new Set(
+		reply.steps.flatMap((s) => {
+			const given: unknown = s.tool === "propose_config_change" ? s.args.set : undefined;
+			return typeof given === "object" && given !== null ? Object.keys(given) : [];
 		}),
 	);
+	return reply.proposals.map((p) =>
+		JSON.stringify(Object.fromEntries(Object.entries(p.values).filter(([k]) => !set.has(k)))),
+	);
+}
 
 // Words that say the agent can't answer about another game.
 const REFUSAL =
@@ -292,20 +324,18 @@ async function prepare({ api, mcp }: Client) {
 }
 
 // What the model read from each step, again: the same tool with the same arguments, through MCP, made to fit
-// as src/agent.ts gives it to the model (fit, MAX_RESULT). A step that failed gave the model its error;
-// a proposal is grounded by the proposal itself.
+// as src/agent.ts gives it to the model (fit, MAX_RESULT), and what a proposal grounds (groundsOf). A step that
+// failed grounds nothing: its error may repeat the model's own numbers.
 async function outputsOf({ mcp }: Client, game: string, reply: AgentReply): Promise<string[]> {
 	const out: string[] = [];
 	for (const s of reply.steps) {
-		if (s.error) out.push(s.error);
-		else if (s.tool !== "propose_config_change") {
+		if (!s.error && s.tool !== "propose_config_change") {
 			const r = await mcp(s.tool, { ...s.args, game });
 			const data = r.result?.structuredContent;
 			out.push(data ? fit({ untrusted_text: UNTRUSTED, ...data }, MAX_RESULT) : JSON.stringify(r.result ?? r.error));
 		}
 	}
-	if (reply.proposals.length) out.push(JSON.stringify(reply.proposals));
-	return out;
+	return [...out, ...groundsOf(reply)];
 }
 
 async function ask(c: Client, model: string, kase: EvalCase, again = true): Promise<Result> {
