@@ -556,6 +556,65 @@ test("the status page is made public, and a note is added, resolved and deleted"
 	assert.ok(lastRequest("DELETE /api/status/notes/"));
 });
 
+test("a reporting currency is chosen in Settings, and the Portfolio's Total adds revenue up in it", async (t) => {
+	// A rate for yesterday, as the fx job stores them; the ECB itself (asked once, when the currency is first set) is
+	// faked below.
+	const yesterday = addDays(today, -1);
+	await env.DB.prepare("INSERT INTO fx_rates (day, currency, per_eur) VALUES (?1, 'USD', 1.25), (?1, 'GBP', 0.8)")
+		.bind(yesterday)
+		.run();
+	const made: Created[] = [];
+	for (const [name, currency, value] of [
+		["Paid in dollars", "USD", 2.5],
+		["Paid in euros", "EUR", 4],
+	] as const) {
+		const game = await server<Created>("/api/games", { method: "POST", body: { name } });
+		made.push(game);
+		await ingest(game.key, `install-rate-${currency}`, [
+			{ type: "session_start" },
+			{ type: "business", name: "pack", value, currency },
+		]);
+	}
+	t.after(async () => {
+		await server("/api/settings/currency", { method: "PUT", body: { currency: null } });
+		await env.DB.prepare("DELETE FROM fx_rates").run();
+		await env.DB.prepare("DELETE FROM settings WHERE key = 'fx.history'").run();
+		for (const g of made) await server(`/api/games/${g.id}`, { method: "DELETE", body: { confirm: g.name } });
+	});
+	const revenueTotal = () => {
+		const heads = $$(".portfolio thead th").map((th) => text(th));
+		const cell = $$(".portfolio tfoot td")[heads.indexOf("Revenue")];
+		return $$("div", cell).map((d) => text(d));
+	};
+	await open("#/");
+	await until(() => made.every((g) => text($(".portfolio")).includes(g.name)) && $(".portfolio tfoot"), "the rows");
+	await until(() => revenueTotal().length >= 2, "a total for each currency");
+	assert.ok(revenueTotal().some((v) => v.includes("€")) && revenueTotal().some((v) => v.includes("$")));
+
+	location.hash = "#/settings";
+	const card = () => $$("section.panel").find((s) => text($("h2", s)) === "Reporting currency");
+	await until(() => card() && /never added across currencies/.test(text(card())), "the card, unset");
+	await settled();
+	// The Worker's own request to the ECB is answered here; the page's requests still go to the Worker.
+	const page = globalThis.fetch;
+	const history = readFileSync("test/fixtures/ecb-hist-90d.xml", "utf8");
+	Object.assign(globalThis, {
+		fetch: async (url: string | URL, init?: RequestInit) =>
+			String(url).startsWith("https://www.ecb.europa.eu/") ? new Response(history) : page(url, init),
+	});
+	await type("Reporting currency", "EUR", card());
+	await until(() => /Revenue is shown in EUR/.test(text(card())), "the currency saved");
+	assert.equal(lastRequest("PUT /api/settings/currency"), "PUT /api/settings/currency");
+	assert.match(text(card()), /Rates up to \d{4}-\d{2}-\d{2}/);
+
+	location.hash = "#/";
+	await until(() => made.every((g) => text($(".portfolio")).includes(g.name)) && $(".portfolio tfoot"), "the rows");
+	await until(() => revenueTotal().length === 1, "one total");
+	assert.match(revenueTotal()[0], /€/);
+	const row = $$(".portfolio tbody tr").find((r) => text(r).includes("Paid in dollars"));
+	assert.match(text(row), new RegExp(fmt(2, "money", "EUR").replace(".", "\\.")), "2.50 USD at 1.25");
+});
+
 // --- alerts
 
 test("an alert is added with only its kind's fields, checked now, edited, muted and deleted", async () => {

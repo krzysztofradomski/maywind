@@ -467,6 +467,23 @@ test("the portfolio's Total adds counts across games and revenue within each cur
 	assert.deepEqual(portfolioTotals([]).revenue, []);
 });
 
+test("with a reporting currency every portfolio row is in it, so the Total's revenue is one sum", () => {
+	const row = (id: string, now: number, before: number): PortfolioRow => ({
+		id,
+		name: id,
+		days: 7,
+		from: "",
+		to: "",
+		currency: "EUR",
+		converted: true,
+		current: { dau: 1, new_installs: 1, sessions: 1, revenue: now },
+		previous: { dau: 1, new_installs: 1, sessions: 1, revenue: before },
+	});
+	assert.deepEqual(portfolioTotals([row("a", 2, 1), row("b", 4, 0.5)]).revenue, [
+		{ currency: "EUR", current: 6, previous: 1.5 },
+	]);
+});
+
 test("a portfolio change is coloured by which way is good, and a missing earlier value shows as a dash", () => {
 	assert.deepEqual(change(120, 100, "count", "up"), { text: "+20%", tone: "good" });
 	assert.deepEqual(change(80, 100, "count", "up"), { text: "-20%", tone: "bad" });

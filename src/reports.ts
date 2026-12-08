@@ -182,7 +182,15 @@ async function figuresOf(c: Ctx): Promise<{ s: Summary; figures: Figure[]; c: Ct
 	const memo = new Map<string, Promise<unknown[]>>();
 	const s = await summary({ ...c, memo });
 	// The context summary ran its runners with: the same queries, so the memo answers them.
-	const ran: Ctx = { ...c, f: { ...c.f, grain: "day" }, dim: null, event: s.currency, memo };
+	// Converted, revenue is every currency in the reporting one (s.currency), as summary read it.
+	const ran: Ctx = {
+		...c,
+		f: { ...c.f, grain: "day" },
+		dim: null,
+		event: s.converted ? null : s.currency,
+		reporting: s.converted ? s.currency : null,
+		memo,
+	};
 	const series = await Promise.all(FIGURES.map((k) => runMetric(ran, k)));
 	const figures = FIGURES.map((k, i) => {
 		const def = METRIC[k];

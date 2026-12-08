@@ -349,7 +349,8 @@ export const METRICS: MetricDef[] = [
 		good: "up",
 		additive: true,
 		event: "currency",
-		about: "Sum of purchase amounts (business events) in your main currency, before store fees.",
+		about:
+			"Sum of purchase amounts (business events) in your main currency, before store fees. With a reporting currency set in Settings, every currency converted into it at the ECB's rate of each purchase's day.",
 	},
 	{
 		id: "transactions",
@@ -411,7 +412,7 @@ export const METRICS: MetricDef[] = [
 		kind: "histogram",
 		event: "currency",
 		about:
-			"How much each paying install spent in the period, as bars of installs, in the game's main currency (or the one you pick). Wide bars on the right are the few big spenders; a typical payer is the median.",
+			"How much each paying install spent in the period, as bars of installs, in the game's main currency (or the one you pick, or the reporting currency set in Settings). Wide bars on the right are the few big spenders; a typical payer is the median.",
 	},
 	{
 		id: "ltv_curve",

@@ -8,6 +8,15 @@ import type { ErrorGroup, ErrorGroupDetail, ErrorStack, ErrorVersion } from "./e
 import { defaultPlan, type ExperimentResults, explain, type Verdict } from "./explain.ts";
 import { ERROR_ID, legacyErrorId } from "./fingerprint.ts";
 import {
+	type Converter,
+	CURRENCY_SETTING,
+	converter,
+	convertSql,
+	factors,
+	loadRates,
+	reportingCurrency,
+} from "./fx.ts";
+import {
 	compileSegment,
 	type FunnelDef,
 	type Matcher,
@@ -42,6 +51,9 @@ export type Ctx = {
 	retention?: { start: Matcher; back: Matcher } | null;
 	/** The name of an event field (checked against NAME by runMetric). field_value_dist reads it, and so does dim "field". */
 	field?: string | null;
+	/** The reporting currency revenue is converted into (src/fx.ts), or null to keep each currency apart. Left out, the
+	 *  money metrics read the setting themselves (once per memo). */
+	reporting?: string | null;
 	memo?: Map<string, Promise<unknown[]>>;
 };
 
@@ -56,11 +68,12 @@ export type SeriesResult = {
 	totalLabel: "total" | "avg per day" | "avg per hour" | "overall";
 	note?: string;
 };
-type CurveResult = {
+export type CurveResult = {
 	kind: "curve";
 	unit: Unit;
 	x: number[];
 	series: { key: string; values: (number | null)[] }[];
+	note?: string;
 };
 type CohortResult = {
 	kind: "cohort";
@@ -146,11 +159,67 @@ function q<T = Record<string, number | string | null>>(c: Ctx, sql: string, more
 	);
 	const full = `${seg ? scope(seg.sql) : SCOPE} ${sql}`;
 	// The whole SQL is in the key: two segments can share values (platform is "x", runtime is "x") and differ in SQL.
-	const key = `${c.id}\n${full}\n${JSON.stringify(values)}`;
-	const run = () => projectQuery<T>(c.db, c.id, full, values);
+	return memoized(c, `${c.id}\n${full}\n${JSON.stringify(values)}`, () => projectQuery<T>(c.db, c.id, full, values));
+}
+
+// A read shared through the memo, when there is one: the first to ask runs it, the rest get its promise.
+function memoized<T>(c: Ctx, key: string, run: () => Promise<T[]>): Promise<T[]> {
 	if (!c.memo) return run();
 	if (!c.memo.has(key)) c.memo.set(key, run());
+	// The memo holds the rows of many reads; the key (the read's own SQL and values) says which shape these are.
 	return c.memo.get(key) as Promise<T[]>;
+}
+
+// --- money in the reporting currency (src/fx.ts)
+
+/** The reporting currency: the context's, or the setting's (read once per memo). */
+async function reportingOf(c: Ctx): Promise<string | null> {
+	if (c.reporting !== undefined) return c.reporting;
+	const [value] = await memoized(c, `setting\n${CURRENCY_SETTING}`, async () => [await reportingCurrency(c.db)]);
+	return value ?? null;
+}
+
+/** The converter for the days from `from` to `to` into the reporting currency, or null when none is set. */
+async function fxOf(c: Ctx, from = c.f.from, to = c.f.to): Promise<Converter | null> {
+	const target = await reportingOf(c);
+	if (!target) return null;
+	return converter(await memoized(c, `fx\n${from}\n${to}`, () => loadRates(c.db, from, to)), target);
+}
+
+/** The currency a money metric is narrowed to (event, like "USD"), or null for all of them. */
+const picked = (c: Ctx) => (c.event && /^[A-Z]{3}$/.test(c.event) ? c.event : null);
+
+/** The note naming the currencies left out of a converted figure, or undefined when none was. */
+function leftOut(conv: Converter, missing: Iterable<string>): string | undefined {
+	const list = [...new Set(missing)].sort();
+	return list.length
+		? `Left out: purchases in ${list.join(", ")}, which have no ECB exchange rate to convert them into ${conv.to}.`
+		: undefined;
+}
+
+/** The purchases' currencies in the period that don't convert, for the note of a figure converted row by row. */
+async function unconverted(c: Ctx, conv: Converter): Promise<string | undefined> {
+	const rows = await q<{ currency: string }>(
+		c,
+		"SELECT currency FROM f WHERE type = 'business' AND day BETWEEN :from AND :to AND currency NOT IN (SELECT value FROM json_each(:fx_kept)) GROUP BY currency",
+		{ fx_kept: JSON.stringify(conv.kept) },
+	);
+	return leftOut(
+		conv,
+		rows.map((r) => String(r.currency)),
+	);
+}
+
+/** The values convertSql's CTE reads for the period, plus the narrowed currency when there is one. */
+const fxValues = (c: Ctx, conv: Converter, from = c.f.from, to = c.f.to) => {
+	const pick = picked(c);
+	return { fx: factors(conv, dayList(from, to)), ...(pick ? { pick } : {}) };
+};
+const PICK = (c: Ctx) => (picked(c) ? " AND currency = :pick" : "");
+
+/** A result with `note` added to the one it has. */
+function withNote<R extends { note?: string }>(r: R, note: string | undefined): R {
+	return note ? { ...r, note: r.note ? `${r.note} ${note}` : note } : r;
 }
 
 const DIM_SQL: Record<Dim, string> = {
@@ -276,14 +345,50 @@ async function rolling(c: Ctx, window: number): Promise<Grid> {
 }
 
 // For installs first seen in the range: what happened N days after their first day.
-// kind "returned" counts installs active on day N; "revenue" sums purchases on day N.
-async function cohorts(c: Ctx, maxN: number, kind: "returned" | "revenue" = "returned", currency?: string) {
+// kind "returned" counts installs active on day N; "revenue" sums purchases on day N, in one currency (money: its
+// code) or converted into the reporting currency (money: the converter), in which case the cells come with `missing`,
+// the currencies left out.
+async function cohorts(
+	c: Ctx,
+	maxN: number,
+	kind: "returned" | "revenue" = "returned",
+	money?: string | Converter,
+): Promise<{
+	sizes: { d0: string; k: string; size: number }[];
+	cells: { d0: string; k: string; n: number; v: number }[];
+	missing?: string[];
+}> {
 	const dimI = c.dim === "country" ? "COALESCE(i.country, 'unknown')" : isSegment(c.dim) ? `i.${c.dim}` : `'${ALL}'`;
 	const sizes = q<{ d0: string; k: string; size: number }>(
 		c,
 		`SELECT i.first_day AS d0, ${dimI} AS k, COUNT(*) AS size FROM fi i WHERE i.first_day BETWEEN :from AND :to GROUP BY d0, k`,
 	);
 	// The cells group by position: ev has a column called n (the event's sequence number), which GROUP BY n would mean.
+	if (kind === "revenue" && typeof money === "object") {
+		// Per currency too, converted here: a cell's day is its cohort's day plus n, so each (currency, day) is a group.
+		const pick = picked(c);
+		const groups = await q<{ d0: string; k: string; n: number; cur: string; v: number }>(
+			c,
+			`SELECT i.first_day AS d0, ${dimI} AS k, CAST(julianday(e.day) - julianday(i.first_day) AS INTEGER) AS n, e.currency AS cur, SUM(e.value) AS v
+         FROM fi i JOIN ev e ON e.install_id = i.install_id AND e.type = 'business'${pick ? " AND e.currency = :pick" : ""} AND e.day >= i.first_day AND e.day <= date(i.first_day, :reach)
+         WHERE i.first_day BETWEEN :from AND :to GROUP BY 1, 2, 3, 4`,
+			{ reach: `+${maxN} day`, ...(pick ? { pick } : {}) },
+		);
+		const cells = new Map<string, { d0: string; k: string; n: number; v: number }>();
+		const missing: string[] = [];
+		for (const g of groups) {
+			const factor = money.factor(String(g.cur), addDays(g.d0, Number(g.n)));
+			if (factor === null) {
+				missing.push(String(g.cur));
+				continue;
+			}
+			const key = `${g.d0}|${g.k}|${g.n}`;
+			const cell = cells.get(key) ?? { d0: g.d0, k: g.k, n: Number(g.n), v: 0 };
+			cell.v += Number(g.v) * factor;
+			cells.set(key, cell);
+		}
+		return { sizes: await sizes, cells: [...cells.values()], missing };
+	}
 	const cells =
 		kind === "returned"
 			? q<{ d0: string; k: string; n: number; v: number }>(
@@ -298,7 +403,7 @@ async function cohorts(c: Ctx, maxN: number, kind: "returned" | "revenue" = "ret
 					`SELECT i.first_day AS d0, ${dimI} AS k, CAST(julianday(e.day) - julianday(i.first_day) AS INTEGER) AS n, SUM(e.value) AS v
          FROM fi i JOIN ev e ON e.install_id = i.install_id AND e.type = 'business' AND e.currency = :cur AND e.day >= i.first_day AND e.day <= date(i.first_day, :reach)
          WHERE i.first_day BETWEEN :from AND :to GROUP BY 1, 2, 3`,
-					{ reach: `+${maxN} day`, cur: currency },
+					{ reach: `+${maxN} day`, cur: money },
 				);
 	return { sizes: await sizes, cells: await cells };
 }
@@ -470,17 +575,47 @@ async function mainCurrency(c: Ctx): Promise<string> {
 	return row?.currency ?? "USD";
 }
 
-const revenue = async (c: Ctx) => {
-	const cur = await mainCurrency(c);
-	const where = "type = 'business' AND currency = :cur";
+// Revenue per bucket and group: in the main currency, or with a reporting currency, every currency converted. Converted
+// revenue is read per (currency, day) group and each group converted here, so the read is the same seek by day.
+// ponytail: with dim "field" the 7 groups kept are ranked by their amounts as they are, across currencies.
+const revenue = async (c: Ctx): Promise<{ g: Grid; note?: string }> => {
+	const conv = await fxOf(c);
+	if (!conv) {
+		const cur = await mainCurrency(c);
+		const where = "type = 'business' AND currency = :cur";
+		const g = groupSql(c, { where, agg: "SUM(value)" });
+		return {
+			g: grid(
+				await q<Row3>(
+					c,
+					`${g.cte} SELECT ${bucket(c)} AS day, ${g.k} AS k, SUM(value) AS v FROM f WHERE day BETWEEN :from AND :to AND type = 'business' AND currency = :cur GROUP BY 1, 2`,
+					{ cur },
+				),
+			),
+		};
+	}
+	const pick = picked(c);
+	const where = `type = 'business'${PICK(c)}`;
 	const g = groupSql(c, { where, agg: "SUM(value)" });
-	return grid(
-		await q<Row3>(
-			c,
-			`${g.cte} SELECT ${bucket(c)} AS day, ${g.k} AS k, SUM(value) AS v FROM f WHERE day BETWEEN :from AND :to AND type = 'business' AND currency = :cur GROUP BY 1, 2`,
-			{ cur },
-		),
+	const rows = await q<{ day: string; k: string | null; d: string; cur: string; v: number }>(
+		c,
+		`${g.cte} SELECT ${bucket(c)} AS day, ${g.k} AS k, day AS d, currency AS cur, SUM(value) AS v FROM f WHERE day BETWEEN :from AND :to AND ${where} GROUP BY 1, 2, 3, 4`,
+		pick ? { pick } : {},
 	);
+	const out: Grid = new Map();
+	const missing: string[] = [];
+	for (const r of rows) {
+		const factor = conv.factor(String(r.cur), String(r.d));
+		if (factor === null) {
+			missing.push(String(r.cur));
+			continue;
+		}
+		const k = String(r.k ?? ALL);
+		const days = out.get(k) ?? new Map<string, number>();
+		days.set(String(r.day), (days.get(String(r.day)) ?? 0) + Number(r.v) * factor);
+		out.set(k, days);
+	}
+	return { g: out, note: leftOut(conv, missing) };
 };
 const ACTIVE = "1",
 	PAYING = "type = 'business'";
@@ -500,18 +635,35 @@ const periodInstalls = async (c: Ctx, where: string) =>
 export const periodActive = (c: Ctx) => periodInstalls(c, ACTIVE);
 
 async function segments(c: Ctx, dim: (typeof SEGMENTS)[number]): Promise<TableResult> {
-	const cur = await mainCurrency(c);
+	const conv = await fxOf(c);
+	const cur = conv ? conv.to : await mainCurrency(c);
 	const cd = { ...c, dim };
-	const [act, fresh, ret] = await Promise.all([
+	// Converted, each purchase at its currency's factor for its day: the period is read a day at a time (convertSql).
+	const fx = convertSql();
+	const money = conv
+		? {
+				cte: fx.cte,
+				from: `${fx.from} WHERE ${fx.on}`,
+				amount: `CASE WHEN type = 'business'${PICK(c)} THEN value * ${fx.factor} END`,
+				values: fxValues(c, conv),
+			}
+		: {
+				cte: "",
+				from: "f WHERE day BETWEEN :from AND :to",
+				amount: "CASE WHEN type = 'business' AND currency = :cur THEN value ELSE 0 END",
+				values: { cur },
+			};
+	const [act, fresh, ret, note] = await Promise.all([
 		q(
 			c,
-			`SELECT ${DIM_SQL[dim]} AS segment, COUNT(DISTINCT install_id) AS installs, COUNT(DISTINCT session_id) AS sessions,
-            SUM(CASE WHEN type = 'business' AND currency = :cur THEN value ELSE 0 END) AS revenue, SUM(type = 'error') AS errors
-          FROM f WHERE day BETWEEN :from AND :to GROUP BY segment ORDER BY installs DESC LIMIT 50`,
-			{ cur },
+			`${money.cte} SELECT ${DIM_SQL[dim]} AS segment, COUNT(DISTINCT install_id) AS installs, COUNT(DISTINCT session_id) AS sessions,
+            COALESCE(SUM(${money.amount}), 0) AS revenue, SUM(type = 'error') AS errors
+          FROM ${money.from} GROUP BY segment ORDER BY installs DESC LIMIT 50`,
+			money.values,
 		),
 		installDaily(cd),
 		cohorts(cd, 1),
+		conv ? unconverted(c, conv) : undefined,
 	]);
 	const d1 = new Map(cohortCurve(ret, 1, false, 100).map((s) => [s.key, s.values[0]]));
 	const total = act.reduce((n, r) => n + Number(r.installs), 0) || 1;
@@ -534,6 +686,7 @@ async function segments(c: Ctx, dim: (typeof SEGMENTS)[number]): Promise<TableRe
 			d1: d1.get(String(r.segment)) ?? null,
 			revenue: round(Number(r.revenue), "money"),
 		})),
+		...(note ? { note } : {}),
 	};
 }
 
@@ -753,16 +906,18 @@ const edge = (v: number) => Number(v.toPrecision(4));
 
 /** The spread of the values `valuesSql` selects (one numeric column named v, read from f and bounded to the period by
  *  the caller): the count, the median and 90th percentile, and 20 bins between the 1st and 99th percentile, with the
- *  values outside counted in the first and last bin. Percentiles are nearest-rank, read with ORDER BY v LIMIT 1 OFFSET k. */
+ *  values outside counted in the first and last bin. Percentiles are nearest-rank, read with ORDER BY v LIMIT 1 OFFSET k.
+ *  `cte`: CTEs valuesSql reads (", name AS (...)"), like convertSql's. */
 export async function histogram(
 	c: Ctx,
 	unit: Unit,
 	valuesSql: string,
 	more: Record<string, unknown> = {},
 	rows = HISTOGRAM_ROW_LIMIT,
+	cte = "",
 ): Promise<HistogramResult> {
 	// s is what the bins and percentiles read: at most `rows` of the values. k counts them (n) and all of them (total).
-	const base = `, vals AS MATERIALIZED (${valuesSql}), s AS MATERIALIZED (SELECT v FROM vals LIMIT :hist_rows),
+	const base = `${cte}, vals AS MATERIALIZED (${valuesSql}), s AS MATERIALIZED (SELECT v FROM vals LIMIT :hist_rows),
      k AS (SELECT (SELECT COUNT(*) FROM vals) AS total, COUNT(*) AS n FROM s)`;
 	const at = (percent: number) =>
 		`(SELECT v FROM s ORDER BY v LIMIT 1 OFFSET (SELECT (n * ${percent} + 99) / 100 - 1 FROM k))`;
@@ -838,14 +993,32 @@ const playtimePerInstall = (c: Ctx) =>
 		"seconds",
 		`SELECT SUM(len) AS v FROM (SELECT install_id, ${SESSION_SECONDS} AS len FROM f WHERE ${IN_PERIOD} GROUP BY session_id) GROUP BY install_id`,
 	);
-// One currency's amounts, the main one as revenue picks it: never several currencies added together.
-const spendPerPayer = async (c: Ctx) =>
-	histogram(
-		c,
-		"money",
-		`SELECT SUM(value) AS v FROM f WHERE type = 'business' AND currency = :cur AND ${IN_PERIOD} GROUP BY install_id`,
-		{ cur: await mainCurrency(c) },
-	);
+// One currency's amounts, the main one as revenue picks it: never several currencies added together. With a reporting
+// currency, every purchase converted at its day's rate before an install's are added up.
+const spendPerPayer = async (c: Ctx) => {
+	const conv = await fxOf(c);
+	if (!conv)
+		return histogram(
+			c,
+			"money",
+			`SELECT SUM(value) AS v FROM f WHERE type = 'business' AND currency = :cur AND ${IN_PERIOD} GROUP BY install_id`,
+			{ cur: await mainCurrency(c) },
+		);
+	const fx = convertSql();
+	const [spread, note] = await Promise.all([
+		histogram(
+			c,
+			"money",
+			`SELECT SUM(value * ${fx.factor}) AS v FROM ${fx.from} WHERE ${fx.on} AND type = 'business'${PICK(c)}
+			GROUP BY install_id HAVING COUNT(${fx.factor}) > 0`,
+			fxValues(c, conv),
+			HISTOGRAM_ROW_LIMIT,
+			fx.cte,
+		),
+		unconverted(c, conv),
+	]);
+	return withNote(spread, note);
+};
 // One count for each install and stage (progress start events), narrowed to a stage or a prefix with event.
 const attemptsPerStage = (c: Ctx) => {
 	const nf = nameFilter(c);
@@ -1019,30 +1192,62 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
 			100,
 		),
 
-	revenue: async (c) => toSeries(c, "money", await revenue(c), { total: "total", additive: true }),
+	revenue: async (c) => {
+		const r = await revenue(c);
+		return withNote(toSeries(c, "money", r.g, { total: "total", additive: true }), r.note);
+	},
 	transactions: async (c) =>
 		toSeries(c, "count", await evDaily(c, "COUNT(*)", "type = 'business'"), { total: "total", additive: true }),
 	paying_installs: async (c) => toSeries(c, "count", await payers(c), { total: "avg per day" }),
 	conversion: async (c) => ratio(c, "percent", await payers(c), await dau(c), 100),
-	arpdau: async (c) => ratio(c, "money", await revenue(c), await dau(c)),
-	arppu: async (c) => ratio(c, "money", await revenue(c), await payers(c)),
+	arpdau: async (c) => {
+		const r = await revenue(c);
+		return withNote(ratio(c, "money", r.g, await dau(c)), r.note);
+	},
+	arppu: async (c) => {
+		const r = await revenue(c);
+		return withNote(ratio(c, "money", r.g, await payers(c)), r.note);
+	},
 	ltv_curve: async (c) => {
-		const curve = cohortCurve(await cohorts(c, 30, "revenue", await mainCurrency(c)), 30, true, 1);
-		return {
+		// Converted, the rates reach as far as the cohorts' last day can: 30 days on, up to today.
+		const last = addDays(c.f.to, 30);
+		// biome-ignore lint/complexity/useMathMinMax: days are "2026-12-03" strings; Math.min would turn them into NaN
+		const conv = await fxOf(c, c.f.from, last < today() ? last : today());
+		const data = await cohorts(c, 30, "revenue", conv ?? (await mainCurrency(c)));
+		const curve = cohortCurve(data, 30, true, 1);
+		const result: CurveResult = {
 			kind: "curve",
 			unit: "money",
 			x: Array.from({ length: 31 }, (_, i) => i),
 			series: curve.map((s) => ({ key: s.key, values: s.values })),
 		};
+		return conv ? withNote(result, leftOut(conv, data.missing ?? [])) : result;
 	},
 	top_items: async (c) => {
-		const cur = await mainCurrency(c);
-		const rows = await q(
-			c,
-			`SELECT name AS item, COUNT(*) AS purchases, COUNT(DISTINCT install_id) AS installs, SUM(value) AS revenue, AVG(value) AS avg_price
+		const conv = await fxOf(c);
+		const cur = conv ? conv.to : await mainCurrency(c);
+		// Converted, each purchase at its currency's factor for its day, a day at a time (convertSql): an item's buyers
+		// can't be added up from groups per currency and day. A purchase that doesn't convert isn't counted.
+		const fx = convertSql();
+		const [rows, note] = await Promise.all([
+			conv
+				? q(
+						c,
+						`${fx.cte} SELECT name AS item, COUNT(${fx.factor}) AS purchases,
+         COUNT(DISTINCT CASE WHEN ${fx.factor} IS NOT NULL THEN install_id END) AS installs,
+         SUM(value * ${fx.factor}) AS revenue, SUM(value * ${fx.factor}) / COUNT(${fx.factor}) AS avg_price
+       FROM ${fx.from} WHERE ${fx.on} AND type = 'business'${PICK(c)}
+       GROUP BY name HAVING COUNT(${fx.factor}) > 0 ORDER BY revenue DESC LIMIT 30`,
+						fxValues(c, conv),
+					)
+				: q(
+						c,
+						`SELECT name AS item, COUNT(*) AS purchases, COUNT(DISTINCT install_id) AS installs, SUM(value) AS revenue, AVG(value) AS avg_price
        FROM f WHERE type = 'business' AND currency = :cur AND day BETWEEN :from AND :to GROUP BY name ORDER BY revenue DESC LIMIT 30`,
-			{ cur },
-		);
+						{ cur },
+					),
+			conv ? unconverted(c, conv) : undefined,
+		]);
 		return {
 			kind: "table",
 			columns: [
@@ -1057,6 +1262,7 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
 				revenue: round(Number(r.revenue), "money"),
 				avg_price: round(Number(r.avg_price), "money"),
 			})),
+			...(note ? { note } : {}),
 		};
 	},
 	ad_impressions: async (c) =>
@@ -1437,12 +1643,28 @@ export async function runMetric(c: Ctx, metric: string): Promise<Result> {
 // Every figure here is the headline of a catalogue metric, read from that metric's own runner, so the Overview can
 // never disagree with the chart behind it. The two install counts are the exception: they are period-wide.
 export async function summary(c0: Ctx) {
-	const cur = await mainCurrency(c0);
-	// event: cur pins both periods to one currency, so revenue is compared like with like.
-	const c: Ctx = { ...c0, f: { ...c0.f, grain: "day" }, dim: null, event: cur, memo: c0.memo ?? new Map() };
-	const one = async (f: Filters) => {
+	// Read side by side, so a batched read (src/reports.ts) waits for no extra round. With a reporting currency the main
+	// one isn't used.
+	const [reporting, main] = await Promise.all([reportingOf(c0), mainCurrency(c0)]);
+	const cur = reporting ?? main;
+	// event: cur pins both periods to one currency, so revenue is compared like with like. Converted, every currency is
+	// in, at each day's rate.
+	const c: Ctx = {
+		...c0,
+		f: { ...c0.f, grain: "day" },
+		dim: null,
+		event: reporting ? null : cur,
+		reporting,
+		memo: c0.memo ?? new Map(),
+	};
+	let note: string | undefined;
+	const one = async (f: Filters, current: boolean) => {
 		const cc = { ...c, f };
-		const total = async (metric: string) => ((await RUN[metric](cc)) as SeriesResult).total;
+		const total = async (metric: string) => {
+			const r = (await RUN[metric](cc)) as SeriesResult;
+			if (current && metric === "revenue") note = r.note;
+			return r.total;
+		};
 		const [
 			active_installs,
 			paying_installs,
@@ -1493,9 +1715,12 @@ export async function summary(c0: Ctx) {
 	};
 	const len = dayList(c.f.from, c.f.to).length;
 	const prev = { ...c.f, from: addDays(c.f.from, -len), to: addDays(c.f.from, -1) };
-	const [current, previous, spark] = await Promise.all([one(c.f), one(prev), dau(c)]);
+	const [current, previous, spark] = await Promise.all([one(c.f, true), one(prev, false), dau(c)]);
 	return {
 		currency: cur,
+		/** Whether revenue is in the reporting currency, every currency converted (note: those left out). */
+		converted: reporting !== null,
+		...(note ? { note } : {}),
 		range: { from: c.f.from, to: c.f.to },
 		previous_range: { from: prev.from, to: prev.to },
 		current,
@@ -1663,6 +1888,8 @@ export async function meta(db: D1Database, id: string) {
 	);
 	return {
 		fields: await fieldKeys(db, id),
+		/** The reporting currency money is shown in, every currency converted; null keeps each apart. */
+		reporting: await reportingCurrency(db),
 		platforms: pick("platform"),
 		runtimes: pick("runtime"),
 		countries: pick("country"),

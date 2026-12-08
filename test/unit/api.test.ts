@@ -9,7 +9,8 @@ import { hashPassword, userSession } from "../../src/auth.ts";
 import type { Experiment } from "../../src/config.ts";
 import { append, type EventRow } from "../../src/db.ts";
 import type { RawEvent } from "../../src/export.ts";
-import { putSetting } from "../../src/jobs.ts";
+import { CURRENCY_SETTING, ECB_90_DAYS, ECB_CURRENCIES, ECB_DAILY, FX_HISTORY, storeRates } from "../../src/fx.ts";
+import { getSetting, putSetting } from "../../src/jobs.ts";
 import { SHARE_REQUESTS } from "../../src/limit.ts";
 import {
 	api,
@@ -1440,7 +1441,8 @@ test("a share link sees its game's name, its own dashboard and nothing else", as
 	assert.equal(game.status, 200);
 	assert.deepEqual(Object.keys(game.body).sort(), ["id", "meta", "name"]);
 	assert.equal(game.body.name, "Game A");
-	assert.deepEqual(Object.keys(game.body.meta as object).sort(), ["money", "platforms"]);
+	// Its platforms, and the currency its money is shown in (the reporting currency, when one is set).
+	assert.deepEqual(Object.keys(game.body.meta as object).sort(), ["money", "platforms", "reporting"]);
 	assert.ok(!JSON.stringify(game.body).includes("pk_a"), "never the ingest key");
 	const boards = await asShare<{ dashboards: Dashboard[] }>(s.token, "/games/A/dashboards");
 	assert.deepEqual(
@@ -2363,4 +2365,111 @@ test("erasing an install in a running experiment removes its assignment, its res
 		["b", 0],
 	]);
 	await api(`/games/${game.id}`, { method: "DELETE", body: { confirm: "Erased in a test" } });
+});
+
+// --- the reporting currency (src/fx.ts, src/settings.ts): revenue converted at the ECB's daily rates
+
+type CurrencyView = {
+	value: string | null;
+	options: string[];
+	latest: string | null;
+	rates?: { ok: true; outcome: string } | { ok: false; error: string };
+};
+const ECB_FILES: Record<string, string> = {
+	[ECB_DAILY]: readFileSync("test/fixtures/ecb-daily.xml", "utf8"),
+	[ECB_90_DAYS]: readFileSync("test/fixtures/ecb-hist-90d.xml", "utf8"),
+};
+/** The ECB, faked (R6-4): the addresses asked for, answered with the fixtures, or `status` with an error page. */
+function fakeEcb(t: TestContext, status = 200) {
+	const asked: string[] = [];
+	const fake = mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+		const url = input instanceof Request ? input.url : input.toString();
+		asked.push(url);
+		return status === 200 ? new Response(ECB_FILES[url] ?? "") : new Response("<html>down</html>", { status });
+	});
+	t.after(async () => {
+		fake.mock.restore();
+		await putSetting(env.DB, CURRENCY_SETTING, null);
+		await putSetting(env.DB, FX_HISTORY, null);
+		await env.DB.prepare("DELETE FROM fx_rates").run();
+	});
+	return asked;
+}
+
+test("PUT /settings/currency sets the reporting currency, backfills 90 days of rates the first time, and is audited", async (t) => {
+	const asked = fakeEcb(t);
+	await env.DB.prepare("DELETE FROM fx_rates").run();
+	const before = await api<{ currency: CurrencyView }>("/settings");
+	assert.deepEqual(before.body.currency, { value: null, options: [...ECB_CURRENCIES], latest: null });
+	assert.equal(before.body.currency.options[0], "EUR");
+	for (const currency of ["usd", "ARS", 5, "", "EURO", undefined]) {
+		const res = await api<Refusal>("/settings/currency", { method: "PUT", body: { currency } });
+		assert.equal(res.status, 400, String(currency));
+		assert.match(res.body.error, /one of the ECB's currencies .* or null/);
+	}
+	const set = await api<CurrencyView>("/settings/currency", { method: "PUT", body: { currency: "EUR" } });
+	assert.equal(set.status, 200);
+	assert.deepEqual(
+		[set.body.value, set.body.latest, set.body.rates],
+		["EUR", "2026-11-30", { ok: true, outcome: "3 days of rates from the ECB's 90-day history, latest 2026-11-30" }],
+	);
+	assert.deepEqual(asked, [ECB_90_DAYS], "the first time: the 90 days");
+	const audit = await oneRow<{ detail: string }>(
+		"SELECT detail FROM audit WHERE action = 'settings.currency' ORDER BY id DESC LIMIT 1",
+	);
+	assert.match(audit.detail, /EUR/);
+	// Another currency: the rates are there already, nothing is fetched.
+	const gbp = await api<CurrencyView>("/settings/currency", { method: "PUT", body: { currency: "GBP" } });
+	assert.deepEqual([gbp.body.value, gbp.body.rates, asked.length], ["GBP", undefined, 1]);
+	assert.equal((await api<{ currency: CurrencyView }>("/settings")).body.currency.value, "GBP");
+	const off = await api<CurrencyView>("/settings/currency", { method: "PUT", body: { currency: null } });
+	assert.deepEqual([off.body.value, off.body.latest], [null, "2026-11-30"]);
+	assert.equal(await getSetting(env.DB, CURRENCY_SETTING), null);
+});
+
+test("a backfill that fails still sets the currency, says why, and leaves the 90 days to the fx job", async (t) => {
+	fakeEcb(t, 503);
+	const set = await api<CurrencyView>("/settings/currency", { method: "PUT", body: { currency: "USD" } });
+	assert.equal(set.status, 200);
+	assert.equal(set.body.value, "USD");
+	assert.equal(set.body.rates?.ok, false);
+	assert.match(set.body.rates && !set.body.rates.ok ? set.body.rates.error : "", /The ECB answered 503/);
+	assert.equal(await getSetting(env.DB, FX_HISTORY), null, "the next fx run fetches the 90 days");
+});
+
+test("with a reporting currency a portfolio row's revenue is in it, whatever each game was paid in", async (t) => {
+	fakeEcb(t);
+	const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+	await storeRates(env.DB, [{ day: yesterday, rates: { USD: 1.25, GBP: 0.8 } }]);
+	const t0 = Date.now() - 1000;
+	const money = async (name: string, currency: string, value: number) => {
+		const { id, key } = (await api<Created>("/games", { method: "POST", body: { name } })).body;
+		await post(
+			batch({
+				key,
+				install: `install-${id}`,
+				session: `session-${id}`,
+				events: [
+					{ type: "session_start", ts: t0 },
+					{ type: "business", name: "pack", value, currency, ts: t0 },
+				],
+			}),
+		);
+		return id;
+	};
+	const usd = await money("Converted USD", "USD", 2.5);
+	const eur = await money("Converted EUR", "EUR", 4);
+	await putSetting(env.DB, CURRENCY_SETTING, "EUR");
+	type Row = { currency: string; current: Record<string, number | null> };
+	const rows = await Promise.all([usd, eur].map(async (id) => (await api<Row>(`/games/${id}/portfolio`)).body));
+	// Today has no rate yet: yesterday's.
+	assert.deepEqual(
+		rows.map((r) => [r.currency, r.current.revenue]),
+		[
+			["EUR", 2],
+			["EUR", 4],
+		],
+	);
+	await api(`/games/${usd}`, { method: "DELETE", body: { confirm: "Converted USD" } });
+	await api(`/games/${eur}`, { method: "DELETE", body: { confirm: "Converted EUR" } });
 });

@@ -131,8 +131,21 @@ export const ROUTES: Route[] = [
 		path: "/settings",
 		need: "manage_team",
 		summary:
-			"Read the deployment's settings: whether email can go out (the Email Service binding, the From address, a suggested From and what to do next). Needs access to every game.",
+			"Read the deployment's settings: whether email can go out (the Email Service binding, the From address, a suggested From and what to do next), the status page, and the reporting currency (value, the currencies it may be, the latest day with exchange rates). Needs access to every game.",
 		handler: settings.read,
+	},
+	{
+		method: "PUT",
+		path: "/settings/currency",
+		body: {
+			currency:
+				"The reporting currency: an ISO 4217 code the ECB publishes a daily rate for (or EUR). Revenue in every currency is converted into it at the ECB's rate of each purchase's day, or the latest before it; currencies without a rate are left out and named. null keeps each currency separate.",
+		},
+		need: "manage_team",
+		summary:
+			"Set the reporting currency. The first time one is set, the ECB's last 90 days of rates are fetched (rates says whether that worked; if not, the daily fx job at 16:30 UTC fetches them). Answers with the currency's value, options and latest day with rates. Needs access to every game.",
+		audit: "settings.currency",
+		handler: settings.putCurrency,
 	},
 	{
 		method: "PUT",

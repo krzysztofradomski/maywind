@@ -368,7 +368,9 @@ export async function portfolioRow(c: RouteCtx): Promise<Response> {
 		days,
 		from: f.from,
 		to,
+		// With a reporting currency every row's revenue is in it, so the admin's Total is one sum.
 		currency: s.currency,
+		converted: s.converted,
 		current: figures(s.current),
 		previous: figures(s.previous),
 	});
@@ -735,7 +737,7 @@ export async function readGame(c: RouteCtx): Promise<Response> {
 		return json({
 			id: c.params.game,
 			name: c.game?.name,
-			meta: { platforms: about.platforms, money: about.money },
+			meta: { platforms: about.platforms, money: about.money, reporting: about.reporting },
 		});
 	return json({ ...c.game, ingest_url: c.env.INGEST_URL || c.url.origin, meta: about });
 }

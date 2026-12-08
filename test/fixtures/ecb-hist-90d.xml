@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gesmes:Envelope xmlns:gesmes="http://www.gesmes.org/xml/2002-08-01" xmlns="http://www.ecb.int/vocabulary/2002-08-01/eurofxref">
+	<gesmes:subject>Reference rates</gesmes:subject>
+	<gesmes:Sender>
+		<gesmes:name>European Central Bank</gesmes:name>
+	</gesmes:Sender>
+	<Cube>
+		<Cube time='2026-11-30'>
+			<Cube currency='USD' rate='1.0000'/>
+			<Cube currency='JPY' rate='160.00'/>
+			<Cube currency='GBP' rate='0.80000'/>
+			<Cube currency='SEK' rate='11.0000'/>
+		</Cube>
+		<Cube time='2026-11-27'>
+			<Cube currency='USD' rate='1.2500'/>
+			<Cube currency='JPY' rate='170.00'/>
+			<Cube currency='GBP' rate='0.85000'/>
+			<Cube currency='SEK' rate='10.0000'/>
+		</Cube>
+		<Cube time='2026-11-26'>
+			<Cube currency='USD' rate='1.0400'/>
+			<Cube currency='JPY' rate='165.00'/>
+			<Cube currency='GBP' rate='0.82000'/>
+			<Cube currency='SEK' rate='10.5000'/>
+		</Cube>
+	</Cube>
+</gesmes:Envelope>

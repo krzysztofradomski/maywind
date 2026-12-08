@@ -651,7 +651,7 @@ test("settings hold a value per key, and null removes it", async () => {
 	assert.equal(await getSetting(env.DB, "mail.from"), null);
 });
 
-test("the registry: the status heartbeat, the alert jobs, the segment membership refresh and the experiment review, the reports, housekeeping and the export", () => {
+test("the registry: the status heartbeat, the alert jobs, the segment membership refresh and the experiment review, the reports, housekeeping, the export and the exchange rates", () => {
 	assert.deepEqual(
 		JOBS.map((j) => [j.name, j.every, j.at, j.budget, j.fetches ?? 0]),
 		[
@@ -663,6 +663,7 @@ test("the registry: the status heartbeat, the alert jobs, the segment membership
 			["reports", 5, undefined, 23, 6],
 			["prune", 1440, 3, 20, 0],
 			["export", 1440, 2, 18, 10],
+			["fx", 1440, 16.5, 2, 1],
 		],
 	);
 });
@@ -853,7 +854,7 @@ test("POST /api/jobs/run needs manage_team", async () => {
 		[unknown.status, unknown.body.error],
 		[
 			400,
-			"job is one of status, alerts-fast, alerts-daily, segment-members, experiment-review, reports, prune, export, or leave it out to run the jobs that are due.",
+			"job is one of status, alerts-fast, alerts-daily, segment-members, experiment-review, reports, prune, export, fx, or leave it out to run the jobs that are due.",
 		],
 	);
 	assert.equal((await run(scheduler, { part: 1 })).status, 400);
@@ -875,6 +876,7 @@ test("POST /api/jobs/run needs manage_team", async () => {
 			["reports", 5, null, 23, 6],
 			["prune", 1440, 3, 20, 0],
 			["export", 1440, 2, 18, 10],
+			["fx", 1440, 16.5, 2, 1],
 		],
 	);
 	assert.equal((await api("/jobs", { token: await apiToken("jobs-viewer", "viewer", "*", false) })).status, 403);

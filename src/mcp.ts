@@ -105,7 +105,7 @@ const TOOLS = [
 		title: "How is my game doing?",
 		description:
 			"One report on how a game is doing over the last N days, with the same numbers for the N days before so you can compare: " +
-			"active and new installs, sessions and their length, D1/D7 retention, revenue, error-free sessions; the findings the admin shows " +
+			"active and new installs, sessions and their length, D1/D7 retention, revenue (in currency: the game's main one, or with converted true every currency in the deployment's reporting currency), error-free sessions; the findings the admin shows " +
 			"(what changed, which stage players stop at); the level progression funnel; top custom events, top errors and the platform split. " +
 			"Filter by platform, version or country to compare builds, e.g. call it once for version 1.0.0 and once for 1.0.1. " +
 			"Start here for 'how is X doing', 'where do players quit', 'is retention improving', 'did the new version help'. " +
@@ -539,7 +539,10 @@ async function callTool(env: Env, name: string, args: Json, origin: string, prin
 				game,
 				...shown(c),
 				compared_with: s.previous_range,
+				// The reporting currency when converted is true: every currency's revenue at the ECB's rate of its day.
 				currency: s.currency,
+				converted: s.converted,
+				...(s.note ? { revenue_note: s.note } : {}),
 				totals: s.current,
 				previous: s.previous,
 				daily_active_installs: s.dau_by_day,

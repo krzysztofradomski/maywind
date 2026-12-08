@@ -117,6 +117,10 @@ _Avoid_: histogram, spread (a chart's title may say "spread"), average
 Every custom event as a point: how many of the period's active installs did it (reach) against how often those installs did it per active day (frequency). Top right is core, bottom right tried once.
 _Avoid_: heatmap, scatter plot, adoption chart
 
+**Reporting currency**:
+The one currency a deployment's revenue is shown in, when set: each purchase is converted at the ECB's rate for its day. Unset, revenue stays in each game's main currency and is never added across currencies.
+_Avoid_: base currency, home currency, exchange
+
 **Error group**:
 All errors with one fingerprint (or one message, when sent without), with a status of open, resolved or ignored and a note. Statuses belong to one game.
 _Avoid_: issue, crash, bug

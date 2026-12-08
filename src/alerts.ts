@@ -216,6 +216,8 @@ type Extra = {
 	memo?: string | null;
 	/** The admin's address, which the link starts with. */
 	origin?: string;
+	/** The reporting currency (src/fx.ts), read by the alert jobs with the alerts due; left out, a money metric reads it. */
+	reporting?: string | null;
 };
 type Found = Omit<Seen, "url">;
 
@@ -233,7 +235,8 @@ export async function evaluate(
 		case "change":
 		case "anomaly": {
 			const url = at(`explore?m=${rule.metric}`);
-			if (!rule.segment) return { ...(await watch(env, projectId, rule, now, null)), url };
+			const reporting = extra.reporting === undefined ? {} : { reporting: extra.reporting };
+			if (!rule.segment) return { ...(await watch(env, projectId, rule, now, { segment: null, ...reporting })), url };
 			if (!extra.segment)
 				return {
 					firing: false,
@@ -241,7 +244,7 @@ export async function evaluate(
 					url,
 					sentence: `The segment ${rule.segment} this alert narrows to was deleted. Edit the alert to choose another.`,
 				};
-			const seen = await watch(env, projectId, rule, now, extra.segment.def);
+			const seen = await watch(env, projectId, rule, now, { segment: extra.segment.def, ...reporting });
 			return { ...seen, url, sentence: `Segment “${extra.segment.name}”: ${seen.sentence}` };
 		}
 		case "quiet":
@@ -295,8 +298,18 @@ const filters = (from: string, to: string, grain?: "hour"): Filters => ({
 	...(grain ? { grain } : {}),
 });
 
-async function series(env: Env, id: string, metric: string, f: Filters, segment: SegmentDef | null) {
-	const c: Ctx = { db: env.DB, id, f, segment };
+/** What a metric rule's check narrows to, and the reporting currency the job read with it (left out, the runner reads
+ *  it). */
+type On = { segment: SegmentDef | null; reporting?: string | null };
+
+async function series(env: Env, id: string, metric: string, f: Filters, on: On) {
+	const c: Ctx = {
+		db: env.DB,
+		id,
+		f,
+		segment: on.segment,
+		...(on.reporting === undefined ? {} : { reporting: on.reporting }),
+	};
 	const r = await runMetric(c, metric);
 	// checkAlertRule lets only series through.
 	if (r.kind !== "series") throw new Error(`${metric} is not a series.`);
@@ -306,11 +319,11 @@ const line = (r: SeriesResult) => r.series[0]?.values ?? [];
 
 type MetricRule = Extract<AlertRule, { metric: string }>;
 
-function watch(env: Env, id: string, rule: MetricRule, now: number, segment: SegmentDef | null): Promise<Found> {
+function watch(env: Env, id: string, rule: MetricRule, now: number, on: On): Promise<Found> {
 	const def = METRIC[rule.metric];
-	if (rule.kind === "threshold") return threshold(env, id, rule, def, now, segment);
-	if (rule.kind === "change") return change(env, id, rule, def, now, segment);
-	return anomaly(env, id, rule, def, now, segment);
+	if (rule.kind === "threshold") return threshold(env, id, rule, def, now, on);
+	if (rule.kind === "change") return change(env, id, rule, def, now, on);
+	return anomaly(env, id, rule, def, now, on);
 }
 
 async function threshold(
@@ -319,7 +332,7 @@ async function threshold(
 	rule: Extract<AlertRule, { kind: "threshold" }>,
 	def: MetricDef,
 	now: number,
-	segment: SegmentDef | null,
+	on: On,
 ): Promise<Found> {
 	const today = iso(now);
 	const yesterday = addDays(today, -1);
@@ -328,15 +341,15 @@ async function threshold(
 	if (rule.window === "1h") {
 		// The last full hour, read from the hourly series of its day (and the day before, just after midnight).
 		const hour = new Date(now - HOUR).toISOString().slice(0, 13);
-		const r = await series(env, id, rule.metric, filters(iso(now - HOUR), today, "hour"), segment);
+		const r = await series(env, id, rule.metric, filters(iso(now - HOUR), today, "hour"), on);
 		const i = r.days.indexOf(hour);
 		value = i < 0 ? null : (line(r)[i] ?? null);
 		when = `in the hour to ${String(new Date(now).getUTCHours()).padStart(2, "0")}:00 UTC`;
 	} else if (rule.window === "24h") {
-		value = (await series(env, id, rule.metric, filters(yesterday, yesterday), segment)).total;
+		value = (await series(env, id, rule.metric, filters(yesterday, yesterday), on)).total;
 		when = "yesterday";
 	} else {
-		const r = await series(env, id, rule.metric, filters(addDays(today, -7), yesterday), segment);
+		const r = await series(env, id, rule.metric, filters(addDays(today, -7), yesterday), on);
 		value = r.total;
 		when =
 			r.totalLabel === "total"
@@ -361,7 +374,7 @@ async function change(
 	rule: Extract<AlertRule, { kind: "change" }>,
 	def: MetricDef,
 	now: number,
-	segment: SegmentDef | null,
+	on: On,
 ): Promise<Found> {
 	const today = iso(now);
 	const day = rule.window === "24h";
@@ -369,8 +382,8 @@ async function change(
 	const [cur, prev] = day
 		? [addDays(today, -1), addDays(today, -2)].map((d) => filters(d, d))
 		: [filters(addDays(today, -7), addDays(today, -1)), filters(addDays(today, -14), addDays(today, -8))];
-	const a = (await series(env, id, rule.metric, cur, segment)).total;
-	const b = (await series(env, id, rule.metric, prev, segment)).total;
+	const a = (await series(env, id, rule.metric, cur, on)).total;
+	const b = (await series(env, id, rule.metric, prev, on)).total;
 	const when = day ? "yesterday" : "in the last 7 days";
 	const before = day ? "the day before" : "the 7 days before";
 	if (a === null || b === null || b === 0)
@@ -399,12 +412,10 @@ async function anomaly(
 	rule: Extract<AlertRule, { kind: "anomaly" }>,
 	def: MetricDef,
 	now: number,
-	segment: SegmentDef | null,
+	on: On,
 ): Promise<Found> {
 	const yesterday = addDays(iso(now), -1);
-	const values = line(
-		await series(env, id, rule.metric, filters(addDays(yesterday, -HISTORY_DAYS), yesterday), segment),
-	);
+	const values = line(await series(env, id, rule.metric, filters(addDays(yesterday, -HISTORY_DAYS), yesterday), on));
 	const value = values.at(-1) ?? null;
 	// The days before the game had a value aren't history.
 	const before = values.slice(0, -1);

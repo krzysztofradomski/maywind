@@ -8,7 +8,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { mock, test } from "node:test";
 import { append, type EventRow } from "../../src/db.ts";
+import { CURRENCY_SETTING, FX_HISTORY, storeRates } from "../../src/fx.ts";
 import { JOBS, putSetting, runDue } from "../../src/jobs.ts";
+import { runMetric, summary } from "../../src/metrics.ts";
 import { api, type Created, env, handle, useWorker } from "../worker.ts";
 
 useWorker({ seed: true });
@@ -300,4 +302,112 @@ test("prune's retention finds the games by key and deletes each chunk of old eve
 		left.results.map((r) => r.install_id),
 		["r2"],
 	);
+});
+
+// Revenue in a reporting currency is read by the reports and alert jobs, every 5 minutes, as well as by the charts: the
+// rates by their key (a currency, then a range of days), the events by their day as without conversion, and no
+// statement binding more than D1's 100 values. The fx job itself reads no table whole.
+test("revenue in a reporting currency reads the rates by key and the events by day, bounded in time", async (t) => {
+	const fake = mock.method(
+		globalThis,
+		"fetch",
+		async () => new Response(readFileSync("test/fixtures/ecb-daily.xml", "utf8")),
+	);
+	t.after(async () => {
+		fake.mock.restore();
+		await putSetting(env.DB, CURRENCY_SETTING, null);
+		await putSetting(env.DB, FX_HISTORY, null);
+		await env.DB.prepare("DELETE FROM fx_rates").run();
+	});
+	const game = (await api<Created>("/games", { method: "POST", body: { name: "Converted plan" } })).body.id;
+	const at = Date.now();
+	const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+	await storeRates(env.DB, [
+		{ day: day(at - 40 * DAY), rates: { USD: 1.1, GBP: 0.9 } },
+		{ day: day(at - 2 * DAY), rates: { USD: 1.2, GBP: 0.8 } },
+	]);
+	await putSetting(env.DB, CURRENCY_SETTING, "GBP");
+	await putSetting(env.DB, FX_HISTORY, "2000-01-01");
+	await append(env.DB, game, [
+		event("c1", at - DAY, { type: "business", name: "pack", value: 2, currency: "USD" }),
+		event("c2", at, { type: "business", name: "gems", value: 3, currency: "EUR" }),
+		event("c3", at, { type: "business", name: "gems", value: 3, currency: "ARS" }),
+	]);
+	const recorded = recording();
+	const bound: number[] = [];
+	const DB = new Proxy(recorded.env.DB, {
+		get(target, key) {
+			if (key === "prepare")
+				return (text: string) => {
+					const statement = target.prepare(text);
+					return new Proxy(statement, {
+						get(s, k) {
+							if (k === "bind")
+								return (...values: unknown[]) => {
+									bound.push(values.length);
+									return s.bind(...values);
+								};
+							const value: unknown = Reflect.get(s, k);
+							return typeof value === "function" ? value.bind(s) : value;
+						},
+					});
+				};
+			const value: unknown = Reflect.get(target, key);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+	const f = { from: day(at - 29 * DAY), to: day(at) };
+	for (const metric of ["revenue", "arpdau", "ltv_curve", "top_items", "spend_per_payer_dist", "platforms"])
+		await runMetric({ db: DB, id: game, f }, metric);
+	await summary({ db: DB, id: game, f, dim: null, event: null, segment: null });
+	const ran = await runDue(recorded.env, Date.parse(`${day(at)}T16:30Z`), "fx");
+	assert.ok(
+		ran.every((r) => r.ok),
+		JSON.stringify(ran),
+	);
+	const statements = [...recorded.sql];
+	for (const sql of statements)
+		assert.deepEqual(
+			scans(sql).filter((table) => !(table in SMALL)),
+			[],
+			sql,
+		);
+	assert.ok(Math.max(...bound) <= 100, `${Math.max(...bound)} values bound`);
+	const planOf = (sql: string) =>
+		(schema.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[]).map((r) => r.detail);
+	const rates = statements.filter((s) => /FROM json_each\(\?1\) AS c JOIN fx_rates/.test(s));
+	assert.equal(rates.length, 1, statements.join("\n"));
+	const ratesPlan = planOf(rates[0]);
+	assert.ok(
+		ratesPlan.some((d) => /SEARCH r USING PRIMARY KEY \(currency=\? AND day>\? AND day<\?\)/.test(d)),
+		ratesPlan.join(" | "),
+	);
+	assert.ok(
+		ratesPlan.some((d) => /SEARCH p USING PRIMARY KEY \(currency=\? AND day<\?\)/.test(d)),
+		ratesPlan.join(" | "),
+	);
+	// Each converted read of events seeks the game's events by an index, as the unconverted ones do. Those grouped per
+	// currency and day (revenue, LTV) read the range by day; those converted row by row walk the period's days (the fx
+	// CTE, never the inner loop) and seek each day's events.
+	const converted = statements.filter((s) => /\bfx_k\b|AS cur\b/.test(s));
+	assert.ok(converted.length >= 5, converted.join("\n"));
+	for (const sql of converted) {
+		const plan = planOf(sql);
+		const seek = plan.findIndex((d) =>
+			/SEARCH (e|events) USING (COVERING )?INDEX events_by_(day|install|ts|type_ts) \(project_id=\?/.test(d),
+		);
+		assert.ok(seek >= 0, `${sql}\n${plan.join(" | ")}`);
+		if (/\bfx_k\b/.test(sql)) {
+			// The days outside, and for each only its own events: a seek by that day's first and last ms.
+			const days = plan.findIndex((d) => /^SCAN fx\b/.test(d));
+			assert.ok(days >= 0 && days < seek, `${sql}\n${plan.join(" | ")}`);
+			assert.match(plan[seek], /events_by_(ts|type_ts) \(project_id=\?( AND type=\?)? AND ts>\? AND ts<\?\)/);
+		}
+	}
+	const byDay = statements.filter((s) => /AS cur\b/.test(s) && !/\bfi i\b/.test(s));
+	for (const sql of byDay)
+		assert.ok(
+			planOf(sql).some((d) => /events_by_day \(project_id=\? AND day>\? AND day<\?\)/.test(d)),
+			`${sql}\n${planOf(sql).join(" | ")}`,
+		);
 });

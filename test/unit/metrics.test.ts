@@ -1,15 +1,20 @@
 // The metric engine (src/metrics.ts and src/catalogue.ts): every metric, every breakdown, and the headline numbers.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import { type TestContext, test } from "node:test";
 import type { HealthReport as AdminHealth, Game } from "../../admin/src/lib.ts";
 import { PERF_BOOT, PERF_MEMORY } from "../../sdk/wire.ts";
 import { type Dim, METRICS } from "../../src/catalogue.ts";
 import { append, type EventRow } from "../../src/db.ts";
 import { DEMO_PARTS } from "../../src/demo.ts";
 import { ERROR_ID } from "../../src/fingerprint.ts";
+import { CURRENCY_SETTING, parseEcb, storeRates } from "../../src/fx.ts";
+import { putSetting } from "../../src/jobs.ts";
 import {
 	addDays,
+	type Ctx,
+	type CurveResult,
 	customFunnel,
 	errorGroup,
 	errorGroups,
@@ -2000,4 +2005,158 @@ test("a running experiment counts day 1 and day 7 only for installs whose day is
 	assert.deepEqual(stopped.d1, { n: 1, of: 4 }, "a stopped test counts up to its stop day");
 	assert.deepEqual(stopped.d7, { n: 1, of: 2 });
 	await api(`/games/${id}`, { method: "DELETE", body: { confirm: "Day One" } });
+});
+
+// --- revenue in one reporting currency (src/fx.ts): each purchase at the ECB rate of its day, or the latest before it
+
+const FX_DAYS: Filters = { from: "2026-11-27", to: "2026-11-30" }; // Friday to Monday, the rates in ecb-hist-90d.xml
+async function withRates(t: TestContext) {
+	await env.DB.prepare("DELETE FROM fx_rates").run();
+	await storeRates(env.DB, parseEcb(readFileSync("test/fixtures/ecb-hist-90d.xml", "utf8")));
+	t.after(async () => {
+		await env.DB.prepare("DELETE FROM fx_rates").run();
+		await putSetting(env.DB, CURRENCY_SETTING, null);
+	});
+}
+/** A game whose purchases are [install, day, currency, value, item]: one purchase each, on that day at noon. */
+async function bought(name: string, purchases: [string, string, string, number, string?][]) {
+	const g = await newGame(name);
+	await append(
+		env.DB,
+		g.id,
+		purchases.map(([install, day, currency, value, item]) => ({
+			install_id: install,
+			session_id: `s-${install}-${day}`,
+			platform: "windows",
+			runtime: "browser",
+			version: "1.0.0",
+			type: "business",
+			name: item ?? "pack",
+			status: null,
+			value,
+			item: null,
+			currency,
+			fields: null,
+			detail: null,
+			fp: null,
+			country: null,
+			ts: Date.parse(`${day}T12:00:00Z`),
+			day,
+		})),
+	);
+	return g;
+}
+const inCurrency = (id: string, metric: string, reporting: string | null, more: Partial<Ctx> = {}) =>
+	runMetric({ db: env.DB, id, f: FX_DAYS, reporting, ...more }, metric);
+
+test("revenue on a weekend uses Friday's rate, never zero", async (t) => {
+	await withRates(t);
+	const g = await bought("Weekend rates", [
+		["fx-e1", "2026-11-27", "EUR", 3],
+		["fx-u1", "2026-11-28", "USD", 10],
+		["fx-u2", "2026-11-29", "USD", 5],
+		["fx-u3", "2026-11-30", "USD", 2],
+	]);
+	const eur = (await inCurrency(g.id, "revenue", "EUR")) as SeriesResult;
+	assert.deepEqual(eur.days, ["2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30"]);
+	// USD is 1.25 a euro on Friday and 1.00 on Monday: Saturday and Sunday are at Friday's.
+	assert.deepEqual(eur.series[0].values, [3, 8, 4, 2]);
+	assert.equal(eur.total, 17);
+	assert.equal(eur.note, undefined);
+	const gbp = (await inCurrency(g.id, "revenue", "GBP")) as SeriesResult;
+	assert.deepEqual(gbp.series[0].values, [2.55, 6.8, 3.4, 1.6]);
+	assert.equal(gbp.total, 14.35);
+	// The ratios use the converted revenue: one active and one paying install a day.
+	assert.equal(((await inCurrency(g.id, "arpdau", "EUR")) as SeriesResult).total, 4.25);
+	assert.equal(((await inCurrency(g.id, "arppu", "EUR")) as SeriesResult).total, 4.25);
+	// By the hour too: a Saturday hour at Friday's rate.
+	const hourly = (await inCurrency(g.id, "revenue", "EUR", {
+		f: { from: "2026-11-28", to: "2026-11-28", grain: "hour" },
+	})) as SeriesResult;
+	assert.equal(hourly.series[0].values[12], 8);
+});
+
+test("a currency with no rate is excluded and named in the note", async (t) => {
+	await withRates(t);
+	const g = await bought("No rate", [
+		["fx-n1", "2026-11-27", "ARS", 1000],
+		["fx-n2", "2026-11-27", "USD", 10],
+		["fx-n3", "2026-11-28", "KZT", 50],
+	]);
+	const r = (await inCurrency(g.id, "revenue", "EUR")) as SeriesResult;
+	assert.equal(r.total, 8);
+	assert.match(r.note ?? "", /ARS, KZT/);
+	assert.match(r.note ?? "", /no ECB exchange rate/);
+	const items = (await inCurrency(g.id, "top_items", "EUR")) as TableResult;
+	assert.deepEqual(
+		items.rows.map((x) => [x.item, x.revenue, x.purchases]),
+		[["pack", 8, 1]],
+	);
+	assert.match(items.note ?? "", /ARS, KZT/);
+	const spend = (await inCurrency(g.id, "spend_per_payer_dist", "EUR")) as HistogramResult;
+	assert.equal(spend.n, 1);
+	assert.match(spend.note ?? "", /ARS, KZT/);
+	assert.match(((await inCurrency(g.id, "platforms", "EUR")) as TableResult).note ?? "", /ARS, KZT/);
+});
+
+test("no reporting currency keeps per-currency revenue as before", async (t) => {
+	await withRates(t);
+	const g = await bought("Each currency apart", [
+		["fx-k1", "2026-11-27", "USD", 10],
+		["fx-k2", "2026-11-27", "EUR", 3],
+	]);
+	// The setting unset (read by the runner, or said by the caller): the main currency's amounts, never added to another's.
+	for (const c of [
+		{ db: env.DB, id: g.id, f: FX_DAYS },
+		{ db: env.DB, id: g.id, f: FX_DAYS, reporting: null },
+	]) {
+		const r = (await runMetric(c, "revenue")) as SeriesResult;
+		assert.equal(r.total, 10);
+		assert.equal(r.note, undefined);
+	}
+	assert.equal(((await inCurrency(g.id, "revenue", null, { event: "EUR" })) as SeriesResult).total, 3);
+	const items = (await inCurrency(g.id, "top_items", null)) as TableResult;
+	assert.equal(items.columns[1].title, "Revenue (USD)");
+	const s = await api<Summary>(`/games/${g.id}/summary?from=${FX_DAYS.from}&to=${FX_DAYS.to}`);
+	assert.deepEqual(
+		[s.body.currency, s.body.converted, s.body.current.revenue, s.body.note],
+		["USD", false, 10, undefined],
+	);
+	assert.equal((await api<Game>(`/games/${g.id}`)).body.meta.reporting, null);
+});
+
+test("with a reporting currency every revenue figure converts: best sellers, spend, the platform table, LTV, the summary", async (t) => {
+	await withRates(t);
+	const payers = Array.from({ length: 15 }, (_, i): [string, string, string, number, string] => [
+		`fx-l${i}`,
+		"2026-11-27",
+		"USD",
+		12.5,
+		"pack",
+	]);
+	const g = await bought("Every figure", [...payers, ["fx-s1", "2026-11-28", "SEK", 100, "gems"]]);
+	// 12.5 USD at Friday's 1.25 and 100 SEK at Friday's 10 (Saturday has no rate of its own): 10 EUR each.
+	const items = (await inCurrency(g.id, "top_items", "EUR")) as TableResult;
+	assert.equal(items.columns[1].title, "Revenue (EUR)");
+	assert.deepEqual(
+		items.rows.map((x) => [x.item, x.revenue, x.purchases, x.installs, x.avg_price]),
+		[
+			["pack", 150, 15, 15, 10],
+			["gems", 10, 1, 1, 10],
+		],
+	);
+	const spend = (await inCurrency(g.id, "spend_per_payer_dist", "EUR")) as HistogramResult;
+	assert.deepEqual([spend.n, spend.median], [16, 10]);
+	const platforms = (await inCurrency(g.id, "platforms", "EUR")) as TableResult;
+	assert.equal(platforms.columns.find((x) => x.key === "revenue")?.title, "Revenue (EUR)");
+	assert.equal(platforms.rows[0].revenue, 160);
+	const ltv = (await inCurrency(g.id, "ltv_curve", "EUR")) as CurveResult;
+	assert.equal(ltv.series[0].values[0], 10, "160 EUR over 16 new installs on their first day");
+
+	await putSetting(env.DB, CURRENCY_SETTING, "EUR");
+	const s = await api<Summary>(`/games/${g.id}/summary?from=${FX_DAYS.from}&to=${FX_DAYS.to}`);
+	assert.deepEqual([s.body.currency, s.body.converted, s.body.current.revenue], ["EUR", true, 160]);
+	const chart = await api<SeriesResult>(`/games/${g.id}/metrics/revenue?from=${FX_DAYS.from}&to=${FX_DAYS.to}`);
+	assert.equal(chart.body.total, 160, "a chart reads the setting itself");
+	assert.equal((await api<Game>(`/games/${g.id}`)).body.meta.reporting, "EUR", "the admin shows money in it");
 });

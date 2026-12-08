@@ -272,10 +272,11 @@ function Figure(p: { now: number | null; before: number | null; id: string; unit
 }
 
 // Every game the viewer sees, side by side: the period's headline numbers against the period before, coloured by which
-// way is good news for each metric. The Total row adds counts up; revenue adds up per currency, never across them.
+// way is good news for each metric. The Total row adds counts up; revenue adds up per currency, never across them, so
+// with a reporting currency set (Settings), when every row is converted into it, it is one sum.
 // The games and their sparklines come from the games list; each game's figures are a request of their own (R3-24), so
 // no request reads more than one game's summary however many games there are.
-// ponytail: revenue sorts by its raw number, so two currencies compare as if equal; phase 6 converts them.
+// ponytail: without a reporting currency revenue sorts by its raw number, so two currencies compare as if equal.
 function PortfolioTable() {
 	const { games } = useApp();
 	const [days, setDays] = useState<7 | 30>(7);

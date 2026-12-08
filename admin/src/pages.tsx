@@ -193,6 +193,8 @@ export function FilterBar({ compare = true }: { compare?: boolean }) {
 
 type Summary = {
 	currency: string;
+	/** The currencies revenue left out, when it is converted into the reporting currency. */
+	note?: string;
 	dau_by_day: number[];
 	current: Record<string, number | null>;
 	previous: Record<string, number | null>;
@@ -281,6 +283,11 @@ export function Overview() {
 					</a>
 				))}
 			</div>
+			{data?.note && (
+				<p class="muted" role="note" style={{ fontSize: "12px", margin: "0" }}>
+					{data.note}
+				</p>
+			)}
 			<Sheet layout={OVERVIEW} />
 		</>
 	);
@@ -929,9 +936,11 @@ export function SharedView() {
 	// The public demo's /me names no games: a link opened there has nothing to show.
 	const me = useApi<{ games?: string[] }>("/me");
 	const id = me.data?.games?.[0] ?? null;
-	const about = useApi<{ id: string; name: string; meta: { platforms: string[]; money: string[] } }>(
-		id && `/games/${id}`,
-	);
+	const about = useApi<{
+		id: string;
+		name: string;
+		meta: { platforms: string[]; money: string[]; reporting?: string | null };
+	}>(id && `/games/${id}`);
 	const boards = useApi<{ dashboards: Dashboard[] }>(id && `/games/${id}/dashboards`);
 	const [filters, setF] = useState<Filters>({
 		days: 30,
@@ -972,6 +981,7 @@ export function SharedView() {
 			stages: [],
 			currencies: [],
 			money: about.data.meta.money,
+			reporting: about.data.meta.reporting ?? null,
 			fields: {},
 			versions: [],
 			first_day: null,

@@ -25,6 +25,7 @@ import {
 	readExport,
 	WORK_BUDGET,
 } from "./jobs/export.ts";
+import { FX_AT, FX_BUDGET, runFx } from "./jobs/fx.ts";
 import { refreshMembers } from "./jobs/members.ts";
 import { BUDGET as PRUNE_BUDGET, runPrune } from "./jobs/prune.ts";
 import { runReports } from "./jobs/reports.ts";
@@ -50,7 +51,7 @@ export type Job = {
 	name: string;
 	/** Minutes between runs. Periods start at midnight UTC (or at `at`), so an hourly job runs on the hour. */
 	every: number;
-	/** The UTC hour a daily job's period starts. */
+	/** The UTC hour a daily job's period starts (a fraction for minutes past it: 16.5 is 16:30). */
 	at?: number;
 	/** The most D1 queries (a batch is one) one run spends. */
 	budget: number;
@@ -172,6 +173,9 @@ export const JOBS: Job[] = [
 	// queries at most; `more` while a chunk was full.
 	{ name: "prune", every: 24 * 60, at: 3, budget: PRUNE_BUDGET, run: runPrune },
 	exportJob(),
+	// Exchange rates (src/jobs/fx.ts), after the ECB publishes: the read of its settings, then one batch of rates. One
+	// fetch of the ECB's file, and none while no reporting currency is set.
+	{ name: "fx", every: 24 * 60, at: FX_AT, budget: FX_BUDGET, fetches: 1, run: (env) => runFx(env) },
 ];
 
 /** The daily export (src/jobs/export.ts): one read of its settings, then, unless it is off, the walk over the games,

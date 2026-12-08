@@ -1,5 +1,6 @@
 // The Settings page: the deployment's email (Email Service binding, From address, a test send), the channels
-// notifications go to, and the daily export to a bucket. Members with access to every game manage it; the Worker
+// notifications go to, the daily export to a bucket, the reporting currency and the status page. Members with access to
+// every game manage it; the Worker
 // checks each change.
 import { useEffect, useState } from "preact/hooks";
 import { api, type GameListItem, useApi } from "./lib.ts";
@@ -48,8 +49,79 @@ function Outcome({ result, worked }: { result: Delivery | null; worked: string }
 
 type Note = { id: number; ts: number; title: string; body: string; resolved_at: number | null };
 type StatusPageSetting = { public: boolean; host: string | null; notes: Note[] };
-type Settings = { email: MailStatus; status_page: StatusPageSetting };
+type CurrencySetting = {
+	value: string | null;
+	options: string[];
+	latest: string | null;
+	rates?: { ok: true; outcome: string } | { ok: false; error: string };
+};
+type Settings = { email: MailStatus; status_page: StatusPageSetting; currency: CurrencySetting };
 type Status = ReturnType<typeof useApi<Settings>>;
+
+// Revenue in one currency: every purchase converted at the ECB's rate of its day. Unset, each game's revenue stays in
+// its main currency and the Portfolio totals each currency apart.
+function CurrencyCard({ status }: { status: Status }) {
+	const setting = status.data?.currency ?? null;
+	const change = useChange();
+	const [failed, setFailed] = useState("");
+	return (
+		<section class="panel stack settings-card">
+			<h2>Reporting currency</h2>
+			<p>
+				Revenue in every currency, converted into one at the European Central Bank's daily reference rates: each
+				purchase at the rate of its day, or the latest before it on weekends and holidays. Currencies the ECB doesn't
+				publish are left out, and each chart says which.
+			</p>
+			{!setting ? (
+				status.loading && <p role="status">Loading…</p>
+			) : (
+				<>
+					<label class="field">
+						<span>Reporting currency</span>
+						<select
+							class="input"
+							value={setting.value ?? ""}
+							disabled={change.busy}
+							onChange={(e) => {
+								const currency = e.currentTarget.value || null;
+								void change.run(async () => {
+									const saved = await api<CurrencySetting>("/settings/currency", {
+										method: "PUT",
+										body: { currency },
+									});
+									setFailed(saved.rates && !saved.rates.ok ? saved.rates.error : "");
+									status.reload();
+								});
+							}}
+						>
+							<option value="">Keep each currency separate</option>
+							{setting.options.map((code) => (
+								<option key={code} value={code}>
+									{code}
+								</option>
+							))}
+						</select>
+					</label>
+					<p role="status">
+						{setting.value
+							? `Revenue is shown in ${setting.value}. ${setting.latest ? `Rates up to ${setting.latest}` : "No rates yet"}, fetched daily at 16:30 UTC.`
+							: "Each game's revenue is shown in its main currency, never added across currencies."}
+					</p>
+					{failed && (
+						<p class="err" role="alert">
+							Couldn't fetch the rates: {failed} The daily job tries again at 16:30 UTC.
+						</p>
+					)}
+					{change.error && (
+						<p class="err" role="alert">
+							{change.error}
+						</p>
+					)}
+				</>
+			)}
+		</section>
+	);
+}
 
 function EmailCard({ status }: { status: Status }) {
 	const mail = status.data?.email ?? null;
@@ -738,6 +810,7 @@ export function SettingsPage() {
 				<EmailCard status={status} />
 				<ChannelsCard mail={status.data?.email ?? null} />
 				<DataCard />
+				<CurrencyCard status={status} />
 				<Later title="AI" what="Which model answers questions about your games." />
 				<StatusPageCard status={status} />
 			</div>

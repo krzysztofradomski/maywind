@@ -301,7 +301,7 @@ A segment is a saved set of rules that picks installs. Narrowing a chart to one 
 
 A segment matches `all` of its rules or `any` of them, and has up to 10. An event is picked by type, and optionally by name (end it with `*` for a prefix) and status. Save segments on the Segments page, pick one in the filter bar, or compare up to four saved segments side by side as lines. Some rules read in ways worth knowing:
 
-- "Spent" without a currency adds amounts as they are across currencies, because Maywind has no exchange rates.
+- "Spent" without a currency adds amounts as they are across currencies: a segment rule doesn't convert, even with a [reporting currency](#reporting-currency) set.
 - "Within N days" counts back from the last day of the chart's period.
 - A rule that reads events (did, did not, spent and field) without "within N days" looks at the 365 days before the last day of the chart's period, never further back.
 - Field rules with `>` or `<` match only fields stored as numbers. `=` and `!=` are strict about type, so the text "50" is not the number 50.
@@ -336,7 +336,11 @@ An editor or higher, signed in, can share a custom dashboard read-only (a built-
 
 ### Portfolio
 
-The Games page shows every game you can see side by side: daily active (the average of daily active installs over the period, not the period's distinct active installs that the Overview shows), new installs, day 1 and day 7 retention, sessions, revenue and error-free sessions, each against the period before, for the last 7 or 30 days, with a 7-day sparkline. The Total row adds counts across games, and revenue within one currency only. Each game's row is a request of its own (`GET /api/games/<id>/portfolio`), so the page stays within D1's queries per request however many games there are.
+The Games page shows every game you can see side by side: daily active (the average of daily active installs over the period, not the period's distinct active installs that the Overview shows), new installs, day 1 and day 7 retention, sessions, revenue and error-free sessions, each against the period before, for the last 7 or 30 days, with a 7-day sparkline. The Total row adds counts across games, and revenue within one currency only, unless a [reporting currency](#reporting-currency) is set: then every game's revenue is in it, and the Total is one sum. Each game's row is a request of its own (`GET /api/games/<id>/portfolio`), so the page stays within D1's queries per request however many games there are.
+
+### Reporting currency
+
+Settings > Reporting currency picks one currency for revenue across the deployment, from the euro and the currencies the European Central Bank publishes a daily rate for (`PUT /api/settings/currency` with `{ "currency": "USD" }`, or `null` to keep each currency separate; it needs `manage_team`). Every purchase is then converted at the ECB's rate for its day, or the latest one before it on weekends and holidays, and revenue, ARPDAU, ARPPU, revenue per install, best sellers, spend per paying install, the summary, alerts, reports, the MCP report and the Portfolio's Total are all in that currency. A purchase in a currency the ECB doesn't publish is left out, and the result's note names the currency. Setting it fetches the ECB's last 90 days of rates at once; the `fx` job then fetches the day's rates at 16:30 UTC. Those requests are plain downloads of the ECB's public files and send nothing about your games or players. Unset, nothing is fetched and revenue stays in each currency, as before.
 
 ## Alerts, reports and notifications
 
@@ -451,7 +455,7 @@ curl -fsS -X POST -H "Authorization: Bearer mw_…" https://your-maywind.example
 
 The reply lists what ran (`{"ran":[]}` when nothing was due), and `{"job":"<name>"}` in the body runs one job now. Using this as well as the trigger is safe: a job never runs twice at once, or twice in one period. [doc/celld.md](doc/celld.md) has a crontab and a systemd timer that keep the token out of the process list.
 
-The jobs: `status` (every 5 minutes), `alerts-fast` (every 5 minutes), `alerts-daily` (daily from 01:00 UTC), `segment-members` (daily from 02:00 UTC), `prune` (daily from 03:00 UTC: deletes audit entries over 400 days old, health counts over 90, status page days over 91, and expired or revoked links, invites and tokens), `experiment-review` (daily from 04:00 UTC) and `reports` (every 5 minutes). `GET /api/jobs` shows each one's last run, last error and whether it is due; a failed run is recorded and tried again in the job's next period.
+The jobs: `status` (every 5 minutes), `alerts-fast` (every 5 minutes), `alerts-daily` (daily from 01:00 UTC), `segment-members` (daily from 02:00 UTC), `prune` (daily from 03:00 UTC: deletes audit entries over 400 days old, health counts over 90, status page days over 91, and expired or revoked links, invites and tokens), `experiment-review` (daily from 04:00 UTC), `fx` (daily from 16:30 UTC: the ECB's rates, only while a [reporting currency](#reporting-currency) is set) and `reports` (every 5 minutes). `GET /api/jobs` shows each one's last run, last error and whether it is due; a failed run is recorded and tried again in the job's next period.
 
 **The Free plan's limits.** A Workers invocation on the Free plan may make 50 D1 queries and 50 subrequests (here, deliveries to channels), two separate limits, and Workers Paid allows far more. A tick spends at most 45 of each; a job starts only while what is left covers its worst case, and one that doesn't fit stays due for the next tick. `status` and `alerts-fast` start first on every tick; the other five take turns, each tick starting with a different one, so none is starved and every due job starts within five ticks (25 minutes). The two jobs that work per game, `segment-members` and `experiment-review`, visit one game per run in id order and keep their place, so each covers at most 288 games a day; past that, the games last in id order wait for the next day. One game failing is recorded and the walk goes on. Alerts and reports are likewise limited per tick (a few of each, over a few channels each), so a deployment with many is served over several ticks: each goes out soon after it is due, not always on the tick that makes it due. The jobs don't yet use Paid's larger allowance, so the same budgets apply there.
 
@@ -510,6 +514,7 @@ Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm r
 | `members.test.ts`                               | Daily segment membership: active installs only, read back by GET /v1/c, nobody in a deleted segment                               |
 | `notify.test.ts`                                | Channels: Email Service's refusals turned into fixes, refused webhook addresses, signed bodies, escaped game text                 |
 | `plans.test.ts`                                 | No statement the 5-minute jobs, the export, the status page or a raw events page run reads a growing table whole                  |
+| `fx.test.ts`                                    | Exchange rates: the ECB's files read, stored in one statement, a fetch that fails, the fx job's budget, the backfill              |
 | `jobs.test.ts`                                  | The job runner (due times, the lease, budgets, the rotation, a game per tick), the experiment review and the daily export         |
 | `s3.test.ts`                                    | SigV4 against AWS's published example, signed payloads, S3 error codes and messages turned into fixes                             |
 | `alerts.test.ts`                                | Alerts: every kind's sentence and its D1 queries, refused rules, the routes, notify once, remind, resolve, mute                   |
@@ -643,7 +648,7 @@ The counts are kept per day and per reason. The public demo game is left as it w
 
 - Two tabs of one game share one saved queue, and each overwrites the other's copy of it, so an event one tab queued but had not yet sent can be lost.
 - A game runs at most 10 A/B tests at once.
-- Revenue is summed per currency and dashboards show your most used one. There is no currency conversion.
+- Without a [reporting currency](#reporting-currency), revenue is summed per currency and dashboards show your most used one. With one, purchases in a currency the ECB doesn't publish are left out, and the chart's note names them.
 - A game has up to 50 alerts, 5 of them checked every 5 minutes; a deployment has up to 20 reports and 20 channels, and an alert or report sends to at most 3 channels. A portfolio report shows 10 games.
 - On the Workers Free plan the background jobs spend at most 45 D1 queries and 45 deliveries a tick, so the per-game jobs cover at most 288 games a day each; see [Running jobs without cron](#running-jobs-without-cron).
 - The status page's checks run inside the Worker, so it can't report a Worker that is down except as missing heartbeats.

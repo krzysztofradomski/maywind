@@ -295,6 +295,8 @@ export type Game = {
 		stages: string[];
 		currencies: string[];
 		money: string[];
+		/** The reporting currency money is shown in, every currency converted (Settings); null or left out: none. */
+		reporting?: string | null;
 		/** The field keys events of each name carried in the last 30 days. */
 		fields: Record<string, string[]>;
 		versions: { version: string; first_day: string; installs: number }[];
@@ -344,7 +346,9 @@ export type PortfolioRow = {
 	days: number;
 	from: string;
 	to: string;
+	/** The game's main currency, or with `converted` the reporting currency every row's revenue is in. */
 	currency: string;
+	converted?: boolean;
 	current: Record<string, number | null>;
 	previous: Record<string, number | null>;
 };
@@ -354,7 +358,7 @@ export type PortfolioTotals = Record<"dau" | "new_installs" | "sessions", Sum> &
 };
 
 /** The Portfolio's Total row, from its game rows: counts add up across games; revenue adds up within one currency
- *  only, and a currency nobody earned in is left out. */
+ *  only, and a currency nobody earned in is left out. With a reporting currency every row is in it: one sum. */
 export function portfolioTotals(rows: PortfolioRow[]): PortfolioTotals {
 	const add = (key: "dau" | "new_installs" | "sessions") => ({
 		current: rows.reduce((n, r) => n + (r.current[key] ?? 0), 0),

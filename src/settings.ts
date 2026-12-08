@@ -1,7 +1,9 @@
-// The Settings routes: the From address for email, a test send, and the channels notifications go to. Deployment-wide,
+// The Settings routes: the From address for email, a test send, the channels notifications go to, the daily export,
+// the status page and the reporting currency revenue is converted into (src/fx.ts). Deployment-wide,
 // so each needs manage_team on every game (canManageDeployment). Delivery itself is src/notify.ts.
 import { body, json } from "./api.ts";
 import { randomHex } from "./db.ts";
+import { CURRENCY_SETTING, ECB_CURRENCIES, FX_HISTORY, latestRates, refreshRates, reportingCurrency } from "./fx.ts";
 import { HttpError } from "./http.ts";
 import {
 	EXPORT_SETTING,
@@ -64,16 +66,51 @@ const testMessage = (c: RouteCtx): Message => ({
 
 export async function read(c: RouteCtx) {
 	mayManage(c);
-	const [email, visible, notes] = await Promise.all([
+	const [email, visible, notes, currency] = await Promise.all([
 		mailStatus(c.env, c.env.DB, c.url.hostname),
 		getSetting(c.env.DB, STATUS_SETTING),
 		notesQuery(c.env.DB, Date.now()).all<StatusNote>(),
+		currencyView(c.env.DB),
 	]);
 	// The status page: whether the setting makes it public, the hostname that always serves it (if any), and its notes.
 	return json({
 		email,
 		status_page: { public: visible === "public", host: c.env.STATUS_HOST || null, notes: notes.results },
+		currency,
 	});
+}
+
+// --- the reporting currency (src/fx.ts): revenue in one currency, at the ECB's daily rates
+
+/** The reporting currency (null keeps each currency apart), the ones it may be, and the latest day with rates. */
+async function currencyView(db: D1Database) {
+	const [value, latest] = await Promise.all([reportingCurrency(db), latestRates(db)]);
+	return { value, options: [...ECB_CURRENCIES], latest };
+}
+
+export async function putCurrency(c: RouteCtx) {
+	mayManage(c);
+	const { currency } = await body(c.req);
+	if (currency !== null && !(typeof currency === "string" && ECB_CURRENCIES.includes(currency)))
+		throw new HttpError(
+			400,
+			`Send currency as one of the ECB's currencies (${ECB_CURRENCIES.join(", ")}), or null to keep each currency separate.`,
+		);
+	const db = c.env.DB;
+	const before = await reportingCurrency(db);
+	await putSetting(db, CURRENCY_SETTING, currency);
+	// The first time (from none), the 90 days before today are fetched at once, so charts of the past convert. When that
+	// fails the currency is set all the same, and the fx job fetches the 90 days at its next run.
+	let rates: { ok: true; outcome: string } | { ok: false; error: string } | undefined;
+	if (currency !== null && before === null) {
+		await putSetting(db, FX_HISTORY, null);
+		try {
+			rates = { ok: true, outcome: await refreshRates(db, true) };
+		} catch (error) {
+			rates = { ok: false, error: error instanceof Error ? error.message : String(error) };
+		}
+	}
+	return json({ ...(await currencyView(db)), ...(rates ? { rates } : {}) });
 }
 
 export async function putStatusPage(c: RouteCtx) {

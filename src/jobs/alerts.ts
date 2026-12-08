@@ -6,6 +6,7 @@
 
 import { checkAlertRule, evaluate, evaluationQueries, transition } from "../alerts.ts";
 import { type AlertRule, MAX_ALERT_CHANNELS } from "../catalogue.ts";
+import { CURRENCY_SETTING } from "../fx.ts";
 import { type Channel, channelRows, channelRowsSql, deliverAll, type MailEnv } from "../notify.ts";
 import { MAKER_COLUMNS, type MakerRow, makerJoin, makerOf } from "../reports.ts";
 import { can } from "../roles.ts";
@@ -28,6 +29,8 @@ type Due = MakerRow & {
 	segment_def: string | null;
 	/** The alert's channels that still exist, as a JSON array, in the alert's order. */
 	channel_rows: string;
+	/** The reporting currency (src/fx.ts), read with the alerts so a money metric's check needs no query for it. */
+	reporting: string | null;
 };
 
 // An alert's channels, as rows: a deleted one is left out. A function, as notify.ts and this module import each other
@@ -53,13 +56,14 @@ export async function runAlerts(
 	// (NULL sorts first, so the never-checked come first.)
 	const { results } = await env.DB.prepare(
 		`SELECT a.project_id, a.id, a.name, a.rule, a.state, a.since, a.last_notified, a.told, a.muted_until, a.memo, a.origin, a.created_by,
-			p.name AS game_name, s.name AS segment_name, s.def AS segment_def, ${MAKER_COLUMNS}, ${channelRowsOf()}
+			p.name AS game_name, s.name AS segment_name, s.def AS segment_def, ${MAKER_COLUMNS}, ${channelRowsOf()},
+			(SELECT value FROM settings WHERE key = ?4) AS reporting
 		FROM alerts AS a JOIN projects AS p ON p.id = a.project_id ${makerJoin("a")}
 		LEFT JOIN segments AS s ON s.project_id = a.project_id AND s.id = json_extract(a.rule, '$.segment')
 		WHERE a.cadence = ?1 AND (a.last_checked IS NULL OR a.last_checked < ?2)
 		ORDER BY a.last_checked, a.created_at, a.id LIMIT ?3`,
 	)
-		.bind(cadence, since, budget)
+		.bind(cadence, since, budget, CURRENCY_SETTING)
 		.all<Due>();
 	let left = budget - 1;
 	let fetchesLeft = fetches;
@@ -146,6 +150,7 @@ async function checkOne(
 				: null,
 			memo: row.memo,
 			origin: row.origin,
+			reporting: row.reporting,
 		});
 	} catch (error) {
 		console.error(

@@ -331,12 +331,18 @@ test("each kind stays within the D1 queries the alert jobs budget for it", async
 		{ kind: "experiment" },
 	] as const;
 	await api(`/games/${id}/errors/00000000000000bb`, { method: "PATCH", body: { status: "resolved" } });
-	for (const rule of rules) {
-		const counted = countingQueries();
-		await evaluate(counted.env, id, rule, Date.now());
-		const allowed = evaluationQueries(rule);
-		assert.ok(counted.count() <= allowed, `${rule.kind}: ${counted.count()} queries, ${allowed} budgeted`);
-	}
+	// The jobs read the reporting currency with the alerts due (src/jobs/alerts.ts): unset, or set, when revenue is
+	// converted at the ECB's rates.
+	for (const reporting of [null, "EUR"])
+		for (const rule of rules) {
+			const counted = countingQueries();
+			await evaluate(counted.env, id, rule, Date.now(), { reporting });
+			const allowed = evaluationQueries(rule);
+			assert.ok(
+				counted.count() <= allowed,
+				`${rule.kind} (${reporting}): ${counted.count()} queries, ${allowed} budgeted`,
+			);
+		}
 });
 
 // --- what an alert may be

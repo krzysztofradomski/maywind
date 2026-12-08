@@ -129,11 +129,18 @@ type SeriesData = {
 	totalLabel: string;
 	note?: string;
 };
-type CurveData = { kind: "curve"; unit: Unit; x: number[]; series: { key: string; values: (number | null)[] }[] };
+type CurveData = {
+	kind: "curve";
+	unit: Unit;
+	x: number[];
+	series: { key: string; values: (number | null)[] }[];
+	note?: string;
+};
 type TableData = {
 	kind: "table" | "funnel";
 	columns: { key: string; title: string; unit?: Unit | "text" }[];
 	rows: Record<string, string | number | null>[];
+	note?: string;
 };
 type CohortData = {
 	kind: "cohort";
@@ -337,7 +344,8 @@ export function Widget({
 		);
 
 	const title = widgetTitle(spec, def);
-	const currency = game?.meta.money[0] ?? "USD";
+	// With a reporting currency (Settings), every money metric is converted into it.
+	const currency = game?.meta.reporting ?? game?.meta.money[0] ?? "USD";
 	const chosen = spec.viz ?? defaultViz(def, spec);
 	// Segments side by side are lines: an area under one of them would read as a total, and a big number has one series.
 	const viz = asRows ? "table" : compared.length && (chosen === "area" || chosen === "number") ? "line" : chosen;
@@ -556,7 +564,7 @@ export function Widget({
 			</div>
 			{about && <p class="about">{def.about}</p>}
 			<div class={`wbody${stale ? " stale" : ""}`}>{body}</div>
-			{data && (data.kind === "series" || data.kind === "histogram" || data.kind === "scatter") && data.note && (
+			{data && data.kind !== "cohort" && data.kind !== "funnel" && data.note && (
 				<p class="muted" style={{ fontSize: "12px", marginTop: "6px" }}>
 					{data.note}
 				</p>
