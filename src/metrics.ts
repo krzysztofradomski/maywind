@@ -1807,6 +1807,8 @@ export async function experimentResults(
 		goal: string | null;
 		variants: { name: string; weight: number }[];
 		stopped_at: number | null;
+		/** A draft has no installs yet: its rows of zeros need no query. */
+		status?: "draft" | "running" | "stopped";
 	},
 	now = Date.now(),
 ): Promise<ExperimentResults> {
@@ -1815,10 +1817,13 @@ export async function experimentResults(
 	const until = new Date(experiment.stopped_at ?? now).toISOString().slice(0, 10);
 	// Aliases no view has (arm, joined, sess, ...) keep each name in the outer query unambiguous. A session with an error
 	// or a critical error isn't error-free, as error_free_sessions counts it.
-	const rows = await projectQuery<Record<string, number | string | null>>(
-		db,
-		id,
-		`WITH a AS (SELECT install_id, variant, day FROM asg WHERE experiment = :experiment AND day <= :until),
+	const rows =
+		experiment.status === "draft"
+			? []
+			: await projectQuery<Record<string, number | string | null>>(
+					db,
+					id,
+					`WITH a AS (SELECT install_id, variant, day FROM asg WHERE experiment = :experiment AND day <= :until),
        per AS (
          SELECT a.variant AS arm, a.day AS joined,
            COUNT(DISTINCT e.session_id) AS sess,
@@ -1836,13 +1841,13 @@ export async function experimentResults(
        SUM(sess) AS sess, SUM(bad) AS bad, SUM(rev) AS rev, SUM(rev * rev) AS rev_sq, SUM(paid) AS payers, SUM(hit) AS hit,
        SUM(done) AS done, SUM(done * done) AS done_sq
      FROM per GROUP BY 1`,
-		{
-			experiment: experiment.id,
-			until,
-			goal: goal ? (prefix ? goal.slice(0, -1) : goal) : null,
-			goal_is_prefix: prefix ? 1 : 0,
-		},
-	);
+					{
+						experiment: experiment.id,
+						until,
+						goal: goal ? (prefix ? goal.slice(0, -1) : goal) : null,
+						goal_is_prefix: prefix ? 1 : 0,
+					},
+				);
 	const byArm = new Map(rows.map((r) => [String(r.arm), r]));
 	const num = (v: number | string | null | undefined) => Number(v ?? 0);
 	const per = (sum: number, installs: number) => (installs ? Math.round((sum / installs) * 100) / 100 : 0);
@@ -1883,7 +1888,7 @@ export async function newInstallsPerDay(db: D1Database, id: string, now = Date.n
 }
 
 /** An experiment's results and the verdict on them, under its saved plan (defaultPlan(goal) until it has one): what the
- *  Experiments page shows and what the daily review acts on. One query. */
+ *  Experiments page shows and what the daily review acts on. One query, none for a draft. */
 export async function judgeExperiment(
 	db: D1Database,
 	id: string,

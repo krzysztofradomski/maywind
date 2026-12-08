@@ -1413,6 +1413,29 @@ test("roll out the winner from the verdict card", async () => {
 	);
 });
 
+test("a stopped test older than the 20 most recent shows that its results aren't kept", async () => {
+	const { id } = await server<Created>("/api/games", { method: "POST", body: { name: "Many Stopped" } });
+	const variants = JSON.stringify([
+		{ name: "control", weight: 1, values: {} },
+		{ name: "fast", weight: 1, values: { speed: 3 } },
+	]);
+	await env.DB.batch(
+		Array.from({ length: 21 }, (_, i) =>
+			env.DB.prepare(
+				"INSERT INTO experiments (project_id, id, name, status, variants, traffic, created_at, started_at, stopped_at) VALUES (?, ?, ?, 'stopped', ?, 100, ?, ?, ?)",
+			).bind(id, `t${i}`, `Test ${i}`, variants, i, i, 1000 + i),
+		),
+	);
+	await open(`#/g/${id}/tests`);
+	const panel = (name: string) => $$(".panel").find((p) => text($("h2", p)) === name);
+	const oldest = await until(() => panel("Test 0"), "the oldest test");
+	assert.match(text(oldest), /Results are kept for the 20 most recent tests\./);
+	assert.equal($(".verdict", oldest), null, "no verdict");
+	const recent = panel("Test 20");
+	assert.ok(recent && $(".verdict", recent), "a recent one keeps its verdict");
+	assert.doesNotMatch(text(recent), /Results are kept/);
+});
+
 test("preview config as iOS in DE, with rules edited, published and a deleted segment shown as broken", async () => {
 	const { id } = await server<Created>("/api/games", { method: "POST", body: { name: "Rules Page" } });
 	const rules: ConfigRule[] = [

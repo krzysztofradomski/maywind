@@ -1688,6 +1688,59 @@ test("the experiments list carries each test's verdict, from the same results it
 	await api("/games/A/experiments/verdict_check", { method: "DELETE" });
 });
 
+// D1 runs at most 50 queries per invocation on Workers Free, and each judged experiment costs one. Drafts have no
+// installs to count, and only the 20 most recently stopped tests are judged with the running ones.
+test("the experiments list of a game with 60 saved tests stays under D1's 50 queries", async () => {
+	const { id } = (await api<Created>("/games", { method: "POST", body: { name: "Many tests" } })).body;
+	const variants = JSON.stringify([
+		{ name: "a", weight: 1, values: {} },
+		{ name: "b", weight: 1, values: {} },
+	]);
+	const statuses = [
+		...Array.from({ length: 10 }, () => "running"),
+		...Array.from({ length: 40 }, () => "stopped"),
+		...Array.from({ length: 10 }, () => "draft"),
+	];
+	await env.DB.batch(
+		statuses.map((status, i) =>
+			env.DB.prepare(
+				"INSERT INTO experiments (project_id, id, name, status, variants, traffic, created_at, started_at, stopped_at) VALUES (?, ?, ?, ?, ?, 100, ?, ?, ?)",
+			).bind(
+				id,
+				`t${i}`,
+				`Test ${i}`,
+				status,
+				variants,
+				i,
+				status === "draft" ? null : i,
+				status === "stopped" ? 1000 + i : null,
+			),
+		),
+	);
+	const counted = countingStatements();
+	const res = await handle(
+		new Request(`http://x/api/games/${id}/experiments`, { headers: { authorization: "Bearer s3cret" } }),
+		counted.env,
+	);
+	assert.equal(res.status, 200);
+	assert.ok(counted.count() < 50, `${counted.count()} statements`);
+	type Listed = Experiment & { results: unknown[] | null; verdict: { state: string } | null };
+	const listed = (await res.json<{ experiments: Listed[] }>()).experiments;
+	assert.equal(listed.length, 60);
+	const judged = (e: Listed) => e.verdict !== null && e.results !== null;
+	assert.ok(listed.filter((e) => e.status === "running").every(judged), "every running test is judged");
+	assert.ok(listed.filter((e) => e.status === "draft").every(judged), "a draft gets its empty results");
+	const stopped = listed
+		.filter((e) => e.status === "stopped")
+		.sort((a, b) => (b.stopped_at ?? 0) - (a.stopped_at ?? 0));
+	assert.ok(stopped.slice(0, 20).every(judged), "the 20 most recently stopped are judged");
+	assert.ok(
+		stopped.slice(20).every((e) => e.results === null && e.verdict === null),
+		"older ones come without results",
+	);
+	await api(`/games/${id}`, { method: "DELETE", body: { confirm: "Many tests" } });
+});
+
 test("the verdict judges a test by its saved plan, and a stopped one says it stopped before the answer", async () => {
 	const exp = {
 		id: "plan_check",

@@ -629,6 +629,9 @@ export async function saveConfig(c: RouteCtx): Promise<Response> {
 	);
 }
 
+/** Stopped experiments the list judges, most recently stopped first. */
+const JUDGED_STOPPED = 20;
+
 export async function experiments(c: RouteCtx): Promise<Response> {
 	const { env } = c;
 	const id = c.params.game;
@@ -636,9 +639,22 @@ export async function experiments(c: RouteCtx): Promise<Response> {
 	const list = await listExperiments(env.DB, id);
 	if (!list.length) return json({ experiments: [] });
 	const perDay = await newInstallsPerDay(env.DB, id);
+	// Judging a test costs a D1 query, and D1 allows 50 per invocation on Workers Free: running tests and drafts (which
+	// need no query) are judged, and of the stopped ones only the most recent. The rest come without results.
+	const recent = new Set(
+		list
+			.filter((e) => e.status === "stopped")
+			.sort((a, b) => (b.stopped_at ?? 0) - (a.stopped_at ?? 0))
+			.slice(0, JUDGED_STOPPED)
+			.map((e) => e.id),
+	);
 	return json({
 		experiments: await Promise.all(
-			list.map(async (e) => ({ ...e, ...(await judgeExperiment(env.DB, id, e, perDay)) })),
+			list.map(async (e) =>
+				e.status === "stopped" && !recent.has(e.id)
+					? { ...e, results: null, verdict: null }
+					: { ...e, ...(await judgeExperiment(env.DB, id, e, perDay)) },
+			),
 		),
 	});
 }

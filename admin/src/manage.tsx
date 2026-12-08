@@ -753,8 +753,9 @@ type Experiment = {
 	audience: Audience | null;
 	traffic: number;
 	plan: Plan | null;
-	results: Result[];
-	verdict: Verdict;
+	/** Null for a stopped test older than the 20 most recently stopped: the list judges only those. */
+	results: Result[] | null;
+	verdict: Verdict | null;
 };
 
 const share = (x: number) => `${Math.round(x * 100) + 0}%`;
@@ -1094,14 +1095,14 @@ function PlanLine({ x, segments }: { x: Experiment; segments: { id: string; name
 // The verdict: the server's sentence on top, the primary metric's intervals, the guardrails, and what to do next.
 function VerdictCard(p: {
 	x: Experiment;
+	v: Verdict;
 	game: string;
 	canAct: boolean;
 	onChanged: () => void;
 	onError: (m: string) => void;
 	stop: () => void;
 }) {
-	const { x } = p;
-	const v = x.verdict;
+	const { x, v } = p;
 	const [percent, setPercent] = useState(100);
 	const [kept, setKept] = useState(false);
 	const plan = x.plan ?? defaultPlan(x.goal);
@@ -1327,7 +1328,8 @@ export function ExperimentsPage() {
 			<div class="stack">
 				{data?.experiments.map((x) => {
 					const plan = x.plan ?? defaultPlan(x.goal);
-					const first = x.results.find((y) => y.variant === x.variants[0]?.name);
+					const results = x.results;
+					const first = results?.find((y) => y.variant === x.variants[0]?.name);
 					return (
 						<div class="panel stack" key={x.id}>
 							<div class="row">
@@ -1390,9 +1392,10 @@ export function ExperimentsPage() {
 									</select>
 								</label>
 							)}
-							{x.status !== "draft" && (
+							{x.status !== "draft" && x.verdict && (
 								<VerdictCard
 									x={x}
+									v={x.verdict}
 									game={game.id}
 									canAct={!viewer}
 									onChanged={reload}
@@ -1400,53 +1403,60 @@ export function ExperimentsPage() {
 									stop={() => put(bodyOf(x, "stopped"))}
 								/>
 							)}
-							<div class="tablewrap" style={{ margin: "0 -22px" }}>
-								<table class="data">
-									<thead>
-										<tr>
-											<th class="text">Group</th>
-											<th class="text">Gets</th>
-											<th>Players</th>
-											<th>Came back next day</th>
-											<th>Came back on day 7</th>
-											{x.goal && <th>Did {x.goal}</th>}
-											<th>Bought something</th>
-											<th>Sessions each</th>
-											<th>Revenue each</th>
-										</tr>
-									</thead>
-									<tbody>
-										{x.variants.map((v, i) => {
-											const r = x.results.find((y) => y.variant === v.name);
-											const none = { n: 0, of: 0 };
-											// The first group is what the others are compared with.
-											const vs = (pick: (y: Result) => Count) =>
-												i > 0 && r && first ? compare(pick(first), pick(r)) : undefined;
-											return (
-												<tr key={v.name}>
-													<td class="text">
-														<b>{v.name}</b>
-													</td>
-													<td class="text mono">
-														{Object.keys(v.values).length
-															? Object.entries(v.values)
-																	.map(([k, val]) => `${k} = ${JSON.stringify(val)}`)
-																	.join(", ")
-															: "the normal settings"}
-													</td>
-													<td>{fmt(r?.installs ?? 0, "count")}</td>
-													<Rate c={r?.d1 ?? none} vs={vs((y) => y.d1)} />
-													<Rate c={r?.d7 ?? none} vs={vs((y) => y.d7)} />
-													{x.goal && <Rate c={r?.goal ?? none} vs={vs((y) => y.goal)} />}
-													<Rate c={r?.payers ?? none} vs={vs((y) => y.payers)} />
-													<td>{fmt(r?.sessions_per_install ?? 0, "number")}</td>
-													<td>{fmt(r?.revenue_per_install ?? 0, "money", game.meta.money[0])}</td>
-												</tr>
-											);
-										})}
-									</tbody>
-								</table>
-							</div>
+							{!results && (
+								<p class="muted" style={{ margin: 0 }}>
+									Results are kept for the 20 most recent tests.
+								</p>
+							)}
+							{results && (
+								<div class="tablewrap" style={{ margin: "0 -22px" }}>
+									<table class="data">
+										<thead>
+											<tr>
+												<th class="text">Group</th>
+												<th class="text">Gets</th>
+												<th>Players</th>
+												<th>Came back next day</th>
+												<th>Came back on day 7</th>
+												{x.goal && <th>Did {x.goal}</th>}
+												<th>Bought something</th>
+												<th>Sessions each</th>
+												<th>Revenue each</th>
+											</tr>
+										</thead>
+										<tbody>
+											{x.variants.map((v, i) => {
+												const r = results.find((y) => y.variant === v.name);
+												const none = { n: 0, of: 0 };
+												// The first group is what the others are compared with.
+												const vs = (pick: (y: Result) => Count) =>
+													i > 0 && r && first ? compare(pick(first), pick(r)) : undefined;
+												return (
+													<tr key={v.name}>
+														<td class="text">
+															<b>{v.name}</b>
+														</td>
+														<td class="text mono">
+															{Object.keys(v.values).length
+																? Object.entries(v.values)
+																		.map(([k, val]) => `${k} = ${JSON.stringify(val)}`)
+																		.join(", ")
+																: "the normal settings"}
+														</td>
+														<td>{fmt(r?.installs ?? 0, "count")}</td>
+														<Rate c={r?.d1 ?? none} vs={vs((y) => y.d1)} />
+														<Rate c={r?.d7 ?? none} vs={vs((y) => y.d7)} />
+														{x.goal && <Rate c={r?.goal ?? none} vs={vs((y) => y.goal)} />}
+														<Rate c={r?.payers ?? none} vs={vs((y) => y.payers)} />
+														<td>{fmt(r?.sessions_per_install ?? 0, "number")}</td>
+														<td>{fmt(r?.revenue_per_install ?? 0, "money", game.meta.money[0])}</td>
+													</tr>
+												);
+											})}
+										</tbody>
+									</table>
+								</div>
+							)}
 						</div>
 					);
 				})}
