@@ -311,7 +311,7 @@ The Errors page lists error groups: errors with the same fingerprint (or the sam
 
 ### Dashboard templates
 
-Any dashboard can be saved as a template that every game can start a dashboard from. Owners, and admins with access to all games, save and delete templates; anyone who can read lists them. A chart whose segment or funnel the new game does not have shows as deleted there. Deleting a template leaves the dashboards made from it.
+Any dashboard can be saved as a template that every game can start a dashboard from. Owners, and admins with access to all games, save and delete templates; editors and higher list them (a template carries the names and ids of the game it was saved in). An owner's API token with writes may save and delete them too. A chart whose segment or funnel the new game does not have shows as deleted there. Deleting a template leaves the dashboards made from it.
 
 ### Share links
 

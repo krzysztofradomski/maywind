@@ -186,3 +186,35 @@ test("public routes receive matched params without an invented principal", async
 		ROUTES.splice(ROUTES.indexOf(route), 1);
 	}
 });
+
+// A template's layout carries the event names, fields, segment and funnel ids of the game it was saved in, so only
+// those who make dashboards (analyse) list templates: a viewer of one game must not read another game's names.
+test("GET /templates needs analyse: an editor lists templates, a viewer and a read-only token are refused", async () => {
+	const route = ROUTES.find((r) => r.method === "GET" && r.path === "/templates")!;
+	assert.equal((await callAs("editor", ["A"], route, "A")).status, 200);
+	for (const role of ["viewer", "read-only token"] as const) {
+		const refused = await callAs(role, ["A"], route, "A");
+		assert.deepEqual([refused.status, refused.body.error], [403, "Your role can't do that."], role);
+	}
+});
+
+// R3-23: an owner's API token with writes already manages every game, so it may change templates too; without writes
+// it may not.
+test("an owner-role API token with writes edits templates; without writes it is refused", async () => {
+	const token = async (id: string, write: boolean) => {
+		const secret = `mw_${id}_secret`;
+		const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret))).toString("hex");
+		await env.DB.prepare(
+			"INSERT INTO api_tokens (id, hash, name, role, games, write, created_at) VALUES (?, ?, ?, 'owner', '[]', ?, 0)",
+		)
+			.bind(id, hash, id, write ? 1 : 0)
+			.run();
+		return secret;
+	};
+	const body = { name: "Owner token's", layout: [{ metric: "dau" }] };
+	const writes = await api("/templates/owner_token", { method: "PUT", body, token: await token("owner-w", true) });
+	assert.equal(writes.status, 200);
+	const reads = await api("/templates/owner_token", { method: "PUT", body, token: await token("owner-r", false) });
+	assert.equal(reads.status, 403);
+	await api("/templates/owner_token", { method: "DELETE" });
+});

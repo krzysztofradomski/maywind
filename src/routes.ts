@@ -296,8 +296,11 @@ export const ROUTES: Route[] = [
 	{
 		method: "GET",
 		path: "/templates",
-		need: "read",
-		summary: "List dashboard templates, which every game can start a dashboard from.",
+		// analyse, not read: a template carries the event names, fields and ids of the game it was saved in, and only
+		// those who make dashboards have a use for it.
+		need: "analyse",
+		summary:
+			"List dashboard templates, which every game can start a dashboard from. Needs a role that makes dashboards.",
 		handler: (c) => api.templates(c),
 	},
 	{
