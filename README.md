@@ -356,6 +356,7 @@ The Games page shows every game you can see side by side: daily active (the aver
 | `src/errors.ts`, `src/error-types.ts`       | Error groups' statuses (open, resolved, ignored, a note) and regressions, and the shapes the error routes answer with                                                          |
 | `src/config.ts`                             | Remote config versions and A/B tests                                                                                                                                           |
 | `src/api.ts`                                | Admin JSON API and sign-in                                                                                                                                                     |
+| `src/notify.ts`, `src/settings.ts`          | Channels: email through the optional Email Service binding, Slack, Discord and signed webhooks; the Settings and channel routes                                                |
 | `src/limit.ts`                              | Rate limits: Cloudflare's bindings, or a counter per isolate where there are none (celld)                                                                                      |
 | `src/mcp.ts`                                | The MCP server: an adapter over the same metric engine the admin uses                                                                                                          |
 | `src/demo.ts`                               | The demo game generator                                                                                                                                                        |
@@ -384,6 +385,7 @@ Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm r
 | `segments.test.ts`                              | Segment rules: refused definitions, SQL with no value text, every metric narrowed, a segment matching nobody                      |
 | `saved.test.ts`                                 | Saved segments and funnels: stored checked, per game only, refused with a fix                                                     |
 | `members.test.ts`                               | Daily segment membership: active installs only, read back by GET /v1/c, nobody in a deleted segment                               |
+| `notify.test.ts`                                | Channels: Email Service's refusals turned into fixes, refused webhook addresses, signed bodies, escaped game text                 |
 | `jobs.test.ts`                                  | The job runner (due times, the lease, the tick's query budget, one game per tick) and the daily experiment review                 |
 | `errors.test.ts`                                | Error statuses: a status change read and cleaned, statuses per game, regressions                                                  |
 | `wind.test.ts`                                  | The wind field on the admin's Live page: streaks, falls, bursts and breezes                                                       |

@@ -11,6 +11,7 @@ import {
 	AppCtx,
 	api,
 	can,
+	canManageDeployment,
 	type Dashboard,
 	type Filters,
 	focusNow,
@@ -27,6 +28,7 @@ import { ConfigPage, ExperimentsPage, GamesPage, Login, SetupPage } from "./mana
 import { DashboardPage, LivePage, newDashboard, Overview, SharedView } from "./pages.tsx";
 import { PRESETS } from "./presets.ts";
 import { SegmentsPage } from "./segments.tsx";
+import { SettingsPage } from "./settings.tsx";
 import { AuditPage, InvitePage, TeamPage, TokensPage } from "./team.tsx";
 import { Icon } from "./widgets.tsx";
 
@@ -144,6 +146,8 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 	const [picking, setPicking] = useState(false);
 	const p = account ? principal(account) : null;
 	const team = !viewer && !!p && can(p, "manage_team");
+	// Settings belong to the whole deployment: members with access to every game (the Worker checks the same).
+	const deployment = !viewer && !!p && canManageDeployment(p);
 	const tokens = !viewer && !!p && p.kind !== "share";
 	const tune = !viewer && !!p && can(p, "tune", gameId);
 	const analyse = !viewer && !!p && can(p, "analyse", gameId);
@@ -259,13 +263,14 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 				? [
 						{ label: "Team", hint: "Page", run: () => go("#/team") },
 						{ label: "Audit", hint: "Page", run: () => go("#/audit") },
+						...(deployment ? [{ label: "Settings", hint: "Page", run: () => go("#/settings") }] : []),
 					]
 				: []),
 			...(tokens ? [{ label: "Tokens", hint: "Page", run: () => go("#/tokens") }] : []),
 			{ label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", hint: "Action", run: toggleTheme },
 			...(viewer ? [] : [{ label: "Sign out", hint: "Action", run: signOut }]),
 		],
-		[gameId, app.games, app.dashboards, theme, viewer, team, tokens, tune, analyse],
+		[gameId, app.games, app.dashboards, theme, viewer, team, deployment, tokens, tune, analyse],
 	);
 
 	const Nav = ({
@@ -291,7 +296,9 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 			<TokensPage />
 		) : globalPage === "audit" && team ? (
 			<AuditPage />
-		) : !gameId && ["team", "tokens", "audit"].includes(globalPage) ? (
+		) : globalPage === "settings" && deployment ? (
+			<SettingsPage />
+		) : !gameId && ["team", "tokens", "audit", "settings"].includes(globalPage) ? (
 			<div class="panel">
 				<h2>Page not found</h2>
 			</div>
@@ -452,6 +459,12 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 						<a class="nav" href="#/audit" aria-current={globalPage === "audit" ? "page" : undefined}>
 							<Icon name="table" />
 							Audit
+						</a>
+					)}
+					{deployment && (
+						<a class="nav" href="#/settings" aria-current={globalPage === "settings" ? "page" : undefined}>
+							<Icon name="gear" />
+							Settings
 						</a>
 					)}
 					<div class="spacer" />

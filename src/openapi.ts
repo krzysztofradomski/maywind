@@ -29,7 +29,8 @@ export function openapi(origin: string): Record<string, unknown> {
 			})),
 		];
 		const creates =
-			route.method === "POST" && ["/games", "/users", "/tokens", "/games/:game/shares"].includes(route.path);
+			route.method === "POST" &&
+			["/games", "/users", "/tokens", "/games/:game/shares", "/channels"].includes(route.path);
 		const responses: Record<string, unknown> = {
 			[creates ? "201" : "200"]: {
 				description: "JSON response.",

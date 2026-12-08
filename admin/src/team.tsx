@@ -95,7 +95,7 @@ function Access({
 
 // A secret shown once. It is not a live region, so a screen reader doesn't read it aloud: a separate polite note
 // says it exists, and focus goes to Copy.
-function Once({
+export function Once({
 	value,
 	message,
 	created,
@@ -123,7 +123,7 @@ function Once({
 }
 
 // A form owns its pending/error state so a failed change never looks like a successful one.
-function useChange() {
+export function useChange() {
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
 	const run = async (change: () => Promise<void>) => {
@@ -144,6 +144,7 @@ function MemberRow({ member, reload }: { member: Member; reload: () => void }) {
 	const [role, setRole] = useState(member.role);
 	const [games, setGames] = useState(scope(member.games));
 	const [link, setLink] = useState("");
+	const [emailed, setEmailed] = useState(false);
 	const change = useChange();
 	const { me, games: available } = useApp();
 	const yours = !!me && me.id === member.id;
@@ -199,8 +200,11 @@ function MemberRow({ member, reload }: { member: Member; reload: () => void }) {
 							onClick={() =>
 								change.run(async () => {
 									setLink("");
-									const r = await api<{ link: string }>(`/users/${member.id}/reset`, { method: "POST" });
+									const r = await api<{ link: string; emailed: boolean }>(`/users/${member.id}/reset`, {
+										method: "POST",
+									});
 									setLink(r.link);
+									setEmailed(r.emailed);
 								})
 							}
 						>
@@ -217,7 +221,7 @@ function MemberRow({ member, reload }: { member: Member; reload: () => void }) {
 			{link && (
 				<Once
 					value={link}
-					message={`Send this link to ${member.name}. It works for 1 day.`}
+					message={`Send this link to ${member.name}. It works for 1 day.${emailed ? " It was also emailed to them." : ""}`}
 					created="Link created."
 					dismiss={() => setLink("")}
 				/>
@@ -233,7 +237,7 @@ export function TeamPage() {
 	const [name, setName] = useState("");
 	const [role, setRole] = useState<Role>("editor");
 	const [games, setGames] = useState<Scope>(me?.games ?? []);
-	const [invite, setInvite] = useState<{ link: string; name: string } | null>(null);
+	const [invite, setInvite] = useState<{ link: string; name: string; emailed: boolean } | null>(null);
 	const change = useChange();
 	return (
 		<>
@@ -249,8 +253,11 @@ export function TeamPage() {
 						e.preventDefault();
 						void change.run(async () => {
 							setInvite(null);
-							const r = await api<{ link: string }>("/users", { method: "POST", body: { email, name, role, games } });
-							setInvite({ link: r.link, name });
+							const r = await api<{ link: string; emailed: boolean }>("/users", {
+								method: "POST",
+								body: { email, name, role, games },
+							});
+							setInvite({ link: r.link, name, emailed: r.emailed });
 							members.reload();
 						});
 					}}
@@ -290,7 +297,7 @@ export function TeamPage() {
 				{invite && (
 					<Once
 						value={invite.link}
-						message={`Send this link to ${invite.name}. It works for 7 days.`}
+						message={`Send this link to ${invite.name}. It works for 7 days.${invite.emailed ? " It was also emailed to them." : ""}`}
 						created="Link created."
 						dismiss={() => setInvite(null)}
 					/>

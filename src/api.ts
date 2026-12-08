@@ -35,6 +35,7 @@ import {
 	summary,
 	today,
 } from "./metrics.ts";
+import { mailStatus } from "./notify.ts";
 import { can, canAddGames, canEditTemplates } from "./roles.ts";
 import { dispatch, type PublicCtx, type RouteCtx } from "./routes.ts";
 import { deleteSaved, getSaved, listSaved, putSaved, SavedError } from "./saved.ts";
@@ -302,7 +303,8 @@ export async function me(c: RouteCtx): Promise<Response> {
 		games: c.p.games,
 		ingest_url: c.env.INGEST_URL || c.url.origin,
 		demo_id: DEMO_ID,
-		features: {},
+		// email: mail can go out (the Email Service binding and a From address), so invite links are emailed too.
+		features: { email: (await mailStatus(c.env, c.env.DB, c.url.hostname)).ready },
 	});
 }
 

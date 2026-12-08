@@ -8,7 +8,8 @@ import { ERROR_ID } from "./fingerprint.ts";
 import { HttpError } from "./http.ts";
 import { JOBS, listJobs, runDue } from "./jobs.ts";
 import { openapi } from "./openapi.ts";
-import { canRunJobs, SHARE_ASKS } from "./roles.ts";
+import { canManageDeployment, SHARE_ASKS } from "./roles.ts";
+import * as settings from "./settings.ts";
 import * as team from "./team.ts";
 
 export type PublicCtx = {
@@ -106,6 +107,73 @@ export const ROUTES: Route[] = [
 			mayRunJobs(c.p);
 			return api.json({ ran: await runDue(c.env, Date.now(), await jobAsked(c.req)) });
 		},
+	},
+	{
+		method: "GET",
+		path: "/settings",
+		need: "manage_team",
+		summary:
+			"Read the deployment's settings: whether email can go out (the Email Service binding, the From address, a suggested From and what to do next). Needs access to every game.",
+		handler: settings.read,
+	},
+	{
+		method: "PUT",
+		path: "/settings/email",
+		body: { from: "The address mail comes from, on a domain onboarded in Email Service; null clears it." },
+		need: "manage_team",
+		summary: "Set the address email comes from. Answers with the mail status. Needs access to every game.",
+		audit: "settings.email",
+		handler: settings.putEmail,
+	},
+	{
+		method: "POST",
+		path: "/settings/email/test",
+		body: { to: "Optional address to send the test to; defaults to the signed-in member's own." },
+		need: "manage_team",
+		summary:
+			"Send a test email. Answers { ok: true }, or { ok: false, error, fix } with Email Service's refusal turned into what to do. Needs access to every game.",
+		audit: "settings.email_test",
+		handler: settings.testEmail,
+	},
+	{
+		method: "GET",
+		path: "/channels",
+		need: "manage_team",
+		summary:
+			"List the channels notifications go to, each with its last success and last error and fix. Never a channel's secret, nor more of a web address than its origin. Needs access to every game.",
+		handler: settings.channels,
+	},
+	{
+		method: "POST",
+		path: "/channels",
+		body: {
+			name: "Channel name, up to 80 characters.",
+			kind: "email (needs the Email Service binding), slack, discord or webhook.",
+			target:
+				"For email, up to 20 addresses separated by commas. Otherwise an https address: https://hooks.slack.com/services/… for Slack, https://discord.com/api/webhooks/… for Discord, any public https address for a webhook (not a local, private or reserved host).",
+		},
+		need: "manage_team",
+		summary:
+			"Add a channel; at most 20. The reply's secret is shown once: a webhook's body is signed with it, as x-maywind-signature: sha256=<hex HMAC-SHA256 of the body>. Needs access to every game.",
+		audit: "channel.create",
+		handler: settings.createChannel,
+	},
+	{
+		method: "DELETE",
+		path: "/channels/:channel",
+		need: "manage_team",
+		summary: "Delete a channel. Needs access to every game.",
+		audit: "channel.delete",
+		handler: settings.deleteChannel,
+	},
+	{
+		method: "POST",
+		path: "/channels/:channel/test",
+		need: "manage_team",
+		summary:
+			"Send a test message to a channel. Answers { ok: true }, or { ok: false, error, fix }; either is stored on the channel. Needs access to every game.",
+		audit: "channel.test",
+		handler: settings.testChannel,
 	},
 	{ method: "GET", path: "/users", need: "manage_team", summary: "List team members.", handler: team.users },
 	{
@@ -590,7 +658,10 @@ function match(pattern: string, path: string): Record<string, string> | null {
 		const value = parts[i];
 		if (!value) return null;
 		if (key === "game" && !/^[A-Za-z0-9_-]{1,64}$/.test(value)) return null;
-		if ((key === "dashboard" || key === "share" || key === "template") && !/^[A-Za-z0-9_-]{1,40}$/.test(value))
+		if (
+			(key === "dashboard" || key === "share" || key === "template" || key === "channel") &&
+			!/^[A-Za-z0-9_-]{1,40}$/.test(value)
+		)
 			return null;
 		if (key === "experiment" && !/^[A-Za-z0-9_.:/-]{1,64}$/.test(value)) return null;
 		if ((key === "segment" || key === "funnel") && !NAME.test(value)) return null;
@@ -602,7 +673,7 @@ function match(pattern: string, path: string): Record<string, string> | null {
 }
 
 function mayRunJobs(p: Principal) {
-	if (!canRunJobs(p)) throw new HttpError(403, "Only members with access to every game can run jobs.");
+	if (!canManageDeployment(p)) throw new HttpError(403, "Only members with access to every game can run jobs.");
 }
 
 // The job a POST /jobs/run names, if any: the body is empty, or { job } and nothing else.
@@ -673,9 +744,16 @@ function shareAsked(metric: string, q: URLSearchParams, p: Principal): boolean {
 	return !!p.metrics?.includes(metric) && !!p.asks?.some((a) => SHARE_ASKS.every((k) => a[k] === sent(k)));
 }
 
-// Audited actions whose reply names what they made: a game for the first two, a member, token or share link for the
-// rest.
-const CREATIONS = new Set(["game.create", "demo.load", "member.invite", "token.create", "share.create"]);
+// Audited actions whose reply names what they made: a game for the first two, a member, token, share link or channel
+// for the rest.
+const CREATIONS = new Set([
+	"game.create",
+	"demo.load",
+	"member.invite",
+	"token.create",
+	"share.create",
+	"channel.create",
+]);
 
 export async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
 	const path = url.pathname.slice(4).replace(/\/$/, "");
@@ -733,6 +811,7 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 			params.fp ??
 			params.share ??
 			params.template ??
+			params.channel ??
 			null;
 		// A creation has no id in its address: read it from the reply. The token or link itself is never stored.
 		if (CREATIONS.has(route.audit)) {
@@ -741,8 +820,7 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 				.json<{ id?: unknown }>()
 				.catch(() => ({}));
 			if (typeof made.id === "string") {
-				if (route.audit === "member.invite" || route.audit === "token.create" || route.audit === "share.create")
-					target = made.id;
+				if (route.audit !== "game.create" && route.audit !== "demo.load") target = made.id;
 				else game = made.id;
 			}
 		}

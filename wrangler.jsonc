@@ -46,6 +46,12 @@
 		"DEMO_HOST": ""
 	},
 	"secrets": { "required": ["ADMIN_TOKEN"] },
+	// Optional: email (alerts, reports, invite links) through Cloudflare Email Service. Uncommenting this gives the
+	// Worker an EMAIL binding; Maywind finds it at run time, and Settings then only needs a From address on a domain
+	// onboarded in Email Service. Without it email channels can't be made, and everything else works, Slack, Discord
+	// and webhooks included. It ships commented because whether a deploy with it succeeds on an account that hasn't
+	// onboarded Email Service is still to be checked. Settings shows these steps too.
+	// "send_email": [{ "name": "EMAIL" }],
 	// Every 5 minutes the Worker runs the background jobs that are due (src/jobs.ts). Where no cron runs, call
 	// POST /api/jobs/run every 5 minutes instead (doc/celld.md).
 	"triggers": { "crons": ["*/5 * * * *"] },
@@ -78,6 +84,8 @@
 			],
 			"vars": { "INGEST_URL": "https://in.maywind.app", "DEMO_READ_ONLY": "true", "DEMO_HOST": "demo.maywind.app" },
 			"secrets": { "required": ["ADMIN_TOKEN"] },
+			// Bindings aren't inherited: uncomment this too for email on the hosted deployment (see send_email above).
+			// "send_email": [{ "name": "EMAIL" }],
 			"triggers": { "crons": ["*/5 * * * *"] }
 		}
 	},

@@ -7,7 +7,16 @@ function clean(value: unknown): unknown {
 	if (value !== null && typeof value === "object")
 		return Object.fromEntries(
 			Object.entries(value)
-				.filter(([key]) => key !== "password" && key !== "token" && !key.endsWith("_token") && !key.endsWith("_hash"))
+				// A channel's target (a Slack, Discord or webhook address) is a credential, like its secret.
+				.filter(
+					([key]) =>
+						key !== "password" &&
+						key !== "token" &&
+						key !== "secret" &&
+						key !== "target" &&
+						!key.endsWith("_token") &&
+						!key.endsWith("_hash"),
+				)
 				.map(([key, value]) => [key, clean(value)]),
 		);
 	return value;

@@ -3,7 +3,7 @@ import { createContext } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { isPlatform, isRuntime, NAME } from "../../sdk/wire.ts";
 import { DIM_LABEL, type Dim, MAX_HOURLY_DAYS, METRIC, type MetricDef, type Unit } from "../../src/catalogue.ts";
-import { can, canAddGames, canEditTemplates, type Principal } from "../../src/roles.ts";
+import { can, canAddGames, canEditTemplates, canManageDeployment, type Principal } from "../../src/roles.ts";
 import {
 	checkMatcher,
 	type FunnelDef,
@@ -14,7 +14,7 @@ import {
 } from "../../src/segments.ts";
 import { RETENTION_DEFAULT } from "./presets.ts";
 
-export { can, canAddGames, canEditTemplates };
+export { can, canAddGames, canEditTemplates, canManageDeployment };
 
 import { demoApi } from "./demo.ts";
 

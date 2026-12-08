@@ -1,8 +1,9 @@
 // Organisation API: invitations, account changes and scoped API tokens.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { hashPassword, type Role, userSession } from "../../src/auth.ts";
 import { HttpError } from "../../src/http.ts";
+import { putSetting } from "../../src/jobs.ts";
 import { managesTeamWhileSignedIn } from "../../src/routes.ts";
 import { createToken, updateUser } from "../../src/team.ts";
 import { api, env, handle, oneRow, useWorker } from "../worker.ts";
@@ -939,4 +940,68 @@ test("sign-in and invitations say when ADMIN_TOKEN is not set, and change nothin
 		200,
 		"the link is still unused",
 	);
+});
+
+// With Email Service ready (a binding and a From address), invite and reset links also go by email. The link is still
+// returned, so it can be sent by hand, and a send that fails never fails the invite.
+async function mailReady(t: TestContext, send: (m: EmailMessageBuilder) => void) {
+	const binding: SendEmail = {
+		send: async (m: EmailMessage | EmailMessageBuilder): Promise<EmailSendResult> => {
+			if ("subject" in m) send(m);
+			return { messageId: "m" };
+		},
+	};
+	Object.assign(env, { EMAIL: binding });
+	await putSetting(env.DB, "mail:from", "maywind@team.example");
+	t.after(async () => {
+		Reflect.deleteProperty(env, "EMAIL");
+		await putSetting(env.DB, "mail:from", null);
+	});
+}
+
+test("with mail ready, invite and reset links are also emailed, and still returned", async (t) => {
+	const sent: EmailMessageBuilder[] = [];
+	await mailReady(t, (m) => sent.push(m));
+	const created = await api<Invitation & { emailed: boolean }>("/users", {
+		method: "POST",
+		body: { email: "mailed@example.test", name: "Mailed <b>", role: "viewer", games: ["A"] },
+	});
+	assert.equal(created.status, 201);
+	assert.equal(created.body.emailed, true);
+	assert.match(created.body.link, /#\/invite\/[0-9a-f]{48}$/);
+	assert.equal(sent.length, 1);
+	assert.equal(sent[0].from, "maywind@team.example");
+	assert.deepEqual(sent[0].to, ["mailed@example.test"]);
+	assert.ok((sent[0].text ?? "").includes(created.body.link));
+	assert.ok((sent[0].html ?? "").includes(created.body.link));
+	assert.ok(!(sent[0].html ?? "").includes("<b>"), "names are escaped");
+	const reset = await api<{ link: string; emailed: boolean }>(`/users/${created.body.id}/reset`, { method: "POST" });
+	assert.equal(reset.status, 200);
+	assert.equal(reset.body.emailed, true);
+	assert.equal(sent.length, 2);
+	assert.ok((sent[1].text ?? "").includes(reset.body.link));
+});
+
+test("an invite still succeeds when the mail send throws", async (t) => {
+	await mailReady(t, () => {
+		throw Object.assign(new Error("refused"), { code: "E_RECIPIENT_PLAN_RESTRICTED" });
+	});
+	const created = await api<Invitation & { emailed: boolean }>("/users", {
+		method: "POST",
+		body: { email: "unmailed@example.test", name: "Unmailed", role: "viewer", games: ["A"] },
+	});
+	assert.equal(created.status, 201);
+	assert.equal(created.body.emailed, false);
+	assert.match(created.body.link, /#\/invite\/[0-9a-f]{48}$/);
+	const accepted = await api(invitePath(created.body.link), { method: "POST", token: null, body: { password } });
+	assert.equal(accepted.status, 200);
+});
+
+test("without mail, invites are not emailed and say so", async () => {
+	const created = await api<Invitation & { emailed: boolean }>("/users", {
+		method: "POST",
+		body: { email: "nomail@example.test", name: "No mail", role: "viewer", games: ["A"] },
+	});
+	assert.equal(created.status, 201);
+	assert.equal(created.body.emailed, false);
 });

@@ -40,7 +40,7 @@ test("projectQuery only sees the given project's rows", async () => {
 	assert.equal(p.id, "A");
 });
 
-for (const table of ["users", "audit", "dashboard_templates", "job_runs", "settings"]) {
+for (const table of ["users", "audit", "dashboard_templates", "job_runs", "settings", "channels"]) {
 	test(`projectQuery refuses the deployment-wide ${table} table`, async () => {
 		await assert.rejects(projectQuery(env.DB, "A", `SELECT * FROM ${table}`), /views, not tables/);
 	});

@@ -47,9 +47,10 @@ export function canEditTemplates(p: Principal): boolean {
 	return p.kind !== "share" && can(p, "analyse") && (p.role === "owner" || (p.role === "admin" && p.games === "*"));
 }
 
-// Background jobs work across every game and their errors may name one, so running or listing them needs manage_team
-// on every game: an owner, or an admin with access to all of them.
-export function canRunJobs(p: Principal): boolean {
+// What belongs to the whole deployment rather than to games needs manage_team on every game: an owner, or an admin with
+// access to all of them. Background jobs work across every game and their errors may name one; Settings (the From
+// address) and channels carry every game's alerts and reports.
+export function canManageDeployment(p: Principal): boolean {
 	return can(p, "manage_team") && (p.role === "owner" || p.games === "*");
 }
 

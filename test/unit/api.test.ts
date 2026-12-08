@@ -3,11 +3,12 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { test } from "node:test";
+import { mock, type TestContext, test } from "node:test";
 import type { Dashboard } from "../../admin/src/lib.ts";
 import { hashPassword, userSession } from "../../src/auth.ts";
 import type { Experiment } from "../../src/config.ts";
 import { append, type EventRow } from "../../src/db.ts";
+import { putSetting } from "../../src/jobs.ts";
 import {
 	api,
 	batch,
@@ -17,6 +18,7 @@ import {
 	countingStatements,
 	env,
 	handle,
+	oneRow,
 	post,
 	type Refusal,
 	type Rpc,
@@ -358,7 +360,7 @@ test("a user signs in with email and password and gets their own role", async ()
 		games: ["A"],
 		ingest_url: "http://x",
 		demo_id: "demo",
-		features: {},
+		features: { email: false },
 	});
 	const auth = { token: null, headers: { cookie: cookie.split(";")[0] } };
 	const games = await api<{ games: { id: string }[] }>("/games", auth);
@@ -1773,4 +1775,199 @@ test("the verdict judges a test by its saved plan, and a stopped one says it sto
 	assert.equal(stopped?.action, "none");
 	assert.match(stopped?.sentence ?? "", /^Stopped before the answer was clear: .*5% change in “shop:buy”\.$/);
 	await api("/games/A/experiments/plan_check", { method: "DELETE" });
+});
+
+// --- Settings and channels (src/notify.ts): deployment-wide, so for members who manage every game.
+
+type Settings = {
+	email: { binding: boolean; from: string | null; suggested: string | null; ready: boolean; fix: string | null };
+	status_page: null;
+};
+type Listed = {
+	id: string;
+	name: string;
+	kind: string;
+	target: string;
+	created_at: number;
+	last_ok: number | null;
+	last_error: string | null;
+	last_fix: string | null;
+};
+type Made = { id: string; secret: string; channel: Listed };
+type Delivered = { ok: boolean; error?: string; fix?: string | null };
+
+// Gives the Worker an Email Service binding for one test, recording what it sends (or throwing, with `refuse`).
+function emailBinding(t: TestContext, refuse?: string) {
+	const sent: EmailMessageBuilder[] = [];
+	const binding: SendEmail = {
+		send: async (m: EmailMessage | EmailMessageBuilder): Promise<EmailSendResult> => {
+			if (refuse) throw Object.assign(new Error(`refused: ${refuse}`), { code: refuse });
+			if ("subject" in m) sent.push(m);
+			return { messageId: "m" };
+		},
+	};
+	Object.assign(env, { EMAIL: binding });
+	t.after(async () => {
+		Reflect.deleteProperty(env, "EMAIL");
+		await putSetting(env.DB, "mail:from", null);
+	});
+	return sent;
+}
+async function clearChannels() {
+	await env.DB.prepare("DELETE FROM channels").run();
+}
+
+test("GET /settings shows the mail status, and PUT /settings/email sets and clears From", async (t) => {
+	const before = await api<Settings>("/settings");
+	assert.equal(before.status, 200);
+	assert.equal(before.body.email.binding, false);
+	assert.match(before.body.email.fix ?? "", /"send_email"/);
+	assert.equal(before.body.status_page, null);
+	emailBinding(t);
+	for (const from of ["nope", "a@b", "two@example.com, more@example.com", 5])
+		assert.equal((await api("/settings/email", { method: "PUT", body: { from } })).status, 400, String(from));
+	const set = await api<Settings["email"]>("/settings/email", {
+		method: "PUT",
+		body: { from: " Alerts@Game.Example " },
+	});
+	assert.equal(set.status, 200);
+	assert.deepEqual([set.body.from, set.body.ready, set.body.fix], ["alerts@game.example", true, null]);
+	assert.equal((await api<{ features: { email: boolean } }>("/me")).body.features.email, true);
+	const cleared = await api<Settings["email"]>("/settings/email", { method: "PUT", body: { from: null } });
+	assert.deepEqual([cleared.body.from, cleared.body.ready], [null, false]);
+	assert.equal((await api<{ features: { email: boolean } }>("/me")).body.features.email, false);
+});
+
+test("POST /settings/email/test sends to the given address and says it worked; without To the admin token is asked for one", async (t) => {
+	const sent = emailBinding(t);
+	await api("/settings/email", { method: "PUT", body: { from: "alerts@game.example" } });
+	const ok = await api<Delivered>("/settings/email/test", { method: "POST", body: { to: "me@example.com" } });
+	assert.deepEqual([ok.status, ok.body], [200, { ok: true }]);
+	assert.deepEqual(sent[0].to, ["me@example.com"]);
+	assert.equal(sent[0].from, "alerts@game.example");
+	const none = await api<Refusal>("/settings/email/test", { method: "POST", body: {} });
+	assert.equal(none.status, 400);
+	assert.match(none.body.error, /to/);
+	assert.equal((await api("/settings/email/test", { method: "POST", body: { to: "nope" } })).status, 400);
+});
+
+test("a test email Email Service refuses answers with the fix", async (t) => {
+	emailBinding(t, "E_SENDER_NOT_VERIFIED");
+	await api("/settings/email", { method: "PUT", body: { from: "alerts@game.example" } });
+	const refused = await api<Delivered>("/settings/email/test", { method: "POST", body: { to: "me@example.com" } });
+	assert.equal(refused.status, 200);
+	assert.equal(refused.body.ok, false);
+	assert.match(refused.body.fix ?? "", /^Onboard game\.example in Cloudflare Email Service/);
+});
+
+test("a channel's secret is shown once when it is made, and the list never shows it", async (t) => {
+	t.after(clearChannels);
+	const made = await api<Made>("/channels", {
+		method: "POST",
+		body: { name: "Ops hook", kind: "webhook", target: "https://hooks.example.com/maywind?key=query-secret" },
+	});
+	assert.equal(made.status, 201);
+	assert.match(made.body.id, /^ch_[0-9a-f]{16}$/);
+	assert.match(made.body.secret, /^[0-9a-f]{64}$/);
+	const slack = await api<Made>("/channels", {
+		method: "POST",
+		body: { name: "Slack", kind: "slack", target: "https://hooks.slack.com/services/T0/B0/slack-token" },
+	});
+	assert.equal(slack.status, 201);
+	const list = await api<{ channels: Listed[] }>("/channels");
+	assert.equal(list.status, 200);
+	const raw = JSON.stringify(list.body);
+	for (const hidden of [made.body.secret, slack.body.secret, "slack-token", "query-secret"])
+		assert.ok(!raw.includes(hidden), hidden);
+	assert.ok(list.body.channels.every((c) => !("secret" in c)));
+	assert.deepEqual(
+		list.body.channels.map((c) => [c.name, c.kind]),
+		[
+			["Ops hook", "webhook"],
+			["Slack", "slack"],
+		],
+	);
+	// The audit log records who made which channel, never its address.
+	const logged = await oneRow<{ target: string; detail: string }>(
+		"SELECT target, detail FROM audit WHERE action = 'channel.create' ORDER BY id DESC LIMIT 1",
+	);
+	assert.equal(logged.target, slack.body.id);
+	assert.ok(!logged.detail.includes("slack-token"), logged.detail);
+});
+
+test("channels refuse private addresses and an email channel without the binding, and stop at 20", async (t) => {
+	t.after(clearChannels);
+	const refused = await api<Refusal>("/channels", {
+		method: "POST",
+		body: { name: "Inside", kind: "webhook", target: "https://192.168.1.10/hook" },
+	});
+	assert.equal(refused.status, 400);
+	const noMail = await api<Refusal>("/channels", {
+		method: "POST",
+		body: { name: "Mail", kind: "email", target: "ops@example.com" },
+	});
+	assert.equal(noMail.status, 400);
+	assert.match(noMail.body.error, /"send_email"/);
+	for (const body of [
+		{ name: "", kind: "webhook", target: "https://hooks.example.com/x" },
+		{ name: "Hook", kind: "pager", target: "https://hooks.example.com/x" },
+		{ name: "Hook", kind: "webhook", target: 5 },
+	])
+		assert.equal((await api("/channels", { method: "POST", body })).status, 400, JSON.stringify(body));
+	for (let i = 0; i < 20; i++)
+		assert.equal(
+			(
+				await api("/channels", {
+					method: "POST",
+					body: { name: `Hook ${i}`, kind: "webhook", target: `https://hooks.example.com/${i}` },
+				})
+			).status,
+			201,
+		);
+	const full = await api<Refusal>("/channels", {
+		method: "POST",
+		body: { name: "One more", kind: "webhook", target: "https://hooks.example.com/21" },
+	});
+	assert.equal(full.status, 409);
+	assert.match(full.body.error, /20 channels/);
+});
+
+test("an email channel is made once the binding is there, tested, and deleted", async (t) => {
+	t.after(clearChannels);
+	const sent = emailBinding(t);
+	await api("/settings/email", { method: "PUT", body: { from: "alerts@game.example" } });
+	const made = await api<Made>("/channels", {
+		method: "POST",
+		body: { name: "Ops", kind: "email", target: "ops@example.com, lead@example.com" },
+	});
+	assert.equal(made.status, 201);
+	assert.equal(made.body.channel.target, "ops@example.com, lead@example.com");
+	const tested = await api<Delivered>(`/channels/${made.body.id}/test`, { method: "POST" });
+	assert.deepEqual([tested.status, tested.body], [200, { ok: true }]);
+	assert.deepEqual(sent[0].to, ["ops@example.com", "lead@example.com"]);
+	assert.match(sent[0].subject, /test/i);
+	const listed = (await api<{ channels: Listed[] }>("/channels")).body.channels[0];
+	assert.ok(listed.last_ok);
+	assert.equal((await api(`/channels/${made.body.id}`, { method: "DELETE" })).status, 200);
+	assert.deepEqual((await api<{ channels: Listed[] }>("/channels")).body.channels, []);
+	assert.equal((await api(`/channels/${made.body.id}`, { method: "DELETE" })).status, 404);
+	assert.equal((await api(`/channels/${made.body.id}/test`, { method: "POST" })).status, 404);
+});
+
+test("testing a webhook channel posts a signed test message that links to the admin", async (t) => {
+	t.after(clearChannels);
+	const made = await api<Made>("/channels", {
+		method: "POST",
+		body: { name: "Hook", kind: "webhook", target: "https://hooks.example.com/test" },
+	});
+	const bodies: string[] = [];
+	const fake = mock.method(globalThis, "fetch", async (_url: RequestInfo | URL, init: RequestInit = {}) => {
+		bodies.push(typeof init.body === "string" ? init.body : "");
+		return new Response("ok");
+	});
+	t.after(() => fake.mock.restore());
+	assert.deepEqual((await api<Delivered>(`/channels/${made.body.id}/test`, { method: "POST" })).body, { ok: true });
+	const sent = JSON.parse(bodies[0]) as { event: string; url: string };
+	assert.equal(sent.event, "test");
+	assert.equal(sent.url, "http://x/#/settings");
 });

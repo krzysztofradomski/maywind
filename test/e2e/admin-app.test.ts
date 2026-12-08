@@ -425,7 +425,7 @@ test("a viewer sees no Config, A/B tests, Team or Audit in the navigation", asyn
 	await until(() => location.hash === "#/" && $(".shell"), "signed in at the games list");
 	location.hash = "#/g/demo/overview";
 	await loaded("Daily active installs");
-	for (const label of ["Remote config", "A/B tests", "Team", "Audit"])
+	for (const label of ["Remote config", "A/B tests", "Team", "Audit", "Settings"])
 		assert.equal(control(label, $(".side")), undefined, label);
 	assert.ok(control("Tokens", $(".side")));
 	location.hash = "#/g/demo/setup";
@@ -462,6 +462,69 @@ test("a token is shown once and listed afterwards by name only", async () => {
 	await click("Revoke", $(".token-list"));
 	await click("Confirm revoke", $(".token-list"));
 	await until(() => /Revoked/.test(text($(".token-list"))), "revoked token");
+});
+
+// --- settings: email and channels
+
+test("configure From, send a test, see it worked", async (t) => {
+	const sent: EmailMessageBuilder[] = [];
+	const binding: SendEmail = {
+		send: async (m: EmailMessage | EmailMessageBuilder): Promise<EmailSendResult> => {
+			if ("subject" in m) sent.push(m);
+			return { messageId: "m" };
+		},
+	};
+	await open("#/settings");
+	const email = () => $$("section.panel").find((s) => text($("h2", s)) === "Email");
+	await until(() => /no Email Service binding/.test(text(email())), "the missing binding");
+	assert.match(text(email()), /"send_email": \[\{ "name": "EMAIL" \}\]/);
+	for (const later of ["Data", "AI", "Status page"])
+		assert.ok(
+			$$("section.panel").some((s) => text($("h2", s)) === later && /later update/.test(text(s))),
+			later,
+		);
+	Object.assign(env, { EMAIL: binding });
+	t.after(async () => {
+		Reflect.deleteProperty(env, "EMAIL");
+		await server("/api/settings/email", { method: "PUT", body: { from: null } });
+	});
+	location.hash = "#/";
+	await until(() => /Your games/.test(text($(".head"))), "games");
+	await click("Settings", $(".side"));
+	await until(() => /Choose the address mail comes from/.test(text(email())), "the binding found");
+	await settled();
+	await type("From", "alerts@game.example", email());
+	await click("Save", email());
+	await until(() => /Ready: mail goes out from alerts@game\.example/.test(text(email())), "mail ready");
+	await type("Send a test to", "me@example.com", email());
+	await click("Send test", email());
+	await until(() => /Sent to me@example\.com/.test(text(email())), "the test sent");
+	assert.equal(sent.length, 1);
+	assert.deepEqual(sent[0].to, ["me@example.com"]);
+	assert.equal(sent[0].from, "alerts@game.example");
+});
+
+test("a channel is added with its secret shown once, tested, and deleted", async () => {
+	await open("#/settings");
+	const card = () => $$("section.panel").find((s) => text($("h2", s)) === "Channels");
+	await until(() => card() && /No channels yet/.test(text(card())), "the empty channel list");
+	await type("Name", "Ops hook", card());
+	await type("Kind", "webhook", card());
+	await type("Address", "https://hooks.example.com/maywind", card());
+	await click("Add channel", card());
+	const secret = await until(() => $(".one-time code", card())?.textContent, "the signing secret");
+	assert.match(secret, /^[0-9a-f]{64}$/);
+	assert.match(text($(".one-time", card())), /won't be shown again/);
+	await click("Dismiss", card());
+	await until(() => /Ops hook/.test(text($(".channel-list", card()))), "the channel listed");
+	assert.ok(!text().includes(secret));
+	// The test DOM lets the page reach its own address only, so the Worker's call to the hook fails: the failure shows.
+	await click("Test", $(".channel-list", card()));
+	await until(() => /Couldn't reach/.test(text($(".channel-list", card()))), "the failed test");
+	await click("Delete", $(".channel-list", card()));
+	await click("Confirm delete", $(".channel-list", card()));
+	await until(() => /No channels yet/.test(text(card())), "the channel gone");
+	assert.ok(lastRequest("DELETE /api/channels/"));
 });
 
 test("signing in with email and password opens the account", async () => {

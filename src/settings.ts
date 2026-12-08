@@ -1,0 +1,144 @@
+// The Settings routes: the From address for email, a test send, and the channels notifications go to. Deployment-wide,
+// so each needs manage_team on every game (canManageDeployment). Delivery itself is src/notify.ts.
+import { body, json } from "./api.ts";
+import { randomHex } from "./db.ts";
+import { HttpError } from "./http.ts";
+import { putSetting } from "./jobs.ts";
+import {
+	BINDING_FIX,
+	CHANNEL_KINDS,
+	type Channel,
+	checkTarget,
+	deliver,
+	isAddress,
+	MAIL_FROM,
+	MAX_CHANNELS,
+	type MailEnv,
+	type Message,
+	mailStatus,
+	NO_BINDING,
+	sendMail,
+	shownTarget,
+} from "./notify.ts";
+import { canManageDeployment } from "./roles.ts";
+import type { RouteCtx } from "./routes.ts";
+
+type Row = Channel & {
+	created_at: number;
+	last_ok: number | null;
+	last_error: string | null;
+	last_fix: string | null;
+};
+
+function mayManage(c: RouteCtx) {
+	if (!canManageDeployment(c.p))
+		throw new HttpError(403, "Only members with access to every game can change settings and channels.");
+}
+
+// What the API shows of a channel: never its secret, and of a web address only its origin.
+const listed = ({ secret: _secret, ...row }: Row) => ({ ...row, target: shownTarget(row.kind, row.target) });
+
+const testMessage = (c: RouteCtx): Message => ({
+	subject: "Maywind test message",
+	text: "This is a test message from Maywind. If you can read it, notifications reach you here.",
+	url: `${c.url.origin}/#/settings`,
+	event: "test",
+	game: null,
+});
+
+export async function read(c: RouteCtx) {
+	mayManage(c);
+	// status_page: filled by the status page (a later task of phase 5).
+	return json({ email: await mailStatus(c.env, c.env.DB, c.url.hostname), status_page: null });
+}
+
+export async function putEmail(c: RouteCtx) {
+	mayManage(c);
+	const { from } = await body(c.req);
+	if (from === null || from === "") await putSetting(c.env.DB, MAIL_FROM, null);
+	else if (typeof from === "string" && isAddress(from.trim()))
+		await putSetting(c.env.DB, MAIL_FROM, from.trim().toLowerCase());
+	else throw new HttpError(400, "Send from as one email address, like maywind@example.com, or null to clear it.");
+	return json(await mailStatus(c.env, c.env.DB, c.url.hostname));
+}
+
+export async function testEmail(c: RouteCtx) {
+	mayManage(c);
+	const { to } = await body(c.req);
+	let address: string | undefined;
+	if (to !== undefined) {
+		if (typeof to !== "string" || !isAddress(to.trim()))
+			throw new HttpError(400, "Send to as one email address, or leave it out to send to your own.");
+		address = to.trim();
+	} else if (c.p.kind === "user") {
+		const own = await c.env.DB.prepare("SELECT email FROM users WHERE id = ?").bind(c.p.id).first<{ email: string }>();
+		address = own?.email;
+	}
+	if (!address)
+		throw new HttpError(400, "Send to: the address to send the test to. The admin token has none of its own.");
+	return json(await sendMail(c.env, c.env.DB, [address], testMessage(c)));
+}
+
+export async function channels(c: RouteCtx) {
+	mayManage(c);
+	const { results } = await c.env.DB.prepare(
+		"SELECT id, name, kind, target, secret, created_at, last_ok, last_error, last_fix FROM channels ORDER BY created_at, rowid",
+	).all<Row>();
+	return json({ channels: results.map(listed) });
+}
+
+export async function createChannel(c: RouteCtx) {
+	mayManage(c);
+	const b = await body(c.req);
+	const name = typeof b.name === "string" ? b.name.trim() : "";
+	if (!name || name.length > 80) throw new HttpError(400, "Send name as text, up to 80 characters.");
+	const kind = CHANNEL_KINDS.find((k) => k === b.kind);
+	if (!kind) throw new HttpError(400, "kind must be email, slack, discord or webhook.");
+	if (typeof b.target !== "string")
+		throw new HttpError(400, "Send target: the email addresses, or the https address to post to.");
+	const env: MailEnv = c.env;
+	if (kind === "email" && !env.EMAIL) throw new HttpError(400, `${NO_BINDING}\n${BINDING_FIX}`);
+	const target = checkTarget(kind, b.target);
+	const row: Row = {
+		id: `ch_${randomHex(8)}`,
+		name,
+		kind,
+		target,
+		secret: randomHex(32),
+		created_at: Date.now(),
+		last_ok: null,
+		last_error: null,
+		last_fix: null,
+	};
+	// The limit is checked in the insert itself, so two at once can't both take the last place.
+	const { meta } = await c.env.DB.prepare(
+		`INSERT INTO channels (id, name, kind, target, secret, created_at) SELECT ?, ?, ?, ?, ?, ?
+		WHERE (SELECT COUNT(*) FROM channels) < ?`,
+	)
+		.bind(row.id, row.name, row.kind, row.target, row.secret, row.created_at, MAX_CHANNELS)
+		.run();
+	if (!meta.changes)
+		throw new HttpError(409, `A deployment has at most ${MAX_CHANNELS} channels. Delete one to add another.`);
+	// The secret is in this reply only.
+	return json({ id: row.id, secret: row.secret, channel: listed(row) }, { status: 201 });
+}
+
+async function channel(c: RouteCtx): Promise<Channel> {
+	const found = await c.env.DB.prepare("SELECT id, name, kind, target, secret FROM channels WHERE id = ?")
+		.bind(c.params.channel)
+		.first<Channel>();
+	if (!found) throw new HttpError(404, "No such channel.");
+	return found;
+}
+
+export async function deleteChannel(c: RouteCtx) {
+	mayManage(c);
+	const { meta } = await c.env.DB.prepare("DELETE FROM channels WHERE id = ?").bind(c.params.channel).run();
+	if (!meta.changes) throw new HttpError(404, "No such channel.");
+	return json({ ok: true });
+}
+
+export async function testChannel(c: RouteCtx) {
+	mayManage(c);
+	return json(await deliver(c.env, c.env.DB, await channel(c), testMessage(c)));
+}

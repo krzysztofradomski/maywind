@@ -1,0 +1,345 @@
+// The Settings page: the deployment's email (Email Service binding, From address, a test send) and the channels
+// notifications go to. Members with access to every game manage it; the Worker checks each change.
+import { useEffect, useState } from "preact/hooks";
+import { api, useApi } from "./lib.ts";
+import { Once, useChange } from "./team.tsx";
+
+type MailStatus = {
+	binding: boolean;
+	from: string | null;
+	suggested: string | null;
+	ready: boolean;
+	fix: string | null;
+};
+type Delivery = { ok: true } | { ok: false; error: string; fix: string | null };
+type Kind = "email" | "slack" | "discord" | "webhook";
+type Channel = {
+	id: string;
+	name: string;
+	kind: Kind;
+	target: string;
+	created_at: number;
+	last_ok: number | null;
+	last_error: string | null;
+	last_fix: string | null;
+};
+
+const KINDS: { kind: Kind; label: string; placeholder: string }[] = [
+	{ kind: "slack", label: "Slack", placeholder: "https://hooks.slack.com/services/…" },
+	{ kind: "discord", label: "Discord", placeholder: "https://discord.com/api/webhooks/…" },
+	{ kind: "webhook", label: "Webhook", placeholder: "https://example.com/maywind-hook" },
+	{ kind: "email", label: "Email", placeholder: "ops@example.com, lead@example.com" },
+];
+const kindLabel = (kind: Kind) => KINDS.find((k) => k.kind === kind)?.label ?? kind;
+
+// What a delivery did, for a person: it worked, or what failed and what to do.
+function Outcome({ result, worked }: { result: Delivery | null; worked: string }) {
+	if (!result) return null;
+	return result.ok ? (
+		<p role="status">{worked}</p>
+	) : (
+		<div class="stack" role="alert">
+			<p class="err">Failed: {result.error}</p>
+			{result.fix && <p class="fix">{result.fix}</p>}
+		</div>
+	);
+}
+
+type Status = ReturnType<typeof useApi<{ email: MailStatus }>>;
+
+function EmailCard({ status }: { status: Status }) {
+	const mail = status.data?.email ?? null;
+	const [from, setFrom] = useState("");
+	const [to, setTo] = useState("");
+	const [result, setResult] = useState<Delivery | null>(null);
+	const [sentTo, setSentTo] = useState("");
+	const save = useChange();
+	const test = useChange();
+	// The saved address, or the suggested one, fills the field once the status arrives.
+	useEffect(() => {
+		if (mail) setFrom(mail.from ?? mail.suggested ?? "");
+	}, [mail?.from, mail?.suggested]);
+	return (
+		<section class="panel stack settings-card">
+			<h2>Email</h2>
+			{status.error && (
+				<p class="err" role="alert">
+					{status.error}
+				</p>
+			)}
+			{!mail ? (
+				status.loading && <p role="status">Loading…</p>
+			) : !mail.binding ? (
+				<>
+					<p>Not set up: this deployment has no Email Service binding. Slack, Discord and webhooks work without it.</p>
+					{mail.fix && <pre class="fix">{mail.fix}</pre>}
+				</>
+			) : (
+				<>
+					<p>{mail.ready ? `Ready: mail goes out from ${mail.from}.` : mail.fix}</p>
+					<form
+						class="row"
+						onSubmit={(e) => {
+							e.preventDefault();
+							void save.run(async () => {
+								await api("/settings/email", { method: "PUT", body: { from: from.trim() || null } });
+								status.reload();
+							});
+						}}
+					>
+						<label class="field">
+							<span>From</span>
+							<input
+								class="input"
+								type="email"
+								maxLength={254}
+								placeholder={mail.suggested ?? "maywind@example.com"}
+								value={from}
+								onInput={(e) => setFrom(e.currentTarget.value)}
+							/>
+						</label>
+						<button class="btn" type="submit" disabled={save.busy}>
+							Save
+						</button>
+					</form>
+					{save.error && (
+						<p class="err" role="alert">
+							{save.error}
+						</p>
+					)}
+					{mail.ready && (
+						<form
+							class="row"
+							onSubmit={(e) => {
+								e.preventDefault();
+								void test.run(async () => {
+									setResult(null);
+									const address = to.trim();
+									setResult(
+										await api<Delivery>("/settings/email/test", {
+											method: "POST",
+											body: address ? { to: address } : {},
+										}),
+									);
+									setSentTo(address || "your address");
+								});
+							}}
+						>
+							<label class="field">
+								<span>Send a test to</span>
+								<input
+									class="input"
+									type="email"
+									maxLength={254}
+									placeholder="Your own address"
+									value={to}
+									onInput={(e) => setTo(e.currentTarget.value)}
+								/>
+							</label>
+							<button class="btn" type="submit" disabled={test.busy}>
+								Send test
+							</button>
+						</form>
+					)}
+					{test.error && (
+						<p class="err" role="alert">
+							{test.error}
+						</p>
+					)}
+					<Outcome result={result} worked={`Sent to ${sentTo}. Check that it arrived.`} />
+				</>
+			)}
+		</section>
+	);
+}
+
+function ChannelRow({ channel, reload }: { channel: Channel; reload: () => void }) {
+	const [confirming, setConfirming] = useState(false);
+	const [result, setResult] = useState<Delivery | null>(null);
+	const change = useChange();
+	return (
+		<article class="stack channel">
+			<h3>{channel.name}</h3>
+			<p class="muted">
+				{kindLabel(channel.kind)} · <span class="mono">{channel.target}</span>
+			</p>
+			{result ? (
+				<Outcome result={result} worked="Test sent." />
+			) : channel.last_error ? (
+				<div class="stack">
+					<p class="err">Last delivery failed: {channel.last_error}</p>
+					{channel.last_fix && <p class="fix">{channel.last_fix}</p>}
+				</div>
+			) : (
+				channel.last_ok !== null && <p class="muted">Last delivered {new Date(channel.last_ok).toLocaleString()}</p>
+			)}
+			{confirming ? (
+				<div class="row">
+					<span>Delete {channel.name}?</span>
+					<button
+						class="btn danger"
+						type="button"
+						disabled={change.busy}
+						onClick={() =>
+							change.run(async () => {
+								await api(`/channels/${channel.id}`, { method: "DELETE" });
+								reload();
+							})
+						}
+					>
+						Confirm delete
+					</button>
+					<button class="btn" type="button" disabled={change.busy} onClick={() => setConfirming(false)}>
+						Cancel
+					</button>
+				</div>
+			) : (
+				<div class="row">
+					<button
+						class="btn"
+						type="button"
+						disabled={change.busy}
+						onClick={() =>
+							change.run(async () => {
+								setResult(null);
+								setResult(await api<Delivery>(`/channels/${channel.id}/test`, { method: "POST" }));
+							})
+						}
+					>
+						Test
+					</button>
+					<button class="btn" type="button" onClick={() => setConfirming(true)}>
+						Delete
+					</button>
+				</div>
+			)}
+			{change.error && (
+				<p class="err" role="alert">
+					{change.error}
+				</p>
+			)}
+		</article>
+	);
+}
+
+function ChannelsCard({ mail }: { mail: MailStatus | null }) {
+	const list = useApi<{ channels: Channel[] }>("/channels");
+	const [name, setName] = useState("");
+	const [kind, setKind] = useState<Kind>("slack");
+	const [target, setTarget] = useState("");
+	const [secret, setSecret] = useState("");
+	const change = useChange();
+	// An email channel needs the Email Service binding, so it is offered only where there is one.
+	const kinds = KINDS.filter((k) => k.kind !== "email" || mail?.binding);
+	return (
+		<section class="panel stack settings-card">
+			<h2>Channels</h2>
+			<p>
+				Where alerts and reports go. A webhook gets each message as JSON, signed with the channel's secret in
+				x-maywind-signature (sha256= and the HMAC-SHA256 of the body).
+			</p>
+			<form
+				class="stack"
+				onSubmit={(e) => {
+					e.preventDefault();
+					void change.run(async () => {
+						setSecret("");
+						const made = await api<{ secret: string }>("/channels", { method: "POST", body: { name, kind, target } });
+						setName("");
+						setTarget("");
+						if (kind === "webhook") setSecret(made.secret);
+						list.reload();
+					});
+				}}
+			>
+				<div class="row">
+					<label class="field">
+						<span>Name</span>
+						<input class="input" required maxLength={80} value={name} onInput={(e) => setName(e.currentTarget.value)} />
+					</label>
+					<label class="field">
+						<span>Kind</span>
+						<select class="input" value={kind} onChange={(e) => setKind(e.currentTarget.value as Kind)}>
+							{kinds.map((k) => (
+								<option key={k.kind} value={k.kind}>
+									{k.label}
+								</option>
+							))}
+						</select>
+					</label>
+				</div>
+				<label class="field">
+					<span>{kind === "email" ? "Addresses (up to 20, separated by commas)" : "Address"}</span>
+					<input
+						class="input"
+						required
+						placeholder={KINDS.find((k) => k.kind === kind)?.placeholder}
+						value={target}
+						onInput={(e) => setTarget(e.currentTarget.value)}
+					/>
+				</label>
+				<div class="row">
+					<button class="btn primary" type="submit" disabled={change.busy}>
+						Add channel
+					</button>
+				</div>
+				{change.error && (
+					<p class="err" role="alert">
+						{change.error}
+					</p>
+				)}
+			</form>
+			{secret && (
+				<Once
+					value={secret}
+					message="The webhook's signing secret. Copy it now: it won't be shown again."
+					created="Channel added."
+					dismiss={() => setSecret("")}
+				/>
+			)}
+			<div class="stack channel-list">
+				{list.error && (
+					<p class="err" role="alert">
+						{list.error}
+					</p>
+				)}
+				{list.loading && !list.data && <p role="status">Loading channels…</p>}
+				{list.data?.channels.length === 0 && <p>No channels yet.</p>}
+				{list.data?.channels.map((c) => (
+					<ChannelRow key={c.id} channel={c} reload={list.reload} />
+				))}
+			</div>
+		</section>
+	);
+}
+
+// What later updates add here. Said plainly, with nothing to click.
+function Later({ title, what }: { title: string; what: string }) {
+	return (
+		<section class="panel stack settings-card">
+			<h2>{title}</h2>
+			<p>{what} This is coming in a later update.</p>
+		</section>
+	);
+}
+
+export function SettingsPage() {
+	const status = useApi<{ email: MailStatus }>("/settings");
+	return (
+		<>
+			<div class="head">
+				<div>
+					<h1>Settings</h1>
+					<p class="sub">For the whole deployment: every game's alerts and reports use these.</p>
+				</div>
+			</div>
+			<div class="stack">
+				<EmailCard status={status} />
+				<ChannelsCard mail={status.data?.email ?? null} />
+				<Later title="Data" what="How long events are kept, and exporting them." />
+				<Later title="AI" what="Which model answers questions about your games." />
+				<Later title="Status page" what="A public page that shows whether event collection is up." />
+			</div>
+		</>
+	);
+}

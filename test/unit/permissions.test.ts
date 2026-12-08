@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { can, hashPassword, type Principal, type Role, seesGame } from "../../src/auth.ts";
 import { DEMO_ID } from "../../src/demo.ts";
-import { canAddGames, canEditTemplates, canRunJobs } from "../../src/roles.ts";
+import { canAddGames, canEditTemplates, canManageDeployment } from "../../src/roles.ts";
 import { ROUTES, type Route } from "../../src/routes.ts";
 import { api, env, useWorker } from "../worker.ts";
 
@@ -101,8 +101,8 @@ for (const route of ROUTES) {
 						? canAddGames(principal)
 						: route.method !== "GET" && route.path === "/templates/:template"
 							? canEditTemplates(principal)
-							: route.path.startsWith("/jobs")
-								? canRunJobs(principal)
+							: /^\/(jobs|settings|channels)\b/.test(route.path)
+								? canManageDeployment(principal)
 								: can(principal, need, route.path === "/demo" ? DEMO_ID : "A");
 			// Team handlers resolve these placeholder ids after the dispatcher grants access.
 			// An error group with no events, and an experiment or a template that isn't there, also answer 404 once the
@@ -115,6 +115,8 @@ for (const route of ROUTES) {
 				"/games/:game/experiments/:experiment/rollout",
 				"/games/:game/shares/:share",
 				"/templates/:template",
+				"/channels/:channel",
+				"/channels/:channel/test",
 			].includes(route.path);
 			assert.ok(
 				allowed ? !(missingTeamTarget ? [401, 403] : [401, 403, 404]).includes(onA.status) : onA.status === 403,

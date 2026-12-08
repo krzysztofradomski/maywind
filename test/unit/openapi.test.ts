@@ -87,7 +87,8 @@ test("every operation describes its access, parameters and response", () => {
 		for (const [name, description] of Object.entries(route.body ?? {}))
 			assert.deepEqual(op.requestBody?.content["application/json"].schema.properties[name], { description });
 		const creates =
-			route.method === "POST" && ["/games", "/users", "/tokens", "/games/:game/shares"].includes(route.path);
+			route.method === "POST" &&
+			["/games", "/users", "/tokens", "/games/:game/shares", "/channels"].includes(route.path);
 		assert.ok(op.responses[creates ? "201" : "200"].content["application/json"]);
 		for (const code of route.need === "public" ? ["404"] : ["401", "403", "404"])
 			assert.deepEqual(op.responses[code].content["application/json"].schema, {

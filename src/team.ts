@@ -4,6 +4,7 @@ import { audit } from "./audit.ts";
 import { can, digest, hashPassword, parseGames, type Role, sessionResponse, userSession } from "./auth.ts";
 import { listProjects, randomHex } from "./db.ts";
 import { HttpError, SIGN_IN_OFF } from "./http.ts";
+import { sendMail } from "./notify.ts";
 import { contains } from "./roles.ts";
 import type { PublicCtx, RouteCtx } from "./routes.ts";
 
@@ -36,6 +37,7 @@ async function games(c: RouteCtx, value: unknown, role: Role): Promise<"*" | str
 }
 const storedGames = (value: "*" | string[]) => (value === "*" ? "*" : JSON.stringify(value));
 type User = { id: string; role: Role; games: string; gen: number; disabled_at: number | null };
+type Named = User & { email: string; name: string };
 type StoredAccess = { role: Role; games: string };
 function contained(c: Pick<RouteCtx, "p">, target: StoredAccess): boolean {
 	if (c.p.kind === "admin_token" || c.p.role === "owner") return true;
@@ -50,10 +52,10 @@ function visibleAccess<T extends StoredAccess>(c: RouteCtx, rows: T[]): T[] {
 function currentAccess(c: RouteCtx, current: User) {
 	if (!contained(c, current)) throw new HttpError(403, "You can't change a member with more access than you have.");
 }
-async function user(c: RouteCtx): Promise<User> {
-	const found = await c.env.DB.prepare("SELECT id, role, games, gen, disabled_at FROM users WHERE id = ?")
+async function user(c: RouteCtx): Promise<Named> {
+	const found = await c.env.DB.prepare("SELECT id, email, name, role, games, gen, disabled_at FROM users WHERE id = ?")
 		.bind(c.params.user)
-		.first<User>();
+		.first<Named>();
 	if (!found) throw new HttpError(404, "No such member.");
 	return found;
 }
@@ -70,6 +72,22 @@ async function link(c: RouteCtx, id: string, purpose: "invite" | "reset") {
 		).bind(await digest(token), id, purpose, Date.now() + (purpose === "invite" ? 7 : 1) * DAY, await creator(c)),
 	]);
 	return `${c.url.origin}/#/invite/${token}`;
+}
+// Emails an invite or reset link to the member when Email Service is ready. The link is returned either way, so a send
+// that fails (or no mail at all) never fails the invite: the reply's emailed says whether it went.
+async function emailLink(c: RouteCtx, to: string, name: string, link: string, purpose: "invite" | "reset") {
+	const text =
+		purpose === "invite"
+			? `Hello ${name},\n\nYou're invited to Maywind. Set your password with this link; it works for 7 days.`
+			: `Hello ${name},\n\nSet a new Maywind password with this link; it works for 1 day.`;
+	const subject = purpose === "invite" ? "Your Maywind invitation" : "Your Maywind password reset";
+	try {
+		const msg = { subject, text, url: link, event: `member.${purpose}`, game: null };
+		return (await sendMail(c.env, c.env.DB, [to], msg)).ok;
+	} catch (error) {
+		console.error(JSON.stringify({ message: "link not emailed", error: String(error) }));
+		return false;
+	}
 }
 export async function users(c: RouteCtx) {
 	const { results } = await c.env.DB.prepare(
@@ -91,7 +109,8 @@ export async function createUser(c: RouteCtx) {
 		.bind(id, email, name, next, scope, Date.now())
 		.run();
 	if (!result.meta.changes) throw new HttpError(409, "Someone with that email is already a member.");
-	return json({ id, link: await link(c, id, "invite") }, { status: 201 });
+	const invite = await link(c, id, "invite");
+	return json({ id, link: invite, emailed: await emailLink(c, email, name, invite, "invite") }, { status: 201 });
 }
 export async function updateUser(c: RouteCtx) {
 	const b = await body(c.req);
@@ -143,7 +162,8 @@ export async function updateUser(c: RouteCtx) {
 export async function resetUser(c: RouteCtx) {
 	const current = await user(c);
 	currentAccess(c, current);
-	return json({ link: await link(c, current.id, "reset") });
+	const reset = await link(c, current.id, "reset");
+	return json({ link: reset, emailed: await emailLink(c, current.email, current.name, reset, "reset") });
 }
 export async function acceptInvite(c: PublicCtx) {
 	// Without ADMIN_TOKEN the link would be used up and the member left signed out.
