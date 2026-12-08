@@ -146,13 +146,18 @@ export async function latestRates(db: D1Database): Promise<string | null> {
 	return row?.day ?? null;
 }
 
-// Each currency's rates from the latest one on or before `from` to `to`: a seek by (currency, day) for each, never a
-// read of the whole table, which grows by a few dozen rows a day.
-const RATES_SQL = `SELECT r.currency, r.day, r.per_eur FROM json_each(?1) AS c JOIN fx_rates AS r ON r.currency = c.value
-	WHERE r.day <= ?3 AND r.day >= COALESCE((SELECT MAX(p.day) FROM fx_rates AS p WHERE p.currency = c.value AND p.day <= ?2), ?2)`;
+// Each currency's rates from the latest one on or before `from` (or, with none that old, its earliest, even when that is
+// after `to`) to `to`: a seek by (currency, day) for each, never a read of the whole table, which grows by a few dozen
+// rows a day.
+const RATES_SQL = `WITH b AS (SELECT c.value AS currency, COALESCE(
+		(SELECT MAX(p.day) FROM fx_rates AS p WHERE p.currency = c.value AND p.day <= ?2),
+		(SELECT MIN(p.day) FROM fx_rates AS p WHERE p.currency = c.value)) AS lo FROM json_each(?1) AS c)
+	SELECT r.currency, r.day, r.per_eur FROM b JOIN fx_rates AS r ON r.currency = b.currency
+	WHERE r.day >= b.lo AND r.day <= max(?3, b.lo)`;
 
 /** The stored rates a conversion of the days from `from` to `to` needs: every ECB currency's within the range, and
- *  the latest before it. */
+ *  the latest before it, or its earliest when it has none before (so a range before the first stored rate converts at
+ *  that rate rather than dropping the currency). */
 export async function loadRates(db: D1Database, from: string, to: string): Promise<RateRow[]> {
 	const { results } = await db
 		.prepare(RATES_SQL)

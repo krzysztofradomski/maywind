@@ -135,6 +135,15 @@ test("a day before the first stored rate uses the earliest one, and a target wit
 	assert.equal(toChf.factor("CHF", "2026-11-01"), 1);
 	assert.equal(toChf.factor("USD", "2026-11-01"), null);
 	assert.deepEqual(toChf.kept, ["CHF"]);
+	// A range wholly before the first stored rate (the previous period of a summary, say) still gets the earliest one of
+	// each currency: none is dropped for having no rate inside the range.
+	const before = await loadRates(env.DB, "2026-10-01", "2026-10-31");
+	assert.deepEqual(
+		before.filter((r) => r.currency === "USD").map((r) => r.day),
+		["2026-11-26"],
+	);
+	assert.equal(converter(before, "EUR").factor("USD", "2026-10-15"), 1 / 1.04);
+	assert.ok(converter(before, "GBP").kept.includes("USD"));
 });
 
 test("the fx job is daily at 16:30 UTC, fits a tick, and asks the ECB for nothing while no reporting currency is set", async (t) => {

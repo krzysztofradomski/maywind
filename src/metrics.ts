@@ -1657,12 +1657,13 @@ export async function summary(c0: Ctx) {
 		reporting,
 		memo: c0.memo ?? new Map(),
 	};
-	let note: string | undefined;
+	// Each period's revenue note: the currencies it left out.
+	const notes: { current?: string; previous?: string } = {};
 	const one = async (f: Filters, current: boolean) => {
 		const cc = { ...c, f };
 		const total = async (metric: string) => {
 			const r = (await RUN[metric](cc)) as SeriesResult;
-			if (current && metric === "revenue") note = r.note;
+			if (metric === "revenue") notes[current ? "current" : "previous"] = r.note;
 			return r.total;
 		};
 		const [
@@ -1720,7 +1721,9 @@ export async function summary(c0: Ctx) {
 		currency: cur,
 		/** Whether revenue is in the reporting currency, every currency converted (note: those left out). */
 		converted: reporting !== null,
-		...(note ? { note } : {}),
+		...(notes.current ? { note: notes.current } : {}),
+		/** What the previous period's revenue left out, so its change isn't read as like for like. */
+		...(notes.previous ? { previous_note: `The period before (${prev.from} to ${prev.to}): ${notes.previous}` } : {}),
 		range: { from: c.f.from, to: c.f.to },
 		previous_range: { from: prev.from, to: prev.to },
 		current,

@@ -615,6 +615,26 @@ test("a reporting currency is chosen in Settings, and the Portfolio's Total adds
 	assert.match(text(row), new RegExp(fmt(2, "money", "EUR").replace(".", "\\.")), "2.50 USD at 1.25");
 });
 
+test("the Overview says what revenue left out of the period before, beside the period's own note", async (t) => {
+	await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('currency', 'EUR')").run();
+	const game = await server<Created>("/api/games", { method: "POST", body: { name: "Left out before" } });
+	t.after(async () => {
+		await env.DB.prepare("DELETE FROM settings WHERE key = 'currency'").run();
+		await server(`/api/games/${game.id}`, { method: "DELETE", body: { confirm: game.name } });
+	});
+	// A purchase in a currency the ECB doesn't publish, 40 days ago: in the period before the Overview's 30 days.
+	const ts = now - 40 * 86_400_000;
+	const day = new Date(ts).toISOString().slice(0, 10);
+	await append(env.DB, game.id, [
+		{ ...sent("left-out-before", "business", "pack"), value: 500, currency: "ARS", ts, day },
+		{ ...sent("left-out-before", "session_start", "start"), ts, day },
+	]);
+	await open(`#/g/${game.id}/overview`);
+	const notes = () => $$("[role=note]").map(text).join(" ");
+	await until(() => /The period before/.test(notes()), "the period before's note");
+	assert.match(notes(), /The period before \(\d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}\): Left out: purchases in ARS/);
+});
+
 // --- alerts
 
 test("an alert is added with only its kind's fields, checked now, edited, muted and deleted", async () => {

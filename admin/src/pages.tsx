@@ -195,6 +195,8 @@ type Summary = {
 	currency: string;
 	/** The currencies revenue left out, when it is converted into the reporting currency. */
 	note?: string;
+	/** The same for the period before, which the changes compare with. */
+	previous_note?: string;
 	dau_by_day: number[];
 	current: Record<string, number | null>;
 	previous: Record<string, number | null>;
@@ -283,10 +285,13 @@ export function Overview() {
 					</a>
 				))}
 			</div>
-			{data?.note && (
-				<p class="muted" role="note" style={{ fontSize: "12px", margin: "0" }}>
-					{data.note}
-				</p>
+			{[data?.note, data?.previous_note].map(
+				(note) =>
+					note && (
+						<p key={note} class="muted" role="note" style={{ fontSize: "12px", margin: "0" }}>
+							{note}
+						</p>
+					),
 			)}
 			<Sheet layout={OVERVIEW} />
 		</>

@@ -2099,6 +2099,24 @@ test("a currency with no rate is excluded and named in the note", async (t) => {
 	assert.match(((await inCurrency(g.id, "platforms", "EUR")) as TableResult).note ?? "", /ARS, KZT/);
 });
 
+test("the summary's period before the first stored rate converts at the earliest one, and says what it left out", async (t) => {
+	await withRates(t);
+	await putSetting(env.DB, CURRENCY_SETTING, "EUR");
+	// The period before (2026-11-21 to 2026-11-25) is wholly before the fixture's first rate (2026-11-26).
+	const g = await bought("Before the rates", [
+		["fx-b1", "2026-11-24", "USD", 10.4],
+		["fx-b2", "2026-11-24", "EUR", 1],
+		["fx-b3", "2026-11-24", "ARS", 500],
+		["fx-b4", "2026-11-27", "USD", 12.5],
+	]);
+	const s = await api<Summary>(`/games/${g.id}/summary?from=2026-11-26&to=2026-11-30`);
+	assert.equal(s.body.previous_range.from, "2026-11-21");
+	// 10.4 USD at the earliest rate (1.04 on 2026-11-26) and 1 EUR; the ARS has no rate at all.
+	assert.deepEqual([s.body.current.revenue, s.body.previous.revenue], [10, 11]);
+	assert.equal(s.body.note, undefined);
+	assert.match(s.body.previous_note ?? "", /period before .*ARS/);
+});
+
 test("no reporting currency keeps per-currency revenue as before", async (t) => {
 	await withRates(t);
 	const g = await bought("Each currency apart", [
