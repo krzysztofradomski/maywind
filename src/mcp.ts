@@ -5,9 +5,10 @@ import { audit } from "./audit.ts";
 import { isPlatform, isRuntime, NAME, PLATFORMS, RUNTIMES } from "../sdk/wire.ts";
 import { can, type Principal, seesGame } from "./auth.ts";
 import { type Dim, GROUPS, MAX_HOURLY_DAYS, METRIC, METRICS, type MetricDef } from "./catalogue.ts";
-import { ConfigError, getConfig, publishConfig } from "./config.ts";
+import { ConfigError, getConfig, listExperiments, publishConfig } from "./config.ts";
 import { listProjects, projectQuery, setUpGame } from "./db.ts";
 import { errorDetail, isStatus, listErrors, STATUSES, type StatusGroup } from "./errors.ts";
+import { defaultPlan } from "./explain.ts";
 import { ERROR_ID } from "./fingerprint.ts";
 // Every number comes from the same metric engine the admin uses, so an agent and the admin never disagree.
 import {
@@ -15,8 +16,10 @@ import {
 	type Ctx,
 	type Grain,
 	insights,
+	judgeExperiment,
 	MetricError,
 	meta,
+	newInstallsPerDay,
 	runMetric,
 	type SeriesResult,
 	summary,
@@ -249,7 +252,8 @@ const TOOLS = [
 		title: "What are the game's live settings?",
 		description:
 			"Reads a game's remote config: the key/value settings the game downloads at startup (difficulty numbers, prices, feature switches), " +
-			"its version number and the last few published versions. Use it before changing a setting, or to answer 'what is level 6 speed set to'. " +
+			"its rules (who gets which values, and what share of installs), its version number and the last few published versions, and the game's experiments with each one's audience, traffic and status. " +
+			"Use it before changing a setting, to list experiments, or to answer 'what is level 6 speed set to'. " +
 			"NOT for play data (use get_game_report) and it changes nothing (use update_game_config).",
 		inputSchema: { type: "object", required: ["game"], additionalProperties: false, properties: { game: gameArg } },
 		annotations: read,
@@ -261,6 +265,7 @@ const TOOLS = [
 			"Changes settings in a game's remote config and publishes them. Players get the new values the next time the game starts, with no new build or store review. " +
 			"Pass only the keys to change in set, and keys to delete in remove; everything else stays as it is. " +
 			"expected_version must be the version from get_game_config, so two editors can't overwrite each other: if it is stale the call fails and tells you the current version. " +
+			"Pass rules to replace the config's rules (a list of {id, name, audience, rollout, values}; an empty list clears them); leave it out to keep the current ones. " +
 			"Every version is kept and can be restored. This affects live players, so confirm the change with the user first. " +
 			"NOT for A/B tests (set those up in the admin) or for reading (use get_game_config).",
 		inputSchema: {
@@ -280,10 +285,35 @@ const TOOLS = [
 						'Keys to add or change, e.g. {"level6_wind_speed": 0.8}. Values can be numbers, strings, booleans or JSON.',
 				},
 				remove: { type: "array", items: { type: "string" }, description: "Keys to delete." },
+				rules: {
+					type: "array",
+					items: { type: "object" },
+					description:
+						'The full list of rules, replacing the current ones: [{"id": "ios_speed", "rollout": 50, "audience": null, "values": {"wind": 0.8}}]. Read the current ones with get_game_config first.',
+				},
 				note: { type: "string", description: "Why, in a few words. Shown in the version history." },
 			},
 		},
 		annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+	},
+	{
+		name: "get_experiment",
+		title: "Did the test work?",
+		description:
+			"One A/B test's plan (primary metric, smallest change worth finding, automatic action), its results per variant, and the verdict: " +
+			"the state, a plain sentence on what the numbers say, and the next action (wait, stop, roll out). The same verdict the admin's Experiments page shows. " +
+			"Use it for 'did the test work', 'is the new reward better' or 'can I roll out B'. " +
+			"NOT for listing experiments (use get_game_config) and it changes nothing: tests are started, stopped and rolled out in the admin.",
+		inputSchema: {
+			type: "object",
+			required: ["game", "experiment"],
+			additionalProperties: false,
+			properties: {
+				game: gameArg,
+				experiment: { type: "string", description: "The experiment's id, from get_game_config." },
+			},
+		},
+		annotations: read,
 	},
 ];
 
@@ -679,6 +709,16 @@ async function callTool(env: Env, name: string, args: Json, origin: string, prin
 				game,
 				version: c.version,
 				values: c.values,
+				rules: c.rules,
+				experiments: (await listExperiments(env.DB, game.id)).map((e) => ({
+					id: e.id,
+					name: e.name,
+					status: e.status,
+					audience: e.audience,
+					traffic: e.traffic,
+					goal: e.goal,
+					variants: e.variants.map((v) => v.name),
+				})),
 				history: c.history
 					.slice(0, 5)
 					.map((h) => ({ version: h.version, note: h.note, published: new Date(h.published_at).toISOString() })),
@@ -696,18 +736,19 @@ async function callTool(env: Env, name: string, args: Json, origin: string, prin
 				throw new ToolError(
 					'"set" must be an object of keys to change and "remove" a list of keys. Example: {"set": {"daily_reward_coins": 150}}.',
 				);
-			if (!Object.keys(set).length && !remove.length)
-				throw new ToolError('Nothing to change. Pass keys in "set" or "remove".');
+			if (!Object.keys(set).length && !remove.length && args.rules === undefined)
+				throw new ToolError('Nothing to change. Pass keys in "set" or "remove", or a list of "rules".');
 			const current = await getConfig(env.DB, game.id);
 			const values: Json = { ...current.values, ...set };
 			for (const k of remove) delete values[String(k)];
 			try {
-				const next = await publishConfig(env.DB, env.KEYS, game.id, values, str(args, "note"), expected);
+				const next = await publishConfig(env.DB, env.KEYS, game.id, values, str(args, "note"), expected, args.rules);
 				await audit(env.DB, principal, "mcp.update_game_config", game.id, null, { ...args, version: next.version });
 				return {
 					game,
 					version: next.version,
 					values: next.values,
+					rules: next.rules,
 					changed: Object.keys(set),
 					removed: remove,
 					note: "Published. Players get it the next time the game starts. Restore an older version from the admin's Remote config page.",
@@ -716,6 +757,31 @@ async function callTool(env: Env, name: string, args: Json, origin: string, prin
 				if (e instanceof ConfigError) throw new ToolError(e.message);
 				throw e;
 			}
+		}
+		case "get_experiment": {
+			const game = await resolveGame(env, args, principal);
+			const id = str(args, "experiment", { required: true, max: 64 }) as string;
+			const e = (await listExperiments(env.DB, game.id)).find((x) => x.id === id);
+			if (!e)
+				throw new ToolError(
+					`No experiment "${id}" in ${game.name}. Call get_game_config to see the experiments it has.`,
+				);
+			const { results, verdict } = await judgeExperiment(env.DB, game.id, e, await newInstallsPerDay(env.DB, game.id));
+			return {
+				game,
+				experiment: {
+					id: e.id,
+					name: e.name,
+					status: e.status,
+					audience: e.audience,
+					traffic: e.traffic,
+					goal: e.goal,
+					variants: e.variants,
+				},
+				plan: e.plan ?? defaultPlan(e.goal),
+				results,
+				verdict,
+			};
 		}
 		default:
 			throw new ToolError(`Unknown tool "${name}". Available: ${TOOLS.map((t) => t.name).join(", ")}.`);
@@ -758,7 +824,7 @@ export async function handleMcp(req: Request, env: Env, self: string, principal:
 					serverInfo: { name: "maywind", title: "Maywind game analytics", version: "0.1.0" },
 					instructions:
 						"Maywind holds anonymous play data for the user's games. Start with get_game_report for any 'how is my game doing' question; " +
-						"use list_games if you don't know the game; search_errors for crashes; get_metric for one number over time (metric event_count with an event name for one custom event); get_game_config and update_game_config to read and tune live settings; " +
+						"use list_games if you don't know the game; search_errors for crashes; get_metric for one number over time (metric event_count with an event name for one custom event); get_game_config and update_game_config to read and tune live settings and rules; get_experiment for 'did the test work'; " +
 						"set_up_game to add Maywind to a new game. All days are UTC. " +
 						UNTRUSTED,
 				},

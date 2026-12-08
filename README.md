@@ -228,7 +228,7 @@ curl 'https://your-maywind.example/api/games/GAME_ID/metrics/dau?from=2026-12-01
 
 ## Ask your agent
 
-The MCP server is at `/mcp`, behind an API token or the admin token. Its tools follow the same role and game limits as the admin API. It has seven tools, one per job:
+The MCP server is at `/mcp`, behind an API token or the admin token. Its tools follow the same role and game limits as the admin API. It has eight tools, one per job:
 
 | Tool                 | The question it answers                                                                                                                                                                           |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -236,8 +236,9 @@ The MCP server is at `/mcp`, behind an API token or the admin token. Its tools f
 | `search_errors`      | What's crashing, and is it fixed in the latest version?                                                                                                                                           |
 | `get_metric`         | How is one number changing? Any of the 67 metrics, by day or hour, with a breakdown (platform, version, country and, where it applies, name, status, item or event field) and an optional segment |
 | `list_games`         | Which games are there?                                                                                                                                                                            |
-| `get_game_config`    | What are the game's live settings?                                                                                                                                                                |
-| `update_game_config` | Change a setting without a new build. Needs the version you read, so two editors can't overwrite each other.                                                                                      |
+| `get_game_config`    | What are the game's live settings, rules and experiments (with each one's audience and traffic)?                                                                                                  |
+| `get_experiment`     | Did the test work? An experiment's plan, results and verdict, the same as the admin shows.                                                                                                        |
+| `update_game_config` | Change settings, or replace the config's rules, without a new build. Needs the version you read, so two editors can't overwrite each other.                                                       |
 | `set_up_game`        | Add Maywind to a new game. Safe to retry with the same `idempotency_key`.                                                                                                                         |
 
 ```bash
@@ -270,6 +271,22 @@ Retention is strict: an install counts for day N only if it played exactly N day
 - **Feature matrix.** Each custom event is a point: across, reach (the share of the period's active installs that did it); up, frequency (times per active day among the installs that did it). Top right is core, top left niche power use, bottom right tried once, bottom left rare. It shows the 50 most reached events; end a name with `*` to look at a family.
 - **Boot time and memory.** `boot` is the time from `init` to `playable()`, so it covers native and engine games that have no page load. `memory_mb` is the memory a game was using when it measured itself, which the native SDKs send. Both are reported as the 75th percentile, like the other performance measurements.
 - **By the hour.** Metrics marked hourly (active and new installs, sessions, revenue, purchases, ads shown, currency earned and spent, event count and errors) can be charted by the hour, UTC, over up to 14 days: `grain=hour`. Today's hours stop at the current hour, so the hours still to come don't count as zeros. An hour's active installs are the different installs that sent something in that hour, so hours do not add up to the day.
+
+### Remote config rules
+
+A config has base values and, on top, up to 20 rules, each with an audience, a rollout percent and values. An install gets the base values with the values of every rule it is in, applied in order, so a later rule wins a key two rules both set. The audience is conditions on platform, runtime, version or country (matching all or any), or a saved segment; no audience means everyone. The rollout is a whole percent of installs, from 0 to 100, chosen by a stable hash of the install so the same installs stay in as it grows. Rules are published with the values, as one version; publishing values alone keeps the current rules. Agents can read and replace them through `get_game_config` and `update_game_config` (`rules`).
+
+### Experiments
+
+An experiment splits installs into 2 to 6 variants by weight. Its **audience** (who can be in it) and **traffic** (the percent of that audience that is) pick who is in the test; the rest keep the base config. Each experiment has a **plan**: the primary metric it is judged on (its goal event, D1, D7, payers, revenue per install or stages per install), the **minimum detectable effect** (the smallest relative change worth finding, 0.1 is 10%), and what to do on its own. The page shows the **sample size** the plan needs per variant and the **days left** at the game's current rate of new installs.
+
+The **verdict** says in a sentence whether the test is still collecting, has a winner or a loser, shows no difference, hurts a guardrail or has a broken split, and what to do next (wait, stop, roll out). It is computed from the same results the page shows, and `get_experiment` returns it to agents. To **roll out a winner**, send its variant to a percent of players from the Experiments page: at 100 its values join the base values, below that they become a rule `exp:<id>`. The experiment stops, and the publish is version-guarded like any other.
+
+With `auto` set to `stop` or `rollout` in the plan, a daily review (`reviewExperiments`) acts when the answer is clear: it stops a loser or a test with no difference, and under `rollout` rolls out a winner to everyone. A guardrail or a broken split is never acted on: it is noted in the audit log for a person to look at.
+
+**Method.** Each variant is compared with the first (the control) at 0.05: a two-proportion z-test for rates (retention, payers, goal), and Welch's z-test on the mean for revenue and stages per install. A sample ratio mismatch check (chi-square of the installs each variant got against its weights) flags a broken split before any result is trusted. Guardrails are D1 retention and error-free sessions: a winner that significantly hurts either is reported as a guardrail, not a win. A group needs at least 30 installs. There is no correction for several variants.
+
+Error-free sessions are treated as independent observations, although one install's sessions are not: a known simplification, so that metric's guardrail is a little overconfident.
 
 ### Segments
 
@@ -496,7 +513,7 @@ The counts are kept per day and per reason. The public demo game is left as it w
 - Two tabs of one game share one saved queue, and each overwrites the other's copy of it, so an event one tab queued but had not yet sent can be lost.
 - A game runs at most 10 A/B tests at once.
 - Revenue is summed per currency and dashboards show your most used one. There is no currency conversion.
-- A/B results use a two-proportion z-test against the first variant and need at least 30 installs per group.
+- A/B results compare each variant with the first by the method in [Experiments](#experiments) and need at least 30 installs per group.
 
 ## Licence
 

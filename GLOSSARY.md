@@ -155,6 +155,30 @@ _Avoid_: test, split test (the admin's page title "A/B tests" is the one excepti
 One group in an experiment and the config values it receives.
 _Avoid_: arm, bucket, cohort
 
+**Config rule**:
+A set of config values laid over the base values for the installs in its audience, up to its rollout. Rules apply in order, so a later one wins a key. Not a segment's Rule, which is one condition.
+_Avoid_: override, flag
+
+**Audience**:
+Who a config rule or an experiment applies to: platforms, runtimes, versions and countries, or a saved segment. Empty means everyone.
+_Avoid_: targeting, cohort
+
+**Rollout**:
+The whole percent of an audience's installs that get a rule, chosen by a stable hash of the install so the same installs stay in as the percent grows. Also sending an experiment's winning variant to everyone or to a share of players.
+_Avoid_: traffic (the share of an audience that is in an experiment)
+
+**Verdict**:
+What an experiment's results say under its plan: still collecting, a winner, a loser, no difference, a guardrail hurt or a broken split, with a sentence and the next step (wait, stop, roll out).
+_Avoid_: result (the per-variant numbers), significance
+
+**Guardrail**:
+A metric an experiment must not hurt (D1 retention and error-free sessions). A winner that significantly hurts one is reported as a guardrail verdict, not a win.
+_Avoid_: secondary metric
+
+**Sample ratio mismatch**:
+Installs split across variants differently from the weights asked for, by more than chance allows (a chi-square check). The split is broken, so no result is trusted.
+_Avoid_: SRM, bad split
+
 ### Who uses the admin
 
 **Member**:

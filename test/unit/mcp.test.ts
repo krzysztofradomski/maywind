@@ -103,6 +103,7 @@ test("mcp initialize negotiates a version and lists job-shaped tools", async () 
 			"set_up_game",
 			"get_game_config",
 			"update_game_config",
+			"get_experiment",
 		],
 	);
 	for (const t of tools) {
@@ -314,6 +315,93 @@ test("mcp can read and tune remote config, and a stale version is refused with t
 	assert.deepEqual((await (await send("/v1/c?k=pk_b")).json<{ values: unknown }>()).values, { wind: 0.7 });
 });
 
+const VARIANTS = [
+	{ name: "a", weight: 1, values: {} },
+	{ name: "b", weight: 1, values: {} },
+];
+
+test("get_experiment returns the same verdict as the admin route", async () => {
+	await api("/games/A/experiments", { method: "PUT", body: { id: "mcp_verdict", variants: VARIANTS, traffic: 40 } });
+	type Result = {
+		experiment: { id: string };
+		plan: unknown;
+		results: unknown;
+		verdict: { sentence: string; action: string };
+	};
+	const viaApi = (
+		await api<{
+			experiments: (Result["verdict"] & { id: string; verdict: Result["verdict"]; results: unknown; plan: unknown })[];
+		}>("/games/A/experiments")
+	).body.experiments.find((e) => e.id === "mcp_verdict");
+	const viaMcp = await call<Result>("get_experiment", { game: "A", experiment: "mcp_verdict" });
+	assert.ok(!viaMcp.isError, viaMcp.content[0].text);
+	assert.deepEqual(viaMcp.structuredContent.verdict, viaApi?.verdict);
+	assert.deepEqual(viaMcp.structuredContent.results, viaApi?.results);
+	assert.equal(viaMcp.structuredContent.experiment.id, "mcp_verdict");
+	assert.ok(viaMcp.structuredContent.plan);
+	assert.ok(viaMcp.structuredContent.verdict.sentence && viaMcp.structuredContent.verdict.action);
+	await api("/games/A/experiments/mcp_verdict", { method: "DELETE" });
+});
+
+test("get_experiment on an unknown experiment returns an error result", async () => {
+	const none = await call("get_experiment", { game: "A", experiment: "nope" });
+	assert.equal(none.isError, true);
+	assert.match(none.content[0].text, /No experiment "nope".*get_game_config/);
+	const missing = await call("get_experiment", { game: "A" });
+	assert.equal(missing.isError, true);
+	assert.match(missing.content[0].text, /experiment/);
+});
+
+test("update_game_config with rules is version-guarded", async () => {
+	const rules = [{ id: "half", rollout: 50, audience: null, values: { wind: 2 } }];
+	const v0 = (await call<Config>("get_game_config", { game: "B" })).structuredContent.version;
+	const ok = await call<Config & { rules: { id: string }[] }>("update_game_config", {
+		game: "B",
+		expected_version: v0,
+		rules,
+	});
+	assert.ok(!ok.isError, ok.content[0].text);
+	assert.deepEqual(
+		ok.structuredContent.rules.map((r) => r.id),
+		["half"],
+	);
+	const stale = await call("update_game_config", { game: "B", expected_version: v0, rules: [] });
+	assert.equal(stale.isError, true);
+	assert.match(stale.content[0].text, /expected_version/);
+	const bad = await call("update_game_config", {
+		game: "B",
+		expected_version: v0 + 1,
+		rules: [{ id: "x y", rollout: 5 }],
+	});
+	assert.equal(bad.isError, true);
+	assert.match(bad.content[0].text, /Rule id/);
+	// Rules left out stay.
+	await call("update_game_config", { game: "B", expected_version: v0 + 1, set: { wind: 3 } });
+	const read = await call<{ rules: { id: string }[] }>("get_game_config", { game: "B" });
+	assert.deepEqual(
+		read.structuredContent.rules.map((r) => r.id),
+		["half"],
+	);
+	await call("update_game_config", { game: "B", expected_version: v0 + 2, rules: [] });
+});
+
+test("get_game_config shows rules and experiment audiences", async () => {
+	const audience = { match: "all", conditions: [{ attr: "platform", op: "is", values: ["linux"] }] };
+	await api("/games/A/experiments", {
+		method: "PUT",
+		body: { id: "mcp_aud", variants: VARIANTS, audience, traffic: 30 },
+	});
+	const cfg = await call<{ rules: unknown[]; experiments: { id: string; audience: unknown; traffic: number }[] }>(
+		"get_game_config",
+		{ game: "A" },
+	);
+	assert.ok(Array.isArray(cfg.structuredContent.rules));
+	const e = cfg.structuredContent.experiments.find((x) => x.id === "mcp_aud");
+	assert.equal(e?.traffic, 30);
+	assert.ok(e?.audience);
+	await api("/games/A/experiments/mcp_aud", { method: "DELETE" });
+});
+
 test("mcp protocol edges: wrong verb, broken JSON, batches, ping, unknown methods, list_games", async () => {
 	const raw = (body?: string, method = "POST") =>
 		send("/mcp", { method, headers: { authorization: "Bearer s3cret" }, body });
@@ -452,6 +540,7 @@ test("every MCP write tool refuses exactly when can() refuses, and scoped member
 			get_game_config: { game },
 			set_up_game: { name: `Perm ${tag}`, idempotency_key: `perm-setup-${tag}` },
 			update_game_config: { game, expected_version: version, set: { perm: tag } },
+			get_experiment: { game, experiment: "perm_exp" },
 		};
 		assert.ok(args[tool], `${tool} needs arguments in this test`);
 		return args[tool];
@@ -469,10 +558,20 @@ test("every MCP write tool refuses exactly when can() refuses, and scoped member
 				assert.equal(!!result.isError, !canAddGames(as.p), `${as.name} ${tool}`);
 				const game = (result.structuredContent as { game?: { id: string } } | undefined)?.game;
 				if (game) created.push(game.id);
+			} else if (tool === "get_experiment") {
+				// No such experiment, but it is looked for: the same refusal for everyone who may read the game.
+				assert.match(result.content[0].text, /No experiment "perm_exp"/, `${as.name} reads an experiment`);
 			} else assert.ok(annotations.readOnlyHint && !result.isError, `${as.name} can read with ${tool}`);
 		}
 		if (!as.scoped) continue;
-		for (const tool of ["get_game_report", "search_errors", "get_metric", "get_game_config", "update_game_config"]) {
+		for (const tool of [
+			"get_game_report",
+			"search_errors",
+			"get_metric",
+			"get_game_config",
+			"update_game_config",
+			"get_experiment",
+		]) {
 			const hidden = await run(as, tool, asks(tool, "B", as.name, 0));
 			assert.equal(hidden.isError, true, `${as.name} ${tool} on B`);
 			assert.match(hidden.content[0].text, /No game matches/);
