@@ -2,7 +2,7 @@
 import { createContext } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { isPlatform, isRuntime, NAME } from "../../sdk/wire.ts";
-import { type Dim, MAX_HOURLY_DAYS, METRIC, type MetricDef, type Unit } from "../../src/catalogue.ts";
+import { DIM_LABEL, type Dim, MAX_HOURLY_DAYS, METRIC, type MetricDef, type Unit } from "../../src/catalogue.ts";
 import { can, canAddGames, canEditTemplates, type Principal } from "../../src/roles.ts";
 import {
 	checkMatcher,
@@ -204,6 +204,8 @@ export function change(
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export const dayLabel = (d: string) => `${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}`;
+/** A breakdown's label. A stored widget's dim is data: an own key only, so "constructor" is shown as it is. */
+export const dimLabel = (d: string): string => (Object.hasOwn(DIM_LABEL, d) ? DIM_LABEL[d as Dim] : d);
 /** A chart's bucket on its axis: a day ("Dec 3"), or a UTC hour ("05:00", with the day at midnight). */
 export const bucketLabel = (b: string) => (b.length > 10 && b.slice(11) !== "00" ? `${b.slice(11)}:00` : dayLabel(b));
 /** The same bucket in a tooltip or table, where the day must be named too. */

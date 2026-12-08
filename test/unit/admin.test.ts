@@ -11,6 +11,7 @@ import {
 	bucketTitle,
 	change,
 	dayLabel,
+	dimLabel,
 	exploreQuery,
 	exploreWidget,
 	type Filters,
@@ -383,6 +384,11 @@ test("the public demo's Explore offers only charts it has answers for", () => {
 	assert.deepEqual(charts.get("custom_funnel"), [null, "platform", "runtime", "version", "country"]);
 	assert.deepEqual(charts.get("event_count"), ["name"], "split by name: its chart always is");
 	assert.equal(charts.has("field_value_dist"), false, "the demo game sends no fields");
+});
+
+test("a breakdown's label is read safely: a stored dim nobody knows shows as it is, never a prototype's", () => {
+	assert.equal(dimLabel("platform"), "Platform");
+	for (const odd of ["constructor", "__proto__", "toString", "hourly"]) assert.equal(dimLabel(odd), odd);
 });
 
 test("the portfolio's Total adds counts across games and revenue within each currency only", () => {

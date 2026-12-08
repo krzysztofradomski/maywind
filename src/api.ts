@@ -103,6 +103,19 @@ function checkWidget(w: Record<string, unknown>): Record<string, unknown> {
 		);
 	if (segments !== undefined && w.segment !== undefined)
 		throw new HttpError(400, "A widget takes segment or segments, not both: one segment narrows, several compare.");
+	// The admin draws a widget's dim, title and event as they are stored, in every game a template reaches.
+	if (w.dim !== undefined && w.dim !== null && !def.dims?.some((d) => d === w.dim)) {
+		const dims = def.dims ?? [];
+		throw new HttpError(
+			400,
+			dims.length
+				? `A ${def.title} widget can be split by ${dims.slice(0, -1).join(", ")}${dims.length > 1 ? " or " : ""}${dims.at(-1)}, or not at all.`
+				: `A ${def.title} widget can't be split: leave dim out.`,
+		);
+	}
+	if (w.title !== undefined && typeof w.title !== "string") throw new HttpError(400, "A widget's title must be text.");
+	if (w.event !== undefined && w.event !== null && !(typeof w.event === "string" && w.event.length <= 200))
+		throw new HttpError(400, "A widget's event must be an event name of up to 200 characters.");
 	if (w.grain !== undefined && w.grain !== "day" && w.grain !== "hour")
 		throw new HttpError(400, "A widget's grain must be day or hour.");
 	if (w.funnel !== undefined && w.funnel !== null && !isId(w.funnel))

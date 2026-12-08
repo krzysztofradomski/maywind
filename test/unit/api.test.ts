@@ -914,6 +914,14 @@ test("a widget stores only what it can use: clean events, a known metric, and co
 		[{ metric: "d1", dim: "platform", segments: ["a", "b"] }, /segments.*one line/],
 		[{ metric: "top_events", segments: ["a", "b"] }, /segments.*one line/],
 		[{ metric: "d1", segment: "a", segments: ["b", "c"] }, /segment or segments/],
+		// A breakdown the metric doesn't take would throw while the dashboard draws, in every game a template reaches.
+		[{ metric: "dau", dim: "constructor" }, /Daily active installs.*split by platform, runtime, version or country/],
+		[{ metric: "dau", dim: "item" }, /split by platform, runtime, version or country/],
+		[{ metric: "d1", dim: 3 }, /split by/],
+		[{ metric: "dau", title: { text: "x" } }, /title must be text/],
+		[{ metric: "dau", title: 3 }, /title must be text/],
+		[{ metric: "event_count", event: "e".repeat(201) }, /event must be an event name of up to 200 characters/],
+		[{ metric: "event_count", event: ["shop:*"] }, /event must be an event name of up to 200 characters/],
 	];
 	for (const [bad, why] of refused) {
 		const res = await save([bad]);

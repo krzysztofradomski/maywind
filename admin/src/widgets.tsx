@@ -2,7 +2,7 @@
 
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { DIM_LABEL, METRIC, type MetricDef, type Unit } from "../../src/catalogue.ts";
+import { METRIC, type MetricDef, type Unit } from "../../src/catalogue.ts";
 import type { Matcher } from "../../src/segments.ts";
 import {
 	CohortHeatmap,
@@ -22,6 +22,7 @@ import {
 	binTable,
 	copy,
 	csv,
+	dimLabel,
 	entityColor,
 	fmt,
 	hourlyGrain,
@@ -150,7 +151,7 @@ export const widgetTitle = (spec: WidgetSpec, def: MetricDef) =>
 		spec.start && spec.back ? `: ${eventName(spec.start)} to ${eventName(spec.back)}` : ""
 	}${spec.funnel ? `: ${spec.funnel}` : ""}${def.needs === "field" && spec.field ? ` of ${spec.field}` : ""}${
 		spec.dim
-			? ` by ${spec.dim === "field" && spec.field ? `field ${spec.field}` : DIM_LABEL[spec.dim].toLowerCase()}`
+			? ` by ${spec.dim === "field" && spec.field ? `field ${spec.field}` : dimLabel(spec.dim).toLowerCase()}`
 			: ""
 	}`;
 
