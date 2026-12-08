@@ -193,6 +193,7 @@ export async function authenticate(req: Request, env: Env): Promise<Principal | 
 				role,
 				games: scope,
 				write: row.write === 1,
+				...(row.user_id !== null ? { owner_id: row.user_id } : {}),
 			};
 		}
 	}

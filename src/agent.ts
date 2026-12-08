@@ -540,6 +540,10 @@ function checkTurns(body: unknown): Turn[] {
 	return kept;
 }
 
+/** Whose daily messages a chat spends: an API token a member made spends the member's, so making tokens doesn't
+ *  multiply their limit; any other token its own; the admin token its kind. */
+export const budgetPrincipal = (p: Principal): string => p.owner_id ?? p.id ?? p.kind;
+
 export async function limit(db: D1Database, key: string, fallback: number): Promise<number> {
 	const value = await getSetting(db, key);
 	const n = Number(value);
@@ -557,14 +561,15 @@ const GIVE_BACK = [
 ];
 const ADD_TOKENS = "UPDATE ai_usage SET input = input + ?, output = output + ? WHERE day = ? AND principal = ?";
 
-/** The chat route. One message is reserved for the principal (a member, an API token, or the admin token) and for the
+/** The chat route. One message is reserved for the principal (a member with the tokens they made, a token no member
+ *  made, or the admin token: budgetPrincipal) and for the
  *  deployment before the model runs, in one batch, each only while under its daily limit; a chat that gets no answer
  *  gives it back. The answer's tokens are added after. */
 export async function agentRoute(c: RouteCtx): Promise<Response> {
 	const turns = checkTurns(await c.req.json().catch(() => null));
 	if (!binding(c.env)) throw new HttpError(503, NO_AI);
 	const db = c.env.DB;
-	const who = c.p.id ?? c.p.kind;
+	const who = budgetPrincipal(c.p);
 	const day = today();
 	const reads = batchedReads(db);
 	const [all, mine] = await Promise.all([

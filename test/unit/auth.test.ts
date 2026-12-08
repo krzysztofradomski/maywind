@@ -388,6 +388,8 @@ describe("tokens follow their creator's current access", () => {
 			.bind(hash)
 			.run();
 		assert.equal((await authenticate(request(`Bearer ${token}`), env))?.role, "admin");
+		// The token carries its maker, whose AI messages it spends.
+		assert.equal((await authenticate(request(`Bearer ${token}`), env))?.owner_id, "creator");
 		await env.DB.prepare("UPDATE users SET role = 'viewer', games = '[\"A\"]' WHERE id = 'creator'").run();
 		const principal = await authenticate(request(`Bearer ${token}`), env);
 		assert.equal(principal?.role, "viewer");

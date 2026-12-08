@@ -2579,6 +2579,20 @@ test("GET /settings/ai shows the limits and today's usage, the deployment's and 
 	const view = await api<AiView>("/settings/ai");
 	assert.deepEqual(view.body.today, { messages: 12, input: 3400, output: 560 });
 	assert.deepEqual(view.body.mine, { messages: 5, input: 1000, output: 200 });
+	// Through an API token a member made, "mine" is the member's: the token's messages count against them.
+	await env.DB.prepare(
+		"INSERT INTO users (id, email, name, role, games, created_at) VALUES ('ai-maker', 'maker@example.test', 'Maker', 'owner', '*', 0)",
+	).run();
+	const token = "mw_aimaker_secret";
+	const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))).toString("hex");
+	await env.DB.prepare(
+		"INSERT INTO api_tokens (id, hash, name, role, games, write, user_id, created_at) VALUES ('aimaker', ?, 'Maker', 'owner', '*', 1, 'ai-maker', 0)",
+	)
+		.bind(hash)
+		.run();
+	await env.DB.prepare(row).bind(day, "ai-maker", 2, 300, 40).run();
+	const viaToken = await api<AiView>("/settings/ai", { token });
+	assert.deepEqual(viaToken.body.mine, { messages: 2, input: 300, output: 40 });
 	await env.DB.prepare("DELETE FROM ai_usage").run();
 	const empty = await api<AiView>("/settings/ai");
 	assert.deepEqual(empty.body.mine, { messages: 0, input: 0, output: 0 });

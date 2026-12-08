@@ -5,6 +5,7 @@ import {
 	AI_DAILY_MESSAGES,
 	AI_DAILY_PER_MEMBER,
 	binding,
+	budgetPrincipal,
 	DEFAULT_DAILY_MESSAGES,
 	DEFAULT_DAILY_PER_MEMBER,
 	DEFAULT_MODEL,
@@ -404,7 +405,7 @@ async function aiView(c: RouteCtx) {
 		limit(db, AI_DAILY_PER_MEMBER, DEFAULT_DAILY_PER_MEMBER),
 		db
 			.prepare("SELECT principal, messages, input, output FROM ai_usage WHERE day = ? AND principal IN ('*', ?)")
-			.bind(day, c.p.id ?? c.p.kind)
+			.bind(day, budgetPrincipal(c.p))
 			.all<Usage & { principal: string }>(),
 	]);
 	const used = (own: boolean): Usage => {

@@ -7,6 +7,8 @@ export type Principal = {
 	role: Role;
 	games: "*" | string[];
 	write: boolean;
+	/** An API token's that a member made: the member's id. What the token spends counts against them. */
+	owner_id?: string;
 	/** A share link's: the metric ids its dashboard shows. */
 	metrics?: string[];
 	/** A share link's: the dashboard it shows, and what each of its charts asks the metric route (see shareMayUse). */

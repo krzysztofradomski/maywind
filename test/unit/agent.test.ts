@@ -403,6 +403,33 @@ test("over the daily budget answers 429 and doesn't call the model", async (t) =
 	assert.equal(ai.calls.length, 2);
 });
 
+test("a member's API tokens share the member's daily limit", async (t) => {
+	const ai = script([says("Fine.")]);
+	bind(t, ai);
+	await resetBudget();
+	t.after(resetBudget);
+	await putSetting(env.DB, AI_DAILY_PER_MEMBER, "1");
+	await env.DB.prepare(
+		"INSERT INTO users (id, email, name, role, games, created_at) VALUES ('two-tokens', 'two@example.test', 'Two', 'viewer', '[\"A\"]', 0)",
+	).run();
+	const tokens = ["mw_two1_secret", "mw_two2_secret"];
+	for (const [i, token] of tokens.entries()) {
+		const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))).toString("hex");
+		await env.DB.prepare(
+			"INSERT INTO api_tokens (id, hash, name, role, games, write, user_id, created_at) VALUES (?, ?, 'Mine', 'viewer', '[\"A\"]', 0, 'two-tokens', 0)",
+		)
+			.bind(`two${i + 1}`, hash)
+			.run();
+	}
+	assert.equal((await ask(user("One"), tokens[0])).status, 200);
+	const second = await ask(user("Two"), tokens[1]);
+	assert.equal(second.status, 429, "the second token is the same member");
+	assert.match(second.body.error, /^You've used today's 1 agent messages/);
+	assert.equal((await usage("two-tokens"))?.messages, 1);
+	assert.equal(await usage("two1"), null);
+	assert.equal(ai.calls.length, 1);
+});
+
 test("parallel chats can't pass the daily limit together", async (t) => {
 	await resetBudget();
 	t.after(resetBudget);
