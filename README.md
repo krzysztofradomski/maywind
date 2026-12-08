@@ -250,23 +250,23 @@ It is stateless JSON over Streamable HTTP (protocol versions 2025-03-26 to 2025-
 
 Every metric has its definition one click away in the admin (the "i" on each chart). The full list is in [src/catalogue.ts](src/catalogue.ts).
 
-| Group         | Metrics                                                                                                                                                                                                                                        |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Engagement    | Daily, weekly and monthly active installs, new and returning installs, stickiness (DAU/MAU), sessions, sessions per install, session length, playtime per install; the spread of session length, sessions per install and playtime per install |
-| Retention     | Day 1, 3, 7 and 30 retention, retention curve, cohort heatmap, retention from any start event to any return event (`start=` and `back=`)                                                                                                       |
-| Progression   | Funnel by stage, custom funnels, attempts, completions, fails, win rate, the spread of attempts per stage                                                                                                                                      |
-| Monetization  | Revenue, purchases, paying installs, daily conversion, ARPDAU, ARPPU, revenue per install by day (LTV), best sellers, ads shown, ad revenue, the spread of spend per paying install                                                            |
-| Economy       | Currency earned and spent, sources and sinks                                                                                                                                                                                                   |
-| Custom events | Count, installs, value sum and average, top events, the spread of an event's value or of a field's, the feature matrix                                                                                                                         |
-| Quality       | Error-free sessions, errors by severity, installs hitting errors, top errors                                                                                                                                                                   |
-| Performance   | Page load, interaction and frame-rate measurements in browsers; boot time and memory use                                                                                                                                                       |
-| Audience      | Platforms, game versions, countries                                                                                                                                                                                                            |
+| Group         | Metrics                                                                                                                                                                                                                                  |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Engagement    | Daily, weekly and monthly active installs, new and returning installs, stickiness (DAU/MAU), sessions, sessions per install, session length, playtime per install; the distribution of session length, sessions and playtime per install |
+| Retention     | Day 1, 3, 7 and 30 retention, retention curve, cohort heatmap, retention from any start event to any return event (`start=` and `back=`)                                                                                                 |
+| Progression   | Funnel by stage, custom funnels, attempts, completions, fails, win rate, the distribution of attempts per stage                                                                                                                          |
+| Monetization  | Revenue, purchases, paying installs, daily conversion, ARPDAU, ARPPU, revenue per install by day (LTV), best sellers, ads shown, ad revenue, the distribution of spend per paying install                                                |
+| Economy       | Currency earned and spent, sources and sinks                                                                                                                                                                                             |
+| Custom events | Count, installs, value sum and average, top events, the distribution of an event's value or of a field's, the feature matrix                                                                                                             |
+| Quality       | Error-free sessions, errors by severity, installs hitting errors, top errors                                                                                                                                                             |
+| Performance   | Page load, interaction and frame-rate measurements in browsers; boot time and memory use                                                                                                                                                 |
+| Audience      | Platforms, game versions, countries                                                                                                                                                                                                      |
 
 Retention is strict: an install counts for day N only if it played exactly N days after its first day. Days are UTC. An install is one copy of the game on one device, so one person on two devices counts twice.
 
-### Spreads, the feature matrix and performance
+### Distributions, the feature matrix and performance
 
-- **Distributions.** A spread draws a number as bars: each bar counts the sessions or installs whose value fell in a range, with a line at the median and the 90th percentile in the tooltip. An average hides a few very long sessions or a few big spenders; a spread shows them. Bars run from the 1st to the 99th percentile in 20 bins, on a log scale when the values span orders of magnitude. Counts of whole things (attempts, sessions) use whole-number bins. A spread sorts at most 200,000 values and says so when it used fewer than all.
+- **Distributions.** A distribution draws a number as bars: each bar counts the sessions or installs whose value fell in a range, with a line at the median and the 90th percentile in the tooltip. An average hides a few very long sessions or a few big spenders; a distribution shows them. Bars run from the 1st to the 99th percentile in 20 bins, on a log scale when the values span orders of magnitude. Counts of whole things (attempts, sessions) use whole-number bins. A distribution sorts at most 200,000 values and says so when it used fewer than all.
 - **Feature matrix.** Each custom event is a point: across, reach (the share of the period's active installs that did it); up, frequency (times per active day among the installs that did it). Top right is core, top left niche power use, bottom right tried once, bottom left rare. It shows the 50 most reached events; end a name with `*` to look at a family.
 - **Boot time and memory.** `boot` is the time from `init` to `playable()`, so it covers native and engine games that have no page load. `memory_mb` is the memory a game was using when it measured itself, which the native SDKs send. Both are reported as the 75th percentile, like the other performance measurements.
 - **By the hour.** Metrics marked hourly (active and new installs, sessions, revenue, purchases, ads shown, currency earned and spent, event count and errors) can be charted by the hour, UTC, over up to 14 days: `grain=hour`. Today's hours stop at the current hour, so the hours still to come don't count as zeros. An hour's active installs are the different installs that sent something in that hour, so hours do not add up to the day.
@@ -319,7 +319,7 @@ An editor or higher, signed in, can share a custom dashboard read-only (a built-
 
 ### Portfolio
 
-The Games page shows every game you can see side by side: active installs, new installs, day 1 and day 7 retention, sessions, revenue and error-free sessions, each against the period before, for the last 7 or 30 days, with a 7-day sparkline. The Total row adds counts across games, and revenue within one currency only. Each game's row is a request of its own (`GET /api/games/<id>/portfolio`), so the page stays within D1's queries per request however many games there are.
+The Games page shows every game you can see side by side: daily active (the average of daily active installs over the period, not the period's distinct active installs that the Overview shows), new installs, day 1 and day 7 retention, sessions, revenue and error-free sessions, each against the period before, for the last 7 or 30 days, with a 7-day sparkline. The Total row adds counts across games, and revenue within one currency only. Each game's row is a request of its own (`GET /api/games/<id>/portfolio`), so the page stays within D1's queries per request however many games there are.
 
 ## How it is built
 
@@ -499,4 +499,4 @@ The counts are kept per day and per reason. The public demo game is left as it w
 
 ## Licence
 
-Licensed under FSL-1.1-MIT, the Functional Source License, which becomes the MIT licence two years after each release.
+FSL-1.1-MIT (chosen; the LICENSE file is added with the website phase). It is the Functional Source License, which becomes the MIT licence two years after each release.
