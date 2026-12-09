@@ -324,6 +324,21 @@ function posted(t: TestContext) {
 	return calls;
 }
 
+test("an experiment alert whose maker was disabled, or can no longer see the game, is told nothing", async (t) => {
+	const calls = posted(t);
+	await env.DB.prepare(
+		"INSERT INTO users (id, email, name, role, games, created_at, disabled_at) VALUES ('gone-maker', 'gone@example.test', 'Gone', 'editor', '*', 0, 1), ('moved-maker', 'moved@example.test', 'Moved', 'editor', '[\"elsewhere\"]', 0, NULL)",
+	).run();
+	t.after(() => env.DB.prepare("DELETE FROM users WHERE id IN ('gone-maker', 'moved-maker')").run());
+	for (const maker of ["gone-maker", "moved-maker"]) {
+		const id = await game([{ id: "pace", auto: "rollout" }], WINS[0], { ...WINS[1], errors: true });
+		await experimentAlert(id, `https://hooks.example.com/${maker}`);
+		await env.DB.prepare("UPDATE alerts SET created_by = ? WHERE project_id = ?").bind(`user:${maker}`, id).run();
+		assert.equal(await reviewExperiments(env, id, Date.now()), 1, "the audit entry is still the notice");
+		assert.deepEqual(calls, [], maker);
+	}
+});
+
 test("the review's notice goes to the channels of the game's experiment alerts", async (t) => {
 	const calls = posted(t);
 	const id = await game([{ id: "pace", auto: "rollout" }], WINS[0], { ...WINS[1], errors: true });

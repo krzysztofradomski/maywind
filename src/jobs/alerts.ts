@@ -197,17 +197,22 @@ async function checkOne(
  *  is the notice. One D1 query, and deliverAll's two at most; a fetch per channel. */
 export async function notifyExperimentAlerts(env: MailEnv, projectId: string, text: string): Promise<void> {
 	const { results } = await env.DB.prepare(
-		`SELECT a.origin, p.name AS game_name, ${channelRowsOf()}
-		FROM alerts AS a JOIN projects AS p ON p.id = a.project_id
+		`SELECT a.origin, a.created_by, p.name AS game_name, ${MAKER_COLUMNS}, ${channelRowsOf()}
+		FROM alerts AS a JOIN projects AS p ON p.id = a.project_id ${makerJoin("a")}
 		WHERE a.project_id = ? AND json_extract(a.rule, '$.kind') = 'experiment' AND (a.muted_until IS NULL OR a.muted_until <= ?)
 		ORDER BY a.created_at, a.id`,
 	)
 		.bind(projectId, Date.now())
-		.all<{ origin: string; game_name: string; channel_rows: string }>();
-	const [first] = results;
+		.all<MakerRow & { origin: string; game_name: string; channel_rows: string }>();
+	// Only alerts whose maker could still set them up are told, as the alert job checks (refusal above).
+	const live = results.filter((r) => {
+		const maker = makerOf(env, r);
+		return maker !== null && can(maker.principal, "analyse", projectId);
+	});
+	const [first] = live;
 	if (!first) return;
 	const channels = new Map<string, Channel>();
-	for (const r of results) for (const ch of channelsOf(r.channel_rows)) channels.set(ch.id, ch);
+	for (const r of live) for (const ch of channelsOf(r.channel_rows)) channels.set(ch.id, ch);
 	await deliverAll(env, env.DB, [...channels.values()].slice(0, MAX_ALERT_CHANNELS), {
 		subject: `An experiment needs you (${first.game_name})`,
 		text,
