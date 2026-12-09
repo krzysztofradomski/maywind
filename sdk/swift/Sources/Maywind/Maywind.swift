@@ -600,8 +600,9 @@ func cleanMessage(_ text: String) -> String {
 	let cleaned = bounded.replacingOccurrences(of: #"[\u0000-\u001f\u007f-\u009f\u2028\u2029]+"#, with: " ", options: .regularExpression)
 	let redacted = redactErrorText(cleaned).trimmingCharacters(in: jsWhitespace)
 	let result = String(String.UnicodeScalarView(redacted.unicodeScalars.prefix(Contract.maxMessage)))
-	let raw = text.replacingOccurrences(of: #"[\u0000-\u001f\u007f-\u009f\u2028\u2029]+"#, with: " ", options: .regularExpression)
-	if result.isEmpty, !raw.trimmingCharacters(in: jsWhitespace).isEmpty {
+	// The whole text is read only when cleaning left nothing, and only up to its first printable scalar: a regex over
+	// all of it took seconds for a long message on Linux.
+	if result.isEmpty, text.unicodeScalars.contains(where: { !isControl($0) && !jsWhitespace.contains($0) }) {
 		return messageTooLong
 	}
 	return result

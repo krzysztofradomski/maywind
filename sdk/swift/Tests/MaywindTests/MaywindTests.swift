@@ -187,7 +187,11 @@ final class Fake: @unchecked Sendable {  // unchecked: its fields are only touch
 		lock.withLock {
 			_queries[path, default: []].append(query)
 			if path.hasPrefix(Contract.configPath) { return (200, Data(_config.utf8)) }
-			_posts.append(try! JSONSerialization.jsonObject(with: body) as! [String: Any])
+			guard let post = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else {
+				Issue.record("the body sent to \(path) is not a JSON object: \(body.count) bytes")
+				return (400, Data())
+			}
+			_posts.append(post)
 			return (_status, _status == 204 ? Data() : Data(#"{"error":"bad key"}"#.utf8))
 		}
 	}
@@ -215,7 +219,8 @@ final class FakeProtocol: URLProtocol, @unchecked Sendable {
 		if let stream = request.httpBodyStream {
 			stream.open()
 			var buffer = [UInt8](repeating: 0, count: 65536)
-			while stream.hasBytesAvailable {
+			// Read to the end: hasBytesAvailable can be false before the first read on macOS, which left the body empty.
+			while true {
 				let n = stream.read(&buffer, maxLength: buffer.count)
 				if n <= 0 { break }
 				body.append(buffer, count: n)
@@ -615,32 +620,36 @@ func queuedNs(_ core: Core) -> [Int64] { core.locked { $0.queue.map { $0.e.n! } 
 	#expect(cleanMessage("https://game.test/?" + String(repeating: "a", count: 600) + " tail") == "Message too long to keep")
 	#expect(cleanDetail("https://game.test/?" + String(repeating: "a", count: 8000) + " tail") == "")
 	let letters = String(repeating: "a", count: 4_000_000)
-	let start = ContinuousClock.now
 	#expect(cleanDetail(letters) == "")
 	#expect(cleanMessage(letters) == "Message too long to keep")
-	#expect(ContinuousClock.now - start < .milliseconds(50))
+	let best = fastest {
+		_ = cleanDetail(letters)
+		_ = cleanMessage(letters)
+	}
+	#expect(best < .milliseconds(50), "\(best)")
+}
+
+/// The fastest of five runs, so pauses on a busy machine (tests run in parallel) don't count, while work that is slow
+/// every time, such as a scan of the whole input, still does.
+func fastest(_ body: () -> Void) -> Duration {
+	(0..<5).map { _ in ContinuousClock().measure(body) }.min()!
 }
 
 @Test func cleaningATypicalStackTakesAFewMilliseconds() {
 	let line = "    at fn (https://game.example/assets/index-abc123.js?v=1#x:12:34) /Users/ana/game.ts\n"
 	let stack = String(String(repeating: line, count: 50).prefix(4000))
 	#expect(cleanDetail(stack).contains("~/game.ts"))
-	// The best of five, so a busy machine's pauses don't count. About 1-2 ms in a release build; generous for a debug one.
-	var best = Duration.seconds(1)
-	for _ in 0..<5 {
-		let start = ContinuousClock.now
-		_ = cleanDetail(stack)
-		best = min(best, ContinuousClock.now - start)
-	}
+	// About 1-2 ms in a release build; generous for a debug one.
+	let best = fastest { _ = cleanDetail(stack) }
 	#expect(best < .milliseconds(20), "\(best)")
 }
 
 @Test func urlRedactionScansLongUrlsWithoutQueryOrFragmentLinearly() {
 	let url = "https://game.test/" + String(repeating: "a", count: 7900)
 	// Stay below the input bound so dropping a partial token cannot mask URL scanning cost.
-	let start = ContinuousClock.now
 	#expect(cleanDetail(url) == String(url.prefix(Contract.maxDetail)))
-	#expect(ContinuousClock.now - start < .milliseconds(50))
+	let best = fastest { _ = cleanDetail(url) }
+	#expect(best < .milliseconds(50), "\(best)")
 }
 
 
