@@ -616,6 +616,14 @@ func queuedNs(_ core: Core) -> [Int64] { core.locked { $0.queue.map { $0.e.n! } 
 	#expect(Core.read(core.dir, Contract.queueFile) == nil)
 }
 
+@Test func anEndpointsTrailingSlashesAreDroppedBeforeThePath() {
+	// As sdk/maywind.ts does. Foundation on macOS 15 kept "//v1/c" from appendingPathComponent.
+	for endpoint in ["http://h", "http://h/", "http://h//"] {
+		#expect(endpointURL(URL(string: endpoint)!, Contract.configPath).absoluteString == "http://h/v1/c", "\(endpoint)")
+	}
+	#expect(endpointURL(URL(string: "https://h/maywind/")!, Contract.eventsPath).absoluteString == "https://h/maywind/v1/e")
+}
+
 @Test func errorRedactionCutsInputBeforeScanning() throws {
 	#expect(cleanMessage("https://game.test/?" + String(repeating: "a", count: 600) + " tail") == "Message too long to keep")
 	#expect(cleanDetail("https://game.test/?" + String(repeating: "a", count: 8000) + " tail") == "")

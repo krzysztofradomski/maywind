@@ -608,6 +608,14 @@ func cleanMessage(_ text: String) -> String {
 	return result
 }
 
+/// The endpoint with its trailing slashes dropped, then the path, as sdk/maywind.ts joins them. appendingPathComponent
+/// kept "//v1/c" for an endpoint ending in "/" on macOS 15.
+func endpointURL(_ endpoint: URL, _ path: String) -> URL {
+	var base = endpoint.absoluteString
+	while base.hasSuffix("/") { base.removeLast() }
+	return URL(string: base + path)!
+}
+
 /// Stand-in for a message that cleaning dropped whole (one long token); same text as sdk/wire.ts.
 let messageTooLong = "Message too long to keep"
 
@@ -1074,7 +1082,7 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 	}
 
 	func loadConfig() {
-		var url = URLComponents(url: endpoint.appendingPathComponent(Contract.configPath), resolvingAgainstBaseURL: false)
+		var url = URLComponents(url: endpointURL(endpoint, Contract.configPath), resolvingAgainstBaseURL: false)
 		url?.percentEncodedQuery = Contract.configQuery(
 			key: key, install: install, platform: Contract.platform, runtime: Contract.runtime, version: version)
 		if let u = url?.url, let reply = request(URLRequest(url: u, timeoutInterval: 30)), reply.status == 200,
@@ -1160,7 +1168,7 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 			}
 			guard let next else { return }
 			var eventsUrl = URLComponents(
-				url: endpoint.appendingPathComponent(Contract.eventsPath), resolvingAgainstBaseURL: false)
+				url: endpointURL(endpoint, Contract.eventsPath), resolvingAgainstBaseURL: false)
 			eventsUrl?.percentEncodedQuery = Contract.eventQuery(key: key)
 			guard let eventsUrl = eventsUrl?.url else { return }
 			var req = URLRequest(url: eventsUrl, timeoutInterval: wait)
