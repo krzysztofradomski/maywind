@@ -5,4 +5,5 @@
 - Write all code as TypeScript; never create plain JavaScript (.js or .mjs) files in this project.
 - Treat the TypeScript SDK as the default reference; any change to the SDK contract must propagate to all other SDKs.
 - When merging a pull request, run the tests for all packages before merging.
+- Run the full test suite only at the end of a phase; during stages run only the tests affected by the changes.
 <!-- end claude-reflect -->
