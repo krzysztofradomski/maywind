@@ -51,9 +51,9 @@ export async function runAlerts(
 	budget: number,
 	fetches: number,
 ): Promise<{ outcome: string; more: boolean }> {
-	// Across games, by alerts_due (cadence, last_checked, created_at, id): the one index on a game's table that doesn't
-	// lead with project_id, so this read walks the alerts due in order and stops at the limit, never the whole table.
-	// (NULL sorts first, so the never-checked come first.)
+	// Across games, by alerts_due (cadence, COALESCE(last_checked, created_at), id): the one index on a game's table that
+	// doesn't lead with project_id, so this read walks the alerts due in order and stops at the limit, never the whole
+	// table. A never-checked alert waits from when it was made, so deleting and re-creating one can't jump the queue.
 	const { results } = await env.DB.prepare(
 		`SELECT a.project_id, a.id, a.name, a.rule, a.state, a.since, a.last_notified, a.told, a.muted_until, a.memo, a.origin, a.created_by,
 			p.name AS game_name, s.name AS segment_name, s.def AS segment_def, ${MAKER_COLUMNS}, ${channelRowsOf()},
@@ -61,7 +61,7 @@ export async function runAlerts(
 		FROM alerts AS a JOIN projects AS p ON p.id = a.project_id ${makerJoin("a")}
 		LEFT JOIN segments AS s ON s.project_id = a.project_id AND s.id = json_extract(a.rule, '$.segment')
 		WHERE a.cadence = ?1 AND (a.last_checked IS NULL OR a.last_checked < ?2)
-		ORDER BY a.last_checked, a.created_at, a.id LIMIT ?3`,
+		ORDER BY COALESCE(a.last_checked, a.created_at), a.id LIMIT ?3`,
 	)
 		.bind(cadence, since, budget, CURRENCY_SETTING)
 		.all<Due>();

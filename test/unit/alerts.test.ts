@@ -568,6 +568,26 @@ async function scratchGame(t: TestContext, name: string) {
 	});
 	return id;
 }
+/** Takes the other tests' fast alerts out of the queue until this test ends, so a run checks only the alerts this test
+ *  makes. A new alert waits behind those checked before it was made, so leftovers would otherwise take the runs. */
+async function onlyNewFastAlertsDue(t: TestContext) {
+	const saved = (
+		await env.DB.prepare("SELECT project_id, id, last_checked FROM alerts WHERE cadence = 'fast'").all<{
+			project_id: string;
+			id: string;
+			last_checked: number | null;
+		}>()
+	).results;
+	await env.DB.prepare("UPDATE alerts SET last_checked = ? WHERE cadence = 'fast'")
+		.bind(Date.now() + 1000 * DAY)
+		.run();
+	t.after(async () => {
+		for (const r of saved)
+			await env.DB.prepare("UPDATE alerts SET last_checked = ? WHERE project_id = ? AND id = ?")
+				.bind(r.last_checked, r.project_id, r.id)
+				.run();
+	});
+}
 const alertRow = (game: string, id: string) =>
 	oneRow<{ state: string; last_notified: number | null; last_checked: number | null; since: number | null }>(
 		"SELECT state, last_notified, last_checked, since FROM alerts WHERE project_id = ? AND id = ?",
@@ -762,7 +782,9 @@ test("muted alerts evaluate but don't notify", async (t) => {
 
 test("an alert that got better while muted says Back to normal once the mute ends, if its firing was told", async (t) => {
 	const calls = posted(t);
-	const now = Math.floor(Date.now() / (5 * MINUTE)) * 5 * MINUTE;
+	// The next tick, after the alerts are made: a new alert waits behind those checked before it was made.
+	const now = Math.ceil(Date.now() / (5 * MINUTE)) * 5 * MINUTE;
+	await onlyNewFastAlertsDue(t);
 	const id = await scratchGame(t, "Quiet then muted");
 	await append(env.DB, id, [event("r1", now - 7 * HOUR)]);
 	const ch = await hook("Resolve hook", "https://hooks.example.com/resolve");
@@ -826,6 +848,49 @@ test("alerts-daily stays due with more when more alerts are due than fit a run",
 	assert.equal((await due()).n, 0);
 	await runDue(env, at, "alerts-daily");
 	assert.equal(await lastRun(), at, "done for the day once none is left");
+});
+
+test("changing or re-creating an alert never moves it ahead of another game's alert waiting to be checked", async (t) => {
+	// One fast alert fits a run, so the two games' alerts take turns. A's editor changes A's rule before every run, or
+	// deletes and re-creates it; B's alert must still be checked every other run.
+	const at = Math.floor(Date.now() / (5 * MINUTE)) * 5 * MINUTE + 30 * DAY;
+	await onlyNewFastAlertsDue(t);
+	mock.timers.enable({ apis: ["Date"], now: at - 20 * MINUTE });
+	t.after(() => mock.timers.reset());
+	const a = await scratchGame(t, "Churner");
+	const b = await scratchGame(t, "Waiting");
+	const make = async (game: string, hours: number) =>
+		(
+			await api<{ id: string }>(`/games/${game}/alerts`, {
+				method: "POST",
+				body: { name: "Quiet", rule: { kind: "quiet", hours } },
+			})
+		).body.id;
+	const bAlert = await make(b, 6);
+	let aAlert = await make(a, 1);
+	const tick = async (time: number) => {
+		mock.timers.setTime(time);
+		const [ran] = await runDue(env, time, "alerts-fast");
+		assert.ok(ran.ok, ran.outcome);
+	};
+	await tick(at - 15 * MINUTE);
+	await tick(at - 10 * MINUTE);
+	let bChecked = 0;
+	for (let run = 0; run < 8; run++) {
+		const time = at + run * 5 * MINUTE;
+		mock.timers.setTime(time - MINUTE);
+		if (run % 2) {
+			await api(`/games/${a}/alerts/${aAlert}`, { method: "DELETE" });
+			aAlert = await make(a, 1 + (run % 3));
+		} else
+			await api(`/games/${a}/alerts/${aAlert}`, {
+				method: "PUT",
+				body: { name: "Quiet", rule: { kind: "quiet", hours: 2 + (run % 4) } },
+			});
+		await tick(time);
+		if ((await alertRow(b, bAlert)).last_checked === time) bChecked++;
+	}
+	assert.equal(bChecked, 4, "B's alert is checked every other run");
 });
 
 test("an alert whose channel was deleted is checked and skips the missing channel", async (t) => {

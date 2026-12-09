@@ -678,7 +678,8 @@ export async function create(c: RouteCtx) {
 	return json({ id, alert: shown(await alertRow(c)) }, { status: 201 });
 }
 
-/** Changes an alert's name, rule and channels. A new rule starts again from ok, unchecked. It becomes the editor's. */
+/** Changes an alert's name, rule and channels. A new rule starts again from ok, unchecked. It becomes the editor's.
+ *  last_checked stays: it is the alert's place in the jobs' queue, so a change can't move it ahead of other games'. */
 export async function update(c: RouteCtx) {
 	const by = owner(c);
 	const { name, rule, channels } = await readAlert(c);
@@ -686,7 +687,6 @@ export async function update(c: RouteCtx) {
 		`UPDATE alerts SET name = ?3, channels = ?5, origin = ?7, created_by = ?8,
 			state = CASE WHEN rule = ?4 THEN state ELSE 'ok' END, since = CASE WHEN rule = ?4 THEN since END,
 			last_notified = CASE WHEN rule = ?4 THEN last_notified END, told = CASE WHEN rule = ?4 THEN told ELSE 'ok' END,
-			last_checked = CASE WHEN rule = ?4 THEN last_checked END,
 			last_value = CASE WHEN rule = ?4 THEN last_value END, last_sentence = CASE WHEN rule = ?4 THEN last_sentence END,
 			memo = CASE WHEN rule = ?4 THEN memo END, rule = ?4, cadence = ?6
 		WHERE project_id = ?1 AND id = ?2 AND ${FAST_ROOM}`,
