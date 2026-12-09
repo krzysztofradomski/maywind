@@ -241,6 +241,8 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 	};
 	const signOut = async () => {
 		await api("/logout", { method: "POST" });
+		// The agent's history per game (agent.tsx) can quote the game's numbers: the next person here doesn't see it.
+		sessionStorage.clear();
 		location.reload();
 	};
 
