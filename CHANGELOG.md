@@ -20,8 +20,8 @@ What changed in Maywind, newest first, a day at a time.
 - A game holds at most 10 reports, and the portfolio 10
 - The API reference says which routes refuse API tokens and which need access to every game
 - The Swift SDK no longer reads a whole long error message to tell it from a blank one, which took seconds on Linux
-- The Swift SDK drops an endpoint's trailing slash, as the web SDK does: on macOS 15 and its iOS, `https://x/` sent
-  events to `//v1/e`
+- The Swift SDK drops an endpoint's trailing slash, as the web SDK does: on macOS 15, `https://x/` sent events to
+  `//v1/e`
 - The website: product, solutions, docs, guides, comparisons, pricing, FAQ, trust centre, legal drafts and this
   changelog
 

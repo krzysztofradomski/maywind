@@ -18,7 +18,8 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # The suite takes about 14 minutes, so 15 cut it off mid-run.
+    timeout-minutes: 25
     steps:
       # Actions are pinned to a commit, so a moved tag cannot change what runs here.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
