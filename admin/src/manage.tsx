@@ -55,12 +55,44 @@ export function Login({ onDone }: { onDone: () => void }) {
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
 	const [error, setError] = useState("");
+	// With Cloudflare Access there's nothing to type: Access signed this browser in, or this address isn't a member.
+	const [access, setAccess] = useState<{ access: boolean; email: string | null } | null>(null);
 	const canvas = useRef<HTMLCanvasElement>(null);
+	useEffect(() => {
+		void api<{ access: boolean; email: string | null }>("/sign-in").then(setAccess, () =>
+			setAccess({ access: false, email: null }),
+		);
+	}, []);
 	useEffect(() => {
 		if (!canvas.current) return;
 		const w = wind(canvas.current, 46);
 		return () => w.stop();
 	}, []);
+	if (!access) return <div class="login" />;
+	if (access.access)
+		return (
+			<div class="login">
+				<canvas ref={canvas} />
+				<form onSubmit={(e) => e.preventDefault()}>
+					<h1>Maywind</h1>
+					{access.email ? (
+						<p role="alert">
+							Cloudflare Access signed you in as <b>{access.email}</b>, but that address isn't a member here. Ask an
+							owner to add it under Team.
+						</p>
+					) : (
+						<p role="alert">
+							This Maywind signs in through Cloudflare Access. Open it at the address your Access application protects.
+						</p>
+					)}
+					{access.email && (
+						<a class="btn" href="/cdn-cgi/access/logout">
+							Sign in as someone else
+						</a>
+					)}
+				</form>
+			</div>
+		);
 	return (
 		<div class="login">
 			<canvas ref={canvas} />
@@ -1949,7 +1981,7 @@ export function SetupPage() {
 							</p>
 						</div>
 						<Code
-							text={`claude mcp add --transport http maywind ${location.origin}/mcp \\\n  --header "Authorization: Bearer <your admin token>"`}
+							text={`claude mcp add --transport http maywind ${me?.access ? game.ingest_url : location.origin}/mcp \\\n  --header "Authorization: Bearer <your admin token>"`}
 						/>
 					</div>
 					{me && can(principal(me), "manage_games", game.id) && (

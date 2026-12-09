@@ -57,6 +57,11 @@
 		// Settings toggle says (the status page: uptime and incident notes, nothing about any game). Route the hostname
 		// to this Worker as well. Empty: only the toggle in Settings makes the status page public.
 		"STATUS_HOST": "",
+		// Sign-in through Cloudflare Access instead of passwords (doc: content/docs/self-hosting/cloudflare-access.md).
+		// Both set: your team domain, for example "yourteam.cloudflareaccess.com", and the Access application's
+		// Application Audience (AUD) tag. Empty: members sign in with email and password, as before.
+		"ACCESS_TEAM_DOMAIN": "",
+		"ACCESS_AUD": "",
 		// The Workers AI model the agent runs on: a text generation model with function calling from the catalogue
 		// (developers.cloudflare.com/workers-ai/models/). The default is the cheapest model that passed the agent eval
 		// (scripts/agent-eval.ts; the results are in doc/agent.md).

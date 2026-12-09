@@ -240,10 +240,12 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 		go(g(`d/${id}`));
 	};
 	const signOut = async () => {
-		await api("/logout", { method: "POST" });
+		const out = await api<{ logout?: string }>("/logout", { method: "POST" });
 		// The agent's history per game (agent.tsx) can quote the game's numbers: the next person here doesn't see it.
 		sessionStorage.clear();
-		location.reload();
+		// With Cloudflare Access, Access ends its own session there.
+		if (out.logout) location.assign(out.logout);
+		else location.reload();
 	};
 
 	const commands: Command[] = useMemo(

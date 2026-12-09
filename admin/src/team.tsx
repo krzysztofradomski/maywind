@@ -193,23 +193,26 @@ function MemberRow({ member, reload }: { member: Member; reload: () => void }) {
 						>
 							{member.disabled_at === null ? "Disable" : "Enable"}
 						</button>
-						<button
-							class="btn"
-							type="button"
-							disabled={change.busy}
-							onClick={() =>
-								change.run(async () => {
-									setLink("");
-									const r = await api<{ link: string; emailed: boolean }>(`/users/${member.id}/reset`, {
-										method: "POST",
-									});
-									setLink(r.link);
-									setEmailed(r.emailed);
-								})
-							}
-						>
-							Reset link
-						</button>
+						{/* With Cloudflare Access there's no password to reset. */}
+						{!me?.access && (
+							<button
+								class="btn"
+								type="button"
+								disabled={change.busy}
+								onClick={() =>
+									change.run(async () => {
+										setLink("");
+										const r = await api<{ link: string; emailed: boolean }>(`/users/${member.id}/reset`, {
+											method: "POST",
+										});
+										setLink(r.link);
+										setEmailed(r.emailed);
+									})
+								}
+							>
+								Reset link
+							</button>
+						)}
 					</div>
 				</form>
 			)}
@@ -237,7 +240,9 @@ export function TeamPage() {
 	const [name, setName] = useState("");
 	const [role, setRole] = useState<Role>("editor");
 	const [games, setGames] = useState<Scope>(me?.games ?? []);
-	const [invite, setInvite] = useState<{ link: string; name: string; emailed: boolean } | null>(null);
+	const [invite, setInvite] = useState<{ link: string | null; name: string; email: string; emailed: boolean } | null>(
+		null,
+	);
 	const change = useChange();
 	return (
 		<>
@@ -253,11 +258,11 @@ export function TeamPage() {
 						e.preventDefault();
 						void change.run(async () => {
 							setInvite(null);
-							const r = await api<{ link: string; emailed: boolean }>("/users", {
+							const r = await api<{ link: string | null; emailed: boolean }>("/users", {
 								method: "POST",
 								body: { email, name, role, games },
 							});
-							setInvite({ link: r.link, name, emailed: r.emailed });
+							setInvite({ link: r.link, name, email, emailed: r.emailed });
 							members.reload();
 						});
 					}}
@@ -294,7 +299,13 @@ export function TeamPage() {
 						</p>
 					)}
 				</form>
-				{invite && (
+				{invite && !invite.link && (
+					<p role="status">
+						{invite.name} is a member. They sign in through Cloudflare Access as {invite.email}; your Access policy has
+						to let that address in too.
+					</p>
+				)}
+				{invite?.link && (
 					<Once
 						value={invite.link}
 						message={`Send this link to ${invite.name}. It works for 7 days.${invite.emailed ? " It was also emailed to them." : ""}`}

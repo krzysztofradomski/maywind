@@ -446,6 +446,8 @@ export type Me = Pick<Principal, "kind" | "name" | "role" | "games"> & {
 	id?: string | null;
 	ingest_url: string;
 	demo_id: string;
+	// Signed in through Cloudflare Access: no passwords or invite links, and sign-out goes through Access.
+	access?: boolean;
 	features: Record<string, boolean>;
 };
 // Sessions allow writes within their role; the server remains the authority for each call.

@@ -49,7 +49,10 @@ let proxy: Platform,
 	downloads: string[] = [],
 	n = 0,
 	charts: typeof import("./parts.ts"),
-	preact: typeof import("preact");
+	preact: typeof import("preact"),
+	// Cloudflare Access in front of the app: the settings that turn it on, the signed token Access adds to every request
+	// it lets through, and the team's published keys. Null: no Access.
+	edge: { settings: Partial<Env>; token: string; certs: object } | null = null;
 
 // --- the Worker, with the demo game loaded
 
@@ -219,6 +222,9 @@ function openBrowser(hash = "#/") {
 		// Requests go to the Worker, with the session cookie a browser would keep.
 		fetch: async (url: string | URL, init: RequestInit = {}) => {
 			const u = new URL(String(url), "http://x");
+			// The Worker fetching the Access team's keys.
+			if (edge && u.href === `https://${edge.settings.ACCESS_TEAM_DOMAIN}/cdn-cgi/access/certs`)
+				return Response.json(edge.certs);
 			// The admin's content policy (connect-src 'self') lets the page talk to its own address only.
 			if (u.origin !== "http://x") throw new TypeError(`Refused to connect to ${u.origin}`);
 			// A static file, served without the Worker's code running: the public demo's canned data.
@@ -229,9 +235,10 @@ function openBrowser(hash = "#/") {
 			requests.push(`${init.method ?? "GET"} ${u.pathname}${u.search}`);
 			const headers = new Headers(init.headers);
 			if (jar) headers.set("cookie", jar);
+			if (edge) headers.set("cf-access-jwt-assertion", edge.token);
 			const res = await handle(
 				new Request(`http://x${u.pathname}${u.search}`, { method: init.method, body: init.body, headers }),
-				env,
+				edge ? { ...env, ...edge.settings } : env,
 			);
 			const cookie = res.headers.get("set-cookie");
 			if (cookie) jar = cookie.split(";")[0];
@@ -380,6 +387,71 @@ test("a wrong token shows why; the right one opens the games list; signing out r
 	await until(() => jar === "mw_session=", "the cleared cookie");
 	// The next person at this browser doesn't see the agent conversation (it can quote the game's numbers).
 	await until(() => win.sessionStorage.length === 0, "the agent history to be forgotten");
+});
+
+/** Puts Cloudflare Access in front of the app, letting `email` through, until the test ends. */
+async function behindAccess(t: TestContext, email: string) {
+	const enc = new TextEncoder();
+	const b64url = (bytes: Uint8Array) =>
+		btoa(String.fromCharCode(...bytes))
+			.replace(/\+/g, "-")
+			.replace(/\//g, "_")
+			.replace(/=+$/, "");
+	const part = (value: unknown) => b64url(enc.encode(JSON.stringify(value)));
+	const pair = (await crypto.subtle.generateKey(
+		{ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+		true,
+		["sign", "verify"],
+	)) as CryptoKeyPair;
+	const domain = `e2e${++n}.cloudflareaccess.com`;
+	const body = `${part({ alg: "RS256", kid: "k1" })}.${part({
+		aud: ["e2e-aud"],
+		iss: `https://${domain}`,
+		email,
+		exp: Math.floor(Date.now() / 1000) + 600,
+	})}`;
+	const sig = new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", pair.privateKey, enc.encode(body)));
+	edge = {
+		settings: { ACCESS_TEAM_DOMAIN: domain, ACCESS_AUD: "e2e-aud" },
+		token: `${body}.${b64url(sig)}`,
+		certs: { keys: [{ ...(await crypto.subtle.exportKey("jwk", pair.publicKey)), kid: "k1" }] },
+	};
+	t.after(() => {
+		edge = null;
+	});
+}
+
+test("behind Cloudflare Access: no password, members are added without links, and sign-out goes through Access", async (t) => {
+	// A member, so the first person through Access doesn't become the owner (src/auth.ts).
+	await server("/api/users", {
+		method: "POST",
+		body: { email: "access-owner@example.com", name: "Access owner", role: "owner", games: "*" },
+	});
+	// Someone Access lets through who isn't a member is told so, with nothing to type.
+	await behindAccess(t, "stranger@example.com");
+	await open("#/", { signedIn: false });
+	await until(() => /signed you in as stranger@example\.com, but that address isn't a member/.test(text()), "why");
+	assert.equal(field("Password"), undefined);
+	assert.ok(control("Sign in as someone else"));
+
+	// A member is signed in by Access alone.
+	await behindAccess(t, "access-owner@example.com");
+	await open("#/team", { signedIn: false, shows: ".shell" });
+	await until(() => /Invite a member/.test(text()), "the Team page");
+	assert.equal(control("Reset link"), undefined, "no passwords to reset");
+	await type("Email", "access-new@example.com");
+	await type("Name", "Access new");
+	await click("Invite member");
+	await until(
+		() => /Access new is a member\. They sign in through Cloudflare Access as access-new@example\.com/.test(text()),
+		"the note",
+	);
+	assert.equal($(".one-time"), null, "no invite link");
+
+	let left = "";
+	Object.defineProperty(win.location, "assign", { configurable: true, value: (to: string) => (left = to) });
+	await click("Sign out");
+	await until(() => left === "/cdn-cgi/access/logout", "Access's own sign-out");
 });
 
 test("a session that ends while the app is open sends the user back to sign-in", async () => {

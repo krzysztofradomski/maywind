@@ -1,3 +1,5 @@
+import { accessEmail, accessOn } from "./access.ts";
+import { audit } from "./audit.ts";
 import { METRIC } from "./catalogue.ts";
 import { can, contains, type Principal, type Role, type ShareAsk } from "./roles.ts";
 import { listSaved } from "./saved.ts";
@@ -197,6 +199,8 @@ export async function authenticate(req: Request, env: Env): Promise<Principal | 
 			};
 		}
 	}
+	// With Cloudflare Access on, a browser is whoever Access let through: the Worker's own sessions aren't read.
+	if (accessOn(env) && !header.startsWith("Bearer ") && !header.startsWith("Basic ")) return accessMember(req, env);
 	const token = env.ADMIN_TOKEN;
 	if (!token) return null;
 	const admin: Principal = {
@@ -242,6 +246,47 @@ export async function authenticate(req: Request, env: Env): Promise<Principal | 
 	}>();
 	return out && Number(issued) <= Number(out.value) ? null : admin;
 }
+
+/** The member whose email Access vouched for. On a deployment with no members yet, the first person through Access
+ *  becomes its owner: the Access policy is the deployment's list of who may get in. */
+async function accessMember(req: Request, env: Env): Promise<Principal | null> {
+	const email = await accessEmail(req, env);
+	if (!email) return null;
+	const find = () =>
+		env.DB.prepare("SELECT id, name, role, games, disabled_at FROM users WHERE email = ?")
+			.bind(email)
+			.first<Pick<SessionUser, "id" | "name" | "role" | "games" | "disabled_at">>();
+	let user = await find();
+	if (!user) {
+		const id = `u_${hex(crypto.getRandomValues(new Uint8Array(8)))}`;
+		// One statement, so two first sign-ins at once can't both become owner.
+		const made = await env.DB.prepare(
+			"INSERT INTO users (id, email, name, role, games, created_at) SELECT ?, ?, ?, 'owner', '*', ? WHERE NOT EXISTS (SELECT 1 FROM users)",
+		)
+			.bind(id, email, firstName(email), Date.now())
+			.run();
+		if (!made.meta.changes) return null;
+		user = await find();
+		if (!user) return null;
+		await audit(
+			env.DB,
+			{ kind: "user", id, name: user.name, role: "owner", games: "*", write: true },
+			"member.first_owner",
+			null,
+			id,
+			{ email },
+		);
+	}
+	const scope = parseGames(user.games);
+	if (user.disabled_at !== null || scope === null) return null;
+	return { kind: "user", id: user.id, name: user.name, role: user.role, games: scope, write: true };
+}
+
+/** "ada.lovelace@example.com" is "Ada.lovelace" until they change it. */
+const firstName = (email: string) => {
+	const local = email.split("@")[0] || email;
+	return (local[0]?.toUpperCase() ?? "") + local.slice(1);
+};
 
 // --- share links
 

@@ -183,6 +183,8 @@ Access is **contained**: a member can only give or change access they have. An a
 
 The admin token (`ADMIN_TOKEN`) is the break-glass owner: it can recover access and manage every game and member. A deployment with no members works as before: sign in with the admin token.
 
+**Cloudflare Access instead of passwords.** Set `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` and put a Cloudflare Access application in front of the admin's address: members then sign in through Access (Google, GitHub, a one-time PIN...), and the Worker checks the token Access adds to each request and matches its email to a member. There are no passwords, invite links or Worker sessions; the first person through Access on a deployment with no members becomes its owner. API tokens and the admin token still work as Bearer headers. The guide is [content/docs/self-hosting/cloudflare-access.md](content/docs/self-hosting/cloudflare-access.md).
+
 ### Invites and reset links
 
 An invite or reset link is shown once. Copy it and send it to the member. An invite lasts 7 days; a reset link lasts 1 day. The member follows it to set a password of at least 12 characters. Each link works once. A new link replaces older unused links of the same kind for that member.

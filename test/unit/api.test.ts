@@ -365,6 +365,7 @@ test("a user signs in with email and password and gets their own role", async ()
 		games: ["A"],
 		ingest_url: "http://x",
 		demo_id: "demo",
+		access: false,
 		features: { email: false, ai: false },
 	});
 	const auth = { token: null, headers: { cookie: cookie.split(";")[0] } };

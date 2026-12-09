@@ -451,6 +451,13 @@ export const ROUTES: Route[] = [
 		handler: (c) => api.login(c),
 	},
 	{ method: "POST", path: "/logout", need: "public", summary: "Sign out.", handler: (c) => api.logout(c) },
+	{
+		method: "GET",
+		path: "/sign-in",
+		need: "public",
+		summary: "Read how this deployment signs in.",
+		handler: (c) => api.signInCheck(c),
+	},
 	{ method: "GET", path: "/me", need: "read", summary: "Read the signed-in account.", handler: (c) => api.me(c) },
 	{ method: "GET", path: "/games", need: "read", summary: "List visible games.", handler: (c) => api.games(c) },
 	{

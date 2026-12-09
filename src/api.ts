@@ -1,6 +1,7 @@
 // Admin JSON API handlers and sign-in, used by the admin app.
 
 import { isPlatform, isRuntime, NAME, PLATFORMS, RUNTIMES } from "../sdk/wire.ts";
+import { ACCESS_LOGOUT, ACCESS_ONLY, accessEmail, accessOn } from "./access.ts";
 import {
 	authenticate,
 	COOKIE,
@@ -286,6 +287,7 @@ async function metricCtx(c: RouteCtx): Promise<Ctx> {
 
 export async function login(c: PublicCtx): Promise<Response> {
 	const { req, env, url } = c;
+	if (accessOn(env)) throw new HttpError(403, ACCESS_ONLY);
 
 	// Slows token guessing to 10 tries a minute per address. The address is only the limiter's short-lived counter
 	// key: it is never written to D1, KV or logs.
@@ -319,7 +321,16 @@ export async function logout(c: PublicCtx): Promise<Response> {
 		)
 			.bind(String(Date.now()))
 			.run();
-	return json({ ok: true }, { headers: { "set-cookie": `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0` } });
+	// With Cloudflare Access the browser ends Access's own session too.
+	return json(accessOn(c.env) ? { ok: true, logout: ACCESS_LOGOUT } : { ok: true }, {
+		headers: { "set-cookie": `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0` },
+	});
+}
+
+/** How this deployment signs in, before anyone has: with Cloudflare Access, also as whom Access let this browser
+ *  through, so the sign-in page can say why that address isn't let in. */
+export async function signInCheck(c: PublicCtx): Promise<Response> {
+	return json({ access: accessOn(c.env), email: await accessEmail(c.req, c.env) });
 }
 
 export async function me(c: RouteCtx): Promise<Response> {
@@ -334,6 +345,8 @@ export async function me(c: RouteCtx): Promise<Response> {
 		games: c.p.games,
 		ingest_url: c.env.INGEST_URL || c.url.origin,
 		demo_id: DEMO_ID,
+		// Signed in through Cloudflare Access: no passwords, and sign-out goes through Access.
+		access: accessOn(c.env),
 		// email: mail can go out (the Email Service binding and a From address), so invite links are emailed too.
 		// ai: the Workers AI binding is there, so the admin offers the agent. The generated Env says it always is, but a
 		// deployment can drop it from wrangler.jsonc, and celld has none.
@@ -539,6 +552,10 @@ export async function shares(c: RouteCtx): Promise<Response> {
 	return json({ shares: results });
 }
 
+// With Cloudflare Access in front of the admin's address, links go out on the event address, which Access doesn't
+// guard: whoever opens one has no Access account.
+const shareOrigin = (c: RouteCtx) => (accessOn(c.env) && c.env.INGEST_URL ? c.env.INGEST_URL : c.url.origin);
+
 export async function createShare(c: RouteCtx): Promise<Response> {
 	const { env } = c;
 	const game = c.params.game;
@@ -569,7 +586,7 @@ export async function createShare(c: RouteCtx): Promise<Response> {
 			404,
 			`No custom dashboard "${dashboard}" in this game. A built-in dashboard is shared once it is duplicated.`,
 		);
-	return json({ id, dashboard, expires_at, link: `${c.url.origin}/#/s/${token}` }, { status: 201 });
+	return json({ id, dashboard, expires_at, link: `${shareOrigin(c)}/#/s/${token}` }, { status: 201 });
 }
 
 export async function revokeShare(c: RouteCtx): Promise<Response> {

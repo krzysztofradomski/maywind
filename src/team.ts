@@ -1,4 +1,5 @@
 // Deployment-wide accounts and API tokens. Game data stays behind the game store.
+import { ACCESS_ONLY, accessOn } from "./access.ts";
 import { body, json } from "./api.ts";
 import { audit } from "./audit.ts";
 import { can, digest, hashPassword, parseGames, type Role, sessionResponse, userSession } from "./auth.ts";
@@ -109,6 +110,8 @@ export async function createUser(c: RouteCtx) {
 		.bind(id, email, name, next, scope, Date.now())
 		.run();
 	if (!result.meta.changes) throw new HttpError(409, "Someone with that email is already a member.");
+	// With Cloudflare Access they sign in with that email through Access: there's no password to set.
+	if (accessOn(c.env)) return json({ id, link: null, emailed: false }, { status: 201 });
 	const invite = await link(c, id, "invite");
 	return json({ id, link: invite, emailed: await emailLink(c, email, name, invite, "invite") }, { status: 201 });
 }
@@ -160,12 +163,14 @@ export async function updateUser(c: RouteCtx) {
 	return json({ ok: true });
 }
 export async function resetUser(c: RouteCtx) {
+	if (accessOn(c.env)) throw new HttpError(403, ACCESS_ONLY);
 	const current = await user(c);
 	currentAccess(c, current);
 	const reset = await link(c, current.id, "reset");
 	return json({ link: reset, emailed: await emailLink(c, current.email, current.name, reset, "reset") });
 }
 export async function acceptInvite(c: PublicCtx) {
+	if (accessOn(c.env)) throw new HttpError(403, ACCESS_ONLY);
 	// Without ADMIN_TOKEN the link would be used up and the member left signed out.
 	if (!c.env.ADMIN_TOKEN) throw new HttpError(503, SIGN_IN_OFF);
 	const b = await body(c.req);

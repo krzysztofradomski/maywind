@@ -33,13 +33,15 @@ Set one with `pnpm exec wrangler secret put NAME`. API tokens keep working witho
 
 ## Variables
 
-| Variable         | What it does                                                                            |
-| ---------------- | --------------------------------------------------------------------------------------- |
-| `INGEST_URL`     | The address put into the SDK snippet. Empty uses the address the admin is opened on     |
-| `DEMO_HOST`      | A hostname on which the admin opens as a demo, from canned data. Empty: no public demo  |
-| `DEMO_READ_ONLY` | `true` stops the demo game taking events from outside                                   |
-| `STATUS_HOST`    | A hostname on which the [status page](/docs/self-hosting/status-page/) is always public |
-| `AI_MODEL`       | The Workers AI model for the agent. Empty uses the default, chosen by an eval           |
+| Variable             | What it does                                                                                            |
+| -------------------- | ------------------------------------------------------------------------------------------------------- |
+| `INGEST_URL`         | The address put into the SDK snippet. Empty uses the address the admin is opened on                     |
+| `DEMO_HOST`          | A hostname on which the admin opens as a demo, from canned data. Empty: no public demo                  |
+| `DEMO_READ_ONLY`     | `true` stops the demo game taking events from outside                                                   |
+| `STATUS_HOST`        | A hostname on which the [status page](/docs/self-hosting/status-page/) is always public                 |
+| `AI_MODEL`           | The Workers AI model for the agent. Empty uses the default, chosen by an eval                           |
+| `ACCESS_TEAM_DOMAIN` | Your Cloudflare Access team domain, for [sign-in through Access](/docs/self-hosting/cloudflare-access/) |
+| `ACCESS_AUD`         | The Access application's audience tag. With both set, members sign in through Access only               |
 
 ## Triggers
 
