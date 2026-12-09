@@ -19,6 +19,7 @@ What changed in Maywind, newest first, a day at a time.
 - One game's export backlog no longer holds up the games after it
 - A game holds at most 10 reports, and the portfolio 10
 - The API reference says which routes refuse API tokens and which need access to every game
+- The Swift SDK no longer reads a whole long error message to tell it from a blank one, which took seconds on Linux
 - The website: product, solutions, docs, guides, comparisons, pricing, FAQ, trust centre, legal drafts and this
   changelog
 
