@@ -1184,9 +1184,14 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 	if (!p && shared !== null)
 		throw new HttpError(404, "This share link was revoked or has expired, or its dashboard was deleted.");
 	if (!p) throw new HttpError(401, "Sign in, or send an API token as Authorization: Bearer <token>.");
-	// Writes reject a foreign Origin; the SameSite=Strict session cookie covers requests with no Origin.
+	// Writes reject a foreign Origin, and any the browser says came from another site. The SameSite=Strict session
+	// cookie covers requests with neither; Cloudflare Access's own cookie may not be as strict.
 	const origin = req.headers.get("origin");
-	if (req.method !== "GET" && origin && URL.parse(origin)?.host !== url.host)
+	const site = req.headers.get("sec-fetch-site");
+	if (
+		req.method !== "GET" &&
+		((origin && URL.parse(origin)?.host !== url.host) || site === "cross-site" || site === "same-site")
+	)
 		throw new HttpError(403, "Cross-origin request refused.");
 	if (!route) throw new HttpError(404, "Not found.");
 	const params = match(route.path, path)!;

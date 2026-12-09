@@ -17,8 +17,9 @@ Access adds a signed token to every request it lets through. The Worker checks i
 it must be for your Access application, signed by your team, and not expired. It then reads the email in the token
 and finds the member with that email. Their role and games are the ones on the Team page, as before.
 
-- **The first person in.** On a deployment with no members yet, the first person Access lets through becomes its
-  owner. Until you have signed in once, keep the Access policy to yourself.
+- **The first owner.** Getting through Access makes no one a member. On a deployment with no members yet, the sign-in
+  page shows the one command that adds you as the owner with the admin token. It goes to the event address, which
+  Access doesn't guard.
 - **Adding someone.** Add them on the Team page with the email they sign in to Access with, and make sure your Access
   policy lets that email in too. There's no link to send.
 - **Someone Access lets in who isn't a member** sees a page saying so, and nothing else.
@@ -38,7 +39,8 @@ and finds the member with that email. Their role and games are the ones on the T
    "ACCESS_AUD": "<the AUD tag>"
    ```
 
-5. Open the admin's address. Access asks you to sign in, and you're in as the owner.
+5. Open the admin's address. Access asks you to sign in. The first time, the page shows a `curl` command that adds you
+   as the owner with the admin token: run it, and reload.
 
 ## What stays outside Access
 

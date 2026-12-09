@@ -36,9 +36,17 @@ async function keyFor(domain: string, kid: string): Promise<Key | undefined> {
 	const cached = teamKeys.get(domain);
 	const found = cached && Date.now() - cached.at < KEEP ? cached.keys.find((k) => k.kid === kid) : undefined;
 	if (found || (cached && Date.now() - cached.at < REFETCH)) return found;
-	const res = await fetch(`https://${domain}/cdn-cgi/access/certs`);
-	if (!res.ok) return cached?.keys.find((k) => k.kid === kid);
-	const body = (await res.json()) as { keys?: unknown };
+	let body: { keys?: unknown };
+	try {
+		const res = await fetch(`https://${domain}/cdn-cgi/access/certs`);
+		if (!res.ok) throw new Error(`HTTP ${res.status}`);
+		body = await res.json();
+	} catch (e) {
+		// Not signed in rather than a server error; the keys are asked for again in a minute.
+		console.error(JSON.stringify({ message: "access keys fetch failed", domain, error: String(e) }));
+		teamKeys.set(domain, { at: Date.now() - KEEP + REFETCH, keys: cached?.keys ?? [] });
+		return cached?.keys.find((k) => k.kid === kid);
+	}
 	const keys = Array.isArray(body.keys) ? (body.keys as Key[]) : [];
 	teamKeys.set(domain, { at: Date.now(), keys });
 	return keys.find((k) => k.kid === kid);

@@ -118,27 +118,68 @@ describe("Cloudflare Access", () => {
 		assert.equal(fetches.length, 2);
 	});
 
-	test("the first person through Access becomes the owner of a deployment with no members, and no one after", async (t) => {
+	test("keys that can't be fetched mean no one is signed in, not a server error", async (t) => {
+		const { sign, on, req } = await team(t);
+		t.mock.method(globalThis, "fetch", async () => {
+			throw new TypeError("fetch failed");
+		});
+		assert.equal(await accessEmail(req(await sign({})), on), null);
+	});
+
+	test("a write the browser marks as coming from another site is refused, Origin or not", async (t) => {
+		const { sign, on } = await team(t);
+		t.after(() => env.DB.prepare("DELETE FROM users").run());
+		await env.DB.prepare(
+			"INSERT INTO users (id, email, name, role, games, created_at) VALUES ('u_boss', 'owner@example.test', 'Boss', 'owner', '*', 0)",
+		).run();
+		const jwt = await sign({});
+		const add = (site: string) =>
+			handle(
+				new Request("https://app.example.test/api/users", {
+					method: "POST",
+					headers: { "cf-access-jwt-assertion": jwt, "sec-fetch-site": site },
+					body: JSON.stringify({ email: `${site}@example.test`, name: site, role: "viewer", games: "*" }),
+				}),
+				on,
+			);
+		for (const site of ["cross-site", "same-site"]) assert.equal((await add(site)).status, 403, site);
+		assert.equal((await add("same-origin")).status, 201);
+	});
+
+	test("getting through Access makes no one a member, not even on a deployment with none: the admin token adds the first", async (t) => {
 		const { sign, on, req } = await team(t);
 		t.after(() => env.DB.prepare("DELETE FROM users").run());
-		const first = await authenticate(req(await sign({})), on);
-		assert.equal(first?.kind, "user");
-		assert.equal(first?.role, "owner");
-		assert.equal(first?.games, "*");
-		const row = await oneRow<{ email: string; name: string; pw_hash: string | null }>(
-			"SELECT email, name, pw_hash FROM users WHERE id = ?",
-			first?.id,
+		const jwt = await sign({});
+		assert.equal(await authenticate(req(jwt), on), null);
+		assert.equal((await oneRow<{ n: number }>("SELECT COUNT(*) AS n FROM users")).n, 0);
+		// The sign-in page is told where the admin token adds the first member: the event address, outside Access.
+		const check = async (e: Env) =>
+			(
+				await handle(
+					new Request("https://app.example.test/api/sign-in", { headers: { "cf-access-jwt-assertion": jwt } }),
+					e,
+				)
+			).json();
+		assert.deepEqual(await check({ ...on, INGEST_URL: "https://in.example.test" }), {
+			access: true,
+			email: "owner@example.test",
+			first: "https://in.example.test/api/users",
+		});
+		const added = await handle(
+			new Request("https://in.example.test/api/users", {
+				method: "POST",
+				headers: { authorization: `Bearer ${env.ADMIN_TOKEN}` },
+				body: JSON.stringify({ email: "owner@example.test", name: "Owner", role: "owner", games: "*" }),
+			}),
+			on,
 		);
-		assert.deepEqual({ ...row }, { email: "owner@example.test", name: "Owner", pw_hash: null });
-		const audited = await oneRow<{ action: string; target: string }>(
-			"SELECT action, target FROM audit WHERE action = 'member.first_owner'",
-		);
-		assert.equal(audited.target, first?.id);
-		// The same person again is the same member.
-		assert.equal((await authenticate(req(await sign({})), on))?.id, first?.id);
-		// Someone else Access lets through isn't a member until an owner adds them.
+		assert.equal(added.status, 201);
+		const owner = await authenticate(req(jwt), on);
+		assert.equal(owner?.role, "owner");
+		assert.equal(owner?.name, "Owner");
+		// With a member, the hint is gone, and someone else Access lets through is still no one.
+		assert.deepEqual(await check(on), { access: true, email: "owner@example.test" });
 		assert.equal(await authenticate(req(await sign({ email: "stranger@example.test" })), on), null);
-		assert.equal((await oneRow<{ n: number }>("SELECT COUNT(*) AS n FROM users")).n, 1);
 	});
 
 	test("a member signs in by their email, with their current role, and not while disabled", async (t) => {
@@ -192,8 +233,11 @@ describe("Cloudflare Access", () => {
 			);
 		const read = async <T>(res: Response | Promise<Response>) => (await (await res).json()) as T;
 
-		// Before anyone is a member, the sign-in check says how to sign in, and as whom.
+		// The sign-in check says how to sign in, and as whom.
 		assert.deepEqual(await read(call("/sign-in", {}, null)), { access: true, email: null });
+		await env.DB.prepare(
+			"INSERT INTO users (id, email, name, role, games, created_at) VALUES ('u_boss', 'owner@example.test', 'Boss', 'owner', '*', 0)",
+		).run();
 		assert.deepEqual(await read(call("/sign-in")), { access: true, email: "owner@example.test" });
 		assert.deepEqual(await read(handle(new Request("https://x/api/sign-in"), env)), { access: false, email: null });
 

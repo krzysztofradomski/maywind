@@ -328,9 +328,16 @@ export async function logout(c: PublicCtx): Promise<Response> {
 }
 
 /** How this deployment signs in, before anyone has: with Cloudflare Access, also as whom Access let this browser
- *  through, so the sign-in page can say why that address isn't let in. */
+ *  through, so the sign-in page can say why that address isn't let in, and, while there are no members at all, where
+ *  the admin token adds the first one (an address Access doesn't guard). */
 export async function signInCheck(c: PublicCtx): Promise<Response> {
-	return json({ access: accessOn(c.env), email: await accessEmail(c.req, c.env) });
+	const email = await accessEmail(c.req, c.env);
+	const none = !!email && !(await c.env.DB.prepare("SELECT 1 FROM users LIMIT 1").first());
+	return json({
+		access: accessOn(c.env),
+		email,
+		...(none ? { first: `${c.env.INGEST_URL || c.url.origin}/api/users` } : {}),
+	});
 }
 
 export async function me(c: RouteCtx): Promise<Response> {

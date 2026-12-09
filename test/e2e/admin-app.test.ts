@@ -422,7 +422,14 @@ async function behindAccess(t: TestContext, email: string) {
 }
 
 test("behind Cloudflare Access: no password, members are added without links, and sign-out goes through Access", async (t) => {
-	// A member, so the first person through Access doesn't become the owner (src/auth.ts).
+	// No one is a member yet (no test before this one adds any): getting through Access makes no one an owner, and the
+	// page shows the command that adds the first, with the admin token.
+	await behindAccess(t, "first@example.com");
+	await open("#/", { signedIn: false });
+	await until(() => /No one is a member yet: add yourself as the owner once/.test(text()), "the first-owner note");
+	assert.match(text($("pre, code")), /curl http:\/\/x\/api\/users/);
+	assert.match(text($("pre, code")), /"email":"first@example\.com".*"role":"owner"/);
+	// A member, so the sign-in page has no first-owner command to show.
 	await server("/api/users", {
 		method: "POST",
 		body: { email: "access-owner@example.com", name: "Access owner", role: "owner", games: "*" },

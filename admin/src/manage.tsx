@@ -56,10 +56,10 @@ export function Login({ onDone }: { onDone: () => void }) {
 	const [password, setPassword] = useState("");
 	const [error, setError] = useState("");
 	// With Cloudflare Access there's nothing to type: Access signed this browser in, or this address isn't a member.
-	const [access, setAccess] = useState<{ access: boolean; email: string | null } | null>(null);
+	const [access, setAccess] = useState<{ access: boolean; email: string | null; first?: string } | null>(null);
 	const canvas = useRef<HTMLCanvasElement>(null);
 	useEffect(() => {
-		void api<{ access: boolean; email: string | null }>("/sign-in").then(setAccess, () =>
+		void api<{ access: boolean; email: string | null; first?: string }>("/sign-in").then(setAccess, () =>
 			setAccess({ access: false, email: null }),
 		);
 	}, []);
@@ -75,7 +75,17 @@ export function Login({ onDone }: { onDone: () => void }) {
 				<canvas ref={canvas} />
 				<form onSubmit={(e) => e.preventDefault()}>
 					<h1>Maywind</h1>
-					{access.email ? (
+					{access.email && access.first ? (
+						<>
+							<p role="alert">
+								Cloudflare Access signed you in as <b>{access.email}</b>. No one is a member yet: add yourself as the
+								owner once, with the admin token (the ADMIN_TOKEN secret), then reload this page.
+							</p>
+							<Code
+								text={`curl ${access.first} \\\n  -H "Authorization: Bearer <ADMIN_TOKEN>" \\\n  -d '{"email":"${access.email}","name":"${access.email.split("@")[0]}","role":"owner","games":"*"}'`}
+							/>
+						</>
+					) : access.email ? (
 						<p role="alert">
 							Cloudflare Access signed you in as <b>{access.email}</b>, but that address isn't a member here. Ask an
 							owner to add it under Team.
