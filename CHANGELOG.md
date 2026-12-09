@@ -2,6 +2,26 @@
 
 What changed in Maywind, newest first, a day at a time.
 
+## 9 December 2026
+
+- Members can sign in through Cloudflare Access instead of a password. Access makes no one an owner: the first owner
+  is still added with the admin token
+- Writes are refused when they come from another site
+- Signing out ends the session on the server, on every device, and forgets the agent's conversation in that tab
+- One address can't use up a game's event limit: each key and address gets 250 requests per 10 seconds before the
+  game's shared limit
+- The web SDK keeps each game's saved events and config under its own key, so two games on one site no longer mix
+  them. Events saved offline under the old names aren't sent
+- Auto rollout tells the experiment alerts' channels a winner is ready instead of publishing it. Losers and
+  no-difference tests are still stopped
+- Experiment notices go only to alerts whose maker could still set them up
+- An alert keeps its place in the check queue when its rule changes, so one game's alerts can't hold up another's
+- One game's export backlog no longer holds up the games after it
+- A game holds at most 10 reports, and the portfolio 10
+- The API reference says which routes refuse API tokens and which need access to every game
+- The website: product, solutions, docs, guides, comparisons, pricing, FAQ, trust centre, legal drafts and this
+  changelog
+
 ## 8 December 2026
 
 - Docs generated from the code: the metrics, the REST API, the event format and the SDKs, with search, `llms.txt`
