@@ -350,7 +350,17 @@ const lastRequest = (part: string) => requests.filter((r) => r.includes(part)).a
 
 // --- signing in
 
-test("a wrong token shows why; the right one opens the games list; signing out returns to sign-in", async () => {
+test("a wrong token shows why; the right one opens the games list; signing out returns to sign-in", async (t) => {
+	// Signing out ends every admin-token session issued before it, the file's shared one too: the next tests get a new
+	// one, made after the sign-out, even if this test fails part way.
+	t.after(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		const again = await handle(
+			new Request("http://x/api/login", { method: "POST", body: JSON.stringify({ token: "s3cret" }) }),
+			env,
+		);
+		session = (again.headers.get("set-cookie") ?? "").split(";")[0];
+	});
 	await open("#/", { signedIn: false });
 	await click("Use the admin token instead");
 	assert.match(text(), /Sign in with the admin token/);
@@ -366,17 +376,10 @@ test("a wrong token shows why; the right one opens the games list; signing out r
 	await click("Sign out");
 	// The app reloads the page after signing out; here that is a fresh start with the cleared cookie.
 	await until(() => lastRequest("POST /api/logout"), "the sign-out call");
-	assert.equal(jar, "mw_session=");
+	// The answer, which clears the cookie, comes once the server has ended the session.
+	await until(() => jar === "mw_session=", "the cleared cookie");
 	// The next person at this browser doesn't see the agent conversation (it can quote the game's numbers).
 	await until(() => win.sessionStorage.length === 0, "the agent history to be forgotten");
-	// Signing out ended every admin-token session issued before it, the file's shared one too: the next tests get a
-	// new one, made after the sign-out.
-	await new Promise((resolve) => setTimeout(resolve, 5));
-	const again = await handle(
-		new Request("http://x/api/login", { method: "POST", body: JSON.stringify({ token: "s3cret" }) }),
-		env,
-	);
-	session = (again.headers.get("set-cookie") ?? "").split(";")[0];
 });
 
 test("a session that ends while the app is open sends the user back to sign-in", async () => {
