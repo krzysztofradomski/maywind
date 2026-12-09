@@ -38,7 +38,7 @@ address in Settings.
 
 ## Limits
 
-- Up to 20 reports in a deployment, with up to 3 channels each.
+- Up to 20 reports in a deployment, 10 at most for one game or for the portfolio, with up to 3 channels each.
 - A **portfolio report**, made from the [Portfolio](/docs/analysis/portfolio/) page by members with access to every game, has one
   line of figures for each game its maker sees, in name order, at most 10 games. It says how many more there are.
 

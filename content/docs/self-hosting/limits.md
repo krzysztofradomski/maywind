@@ -68,7 +68,7 @@ Made from `sdk/wire.ts`, the rules the SDKs and the Worker share, as in the [eve
 | Remote config         | 32 KB, up to 20 rules                                                                 |
 | Experiment variants   | 2 to 6 each                                                                           |
 | Alerts                | 50 per game, 5 checked every 5 minutes, up to 3 channels each                         |
-| Reports and channels  | 20 reports and 20 channels per deployment                                             |
+| Reports and channels  | 20 reports (10 per game, and 10 for the portfolio) and 20 channels per deployment     |
 | Portfolio report      | 10 games                                                                              |
 | Raw events API        | 92 days a request, 10,000 events a page                                               |
 | Export file           | 50,000 events                                                                         |

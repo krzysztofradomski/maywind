@@ -66,6 +66,9 @@ export type Maker = { name: string; principal: Principal };
 
 /** Reports in a deployment, games' and portfolio ones together. */
 export const MAX_REPORTS = 20;
+/** Reports one scope may hold (a game, or the portfolio): an editor of one game can't take every place.
+ *  ponytail: per scope, not per maker, so a member of two games can still fill all 20; a per-maker cap if that shows up. */
+export const MAX_SCOPE_REPORTS = 10;
 /** The games a portfolio report shows, in name order; it names how many more there are. Each is a summary (23 reads,
  *  in the same batches as the others'), so ten keep a batch near 250 statements. */
 export const PORTFOLIO_GAMES = 10;
@@ -759,7 +762,7 @@ async function readReport(c: RouteCtx, game: string | null) {
 	return { name, schedule, content, channels };
 }
 
-/** Adds a report; at most MAX_REPORTS in the deployment. */
+/** Adds a report; at most MAX_SCOPE_REPORTS in its game (or the portfolio) and MAX_REPORTS in the deployment. */
 export async function create(c: RouteCtx) {
 	const game = scopeOf(c);
 	const by = makerId(c);
@@ -768,7 +771,8 @@ export async function create(c: RouteCtx) {
 	// The limit is checked in the insert itself, so two at once can't both take the last place.
 	const { meta } = await c.env.DB.prepare(
 		`INSERT INTO reports (id, project_id, name, schedule, content, channels, created_by, origin, created_at)
-		SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE (SELECT COUNT(*) FROM reports) < ?10`,
+		SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+		WHERE (SELECT COUNT(*) FROM reports) < ?10 AND (SELECT COUNT(*) FROM reports WHERE project_id IS ?2) < ?11`,
 	)
 		.bind(
 			id,
@@ -781,10 +785,18 @@ export async function create(c: RouteCtx) {
 			c.url.origin,
 			Date.now(),
 			MAX_REPORTS,
+			MAX_SCOPE_REPORTS,
 		)
 		.run();
-	if (!meta.changes)
-		throw new HttpError(409, `A deployment has at most ${MAX_REPORTS} reports. Delete one to add another.`);
+	if (!meta.changes) {
+		const all = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM reports").first<{ n: number }>();
+		throw new HttpError(
+			409,
+			(all?.n ?? 0) >= MAX_REPORTS
+				? `A deployment has at most ${MAX_REPORTS} reports. Delete one to add another.`
+				: `A game, and the portfolio, each have at most ${MAX_SCOPE_REPORTS} reports. Delete one of this one's to add another.`,
+		);
+	}
 	c.params.report = id;
 	return json({ id, report: listed(await storedRow(c, game)) }, { status: 201 });
 }

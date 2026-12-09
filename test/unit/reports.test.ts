@@ -10,6 +10,7 @@ import { JOBS, runDue } from "../../src/jobs.ts";
 import {
 	BUILT_IN_DASHBOARDS,
 	MAX_REPORTS,
+	MAX_SCOPE_REPORTS,
 	PORTFOLIO_GAMES,
 	REPORT_QUERIES,
 	type ReportContent,
@@ -641,5 +642,30 @@ test(`a deployment has at most ${MAX_REPORTS} reports: the 21st answers 409`, as
 		);
 	}
 	await api(`/games/${id}`, { method: "DELETE", body: { confirm: "Many reports" } });
+	await noReports();
+});
+
+test(`one game holds at most ${MAX_SCOPE_REPORTS} reports, so it can't take every place in the deployment`, async () => {
+	// An editor of one game may add its reports: the deployment's 20 places can't all be theirs.
+	await noReports();
+	const [full, other] = [await newGame("Full of reports"), await newGame("Room for reports")];
+	const body = { name: "R", schedule: WEEKLY, content: { summary: true } };
+	for (let i = 0; i < MAX_SCOPE_REPORTS; i++)
+		assert.equal((await api(`/games/${full}/reports`, { method: "POST", body })).status, 201, `report ${i + 1}`);
+	const refused = await api<Refusal>(`/games/${full}/reports`, { method: "POST", body });
+	assert.deepEqual(
+		[refused.status, refused.body.error],
+		[
+			409,
+			`A game, and the portfolio, each have at most ${MAX_SCOPE_REPORTS} reports. Delete one of this one's to add another.`,
+		],
+	);
+	assert.equal((await api(`/games/${other}/reports`, { method: "POST", body })).status, 201);
+	assert.equal((await api("/reports", { method: "POST", body })).status, 201);
+	for (const [game, name] of [
+		[full, "Full of reports"],
+		[other, "Room for reports"],
+	])
+		await api(`/games/${game}`, { method: "DELETE", body: { confirm: name } });
 	await noReports();
 });
