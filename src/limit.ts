@@ -8,6 +8,8 @@ type Rule = { limit: number; period: number };
 export const EVENTS: Rule = EVENTS_RATE; // per project key, across all players of that game
 export const SIGN_IN: Rule = { limit: 10, period: 60 }; // sign-in tries per address
 export const SHARE_REQUESTS: Rule = { limit: 300, period: 60 }; // requests with a share link, per address
+// Event and config requests per game key and address, counted before EVENTS: one sender can't use up a game's limit.
+export const PER_SOURCE: Rule = { limit: 250, period: 10 };
 
 // ponytail: a fixed window per isolate, so on N celld nodes a key gets up to N times the limit. Put a limit in the
 // TLS proxy as well, or a Durable Object counter here, if that ever matters.

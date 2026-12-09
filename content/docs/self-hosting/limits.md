@@ -61,24 +61,24 @@ Made from `sdk/wire.ts`, the rules the SDKs and the Worker share, as in the [eve
 
 ### What the deployment allows
 
-| What                  | Limit                                                                         |
-| --------------------- | ----------------------------------------------------------------------------- |
-| Event age             | 30 days                                                                       |
-| Event rate            | 1000 requests per 10 seconds per game key                                     |
-| Remote config         | 32 KB, up to 20 rules                                                         |
-| Experiment variants   | 2 to 6 each                                                                   |
-| Alerts                | 50 per game, 5 checked every 5 minutes, up to 3 channels each                 |
-| Reports and channels  | 20 reports and 20 channels per deployment                                     |
-| Portfolio report      | 10 games                                                                      |
-| Raw events API        | 92 days a request, 10,000 events a page                                       |
-| Export file           | 50,000 events                                                                 |
-| Segments              | 10 rules each, 4 compared at once                                             |
-| Custom funnel         | 2 to 10 steps, a window of 1 to 720 hours                                     |
-| A distribution        | At most 200,000 values sorted                                                 |
-| Members' game list    | 200 games                                                                     |
-| Sign-in tries         | 10 a minute per address                                                       |
-| Share-link requests   | 300 a minute per address                                                      |
-| Jobs on the Free plan | 45 D1 queries and 45 deliveries a tick, 288 games a day for the per-game jobs |
+| What                  | Limit                                                                                 |
+| --------------------- | ------------------------------------------------------------------------------------- |
+| Event age             | 30 days                                                                               |
+| Event rate            | 1000 requests per 10 seconds per game key, 250 of them from one address (or IPv6 /64) |
+| Remote config         | 32 KB, up to 20 rules                                                                 |
+| Experiment variants   | 2 to 6 each                                                                           |
+| Alerts                | 50 per game, 5 checked every 5 minutes, up to 3 channels each                         |
+| Reports and channels  | 20 reports and 20 channels per deployment                                             |
+| Portfolio report      | 10 games                                                                              |
+| Raw events API        | 92 days a request, 10,000 events a page                                               |
+| Export file           | 50,000 events                                                                         |
+| Segments              | 10 rules each, 4 compared at once                                                     |
+| Custom funnel         | 2 to 10 steps, a window of 1 to 720 hours                                             |
+| A distribution        | At most 200,000 values sorted                                                         |
+| Members' game list    | 200 games                                                                             |
+| Sign-in tries         | 10 a minute per address                                                               |
+| Share-link requests   | 300 a minute per address                                                              |
+| Jobs on the Free plan | 45 D1 queries and 45 deliveries a tick, 288 games a day for the per-game jobs         |
 
 ## Known limits
 

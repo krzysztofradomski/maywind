@@ -161,6 +161,37 @@ test("only real game keys are counted by the rate limit: a made-up key is refuse
 	assert.deepEqual(counted, ["pk_a", "pk_a"]);
 });
 
+test("one address can't use up a game's shared limit: it has a limit of its own, counted first", async () => {
+	// The key is public (it ships in every build), so the per-key limit alone lets one sender lock every player out.
+	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Flooded" } })).body;
+	const counted: string[] = [];
+	const watched = {
+		...env,
+		SOURCE_LIMITER: {
+			limit: async ({ key: k }: { key: string }) => ({ success: !k.endsWith("|203.0.113.9") }),
+		},
+		LIMITER: {
+			limit: async ({ key: k }: { key: string }) => {
+				counted.push(k);
+				return { success: true };
+			},
+		},
+	};
+	const from = (address: string, path = "/v1/e", body?: unknown) =>
+		new Request(`http://x${path}`, {
+			method: body === undefined ? "GET" : "POST",
+			body: body === undefined ? undefined : JSON.stringify(body),
+			headers: { "cf-connecting-ip": address },
+		});
+	assert.equal((await handle(from("203.0.113.9", "/v1/e", batch({ key })), watched)).status, 429);
+	assert.equal((await handle(from("203.0.113.9", `/v1/e?k=${key}`, batch({ key })), watched)).status, 429);
+	assert.equal((await handle(from("203.0.113.9", `/v1/c?k=${key}`), watched)).status, 429);
+	assert.deepEqual(counted, [], "the flood isn't charged to the game's shared limit");
+	assert.equal(await count(id), 0);
+	assert.equal((await handle(from("198.51.100.7", "/v1/e", batch({ key })), watched)).status, 204);
+	assert.deepEqual(counted, [key]);
+});
+
 test("a rate-limited key gets 429 and writes nothing; country is kept only when it is a real code", async () => {
 	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Edges" } })).body;
 	const limited = { ...env, LIMITER: { limit: async () => ({ success: false }) } };

@@ -22,7 +22,7 @@ import { liveConfig } from "./config.ts";
 import { append, projectQuery, recordHealth } from "./db.ts";
 import { DEMO_ID } from "./demo.ts";
 import { fingerprint } from "./fingerprint.ts";
-import { allowed, EVENTS } from "./limit.ts";
+import { allowed, clientAddress, EVENTS, PER_SOURCE } from "./limit.ts";
 import type { ConfigAsk, LiveDoc } from "./resolve.ts";
 import { readLive, resolve, segmentsOf, targeted } from "./targeting.ts";
 import { ID, VERSION, validate } from "./validate.ts";
@@ -116,6 +116,7 @@ export const limitedNoted = () => noted.size;
 
 // `limited` is told about a game's key that is over its limit, so the event path can count it on the game's health.
 async function project(
+	req: Request,
 	env: Env,
 	key: string,
 	limited?: (projectId: string) => Promise<void>,
@@ -123,7 +124,11 @@ async function project(
 	// KEYS also holds live configs (cfg:) and the status probe: only a game key's own prefix is ever looked up.
 	const projectId = key.startsWith("pk_") ? await env.KEYS.get(key, { cacheTtl: 300 }) : null;
 	if (!projectId) return reply(403, "unknown key");
-	// Counted only once the key is known to be a game's: made-up keys never reach the limiter's counts.
+	// Counted only once the key is known to be a game's: made-up keys never reach the limiter's counts. The key is
+	// public, so one sender is held to its own share first and can't use up the game's limit for every player. That
+	// one sender is not noted on the game's health.
+	const source = `${key}|${clientAddress(req, !!env.SOURCE_LIMITER)}`;
+	if (!(await allowed(env.SOURCE_LIMITER, source, PER_SOURCE))) return reply(429, "rate limited");
 	if (!(await allowed(env.LIMITER, key, EVENTS))) {
 		await limited?.(projectId);
 		return reply(429, "rate limited");
@@ -148,7 +153,7 @@ async function events(req: Request, env: Env, url: URL): Promise<Response> {
 	let known: string | null = null;
 	if (urlKey !== null) {
 		if (!urlKey || urlKey.length > 64) return reply(400, "bad key");
-		const found = await project(env, urlKey, noteLimited);
+		const found = await project(req, env, urlKey, noteLimited);
 		if (found instanceof Response) return found;
 		known = found;
 	}
@@ -164,7 +169,7 @@ async function events(req: Request, env: Env, url: URL): Promise<Response> {
 	// A refusal is counted against the game once its key is known to be one's: before that, nobody's health. The
 	// legacy path looks the key up here, which also rate-limits it; the answer to the game stays the refusal.
 	const refused = async (reason: string, sample: unknown, key: string | null) => {
-		const id = known ?? (key ? await project(env, key) : null);
+		const id = known ?? (key ? await project(req, env, key) : null);
 		if (typeof id === "string") await note(env, id, reason, sample);
 	};
 	if ("error" in batch) {
@@ -176,7 +181,7 @@ async function events(req: Request, env: Env, url: URL): Promise<Response> {
 		await refused("key mismatch", undefined, null); // no sample: the body's key may be another game's
 		return reply(400, "key mismatch");
 	}
-	const projectId = known ?? (await project(env, batch.key, noteLimited));
+	const projectId = known ?? (await project(req, env, batch.key, noteLimited));
 	if (projectId instanceof Response) return projectId;
 	// On an instance others can reach, the demo game stays as it was loaded: nobody outside can add to it.
 	if (projectId === DEMO_ID && env.DEMO_READ_ONLY === "true") return reply(403, "the demo game is read only");
@@ -242,7 +247,7 @@ async function membership(env: Env, projectId: string, live: LiveDoc, ask: Confi
 async function config(req: Request, url: URL, env: Env): Promise<Response> {
 	const key = url.searchParams.get("k") ?? "";
 	if (!key || key.length > 64) return reply(400, "pass your project key as ?k=");
-	const projectId = await project(env, key);
+	const projectId = await project(req, env, key);
 	if (projectId instanceof Response) return projectId;
 	const ask = configAsk(url, req);
 	const live = readLive(await liveConfig(env.KEYS, projectId));

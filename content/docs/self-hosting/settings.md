@@ -11,15 +11,15 @@ page of the admin.
 
 ## Bindings
 
-| Binding                                     | What it is for                                                                                                                  | Needed             |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
-| `DB`                                        | The D1 database: events, installs, config, members. Migrations are in `migrations/`                                             | Yes                |
-| `KEYS`                                      | The KV namespace: each game's key and its live remote config                                                                    | Yes                |
-| `ASSETS`                                    | The admin app and the SDK file, served as static assets                                                                         | Yes                |
-| `LIMITER`, `LOGIN_LIMITER`, `SHARE_LIMITER` | Rate limits: 1000 requests per 10 seconds per game key, 10 sign-in tries a minute, 300 share-link requests a minute per address | Yes, on Cloudflare |
-| `AI`                                        | Workers AI, for the [agent](/docs/ai/agent/)                                                                                    | Optional           |
-| `EMAIL`                                     | Cloudflare Email Service, for email [channels](/docs/notifications/channels/). Commented out by default                         | Optional           |
-| `EXPORTS`                                   | An R2 bucket for the daily [export](/docs/data/exports/). Commented out by default                                              | Optional           |
+| Binding                                                       | What it is for                                                                                                                                                | Needed             |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| `DB`                                                          | The D1 database: events, installs, config, members. Migrations are in `migrations/`                                                                           | Yes                |
+| `KEYS`                                                        | The KV namespace: each game's key and its live remote config                                                                                                  | Yes                |
+| `ASSETS`                                                      | The admin app and the SDK file, served as static assets                                                                                                       | Yes                |
+| `LIMITER`, `SOURCE_LIMITER`, `LOGIN_LIMITER`, `SHARE_LIMITER` | Rate limits: 1000 requests per 10 seconds per game key, 250 of them from one address, 10 sign-in tries a minute, 300 share-link requests a minute per address | Yes, on Cloudflare |
+| `AI`                                                          | Workers AI, for the [agent](/docs/ai/agent/)                                                                                                                  | Optional           |
+| `EMAIL`                                                       | Cloudflare Email Service, for email [channels](/docs/notifications/channels/). Commented out by default                                                       | Optional           |
+| `EXPORTS`                                                     | An R2 bucket for the daily [export](/docs/data/exports/). Commented out by default                                                                            | Optional           |
 
 ## Secrets
 
