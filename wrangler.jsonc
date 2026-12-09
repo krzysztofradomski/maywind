@@ -118,6 +118,9 @@
 				"DEMO_READ_ONLY": "true",
 				"DEMO_HOST": "demo.maywind.app",
 				"STATUS_HOST": "status.maywind.app",
+				// Sign-in through Cloudflare Access: the "maywind admin" application on app.maywind.app.
+				"ACCESS_TEAM_DOMAIN": "paperplane-builders.cloudflareaccess.com",
+				"ACCESS_AUD": "d5a9474aa926a3d31e79daa8c56c3adc308e1c6bf288543a4f94f9116a4fe0b0",
 				"AI_MODEL": "@cf/google/gemma-4-26b-a4b-it"
 			},
 			// Bindings aren't inherited: Workers AI for the agent, as above.
