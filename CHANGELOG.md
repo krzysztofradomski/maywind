@@ -1,11 +1,8 @@
 # Changelog
 
-What changed in Maywind, newest first, a month at a time.
+What changed in Maywind, newest first, a day at a time.
 
-Until December 2026 this list is the project's commit history. From then on it is kept by hand: each change someone
-running Maywind or sending it events would notice gets a line under its month when it lands.
-
-## December 2026
+## 8 December 2026
 
 - Docs generated from the code: the metrics, the REST API, the event format and the SDKs, with search, `llms.txt`
   and a Markdown copy of every page
@@ -115,9 +112,11 @@ running Maywind or sending it events would notice gets a line under its month wh
 - The demo shows errors, a funnel, a segment and the portfolio
 - Dashboard panels stay open when clicked before the page has settled
 - Portfolio: every game's headline numbers on one screen
+
+## 4 December 2026
+
 - Dashboard templates for every game, and read-only share links
 - Share links: created only when signed in, and only while their creator still has access
-- Dashboard templates for every game, and read-only share links
 - Boot time and memory on the Performance dashboard
 - Errors: regressions found from every version and past every filter
 - Errors page: grouped errors with stacks, versions and a status that notices regressions
@@ -175,6 +174,9 @@ running Maywind or sending it events would notice gets a line under its month wh
 - Document accounts, tokens, the audit log and the REST API
 - Audit shows names; the admin only offers what your role can do; one /me per load; invite page leaves no history
 - Admin: sign in by email, Team, Tokens and Audit pages; navigation follows your role
+
+## 3 December 2026
+
 - OpenAPI: the server is the origin, so paths resolve once; public routes list the errors they can give
 - OpenAPI document generated from the route table
 - Audit details stay under 2 KB whatever is sent; reading the response can't fail a write; replays aren't logged

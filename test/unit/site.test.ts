@@ -578,12 +578,18 @@ test("each SDK's README is a docs page, with its links pointing at the docs or t
 	assert.match(pages.get("/docs/sdks/") ?? "", /href="\/docs\/sdks\/rust\/"/, "the SDKs' index lists them");
 });
 
-test("the changelog page is CHANGELOG.md, grouped by month", () => {
+test("the changelog page is CHANGELOG.md, grouped by day, newest first", () => {
 	const md = readFileSync("CHANGELOG.md", "utf8");
-	const months = [...md.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
-	assert.ok(months.length >= 1 && months.every((m) => /^[A-Z][a-z]+ \d{4}$/.test(m)), "headed by month");
+	const days = [...md.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
+	assert.ok(days.length >= 1 && days.every((d) => /^\d{1,2} [A-Z][a-z]+ \d{4}$/.test(d)), "headed by day");
+	const time = days.map((d) => Date.parse(`${d} UTC`));
+	assert.ok(
+		time.every((t, i) => !Number.isNaN(t) && (i === 0 || t < time[i - 1])),
+		"each day once, newest first",
+	);
 	const h = pages.get("/changelog/") ?? "";
-	for (const m of months) assert.ok(headed(h).has(m), m);
+	for (const d of days) assert.ok(headed(h).has(d), d);
+	assert.doesNotMatch(h, /kept by hand|under its month/, "no contributors' rules on the page");
 	assert.match(readFileSync("AGENTS.md", "utf8"), /CHANGELOG\.md/, "the rule to keep it by hand");
 });
 

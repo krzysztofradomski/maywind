@@ -857,18 +857,18 @@ function sdkPages(repository: string): Page[] {
 	return [index, ...pages];
 }
 
-/** The changelog page, from CHANGELOG.md (kept by hand, a section a month). */
+/** The changelog page, from CHANGELOG.md (kept by hand, a section a day). */
 const INTRO =
-	"This page is built from [CHANGELOG.md]({{fact:repository}}/blob/main/CHANGELOG.md) in the repository, which is kept by hand: a change that someone running Maywind or sending it events would notice gets a line when it lands. A [Markdown copy](/changelog.md) is easy for an AI assistant to read, and every commit is in the [history]({{fact:repository}}/commits/main).";
+	"Every change you would notice, running Maywind or sending it events, by the day it landed. The same list is [CHANGELOG.md]({{fact:repository}}/blob/main/CHANGELOG.md) in the repository and a [Markdown copy](/changelog.md) for AI assistants, and every commit is in the [history]({{fact:repository}}/commits/main).";
 
 function changelogPage(): Page {
 	const src = readFileSync("CHANGELOG.md", "utf8");
 	return {
 		path: "/changelog/",
 		title: "Changelog",
-		description: "What changed in Maywind, newest first, a month at a time.",
+		description: "What changed in Maywind, newest first, a day at a time.",
 		section: "Resources",
-		body: `${INTRO}\n\n${src.replace(/^# .+\n+/, "")}`,
+		body: `${INTRO}\n\n${src.slice(src.indexOf("\n## ") + 1)}`, // the page's intro stands in for the file's
 	};
 }
 
