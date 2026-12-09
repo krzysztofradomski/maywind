@@ -29,7 +29,8 @@ export const MAX_MESSAGE = 300;
 export const MESSAGE_TOO_LONG = "Message too long to keep";
 /** Error detail keeps stack lines and is cut to this many characters. */
 export const MAX_DETAIL = 4000;
-/** What an SDK keeps between launches, under these names: localStorage keys on the web, file names elsewhere. */
+/** What an SDK keeps between launches, under these names: file names in a folder per game key elsewhere; on the web,
+ *  localStorage keys, with queue, config and ab suffixed :<key> (install and optOut are per browser). */
 export const STORAGE = {
 	queue: "mw_q",
 	install: "mw_id",

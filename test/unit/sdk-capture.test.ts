@@ -51,7 +51,7 @@ async function start(options: Partial<Options> = {}, browser = true) {
 	await sdk.ready;
 	await sdk.flush();
 	const events = () =>
-		(JSON.parse(stored.get("mw_q") ?? "[]") as WireEvent[]).filter((event) => event.type === "error");
+		(JSON.parse(stored.get("mw_q:pk_a") ?? "[]") as WireEvent[]).filter((event) => event.type === "error");
 	const emit = (type: string, event: { message?: string; error?: unknown; reason?: unknown }) =>
 		callbacks[type]({
 			...event,

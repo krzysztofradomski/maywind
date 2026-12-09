@@ -139,8 +139,10 @@ Rust, C++ and Godot, `maywind_install_id` in C, `Maywind.installId()` in Swift);
 - **Lifecycle.** Events are sent every 10 seconds, and with `navigator.sendBeacon` when the page is hidden or
   closed. A beacon gets no reply, so its events stay queued until the next send has them confirmed; the Worker stores
   an event it receives twice once. A session ends when the page is hidden; one hidden more than 5 minutes starts a new session when it shows.
-- **Storage.** The queue, the install id, the cached config and the opt-out are kept in `localStorage` (`mw_q`,
-  `mw_id`, `mw_cfg`, `mw_off`, `mw_ab`). Private browsing may lose them between visits.
+- **Storage.** The queue, the install id, the cached config and the opt-out are kept in `localStorage`. The game's
+  data is kept per game key (`mw_q:<key>`, `mw_cfg:<key>`, `mw_ab:<key>`), so games sharing a site never send each
+  other's events; the install id (`mw_id`) and the opt-out (`mw_off`) are the player's on that browser. Private
+  browsing may lose them between visits.
 - **Performance.** Time to first byte, first and largest contentful paint, page load, interaction delay, layout
   shift, frame rate and the share of slow frames (over 50 ms), sent when the page is hidden. A browser that can't
   measure one of them sends the rest. They appear on the Performance dashboard.

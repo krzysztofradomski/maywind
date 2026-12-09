@@ -92,6 +92,8 @@ function browser(storage: Record<string, string> = {}) {
 		},
 	});
 }
+// The saved queue of the page's last game: kept per key, as mw_q:<key>.
+const savedQueue = () => [...page.storage].find(([k]) => k.startsWith("mw_q:"))?.[1];
 const hide = () => {
 	page.document.visibilityState = "hidden";
 	page.on.visibilitychange();
@@ -255,7 +257,7 @@ test("every kind of event the SDK sends is stored by the Worker", async () => {
 	);
 	assert.match(page.storage.get("mw_id") ?? "", /^[0-9a-f]{32}$/);
 	assert.ok(net.posts.every((p) => p.status === 204));
-	assert.equal(page.storage.get("mw_q"), "[]", "nothing is left queued");
+	assert.equal(savedQueue(), "[]", "nothing is left queued");
 });
 
 test("the built SDK sends ts/<SDK_VERSION> on every batch, and the README states that version", async () => {
@@ -379,12 +381,12 @@ test("a failed send keeps the events, across a restart, until the server takes t
 	const first = await start(game);
 	first.design("while-offline");
 	await first.flush();
-	assert.equal(JSON.parse(page.storage.get("mw_q") ?? "[]").length, 2, "queued on disk");
+	assert.equal(JSON.parse(savedQueue() ?? "[]").length, 2, "queued on disk");
 	net.mode = 503;
 	await first.flush();
 	net.mode = 429;
 	await first.flush();
-	assert.equal(JSON.parse(page.storage.get("mw_q") ?? "[]").length, 2, "a busy server is retried, not given up on");
+	assert.equal(JSON.parse(savedQueue() ?? "[]").length, 2, "a busy server is retried, not given up on");
 
 	net.mode = "online";
 	await start(game); // the next launch
@@ -397,6 +399,36 @@ test("a failed send keeps the events, across a restart, until the server takes t
 	assert.equal(new Set(rows.map((r) => r.install_id)).size, 1);
 });
 
+test("two games on one site never send each other's saved events or use each other's cached config", async () => {
+	// Pages of different games can share an origin (a portal serving many games): saved state belongs to one key.
+	const a = await newGame();
+	const b = await newGame();
+	await adminApi(`/games/${a.id}/config`, "PUT", { values: { speed: 9 }, expected_version: 0 });
+	const first = await start(a);
+	assert.equal(first.config("speed", 1), 9);
+	net.mode = "offline";
+	first.design("game-a-only");
+	await first.flush();
+
+	const second = await start(b); // the other game, in the same browser, still offline
+	assert.equal(second.config("speed", 1), 1, "not game A's cached values");
+	net.mode = "online";
+	second.design("game-b");
+	await second.flush();
+	assert.deepEqual(
+		(await stored(b.id)).map((r) => r.name ?? r.type),
+		["session_start", "game-b"],
+	);
+
+	await (await start(a)).flush(); // game A's next launch sends what it kept
+	assert.ok((await stored(a.id)).some((r) => r.name === "game-a-only"));
+
+	// A queue saved under the bare name, by an older SDK, can't say whose it is: it is left unread.
+	browser({ mw_q: JSON.stringify([{ type: "design", name: "whose", ts: Date.now(), s: "old", n: 0, v: "1.0.0" }]) });
+	await (await start(b)).flush();
+	assert.ok(!(await stored(b.id)).some((r) => r.name === "whose"));
+});
+
 test("a batch the server refuses for good is dropped, and the developer is told why once", async () => {
 	const game = await newGame();
 	const sdk = await start(game, { version: "1.0 (beta)" });
@@ -405,7 +437,7 @@ test("a batch the server refuses for good is dropped, and the developer is told 
 	sdk.design("b");
 	await sdk.flush();
 	assert.ok(net.posts.length >= 2 && net.posts.every((p) => p.status === 400));
-	assert.equal(page.storage.get("mw_q"), "[]");
+	assert.equal(savedQueue(), "[]");
 	assert.equal(warnings.filter((w) => /bad version/.test(w)).length, 1);
 	assert.equal((await stored(game.id)).length, 0);
 });
@@ -415,7 +447,7 @@ test("a long queue goes out in batches of 100 and never grows past 500", async (
 	net.mode = "offline";
 	const sdk = await start(game);
 	for (let i = 0; i < 600; i++) sdk.design("tick", i);
-	assert.equal(JSON.parse(page.storage.get("mw_q") ?? "[]").length, 500);
+	assert.equal(JSON.parse(savedQueue() ?? "[]").length, 500);
 	net.mode = "online";
 	await sdk.flush();
 	assert.deepEqual(
@@ -442,7 +474,7 @@ test("a heavy queue goes out in batches under the browser's 64 KiB keepalive lim
 		assert.equal(p.keepalive, true, "a batch within the budget keeps keepalive");
 	}
 	assert.equal((await stored(game.id)).filter((r) => r.type === "error").length, 100);
-	assert.equal(page.storage.get("mw_q"), "[]");
+	assert.equal(savedQueue(), "[]");
 });
 
 test("a heavy queue hidden at once goes out in beacons under 64 KiB and stays queued until a flush confirms it", async () => {
@@ -456,9 +488,9 @@ test("a heavy queue hidden at once goes out in beacons under 64 KiB and stays qu
 	assert.equal(net.tooBig, 0);
 	assert.ok(net.posts.filter((p) => p.via === "beacon").length > 2);
 	// The errors and session_end: session_start went when the game started.
-	assert.equal(JSON.parse(page.storage.get("mw_q") ?? "[]").length, 101, "kept until a normal flush has a 2xx");
+	assert.equal(JSON.parse(savedQueue() ?? "[]").length, 101, "kept until a normal flush has a 2xx");
 	await sdk.flush();
-	assert.equal(page.storage.get("mw_q"), "[]");
+	assert.equal(savedQueue(), "[]");
 	const errors = (await stored(game.id)).filter((r) => r.type === "error");
 	assert.equal(errors.length, 100, "sent twice, stored once");
 });
@@ -471,7 +503,7 @@ test("a page that is closing keeps its events when the beacon is refused and the
 	sdk.design("last-words");
 	page.on.pagehide();
 	await drain();
-	const saved = JSON.parse(page.storage.get("mw_q") ?? "[]") as { name?: string }[];
+	const saved = JSON.parse(savedQueue() ?? "[]") as { name?: string }[];
 	assert.ok(
 		saved.some((e) => e.name === "last-words"),
 		"still queued on disk",
@@ -486,7 +518,7 @@ test("the saved queue keeps the newest events within 1,000,000 bytes", async () 
 	net.mode = "offline";
 	const sdk = await start(game);
 	for (let i = 0; i < 300; i++) sdk.error(`boom ${i}`, "error", undefined, `${"d".repeat(3995)}${i}`.slice(-4000));
-	const text = page.storage.get("mw_q") ?? "[]";
+	const text = savedQueue() ?? "[]";
 	const saved = JSON.parse(text) as { name?: string }[];
 	assert.ok(bytes(text) <= 1_000_000, `${bytes(text)} bytes`);
 	assert.ok(saved.length < 300 && saved.length > 200, `${saved.length} kept`);
@@ -504,7 +536,7 @@ test("opting out drops the queue, sends nothing and is remembered; opting back i
 	sdk.optOut();
 	net.mode = "online";
 	assert.equal(sdk.isOptedOut(), true);
-	assert.equal(page.storage.get("mw_q"), undefined);
+	assert.equal(savedQueue(), undefined);
 	sdk.design("ignored");
 	await sdk.flush();
 	hide();
@@ -529,7 +561,7 @@ test("opting out drops the queue, sends nothing and is remembered; opting back i
 
 // --- event numbers
 
-const queuedNs = () => (JSON.parse(page.storage.get("mw_q") ?? "[]") as { n: number }[]).map((e) => e.n);
+const queuedNs = () => (JSON.parse(savedQueue() ?? "[]") as { n: number }[]).map((e) => e.n);
 
 test("sdk: n starts at 0 in a session and grows by 1 per event", async () => {
 	const game = await newGame();
@@ -550,7 +582,7 @@ test("sdk: n restarts at 0 in the next session, and queued events keep theirs ac
 	const again = await start(game); // a reload: a new session, the queue is kept
 	again.design("c");
 	assert.deepEqual(queuedNs(), [0, 1, 0, 1]);
-	const sessions = (JSON.parse(page.storage.get("mw_q") ?? "[]") as { s: string }[]).map((e) => e.s);
+	const sessions = (JSON.parse(savedQueue() ?? "[]") as { s: string }[]).map((e) => e.s);
 	assert.equal(sessions[0], sessions[1]);
 	assert.equal(sessions[2], sessions[3]);
 	assert.notEqual(sessions[0], sessions[2]);
@@ -581,11 +613,11 @@ test("sdk: a batch the Worker stored but whose reply was lost is retried with th
 test("damaged saved state does not stop the game from starting", async () => {
 	const game = await newGame();
 	for (const storage of [
-		{ mw_q: "null" },
-		{ mw_q: '{"a":1}' },
-		{ mw_q: "{broken" },
-		{ mw_cfg: "{broken" },
-		{ mw_cfg: '{"v":1,"values":{},"experiments":[{"id":"e","variants":[]}]}' },
+		{ [`mw_q:${game.key}`]: "null" },
+		{ [`mw_q:${game.key}`]: '{"a":1}' },
+		{ [`mw_q:${game.key}`]: "{broken" },
+		{ [`mw_cfg:${game.key}`]: "{broken" },
+		{ [`mw_cfg:${game.key}`]: '{"v":1,"values":{},"experiments":[{"id":"e","variants":[]}]}' },
 	] as Record<string, string>[]) {
 		browser(storage);
 		const sdk = await load();
@@ -750,7 +782,9 @@ test("an event saved before event numbers existed is left to the normal flush, s
 	const game = await newGame();
 	net.mode = 503; // the first send fails: the saved event stays queued
 	browser({
-		mw_q: JSON.stringify([{ type: "design", name: "unnumbered", ts: Date.now(), s: "old-session", v: "1.0.0" }]),
+		[`mw_q:${game.key}`]: JSON.stringify([
+			{ type: "design", name: "unnumbered", ts: Date.now(), s: "old-session", v: "1.0.0" },
+		]),
 	});
 	const sdk = await start(game);
 	net.mode = "online";
@@ -763,7 +797,7 @@ test("an event saved before event numbers existed is left to the normal flush, s
 	assert.ok(beaconed.includes("numbered"), "a numbered event goes in the beacon");
 	assert.ok(!beaconed.includes("unnumbered"), "an unnumbered one does not: the Worker can't tell a resend from it");
 	await sdk.flush();
-	assert.equal(page.storage.get("mw_q"), "[]");
+	assert.equal(savedQueue(), "[]");
 	assert.deepEqual(
 		(await stored(game.id)).filter((r) => r.name === "unnumbered").length,
 		1,
@@ -860,7 +894,7 @@ test("variants are handed out by weight", async () => {
 	net.mode = "offline";
 	let fast = 0;
 	for (let i = 0; i < 400; i++) {
-		browser({ mw_cfg: cached, mw_id: `install-${i}` });
+		browser({ "mw_cfg:pk_x": cached, mw_id: `install-${i}` });
 		const sdk = await load();
 		sdk.init({ key: "pk_x", version: "1.0.0", endpoint: ENDPOINT });
 		if (sdk.variant("pace") === "fast") fast++;
@@ -1031,13 +1065,13 @@ test("every SDK event call queues optional fields and drops invalid fields", asy
 	sdk.spend("coins", 1, undefined, fields);
 	sdk.ad("ad", "show", undefined, fields);
 	sdk.error("boom", undefined, fields);
-	const queued = JSON.parse(page.storage.get("mw_q") ?? "[]") as { fields?: Record<string, unknown> }[];
+	const queued = JSON.parse(savedQueue() ?? "[]") as { fields?: Record<string, unknown> }[];
 	assert.equal(queued.length, 7);
 	for (const event of queued) assert.deepEqual(event.fields, fields);
 	sdk.design("refused", 1, { "bad key": 1 });
 	sdk.design("refused", 1, { k: Infinity });
 	sdk.design("refused", 1, Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`k${i}`, i])));
-	assert.equal((JSON.parse(page.storage.get("mw_q") ?? "[]") as unknown[]).length, 7);
+	assert.equal((JSON.parse(savedQueue() ?? "[]") as unknown[]).length, 7);
 	assert.equal(warnings.length, 3);
 });
 
@@ -1048,7 +1082,7 @@ test("field strings are cleaned and capped before queueing, without retaining ca
 	sdk.design("pick", undefined, fields);
 	fields.hero = "knight";
 	sdk.design("later"); // saves the in-memory queue again after the mutation
-	const queued = JSON.parse(page.storage.get("mw_q") ?? "[]") as { fields?: Record<string, unknown> }[];
+	const queued = JSON.parse(savedQueue() ?? "[]") as { fields?: Record<string, unknown> }[];
 	assert.deepEqual(queued[0].fields, {
 		hero: "mage",
 		text: `  a ${"x".repeat(150)}`.slice(0, 100),
@@ -1063,7 +1097,7 @@ test("absent and empty event fields are omitted from the saved queue", async () 
 	net.mode = "offline";
 	sdk.design("absent");
 	sdk.design("empty", undefined, {});
-	const queued = JSON.parse(page.storage.get("mw_q") ?? "[]") as { fields?: Record<string, unknown> }[];
+	const queued = JSON.parse(savedQueue() ?? "[]") as { fields?: Record<string, unknown> }[];
 	assert.equal(queued.length, 2);
 	for (const event of queued) assert.equal(Object.hasOwn(event, "fields"), false);
 });
@@ -1072,7 +1106,7 @@ test("manual error detail follows fields and is cleaned before queueing", async 
 	const sdk = await start(await newGame());
 	net.mode = "offline";
 	sdk.error("boom", "critical", { stage: 2 }, "Error\r\n\tat spawn (game.js:1:2)\u0000");
-	const queued = JSON.parse(page.storage.get("mw_q") ?? "[]") as {
+	const queued = JSON.parse(savedQueue() ?? "[]") as {
 		detail: string;
 		fields: { stage: number };
 		status: string;

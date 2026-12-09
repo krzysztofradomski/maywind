@@ -56,7 +56,13 @@ import {
  *  line a test checks. It is not the game's version and not package.json's. */
 export const SDK_VERSION = TS_SDK_VERSION;
 
-const { queue: Q, install: ID, optOut: OFF, config: CFG, ab: AB } = STORAGE;
+// The install id and the opt-out are the player's on this browser, and work before init. The game's data is kept per
+// key from init (<name>:<key>), so games sharing an origin never send each other's events or use each other's config;
+// entries under the bare names, from before, are left unread.
+const { install: ID, optOut: OFF } = STORAGE;
+let Q: string = STORAGE.queue;
+let CFG: string = STORAGE.config;
+let AB: string = STORAGE.ab;
 
 export type Options = {
 	key: string;
@@ -461,6 +467,9 @@ export function init(o: Options): void {
 	opts = { endpoint: DEFAULT_ENDPOINT, flushInterval: FLUSH_INTERVAL_MS, performance: true, errors: true, ...o };
 	where = detect();
 	opts.endpoint = opts.endpoint.replace(/\/+$/, "");
+	Q = `${STORAGE.queue}:${o.key}`;
+	CFG = `${STORAGE.config}:${o.key}`;
+	AB = `${STORAGE.ab}:${o.key}`;
 	// ponytail: one saved queue per game, so two open tabs overwrite each other's saved queue (a batch both send is stored once, by session and n). Key it per tab if that shows up.
 	try {
 		queue = JSON.parse(store.get(Q) ?? "[]");
