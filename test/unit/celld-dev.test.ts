@@ -10,7 +10,8 @@ import { authenticate, userSession } from "../../src/auth.ts";
 let proxy: Awaited<ReturnType<typeof getPlatformProxy<Env>>>;
 let env: Env;
 before(async () => {
-	proxy = await getPlatformProxy<Env>({ configPath: "wrangler.jsonc", persist: false });
+	// No remote bindings: the AI binding would need a Cloudflare login, which CI has none of.
+	proxy = await getPlatformProxy<Env>({ configPath: "wrangler.jsonc", persist: false, remoteBindings: false });
 	env = { ...proxy.env, ADMIN_TOKEN: "s3cret" };
 });
 after(() => proxy?.dispose());
