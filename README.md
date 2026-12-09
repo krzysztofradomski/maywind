@@ -507,7 +507,7 @@ Other errors are shown with Email Service's own message. celld has no Email Serv
 A public page about the deployment's own health, with nothing about any game: 90 days of uptime for each component, and incident notes. It lives at `/status/` (its data at `/status.json`) and is off until you switch it on in one of two ways:
 
 - **Settings → Status page** makes it public on the admin's own address.
-- **`STATUS_HOST`**, a variable in `wrangler.jsonc` (empty by default), names a hostname such as `status.example.com` on which the page is always public, whatever the setting says. Route that hostname to the Worker as well. The public demo's hostname never serves it. The `hosted` environment holds the route and variable for `status.maywind.app` commented out, until its owner decides to deploy it and add the DNS name.
+- **`STATUS_HOST`**, a variable in `wrangler.jsonc` (empty by default), names a hostname such as `status.example.com` on which the page is always public, whatever the setting says. Route that hostname to the Worker as well. The public demo's hostname never serves it. The `hosted` environment sets it to `status.maywind.app`, where the maywind.app deployment's page is public at `/status/`.
 
 **Components.** Event collection (the key store read, and written about once an hour, so the heartbeat uses some 24 of Free's 1000 key-store writes a day), Remote config (a read of it), Admin and API (a `SELECT 1` on D1) and Background jobs (a write to the job table). Email and AI appear only when the Worker has that binding, and count as up while it does: nothing is sent and no model is called.
 

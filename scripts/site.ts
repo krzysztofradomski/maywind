@@ -224,8 +224,7 @@ export function navigation(pages: Page[]): Nav {
 			label: "Support",
 			links: [
 				{ label: "Support", href: "/support/" },
-				// The self-hosting docs' status page section, until a hosted status page is live (ruling R8-7).
-				{ label: "Status", href: "/docs/self-hosting/#status-page" },
+				{ label: "Status", href: "https://status.maywind.app/status/" },
 				{ label: "Security", href: "/security/" },
 			],
 		},

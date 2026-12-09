@@ -292,7 +292,7 @@ test("the landing page gets the shared header and footer", () => {
 	assert.match(html, /<section id="see">/, "and keeps its own body");
 });
 
-test("the navigation lists only pages that exist, and the status link lands on the self-hosting docs", () => {
+test("the navigation lists only pages that exist, and the status link lands on the hosted status page", () => {
 	const header = html.match(/<header class="site-header"[\s\S]*?<\/header>/)?.[0] ?? "";
 	const footer = html.match(/<footer class="site-footer"[\s\S]*?<\/footer>/)?.[0] ?? "";
 	for (const [, href] of `${header}${footer}`.matchAll(/href="(\/[^"#]*)/g))
@@ -300,8 +300,8 @@ test("the navigation lists only pages that exist, and the status link lands on t
 	assert.match(header, /href="\/docs\/"/, "the docs are in the header");
 	assert.match(
 		footer,
-		/href="\/docs\/self-hosting\/#status-page"[^>]*>Status</,
-		"Status goes to the status page section",
+		/href="https:\/\/status\.maywind\.app\/status\/"[^>]*>Status</,
+		"Status goes to the hosted status page",
 	);
 	// A page that isn't written yet is left out, never shown as coming soon.
 	const few = navigation([fake("", { path: "/docs/", title: "Docs" })]);

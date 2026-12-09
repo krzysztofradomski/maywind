@@ -87,11 +87,9 @@
 			"routes": [
 				{ "pattern": "app.maywind.app", "custom_domain": true },
 				{ "pattern": "in.maywind.app", "custom_domain": true },
-				{ "pattern": "demo.maywind.app", "custom_domain": true }
-				// The status page's own address, status.maywind.app. Left commented: deploying it and adding the DNS name
-				// is the owner's decision. To switch it on, add a comma after the line above, uncomment this route, and
-				// add "STATUS_HOST": "status.maywind.app" to the vars below.
-				// { "pattern": "status.maywind.app", "custom_domain": true }
+				{ "pattern": "demo.maywind.app", "custom_domain": true },
+				// The status page's own address: /status/ and /status.json there are public (STATUS_HOST below).
+				{ "pattern": "status.maywind.app", "custom_domain": true }
 			],
 			"workers_dev": false,
 			"preview_urls": false,
@@ -110,11 +108,11 @@
 				{ "name": "SHARE_LIMITER", "namespace_id": "1003", "simple": { "limit": 300, "period": 60 } },
 				{ "name": "SOURCE_LIMITER", "namespace_id": "1004", "simple": { "limit": 250, "period": 10 } }
 			],
-			// "STATUS_HOST": "status.maywind.app" goes in these vars together with the status route above (see there).
 			"vars": {
 				"INGEST_URL": "https://in.maywind.app",
 				"DEMO_READ_ONLY": "true",
 				"DEMO_HOST": "demo.maywind.app",
+				"STATUS_HOST": "status.maywind.app",
 				"AI_MODEL": "@cf/google/gemma-4-26b-a4b-it"
 			},
 			// Bindings aren't inherited: Workers AI for the agent, as above.

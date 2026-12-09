@@ -57,5 +57,5 @@ every open one, and the resolved ones of the last 90 days.
 
 ## The hosted address
 
-The maywind.app deployment holds the route and variable for `status.maywind.app` commented out, until its owner decides to
-deploy it. If you host your own, ignore that.
+The maywind.app deployment's own page is public at [status.maywind.app/status/](https://status.maywind.app/status/), through
+`STATUS_HOST`. If you host your own, set your own hostname there, or leave it empty.
