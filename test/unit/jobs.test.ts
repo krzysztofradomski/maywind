@@ -146,25 +146,27 @@ function listening() {
 	return { heard, notify };
 }
 
-test("auto rollout acts on a winner once", async () => {
+test("auto rollout proposes a winner once and never publishes it", async () => {
+	// The verdict rests on assignments and events game clients send, which any holder of the public key can forge:
+	// a winner is put to a member, never rolled out unattended.
 	const id = await game([{ id: "pace", auto: "rollout" }], ...WINS);
 	const { heard, notify } = listening();
 	assert.equal(await reviewExperiments(env, id, Date.now(), notify), 1);
-	const config = await configOf(id);
-	assert.deepEqual([config.version, config.values], [2, { speed: 3 }], "fast's values join the base values");
-	assert.equal(await statusOf(id), "stopped");
+	assert.equal((await configOf(id)).version, 1, "nothing published");
+	assert.equal(await statusOf(id), "running", "left for a member to roll out");
+	assert.equal(heard.length, 1);
+	assert.match(heard[0].text, /Experiment “pace” \(pace\) has a winner, fast: .*Roll it out from the Experiments page/);
 	const [entry, ...more] = await auditOf(id);
 	assert.deepEqual(more, []);
 	assert.deepEqual(
 		[entry.actor, entry.actor_kind, entry.action, entry.target],
-		["system", "system", "experiment.rollout", "pace"],
+		["system", "system", "experiment.rollout_proposed", "pace"],
 	);
-	assert.deepEqual(JSON.parse(entry.detail ?? "{}"), { variant: "fast", percent: 100, version: 2, state: "winner" });
-	assert.deepEqual(heard, [], "a clear answer needs no one");
+	assert.deepEqual(JSON.parse(entry.detail ?? "{}"), { state: "winner", variant: "fast" });
 
-	// The next day's run finds it stopped and leaves it alone.
+	// Told once: the next day's run stays quiet while the answer is the same.
 	assert.equal(await reviewExperiments(env, id, Date.now(), notify), 0);
-	assert.equal((await configOf(id)).version, 2);
+	assert.equal(heard.length, 1);
 	assert.equal((await auditOf(id)).length, 1);
 });
 
@@ -243,22 +245,21 @@ test("one experiment failing leaves the others to run", async () => {
 	const id = await game(
 		[
 			{ id: "pace", auto: "rollout" },
-			{ id: "later", auto: "rollout", values: { later: true } },
+			{ id: "later", auto: "stop", values: { later: true } },
 		],
 		...WINS,
 	);
-	// pace's broken split only asks for a look, and the channel is down; later still rolls out.
+	// pace's broken split asks for a look, and the channel is down; later is still stopped.
 	await breakSplit(id, "pace");
 	const failing = async () => {
 		throw new Error("channel down");
 	};
 	assert.equal(await reviewExperiments(env, id, Date.now(), failing), 1);
 	assert.equal(await statusOf(id, "later"), "stopped");
-	assert.equal((await configOf(id)).values.later, true);
 	assert.equal(await statusOf(id, "pace"), "running");
 	assert.deepEqual(
 		(await auditOf(id)).map((e) => [e.action, e.target]),
-		[["experiment.rollout", "later"]],
+		[["experiment.stop", "later"]],
 		"a notice that failed isn't recorded, so the next run tries again",
 	);
 });
@@ -266,10 +267,10 @@ test("one experiment failing leaves the others to run", async () => {
 test(`${MAX_EXPERIMENTS} experiments stay within D1's 50 statements a run`, async () => {
 	const experiments = Array.from({ length: MAX_EXPERIMENTS }, (_, i) => ({
 		id: `exp${i}`,
-		auto: "rollout",
+		auto: "stop",
 		values: { [`k${i}`]: i },
 	}));
-	// The most a run does: every experiment read and judged, one rolled out and one of the other nine noticed.
+	// The most a run does: every experiment read and judged, one stopped and one of the other nine noticed.
 	const worst = await game(experiments, ...WINS);
 	for (const e of experiments.slice(1)) await breakSplit(worst, e.id);
 	const counted = countingStatements();
@@ -282,16 +283,16 @@ test(`${MAX_EXPERIMENTS} experiments stay within D1's 50 statements a run`, asyn
 	assert.deepEqual(noticed, [2, 1, 1, 1, 1, 1, 1, 1, 1]);
 	assert.equal(await reviewExperiments(env, worst, Date.now()), 0);
 
-	// Ten winners at once: one a run, the rest wait for the next.
+	// Ten clear answers at once: one a run, the rest wait for the next.
 	const id = await game(experiments, ...WINS);
-	const rolled: number[] = [];
-	for (let run = 0; run < MAX_EXPERIMENTS && rolled.reduce((a, n) => a + n, 0) < MAX_EXPERIMENTS; run++) {
+	const stopped: number[] = [];
+	for (let run = 0; run < MAX_EXPERIMENTS && stopped.reduce((a, n) => a + n, 0) < MAX_EXPERIMENTS; run++) {
 		const again = countingStatements();
-		rolled.push(await reviewExperiments(again.env, id, Date.now()));
+		stopped.push(await reviewExperiments(again.env, id, Date.now()));
 		assert.ok(again.count() <= 50, `${again.count()} statements`);
 	}
-	assert.deepEqual(rolled, Array(MAX_EXPERIMENTS).fill(1));
-	assert.equal((await configOf(id)).version, 1 + MAX_EXPERIMENTS);
+	assert.deepEqual(stopped, Array(MAX_EXPERIMENTS).fill(1));
+	for (const e of experiments) assert.equal(await statusOf(id, e.id), "stopped");
 });
 
 // A webhook channel, and an alert of kind experiment on `game` that sends to it (and to `more`).
@@ -350,20 +351,6 @@ test("the review's notice goes to the channels of the game's experiment alerts",
 	assert.deepEqual(calls, []);
 });
 
-test("an automatic rollout keeps an audience-limited test's winner to that audience", async () => {
-	const ios = { match: "all", conditions: [{ attr: "platform", op: "is", values: ["ios"] }] };
-	const id = await game([{ id: "pace", auto: "rollout", audience: ios }], ...WINS);
-	assert.equal(await reviewExperiments(env, id, Date.now()), 1);
-	const config = (
-		await api<{ version: number; values: Record<string, unknown>; rules: unknown[] }>(`/games/${id}/config`)
-	).body;
-	assert.deepEqual(config.values, { speed: 1 }, "the base values stay");
-	assert.deepEqual(config.rules, [
-		{ id: "exp:pace", name: "pace: fast", audience: ios, rollout: 100, values: { speed: 3 } },
-	]);
-	assert.equal(await statusOf(id), "stopped");
-});
-
 // The bindings with a KV that counts its writes and fails them while `down` is set.
 function flakyKv() {
 	const state = { down: true, puts: 0 };
@@ -388,13 +375,13 @@ const liveOf = async (game: string) =>
 	};
 
 test("a live config a failed KV write left behind is republished by the next run", async () => {
-	const id = await game([{ id: "pace", auto: "rollout" }], ...WINS);
+	const id = await game([{ id: "pace", auto: "stop" }], ...WINS);
 	const kv = flakyKv();
 	await reviewExperiments(kv.env, id, Date.now());
-	assert.deepEqual([(await configOf(id)).version, await statusOf(id)], [2, "stopped"], "D1 has the rollout");
+	assert.equal(await statusOf(id), "stopped", "D1 has the stop");
 	assert.deepEqual(
 		(await auditOf(id)).map((e) => e.action),
-		["experiment.rollout"],
+		["experiment.stop"],
 		"and so does the audit log",
 	);
 	const stale = await liveOf(id);
@@ -406,7 +393,7 @@ test("a live config a failed KV write left behind is republished by the next run
 	assert.equal(await reviewExperiments(kv.env, id, Date.now()), 0);
 	assert.equal(kv.state.puts, 1);
 	const healed = await liveOf(id);
-	assert.deepEqual([healed.v, healed.experiments], [2, []]);
+	assert.deepEqual([healed.v, healed.experiments], [1, []]);
 	await reviewExperiments(kv.env, id, Date.now());
 	assert.equal(kv.state.puts, 1, "a live config in step with D1 isn't written again");
 });
@@ -776,11 +763,11 @@ test("the experiment review of the worst game stays within its budget", async (t
 	});
 	const experiments = Array.from({ length: MAX_EXPERIMENTS }, (_, i) => ({
 		id: `exp${i}`,
-		auto: "rollout",
+		auto: "stop",
 		values: { [`k${i}`]: i },
 	}));
-	// Every experiment read and judged, one rolled out and one noticed, to three channels, one of them email (which
-	// reads the From address). The live config is behind, but the rollout writes it, so it isn't written twice.
+	// Every experiment read and judged, one stopped and one noticed, to three channels, one of them email (which
+	// reads the From address). The live config is behind, but the stop writes it, so it isn't written twice.
 	const worst = await game(experiments, ...WINS);
 	for (const e of experiments.slice(1)) await breakSplit(worst, e.id);
 	await env.KEYS.delete(liveConfigKey(worst));

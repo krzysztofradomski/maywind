@@ -282,18 +282,11 @@ export async function saveExperiment(
 type Published = { values: Values; rules: ConfigRule[] };
 
 // The config with `variant` rolled out to `percent` of installs, or null when it already is. At 100% its values join
-// the base values (and an earlier partial rollout's rule goes); below, or at 100% when `asRule` says so, a rule
-// exp:<id> carries them, for the test's audience (everyone when it had none) up to the percentage.
-function rolledOut(
-	current: Published,
-	e: Experiment,
-	variant: Variant,
-	percent: number,
-	asRule: boolean,
-): Published | null {
+// the base values (and an earlier partial rollout's rule goes); below, a rule exp:<id> carries them, for the test's audience (everyone when it had none) up to the percentage.
+function rolledOut(current: Published, e: Experiment, variant: Variant, percent: number): Published | null {
 	const id = `exp:${e.id}`;
 	const others = current.rules.filter((r) => r.id !== id);
-	if (percent === 100 && !asRule) {
+	if (percent === 100) {
 		const values = { ...current.values, ...variant.values };
 		const same = JSON.stringify(values) === JSON.stringify(current.values) && others.length === current.rules.length;
 		return same ? null : { values, rules: others };
@@ -342,17 +335,14 @@ export async function rolloutVariant(
 }
 
 /** A rollout in D1 alone: the new config version, guarded by expectedVersion, and the experiment's stop go in one
- *  batch, so neither lands without the other. The caller writes the live config (publishLive). `asRule` keeps a 100%
- *  rollout to the test's audience as the rule exp:<id> rather than the base values (the daily review's rollout of a
- *  test that had an audience). */
-export async function commitRollout(
+ *  batch, so neither lands without the other. The caller writes the live config (publishLive). */
+async function commitRollout(
 	db: D1Database,
 	projectId: string,
 	experimentId: string,
 	variant: unknown,
 	percent: unknown,
 	expectedVersion: unknown,
-	asRule = false,
 ): Promise<{ config: number; experiment: Experiment }> {
 	const experiment = (await listExperiments(db, projectId)).find((e) => e.id === experimentId);
 	if (!experiment)
@@ -366,7 +356,7 @@ export async function commitRollout(
 	if (typeof expectedVersion !== "number")
 		throw new ConfigError("expected_version is the config version you read, so a rollout never overwrites a change.");
 	const current = await getConfig(db, projectId);
-	const next = rolledOut(current, experiment, chosen, percent, asRule);
+	const next = rolledOut(current, experiment, chosen, percent);
 	const now = Date.now();
 	const stop = db
 		.prepare(

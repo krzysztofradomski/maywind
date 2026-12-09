@@ -13,16 +13,19 @@ job, and it runs once a day from 04:00 UTC, visiting one game per run.
 
 It acts on what the experiment's plan says in `auto`:
 
-| `auto`    | When the answer is clear                                                                                                                                      |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `off`     | Nothing. The verdict is shown and you decide. This is the default.                                                                                            |
-| `stop`    | Stops a loser, or a test with no difference.                                                                                                                  |
-| `rollout` | Does what `stop` does, and rolls out a winner to everyone. When the test had an audience, it rolls out to that audience only, as the rule `exp:<id>` at 100%. |
+| `auto`    | When the answer is clear                                                                                                                    |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `off`     | Nothing. The verdict is shown and you decide. This is the default.                                                                          |
+| `stop`    | Stops a loser, or a test with no difference.                                                                                                |
+| `rollout` | Stops a loser, or a test with no difference. A winner is left running, and you are told it is ready: roll it out from the Experiments page. |
 
 ## What it never does
 
+It never changes the config's values or rules. A verdict rests on what game clients send, and anyone with the game's public key can send
+that, so a winner always waits for a person to roll it out.
+
 A **guardrail** hurt or a **broken split** is never acted on. It is noted in the audit log for a person to look at, and an
-`experiment` [alert](/docs/notifications/alerts/) tells its channels.
+`experiment` [alert](/docs/notifications/alerts/) tells its channels. So is a winner waiting to be rolled out.
 
 ## It also keeps the live config right
 
@@ -39,7 +42,7 @@ write fails after a rollout or a stop.
 
 - Start with `off` and read verdicts yourself until you trust the plan.
 - Use `stop` to end tests that have clearly failed, so they do not run forever.
-- Use `rollout` only for changes you would be happy to ship to everyone without looking.
+- Use `rollout` to be told when a winner is ready, and to end the tests that failed.
 
 ## Limits
 
