@@ -235,7 +235,12 @@ export async function authenticate(req: Request, env: Env): Promise<Principal | 
 		return { kind: "user", id: user.id, name: user.name, role: user.role, games: scope, write: true };
 	}
 	const issued = cookie.split(".")[0];
-	return fresh(issued) && (await same(cookie, await sessionValue(token, issued))) ? admin : null;
+	if (!fresh(issued) || !(await same(cookie, await sessionValue(token, issued)))) return null;
+	// Signing out of an admin-token session ends every one issued until then (api.ts logout).
+	const out = await env.DB.prepare("SELECT value FROM settings WHERE key = 'admin:signed-out'").first<{
+		value: string;
+	}>();
+	return out && Number(issued) <= Number(out.value) ? null : admin;
 }
 
 // --- share links

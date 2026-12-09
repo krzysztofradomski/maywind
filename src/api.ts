@@ -1,7 +1,17 @@
 // Admin JSON API handlers and sign-in, used by the admin app.
 
 import { isPlatform, isRuntime, NAME, PLATFORMS, RUNTIMES } from "../sdk/wire.ts";
-import { COOKIE, digest, same, seesGame, sessionResponse, sessionValue, sharedBy, signIn } from "./auth.ts";
+import {
+	authenticate,
+	COOKIE,
+	digest,
+	same,
+	seesGame,
+	sessionResponse,
+	sessionValue,
+	sharedBy,
+	signIn,
+} from "./auth.ts";
 import { type Dim, METRIC } from "./catalogue.ts";
 import {
 	ConfigError,
@@ -297,7 +307,18 @@ export async function login(c: PublicCtx): Promise<Response> {
 	return sessionResponse(url, cookie);
 }
 
-export async function logout(): Promise<Response> {
+/** Ends the session on the server too, so a copied cookie stops working: a member's sign-out bumps users.gen, which
+ *  ends their sessions on every device; the admin token's sign-out ends every admin-token session issued before it. */
+export async function logout(c: PublicCtx): Promise<Response> {
+	const p = await authenticate(c.req, c.env);
+	if (p?.kind === "user" && p.id !== null)
+		await c.env.DB.prepare("UPDATE users SET gen = gen + 1 WHERE id = ?").bind(p.id).run();
+	else if (p?.kind === "admin_token" && !c.req.headers.get("authorization"))
+		await c.env.DB.prepare(
+			"INSERT INTO settings (key, value) VALUES ('admin:signed-out', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+		)
+			.bind(String(Date.now()))
+			.run();
 	return json({ ok: true }, { headers: { "set-cookie": `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0` } });
 }
 

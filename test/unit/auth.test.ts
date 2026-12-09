@@ -20,7 +20,7 @@ import {
 	userSession,
 } from "../../src/auth.ts";
 import { can as pureCan, seesGame as pureSeesGame } from "../../src/roles.ts";
-import { api, env, oneRow, useWorker } from "../worker.ts";
+import { api, env, oneRow, send, useWorker } from "../worker.ts";
 
 const p = (role: Role, games: "*" | string[] = "*", write = true): Principal => ({
 	kind: "user",
@@ -238,8 +238,14 @@ test("an unmatched mw_ Bearer can be the admin token but never falls back to a c
 });
 
 test("admin credentials retain their principal and invalid headers never fall back to cookies", async () => {
-	// Admin authentication must never need a database or any other binding.
-	const env = { ADMIN_TOKEN: "s3cret" } as Env;
+	// The admin token in a header needs no database, so it still works with D1 down; only its session cookie reads the
+	// time of the last sign-out (none here). This lookup only needs prepare/first.
+	const env = {
+		ADMIN_TOKEN: "s3cret",
+		DB: { prepare: () => ({ first: async () => null }) },
+	} as unknown as Env;
+	for (const req of [request("Bearer s3cret"), request(`Basic ${btoa("user:s3cret")}`)])
+		assert.deepEqual(await authenticate(req, { ADMIN_TOKEN: "s3cret" } as Env), owner);
 	const cookie = await sessionValue(env.ADMIN_TOKEN);
 	for (const req of [request("Bearer s3cret"), request(`Basic ${btoa("user:s3cret")}`), request(undefined, cookie)])
 		assert.deepEqual(await authenticate(req, env), owner);
@@ -292,6 +298,37 @@ describe("authentication", () => {
 		assert.equal((await authenticate(request(undefined, cookie), env))?.role, "viewer");
 		await env.DB.prepare("DELETE FROM users WHERE id = 'session-user'").run();
 		assert.equal(await authenticate(request(undefined, cookie), env), null);
+	});
+
+	test("signing out ends the session on the server, not only in the browser", async (t) => {
+		const logout = (cookie: string) =>
+			send("/api/logout", { method: "POST", headers: { cookie: `mw_session=${cookie}` } });
+		// A member's sign-out ends their sessions everywhere: a copied cookie stops working too.
+		await env.DB.prepare(
+			"INSERT INTO users (id, email, name, role, games, created_at) VALUES ('leaving-user', 'leaving@example.test', 'Leaving', 'viewer', '*', 0)",
+		).run();
+		t.after(() => env.DB.prepare("DELETE FROM users WHERE id = 'leaving-user'").run());
+		const member = await userSession(env, "leaving-user", 0);
+		const other = await userSession(env, "leaving-user", 0, String(Date.now() - 1000));
+		assert.equal((await authenticate(request(undefined, member), env))?.id, "leaving-user");
+		assert.equal((await logout(member)).status, 200);
+		assert.equal(await authenticate(request(undefined, member), env), null);
+		assert.equal(await authenticate(request(undefined, other), env), null);
+
+		// The admin token's sessions end at sign-out; one signed in after works, and the token itself still does.
+		t.after(() => env.DB.prepare("DELETE FROM settings WHERE key = 'admin:signed-out'").run());
+		const admin = await sessionValue(env.ADMIN_TOKEN, String(Date.now() - 1000));
+		assert.equal((await authenticate(request(undefined, admin), env))?.kind, "admin_token");
+		assert.equal((await logout(admin)).status, 200);
+		assert.equal(await authenticate(request(undefined, admin), env), null);
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		const after = await sessionValue(env.ADMIN_TOKEN);
+		assert.equal((await authenticate(request(undefined, after), env))?.kind, "admin_token");
+		assert.equal((await authenticate(request(`Bearer ${env.ADMIN_TOKEN}`), env))?.kind, "admin_token");
+
+		// Signing out with no session, or a forged one, ends nothing.
+		assert.equal((await logout("forged")).status, 200);
+		assert.equal((await send("/api/logout", { method: "POST" })).status, 200);
 	});
 
 	test("API tokens use the whole token hash, reject expired or revoked tokens, and update usage once a day", async () => {
