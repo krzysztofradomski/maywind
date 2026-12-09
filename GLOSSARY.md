@@ -205,6 +205,10 @@ _Avoid_: suggestion, draft, pending change
 
 ### Who uses the admin
 
+**Principal**:
+Whoever a request acts as, once its credential is checked: a member, an API token, a share link or the admin token, each reduced to a role, game access and whether it may write. Every permission check reads the principal, never the credential (`Principal` in `src/roles.ts`).
+_Avoid_: user, actor (the audit log's word for who did a change), caller, identity
+
 **Member**:
 A person who uses the admin, with a name, email, password, role and access to all games or selected games.
 _Avoid_: user, player, install, seat
