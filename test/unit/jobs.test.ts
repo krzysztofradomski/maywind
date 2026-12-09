@@ -26,6 +26,7 @@ import {
 	getSetting,
 	JOBS,
 	type Job,
+	exportJob as makeExportJob,
 	PER_JOB,
 	perGame,
 	putSetting,
@@ -649,7 +650,7 @@ test("the registry: the status heartbeat, the alert jobs, the segment membership
 			["experiment-review", 1440, 4, 19, 3],
 			["reports", 5, undefined, 23, 6],
 			["prune", 1440, 3, 20, 0],
-			["export", 1440, 2, 19, 10],
+			["export", 1440, 2, 23, 10],
 			["fx", 1440, 16.5, 2, 1],
 		],
 	);
@@ -862,7 +863,7 @@ test("POST /api/jobs/run needs manage_team", async () => {
 			["experiment-review", 1440, 4, 19, 3],
 			["reports", 5, null, 23, 6],
 			["prune", 1440, 3, 20, 0],
-			["export", 1440, 2, 19, 10],
+			["export", 1440, 2, 23, 10],
 			["fx", 1440, 16.5, 2, 1],
 		],
 	);
@@ -1287,7 +1288,11 @@ test("an export run stays within its budget and fetches, and the job walks only 
 		keys.every((k) => k.startsWith(`maywind/${game}/events/2031/01/10-`)),
 		keys.join(),
 	);
-	assert.equal(exportJob().budget, WORK_BUDGET + 3, "and the job's read of the settings, the walker's two");
+	assert.equal(
+		exportJob().budget,
+		WORK_BUDGET + 7,
+		"and the settings read, the queue, the walk's two lookups, the again read, the restart and the cursor",
+	);
 	assert.equal(exportJob().fetches, RUN_PAGES, "a part takes a page at least: at most one upload a page");
 	assert.equal(await exportGame(env, settings, "A", at), "not selected");
 });
@@ -1392,4 +1397,62 @@ test("a missing bucket leaves the day to be tried again, and a day more than 7 d
 	assert.deepEqual([last?.game, last?.day], [game, "2031-06-09"]);
 	assert.match(last?.error ?? "", /Gave up on 2031-06-01 after 7 days/);
 	assert.match(last?.fix ?? "", /Data page/);
+});
+
+test("a game with a backlog doesn't hold up the games after it: each game with work takes a turn", async (t) => {
+	// The game first in id order has more than a run's worth; before, every run went back to it until it was done, so
+	// a game after it could go a whole day unexported (and, having no cursor, never get that day).
+	const [behind, waiting] = [await newGame("Export behind"), await newGame("Export waiting")].sort();
+	const day = "2031-07-01";
+	await append(
+		env.DB,
+		behind,
+		Array.from({ length: 25 }, (_, i) => dayEvent(`b${i}`, day, i)),
+	);
+	await append(env.DB, waiting, [dayEvent("w1", day, 0)]);
+	await exportOn(t, { ...R2_ON, games: [behind, waiting] });
+	const keys = keptBucket(t);
+	const at = Date.parse("2031-07-02T02:00Z");
+	// Other tests' games left days queued (saving the settings would have cleared them): only these two have work.
+	await env.DB.prepare("DELETE FROM settings WHERE key GLOB 'export:*:*' OR key = 'export:queued'").run();
+	await walkTo(behind, at);
+	await withJobs([makeExportJob({ page: 1, part: 1 })], async () => {
+		await runDue(env, at, "export");
+		// Yesterday is queued for every selected game, so one the walk hasn't reached keeps its day.
+		assert.equal(await getSetting(env.DB, `export:${waiting}:${day}`), "null");
+		await runDue(env, at + 5 * MINUTE, "export");
+		assert.ok(keys.includes(`${waiting}/events/2031/07/01-0001.ndjson.gz`), "the waiting game had its turn");
+		assert.ok(await getSetting(env.DB, `export:${behind}:${day}`), "while the game behind isn't done");
+		// The game behind finishes in its next turns; no file is written twice (keptBucket checks), and then the job
+		// is done for the day.
+		for (let run = 2; run < 9; run++) await runDue(env, at + run * 5 * MINUTE, "export");
+		assert.equal(await getSetting(env.DB, `export:${behind}:${day}`), null);
+		assert.equal(keys.filter((k) => k.startsWith(`${behind}/events/`)).length, 25);
+		assert.deepEqual(
+			(await runDue(env, at + 9 * 5 * MINUTE, "export")).map((r) => r.outcome),
+			[`every game done for 2031-07-02`],
+		);
+		assert.ok(!(await runDue(env, at + 10 * 5 * MINUTE)).some((r) => r.name === "export"), "and then it isn't due");
+	});
+});
+
+test("an erased or reset game, and one taken out of the export, leave no export cursor", async () => {
+	const games = [await newGame("Export erased"), await newGame("Export kept"), await newGame("Export dropped")];
+	const [erased, kept, dropped] = games;
+	for (const g of games) await putSetting(env.DB, `export:${g}:2031-08-01`, "null");
+	const cursors = async () =>
+		(
+			await env.DB.prepare("SELECT key FROM settings WHERE key LIKE 'export:%:2031-08-01'").all<{ key: string }>()
+		).results
+			.map((r) => r.key)
+			.sort();
+	assert.equal((await api(`/games/${erased}`, { method: "DELETE", body: { confirm: "Export erased" } })).status, 200);
+	const EXPORTS = { put: async () => null, delete: async () => {} };
+	Object.assign(env, { EXPORTS });
+	const saved = await api("/settings/export", { method: "PUT", body: { target: "r2", games: [kept] } });
+	Reflect.deleteProperty(env, "EXPORTS");
+	await putSetting(env.DB, EXPORT_SETTING, null);
+	assert.equal(saved.status, 200, JSON.stringify(saved.body));
+	assert.deepEqual(await cursors(), [`export:${kept}:2031-08-01`], `${dropped} and ${erased} are gone`);
+	await env.DB.prepare("DELETE FROM settings WHERE key LIKE 'export:%:2031-08-01'").run();
 });

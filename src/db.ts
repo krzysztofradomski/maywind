@@ -214,6 +214,28 @@ export async function gamesAfter(
 	};
 }
 
+/** The next two game ids in id order after the one cursor `key` names for `period`, among the games that still have
+ *  an export cursor (export:<id>:<day>) up to `yesterday`: one query, so a game whose days are done costs no run. */
+export async function exportGamesAfter(
+	db: D1Database,
+	key: string,
+	period: string,
+	yesterday: string,
+): Promise<string[]> {
+	const { results } = await db
+		.prepare(
+			`SELECT id FROM projects
+			WHERE id > COALESCE((SELECT substr(value, length(?2) + 2) FROM settings
+				WHERE key = ?1 AND substr(value, 1, length(?2) + 1) = ?2 || ':'), '')
+				AND EXISTS (SELECT 1 FROM settings
+					WHERE key > 'export:' || projects.id || ':' AND key <= 'export:' || projects.id || ':' || ?3)
+			ORDER BY id LIMIT 2`,
+		)
+		.bind(key, period, yesterday)
+		.all<{ id: string }>();
+	return results.map((r) => r.id);
+}
+
 export const getProject = (db: D1Database, id: string) =>
 	db.prepare(`SELECT ${PROJECT_COLUMNS} FROM projects WHERE id = ?`).bind(id).first<Project>();
 
@@ -321,6 +343,8 @@ export async function eraseProject(db: D1Database, keys: KVNamespace, id: string
 			db.prepare(`DELETE FROM ${t} WHERE project_id = ?`).bind(id),
 		),
 		...(reset ? [] : [db.prepare("DELETE FROM projects WHERE id = ?").bind(id)]),
+		// Its export cursors (export:<id>:<day>) go too, so the export walk doesn't visit it for what is gone.
+		db.prepare("DELETE FROM settings WHERE key > 'export:' || ?1 || ':' AND key < 'export:' || ?1 || ';'").bind(id),
 	]);
 	if (row?.public_key && !reset) await keys.delete(row.public_key);
 	await keys.delete(liveConfigKey(id));

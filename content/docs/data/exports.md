@@ -71,7 +71,8 @@ so together they are the install log. The fields, and recipes for BigQuery, Duck
 4. Press **Test**. It writes `<prefix>/.maywind-test` and deletes it, and says what to fix when it cannot.
 
 Settings → Data shows the last run: the day, the files written, and the error with what to do about it. A day may take several
-runs. Each run writes at most 10 files, and the job comes back to the same game until the day is done.
+runs. Each run writes at most 10 files for one game; a game that isn't done gets another turn after the other games, so one
+big game never holds up the rest.
 
 ## Limits
 

@@ -13,16 +13,17 @@
 // A job never runs twice at once: job_runs.running_since is a lease, taken in one statement, that expires after
 // 10 minutes. A failed run is recorded with its error and tried again in the job's next period.
 
-import { gamesAfter } from "./db.ts";
+import { exportGamesAfter, gamesAfter } from "./db.ts";
 import { runAlerts } from "./jobs/alerts.ts";
 import { reviewExperiments } from "./jobs/experiments.ts";
 import {
 	EXPORT_AT,
-	EXPORT_OFF,
-	type ExportSettings,
+	exportDayOf,
 	exportGame,
+	queueDay,
 	RUN_PAGES,
 	readExport,
+	type Sizes,
 	WORK_BUDGET,
 } from "./jobs/export.ts";
 import { FX_AT, FX_BUDGET, runFx } from "./jobs/fx.ts";
@@ -178,20 +179,52 @@ export const JOBS: Job[] = [
 	{ name: "fx", every: 24 * 60, at: FX_AT, budget: FX_BUDGET, fetches: 1, run: (env) => runFx(env) },
 ];
 
-/** The daily export (src/jobs/export.ts): one read of its settings, then, unless it is off, the walk over the games,
- *  one game's files a run (WORK_BUDGET, RUN_PAGES uploads at most) until each selected game's day is written. */
-function exportJob(): Job {
-	const walk = (s: ExportSettings) =>
-		perGame("export", EXPORT_AT, WORK_BUDGET, (env, game, now) => exportGame(env, s, game, now));
-	return {
-		...walk(EXPORT_OFF),
-		budget: 1 + WORK_BUDGET + GAME_STEP,
+/** The daily export (src/jobs/export.ts): one read of its settings, then, unless it is off, yesterday queued for every
+ *  selected game (once a day), and a walk over the games that still have an export cursor, one game's files a run
+ *  (WORK_BUDGET, RUN_PAGES uploads at most). A game that isn't done keeps its cursor and gets another turn after the
+ *  others: the walk starts a new pass while the period's `again` flag is set, so one game's backlog never holds up
+ *  the games after it, and a game whose run throws is tried once a pass, not on every tick. */
+export function exportJob(sizes: Sizes = {}): Job {
+	const job: Job = {
+		name: "export",
+		every: 24 * 60,
+		at: EXPORT_AT,
+		// The settings read, the queue's batch, two lookups, the again read, the restart's delete, the cursor's write,
+		// and one game's work, whose last query is the again write or read.
+		budget: 1 + 1 + 5 + WORK_BUDGET,
 		fetches: RUN_PAGES,
 		async run(env, now) {
 			const s = await readExport(env.DB);
-			return s.target === "off" ? "export is off" : walk(s).run(env, now);
+			if (s.target === "off") return "export is off";
+			const yesterday = exportDayOf(now);
+			await queueDay(env.DB, s, yesterday);
+			const day = new Date(periodStart(job, now)).toISOString().slice(0, 10);
+			const key = "cursor:export";
+			const again = `${key}:again`;
+			let games = await exportGamesAfter(env.DB, key, day, yesterday);
+			if (!games[0]) {
+				// The end of a pass: another starts only while a game in it was left unfinished.
+				if ((await getSetting(env.DB, again)) !== day) return `every game done for ${day}`;
+				await env.DB.prepare("DELETE FROM settings WHERE key IN (?1, ?2)").bind(key, again).run();
+				games = await exportGamesAfter(env.DB, key, day, yesterday);
+				if (!games[0]) return `every game done for ${day}`;
+			}
+			const [game, next] = games;
+			// Moved first, so a game that keeps failing (or a run that dies) can't hold the walk up.
+			await putSetting(env.DB, key, `${day}:${game}`);
+			const more = async () => next !== undefined || (await getSetting(env.DB, again)) === day;
+			try {
+				const done = await exportGame(env, s, game, now, sizes);
+				if (typeof done === "string") return { outcome: `${game}: ${done}`, more: await more() };
+				await putSetting(env.DB, again, day);
+				return { outcome: `${game}: ${done.outcome}`, more: true };
+			} catch (error) {
+				const outcome = `${game}: ${String(error)}`;
+				return { outcome, more: await more(), error: outcome };
+			}
 		},
 	};
+	return job;
 }
 
 /** A tick's order: the pinned jobs, then from the unpinned job its 5-minute period points at, the rest in registry

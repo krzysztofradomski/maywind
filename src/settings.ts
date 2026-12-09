@@ -372,6 +372,13 @@ export async function putExportSettings(c: RouteCtx) {
 	if (s3 && !(env.EXPORT_S3_KEY_ID && env.EXPORT_S3_SECRET))
 		throw new HttpError(400, `The bucket's key isn't set.\n${SECRETS_FIX}`);
 	await putSetting(c.env.DB, EXPORT_SETTING, JSON.stringify(settings));
+	// A game taken out of the export loses its queued days (export:<id>:<day>); one added starts with the next day.
+	if (settings.games !== "*")
+		await c.env.DB.prepare(
+			"DELETE FROM settings WHERE key GLOB 'export:*:*' AND substr(key, 8, instr(substr(key, 8), ':') - 1) NOT IN (SELECT value FROM json_each(?))",
+		)
+			.bind(JSON.stringify(settings.games))
+			.run();
 	return json(await exportView(c, settings));
 }
 

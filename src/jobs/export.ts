@@ -64,7 +64,7 @@ export type ExportRun = {
 /** The settings keys: the settings themselves, and the last run's record. A day's cursor is export:<game>:<day>. */
 export const EXPORT_SETTING = "export";
 export const EXPORT_LAST = "export:last";
-export const EXPORT_OFF: ExportSettings = {
+const EXPORT_OFF: ExportSettings = {
 	target: "off",
 	endpoint: null,
 	bucket: null,
@@ -267,8 +267,30 @@ export function exportFix(error: unknown): string | null {
 }
 
 /** The day a run at `now` exports: the day before the one its 02:00 UTC period started on. */
-const exportDayOf = (now: number) =>
+export const exportDayOf = (now: number) =>
 	new Date(Math.floor((now - EXPORT_AT * HOUR) / DAY) * DAY - DAY).toISOString().slice(0, 10);
+
+/** Once per export day (export:queued names it), queues `yesterday` for every selected game as a cursor of "null", so
+ *  a game the walk doesn't reach that day keeps its day, and a game's remaining work is exactly its cursors. One batch,
+ *  whichever run it is. */
+export async function queueDay(db: D1Database, s: ExportSettings, yesterday: string): Promise<void> {
+	await db.batch([
+		db
+			.prepare(
+				`INSERT INTO settings (key, value)
+				SELECT 'export:' || id || ':' || ?1, 'null' FROM projects
+				WHERE (?2 = '"*"' OR id IN (SELECT value FROM json_each(?2)))
+					AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'export:queued' AND value = ?1)
+				ON CONFLICT (key) DO NOTHING`,
+			)
+			.bind(yesterday, JSON.stringify(s.games)),
+		db
+			.prepare(
+				"INSERT INTO settings (key, value) VALUES ('export:queued', ?1) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+			)
+			.bind(yesterday),
+	]);
+}
 
 // The last-run record, in one statement. The files add up over every game's runs for the same day. An error names its
 // game, and stays while other games' runs of that day go well: only that game's next good run (or a new day) clears it.
