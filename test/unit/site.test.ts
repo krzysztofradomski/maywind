@@ -310,6 +310,14 @@ test("the navigation lists only pages that exist, and the status link lands on t
 	assert.match(out, /href="\/docs\/"/);
 });
 
+test("the header's Live demo opens in a new tab, and other header links don't", () => {
+	const header = html.match(/<header class="site-header"[\s\S]*?<\/header>/)?.[0] ?? "";
+	const demo = header.match(/<a [^>]*>Live demo<\/a>/)?.[0] ?? "";
+	assert.match(demo, /target="_blank"/);
+	assert.match(demo, /rel="noopener"/);
+	assert.equal(header.match(/target="_blank"/g)?.length, 1, "only the demo");
+});
+
 test("legal pages say Draft until a lawyer has reviewed them", () => {
 	const terms = fake("The terms.", { path: "/legal/terms/", section: "Legal", title: "Terms" });
 	assert.match(render(terms, layout, nav, { ...facts, legal_reviewed: false }), /class="draft"[^>]*>[\s\S]*?Draft/);

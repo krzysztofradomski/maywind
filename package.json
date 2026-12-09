@@ -80,6 +80,12 @@
 			"EXPORT_S3_SECRET": {
 				"description": "Optional. The secret of that access key. Kept as a Worker secret: never stored in the database or shown."
 			},
+			"ACCESS_TEAM_DOMAIN": {
+				"description": "Leave empty to sign in with email and password. For sign-in through Cloudflare Access instead: your team domain, for example yourteam.cloudflareaccess.com, set together with ACCESS_AUD (see the docs' Cloudflare Access page)."
+			},
+			"ACCESS_AUD": {
+				"description": "Leave empty to sign in with email and password. For Cloudflare Access: the Application Audience (AUD) tag of the Access application in front of the admin's address."
+			},
 			"AI": {
 				"description": "Workers AI, for the admin's agent: a chat that answers questions about your games from their numbers and proposes config changes you apply. It uses this account's Workers AI neurons (a free daily allowance, then paid)."
 			},

@@ -147,8 +147,8 @@ export function readPage(file: string, root = CONTENT): Page {
 
 // --- Navigation
 
-type Link = { label: string; href: string };
-type Menu = { label: string; href?: string; items?: Link[] };
+type Link = { label: string; href: string; newTab?: boolean };
+type Menu = { label: string; href?: string; items?: Link[]; newTab?: boolean };
 export type Nav = { header: Menu[]; footer: { label: string; links: Link[] }[]; pages: Page[] };
 
 /** The public demo's address, set once in the hosted environment of wrangler.jsonc. */
@@ -194,7 +194,7 @@ export function navigation(pages: Page[]): Nav {
 				{ label: "FAQ", href: "/faq/" },
 			],
 		},
-		{ label: "Live demo", href: demo() },
+		{ label: "Live demo", href: demo(), newTab: true },
 	]
 		.map((m) => ({ ...m, href: m.href && exists(m.href) ? m.href : undefined, items: m.items && keep(m.items) }))
 		.filter((m) => m.href || m.items?.length);
@@ -247,11 +247,11 @@ export function navigation(pages: Page[]): Nav {
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const link = (l: Link, current: string, cls = "") =>
-	`<a${cls ? ` class="${cls}"` : ""} href="${esc(l.href)}"${l.href === current ? ' aria-current="page"' : ""}>${esc(l.label)}</a>`;
+	`<a${cls ? ` class="${cls}"` : ""} href="${esc(l.href)}"${l.newTab ? ' target="_blank" rel="noopener"' : ""}${l.href === current ? ' aria-current="page"' : ""}>${esc(l.label)}</a>`;
 
 function headerNav(nav: Nav, current: string): string {
 	const items = nav.header.map((m) => {
-		if (!m.items?.length) return `<li>${link({ label: m.label, href: m.href ?? "/" }, current)}</li>`;
+		if (!m.items?.length) return `<li>${link({ label: m.label, href: m.href ?? "/", newTab: m.newTab }, current)}</li>`;
 		const top = m.href
 			? link({ label: m.label, href: m.href }, current)
 			: `<button type="button" aria-expanded="false">${esc(m.label)}</button>`;
