@@ -867,7 +867,7 @@ test("the run section offers Cloudflare, your own machines with celld, and hosti
 	);
 	const links = [...plans[1].querySelectorAll("a")].map((a) => a.getAttribute("href"));
 	assert.ok(links.includes("https://github.com/denoland/celld"), "names celld");
-	assert.ok(links.includes("https://github.com/krzysztofradomski/maywind/blob/main/doc/celld.md"), "links the how-to");
+	assert.ok(links.includes("/docs/self-hosting/celld/"), "links the site's celld docs");
 	assert.match(html, /\.plans \{[^}]*repeat\(3,/, "three columns on a wide screen");
 	await w.happyDOM.close();
 });
