@@ -722,7 +722,7 @@ The Setup page has a Health card for each game, closed until you open it. While 
 
 - **A checklist** of what has arrived and when it was last seen: events, sessions, progress, purchases, errors, and the SDK and version.
 - **Turned away, last 7 days.** Every batch Maywind refused, counted by reason, with the day of the latest one, a sentence on how to fix it and a cleaned sample of what was sent. Refusals that belong to no game, such as an unknown key, are not shown. A burst of "rate limited" is written at most once a minute.
-- **SDK versions.** Which SDKs and versions sent batches, how many and when last, and a note when a TypeScript SDK is older than the one this deployment serves.
+- **SDK versions.** Which SDKs and versions sent batches, how many and when last, and a note when one is older than the newest this deployment knows. Keep your Maywind up to date to hear of newer ones; games never ask.
 - **Event inspector.** The last events as they arrived: time, type, name, status, value, fields, detail, platform and version.
 
 The counts are kept per day and per reason. The public demo game is left as it was loaded.

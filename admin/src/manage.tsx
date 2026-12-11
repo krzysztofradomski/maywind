@@ -1673,14 +1673,15 @@ function HealthCard({ gameId }: { gameId: string }) {
 						{h.sdks.length === 0 && <p class="muted">No batch has said which SDK sent it yet.</p>}
 						{h.sdks.map((s) => {
 							const [name, version = ""] = s.sdk.split("/");
+							const latest = h.latest_sdks[name];
 							return (
 								<div key={s.sdk}>
 									<b>{s.sdk}</b>{" "}
 									<span class="muted">
 										{batches(s.n)}, last {dayLabel(s.last_day)}
 									</span>
-									{name === "ts" && older(version, h.latest_ts_sdk) && (
-										<span class="pill"> a newer version is available ({h.latest_ts_sdk})</span>
+									{latest && older(version, latest) && (
+										<span class="pill"> a newer version is available ({latest})</span>
 									)}
 								</div>
 							);

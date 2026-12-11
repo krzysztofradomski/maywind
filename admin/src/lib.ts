@@ -327,7 +327,8 @@ export type HealthReport = {
 	sdks: { sdk: string; n: number; last_day: string }[];
 	sdks_more: number;
 	last_event: Record<string, number>;
-	latest_ts_sdk: string;
+	/** The newest version of each SDK this deployment knows, by name: { ts: "1.0.0", ... }. */
+	latest_sdks: Record<string, string>;
 	events: {
 		type: string;
 		name: string | null;

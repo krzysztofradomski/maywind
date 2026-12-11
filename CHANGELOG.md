@@ -8,6 +8,8 @@ What changed in Maywind, newest first, a day at a time.
   keep reporting
 - Every SDK takes the game's earlier keys (`previousKeys`, `previous_keys`, `add_previous_key`), so players keep their
   install id, opt-out and unsent events when a build has a new key
+- The Setup page's Health card says when a game's Rust, Swift, Godot or C++ SDK is out of date, not just the web SDK.
+  In `GET /api/games/<game>/health`, `latest_sdks` replaces `latest_ts_sdk`
 - The Godot SDK drops every trailing slash of an endpoint, not just one, as the other SDKs do
 
 ## 9 December 2026

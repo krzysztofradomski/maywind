@@ -26,6 +26,16 @@ import {
 	withSegmentValues,
 } from "./segments.ts";
 
+/** The newest version of each SDK as of this Worker (kept here, not in sdk/wire.ts, which the web SDK carries), by its name in SDK_ID: what the admin's Setup page compares a
+ *  game's SDKs with. A test holds each to its package's own version. */
+export const SDK_VERSIONS: Record<string, string> = {
+	ts: TS_SDK_VERSION,
+	rust: "0.3.0",
+	swift: "1.0.0",
+	godot: "0.1.0",
+	cpp: "0.3.0",
+};
+
 export type Filters = {
 	from: string;
 	to: string;
@@ -2030,7 +2040,7 @@ export async function health(db: D1Database, id: string) {
 		// How many more ids there were than the report lists.
 		sdks_more: Math.max(0, Number(sdkTotal?.n ?? 0) - SDK_ROWS),
 		last_event: Object.fromEntries(Object.entries(last ?? {}).filter((e): e is [string, number] => e[1] !== null)),
-		latest_ts_sdk: TS_SDK_VERSION,
+		latest_sdks: SDK_VERSIONS,
 		events,
 	};
 }

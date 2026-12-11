@@ -35,6 +35,7 @@ import {
 	runMetric,
 	SCATTER_LIMIT,
 	type ScatterResult,
+	SDK_VERSIONS,
 	type SeriesResult,
 	type Summary,
 	type TableResult,
@@ -402,7 +403,7 @@ test("health lists the last events newest first, with fields, plus the week's co
 		body.sdks.map((s) => [s.sdk, s.n]),
 		[["ts/0.9.0", 2]],
 	);
-	assert.equal(body.latest_ts_sdk, "1.0.0");
+	assert.deepEqual(body.latest_sdks, SDK_VERSIONS);
 	assert.equal(body.last_event.error, at - 1000);
 	assert.equal(body.last_event.design, at - 2000);
 	assert.equal(body.last_event.business, undefined, "a type never seen has no time");

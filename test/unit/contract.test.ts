@@ -22,9 +22,21 @@ import {
 	SDK_ID,
 	variantFor,
 } from "../../sdk/wire.ts";
+import { SDK_VERSIONS } from "../../src/metrics.ts";
 
 test("sdk/contract.json is what scripts/contract.ts writes from sdk/wire.ts (run `pnpm run contract`)", () => {
 	assert.deepEqual(JSON.parse(readFileSync("sdk/contract.json", "utf8")), contract());
+});
+
+test("the newest version of each SDK, which the Setup page compares with, is the one in this repository", () => {
+	const found = (file: string, version: RegExp) => version.exec(readFileSync(file, "utf8"))?.[1];
+	assert.deepEqual(SDK_VERSIONS, {
+		ts: found("sdk/README.md", /SDK version: \*\*([^*]+)\*\*/),
+		rust: found("sdk/rust/Cargo.toml", /^version = "(.+)"$/m),
+		swift: found("sdk/swift/Sources/Maywind/Maywind.swift", /sdkVersion = "(.+)"/),
+		godot: found("sdk/godot/addons/maywind/plugin.cfg", /^version="(.+)"$/m),
+		cpp: found("sdk/cpp/Cargo.toml", /^version = "(.+)"$/m),
+	});
 });
 
 test("the contract's cases are the TS SDK's own answers", () => {

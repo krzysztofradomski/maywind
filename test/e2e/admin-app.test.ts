@@ -24,6 +24,7 @@ import { DEMO_PARTS } from "../../src/demo.ts";
 import type { Plan } from "../../src/explain.ts";
 import type { RawEvent } from "../../src/export.ts";
 import type { HistogramResult, Insight, SeriesResult, Summary } from "../../src/metrics.ts";
+import { SDK_VERSIONS } from "../../src/metrics.ts";
 import { EVENTS_RATE, MAX_AGE_MS, MAX_SKEW_MS, NAME_MAX, REFUSAL_REASONS } from "../../src/refusals.ts";
 import type { Audience, ConfigRule } from "../../src/resolve.ts";
 import { type Created, handle, localBindings, now, type Platform, type Served, today } from "../worker.ts";
@@ -2283,6 +2284,26 @@ test("Setup shows what arrived, a refusal with its reason, sample and fix, the S
 	assert.match(text(rows[0]), /error.*<img src=x onerror=alert\(1\)>.*<i>stack<\/i>/);
 	assert.equal($("img", $(".health")), null);
 	assert.equal($("i", $(".health table")), null);
+});
+
+test("the SDK list marks every SDK's outdated versions, and only those", async () => {
+	const { id } = await server<Created>("/api/games", { method: "POST", body: { name: "Health Versions" } });
+	const day = new Date().toISOString().slice(0, 10);
+	const ids = Object.entries(SDK_VERSIONS).flatMap(([sdk, version]) => [`${sdk}/0.0.9`, `${sdk}/${version}`]);
+	for (const sdk of [...ids, "rust/99.0.0"])
+		await env.DB.prepare("INSERT INTO ingest_health (project_id, day, reason, n) VALUES (?, ?, ?, 1)")
+			.bind(id, day, `sdk:${sdk}`)
+			.run();
+	await open(`#/g/${id}/setup`);
+	await until(() => /Set up Health Versions/.test(text($(".head"))), "the setup page");
+	await click("Show health");
+	const row = (sdk: string) => $$(".health b").find((b) => text(b) === sdk)?.parentElement;
+	await until(() => row("rust/99.0.0"), "the SDK list");
+	for (const [sdk, version] of Object.entries(SDK_VERSIONS)) {
+		assert.ok(text(row(`${sdk}/0.0.9`)).includes(`a newer version is available (${version})`), sdk);
+		assert.doesNotMatch(text(row(`${sdk}/${version}`)), /newer version/, `${sdk} is up to date`);
+	}
+	assert.doesNotMatch(text(row("rust/99.0.0")), /newer version/, "a game may be ahead of its Maywind");
 });
 
 test("every refusal reason the Worker counts has its own fix line, and an unknown one gets the general advice", async () => {
