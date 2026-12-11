@@ -45,6 +45,9 @@ Tauri builds.
 - **Storage.** The browser uses `localStorage`. The native SDKs write files to the app's data folder, and Godot uses
   `user://maywind/` (IndexedDB on the web).
 
+Every [SDK release]({{fact:repository}}/releases/latest) on GitHub lists each SDK's version and carries the files to download: `maywind.js`, the
+Godot addon as a zip and the C and C++ libraries.
+
 The SDK pages are generated from each SDK's own README, so they show the calls as they are today.
 
 ## Before you ship

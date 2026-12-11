@@ -20,7 +20,7 @@ Error text comes from the game, so it is cleaned before it is stored, by the SDK
 The TypeScript SDK in short; its full docs, and what every SDK shares, are in [sdk/README.md](sdk/README.md).
 
 ```ts
-import * as maywind from "./maywind.js"; // download it from your admin's Setup page
+import * as maywind from "./maywind.js"; // from the newest sdk-v* release on GitHub, or your admin's Setup page
 
 maywind.init({
 	key: "pk_...", // the game's key (public, it ships in the game)

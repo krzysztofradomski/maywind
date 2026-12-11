@@ -26,7 +26,7 @@ maywind::shutdown(); // before exit
 ```
 
 The C++ wrapper (`maywind.hpp`, C++17) sits over the Rust SDK and is linked as a static library. Prebuilt libraries for
-Windows, macOS, Linux, iOS and Android are attached to each `sdk-v*` release.
+Windows, macOS, Linux, iOS and Android are attached to each [`sdk-v*` release]({{fact:repository}}/releases/latest).
 
 ## What is the same, and what differs
 

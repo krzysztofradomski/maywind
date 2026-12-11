@@ -11,8 +11,8 @@ dependencies, about 6 KB compressed, and it is the reference the other SDKs foll
 
 ## Add it
 
-Download `maywind.js` (and `maywind.d.ts` for the types) from your admin's Setup page, or from `/sdk/maywind.js` on your
-deployment. Then start it once:
+Download [`maywind.js`]({{fact:repository}}/releases/latest/download/maywind.js) (and [`maywind.d.ts`]({{fact:repository}}/releases/latest/download/maywind.d.ts) for the
+types) from the newest [SDK release]({{fact:repository}}/releases/latest) on GitHub. Your admin's Setup page has the same file. Then start it once:
 
 ```ts
 import * as maywind from "./maywind.js";

@@ -7,7 +7,8 @@ static library, so it behaves exactly as that does; what all the SDKs share is i
 
 ## Install
 
-**Prebuilt.** Each `sdk-v*` release on GitHub has an archive per platform (`include/`, `lib/`, `CMakeLists.txt`):
+**Prebuilt.** Each `sdk-v*` [release on GitHub](https://github.com/krzysztofradomski/maywind/releases/latest) has an archive per platform, `maywind-cpp-<platform>.tar.gz`
+(`include/`, `lib/`, `CMakeLists.txt`):
 Linux x86_64 and arm64, Windows x86_64 and arm64 (MSVC), macOS universal, an iOS XCFramework, and Android
 (`arm64-v8a`, `armeabi-v7a`, `x86_64`). With CMake:
 

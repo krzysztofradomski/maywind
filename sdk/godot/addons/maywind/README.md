@@ -7,7 +7,8 @@ the repository's `sdk/README.md`.
 
 ## Install
 
-Copy this folder to `res://addons/maywind` in your project, then enable **Maywind** under Project → Project Settings
+Download [`maywind-godot.zip`](https://github.com/krzysztofradomski/maywind/releases/latest/download/maywind-godot.zip) from the newest [SDK release](https://github.com/krzysztofradomski/maywind/releases/latest) and unzip
+it into your project, which puts it at `res://addons/maywind` (or copy this folder there). Then enable **Maywind** under Project → Project Settings
 → Plugins. That adds the autoload `Maywind`. Nothing native to build, so web exports work too.
 
 C# projects reach it as a node: `GetNode("/root/Maywind").Call("design", "shop:open")`.

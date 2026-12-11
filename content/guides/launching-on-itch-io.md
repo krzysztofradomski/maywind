@@ -23,7 +23,7 @@ Maywind answers games on any origin, so a game running on itch.io's domain can p
 
 ## 2. Add the SDK
 
-Download `maywind.js` from the game's **Setup** page into your project, and start it as early as you can:
+Download [`maywind.js`]({{fact:repository}}/releases/latest/download/maywind.js) from the newest [SDK release]({{fact:repository}}/releases/latest) into your project, and start it as early as you can:
 
 ```ts
 import * as maywind from "./maywind.js";
