@@ -1,7 +1,8 @@
 // The admin's agent: a chat about one game that answers from the metric engine. It runs a tool-calling loop on the
-// deployment's own Workers AI (the AI binding) over the tools MCP offers (src/tools.ts), with the same permission
-// checks, forced to the chat's game. It never changes anything: for a change it proposes one, which the admin shows
-// as a diff with an Apply button that publishes through the version-guarded config route as the person who presses it.
+// deployment's own Workers AI (the AI binding), or on an OpenAI-compatible provider named in AI_BASE_URL, over the tools
+// MCP offers (src/tools.ts), with the same permission checks, forced to the chat's game. It never changes anything: for
+// a change it proposes one, which the admin shows as a diff with an Apply button that publishes through the
+// version-guarded config route as the person who presses it.
 
 import { can, type Principal } from "./auth.ts";
 import { METRIC } from "./catalogue.ts";
@@ -70,7 +71,10 @@ export const TOOL_QUERIES: Record<string, number> = {
 export const TOOL_BUDGET = 30;
 
 const NO_AI =
-	'Workers AI isn\'t connected to this deployment, so the agent can\'t answer. Add "ai": { "binding": "AI" } to wrangler.jsonc and deploy again. celld has no Workers AI.';
+	'Workers AI isn\'t connected to this deployment, so the agent can\'t answer. Add "ai": { "binding": "AI" } to wrangler.jsonc and deploy again, or set AI_BASE_URL to an OpenAI-compatible provider (the only way on celld, which has no Workers AI).';
+const FREE = "Nothing was counted against today's messages.";
+/** How long one model call may take at an AI_BASE_URL provider, in seconds: a local model on modest hardware is slow. */
+const PROVIDER_TIMEOUT = 90;
 
 // --- the tools the model is offered: MCP's read tools without their game argument, and propose_config_change
 
@@ -186,7 +190,15 @@ function argsOf(v: unknown): { args: Record<string, unknown>; unreadable: string
 		: { args: {}, unreadable: (typeof v === "string" ? v : String(JSON.stringify(v))).slice(0, 200) };
 }
 
-type Call = { id: string | null; name: string; arguments: Record<string, unknown>; unreadable: string | null };
+// extra is the call's extra_content, sent back with it as it came: Gemini puts a thought signature there and refuses the
+// next round without it.
+type Call = {
+	id: string | null;
+	name: string;
+	arguments: Record<string, unknown>;
+	unreadable: string | null;
+	extra: unknown;
+};
 function calls(out: unknown): Call[] {
 	const list = message(out)?.tool_calls;
 	return (Array.isArray(list) ? list : []).flatMap((c: unknown) => {
@@ -195,7 +207,15 @@ function calls(out: unknown): Call[] {
 		const name = fn?.name;
 		if (typeof name !== "string" || !name) return [];
 		const { args, unreadable } = argsOf(fn?.arguments);
-		return [{ id: typeof call?.id === "string" ? call.id : null, name, arguments: args, unreadable }];
+		return [
+			{
+				id: typeof call?.id === "string" ? call.id : null,
+				name,
+				arguments: args,
+				unreadable,
+				extra: call?.extra_content,
+			},
+		];
 	});
 }
 
@@ -235,44 +255,147 @@ type Message =
 	| {
 			role: "assistant";
 			content: string;
-			tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[];
+			tool_calls?: {
+				id: string;
+				type: "function";
+				function: { name: string; arguments: string };
+				extra_content?: unknown;
+			}[];
 	  }
 	| { role: "tool"; content: string; tool_call_id: string };
 type AiRunner = { run(model: string, inputs: { messages: Message[]; tools: ToolDef[] }): Promise<unknown> };
 
 const isRunner = (v: unknown): v is AiRunner =>
 	typeof v === "object" && v !== null && "run" in v && typeof v.run === "function";
-// The binding, if the deployment has one. The generated Env says it always does; a deployment can drop it, and celld
-// has none.
-export function binding(env: Env): AiRunner | null {
+/** AI_API_KEY is a Worker secret (a var on celld), so the generated Env doesn't name it. */
+type AiEnv = Env & { AI_API_KEY?: string };
+// The model the agent runs on: the provider at AI_BASE_URL when it is set, else the binding, if the deployment has one.
+// The generated Env says the binding is always there; a deployment can drop it, and celld has none.
+export function binding(env: AiEnv): AiRunner | null {
+	if (env.AI_BASE_URL) return provider(env.AI_BASE_URL, env.AI_API_KEY);
 	const ai: unknown = Reflect.get(env, "AI");
 	return isRunner(ai) ? ai : null;
+}
+
+/** What Settings shows of AI_BASE_URL: its origin only (a path, query or user name can hold a key), or null. */
+export function providerOrigin(env: Env): string | null {
+	if (!env.AI_BASE_URL) return null;
+	const url = URL.parse(env.AI_BASE_URL);
+	return url && /^https?:$/.test(url.protocol) ? url.origin : "(not an http or https address)";
+}
+
+// What a provider's error reply says: OpenAI's { error: { message } }, or a bare error or message, folded and clipped.
+function detail(text: string): string {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(text);
+	} catch {
+		parsed = null;
+	}
+	const o = record(parsed);
+	const said = record(o?.error)?.message ?? o?.error ?? o?.message;
+	return (typeof said === "string" ? said : text).replace(/\s+/g, " ").trim().slice(0, 300);
+}
+
+// An OpenAI-compatible provider (OpenAI, OpenRouter, Ollama, vLLM, Workers AI's own /ai/v1 ...): POST
+// <AI_BASE_URL>/chat/completions with the key as a bearer token when there is one. ponytail: one call, no streaming and
+// no retries; the agent's rounds and the daily limits bound the rest. AI_BASE_URL is the operator's own setting, so a
+// private address (a model on the same network, on celld) is allowed, unlike a webhook's. No redirect is followed, as
+// the key would go with it, and a refused key's reply is never shown: some providers quote part of the key in it.
+// Every failure is an HttpError that says what to fix.
+function provider(base: string, key: string | undefined): AiRunner {
+	return {
+		async run(model, inputs) {
+			if (!/^https?:$/.test(URL.parse(base)?.protocol ?? ""))
+				throw new HttpError(
+					502,
+					`AI_BASE_URL isn't an http or https address. Set it to the provider's OpenAI-compatible API, like https://api.openai.com/v1. ${FREE}`,
+				);
+			let res: Response;
+			try {
+				res = await fetch(`${base.replace(/\/+$/, "")}/chat/completions`, {
+					method: "POST",
+					headers: {
+						"content-type": "application/json",
+						"user-agent": "Maywind",
+						...(key ? { authorization: `Bearer ${key}` } : {}),
+					},
+					body: JSON.stringify({ model, ...inputs }),
+					redirect: "manual",
+					signal: AbortSignal.timeout(PROVIDER_TIMEOUT * 1000),
+				});
+			} catch (e) {
+				// The error's own message is left out: it can hold the address.
+				const name = record(e)?.name;
+				throw new HttpError(
+					502,
+					name === "TimeoutError" || name === "AbortError"
+						? `The model provider didn't answer within ${PROVIDER_TIMEOUT} seconds. Try a narrower question, or a faster model. ${FREE}`
+						: `The model provider couldn't be reached. Check AI_BASE_URL, and that the provider is up and reachable from the Worker. ${FREE}`,
+				);
+			}
+			const { status } = res;
+			if ((status >= 300 && status < 400) || status === 401 || status === 403) {
+				await res.body?.cancel();
+				throw new HttpError(
+					502,
+					status < 400
+						? `The model provider answered with a redirect (${status}), which Maywind doesn't follow. Set AI_BASE_URL to the address it points to. ${FREE}`
+						: `The model provider refused the key (${status}). Check the AI_API_KEY secret, and that the key may use the model "${model}". ${FREE}`,
+				);
+			}
+			if (!res.ok) {
+				const said = detail(await res.text().catch(() => ""));
+				const quoted = said ? `: ${said}` : "";
+				if (status === 429)
+					throw new HttpError(
+						503,
+						`The model provider is limiting requests, or the account is out of credit (429${quoted}). Try again later, or check the provider's plan. ${FREE}`,
+					);
+				if (status >= 500)
+					throw new HttpError(502, `The model provider failed (${status})${quoted}. Try again. ${FREE}`);
+				throw new HttpError(
+					502,
+					`The model provider refused the request (${status})${quoted}. Check that AI_MODEL ("${model}") is one of its models with function calling, and that AI_BASE_URL is its API's base, the part before /chat/completions. ${FREE}`,
+				);
+			}
+			try {
+				return await res.json();
+			} catch {
+				throw new HttpError(
+					502,
+					`The model provider's answer isn't JSON. Check that AI_BASE_URL is its OpenAI-compatible API, like https://api.openai.com/v1. ${FREE}`,
+				);
+			}
+		},
+	};
 }
 
 // What went wrong at Workers AI, said so the person knows what to do. The errors carry Workers AI's code
 // (developers.cloudflare.com/workers-ai/platform/errors/).
 function aiFailure(e: unknown, model: string): HttpError {
+	// A provider's failure already says what to fix.
+	if (e instanceof HttpError) return e;
 	const said = (e instanceof Error ? e.message : String(e)).slice(0, 300);
-	const free = "Nothing was counted against today's messages.";
 	// wrangler dev without --ai: its local stand-in for the binding only says it needs Cloudflare.
 	if (/needs to be run remotely/i.test(said))
 		return new HttpError(
 			503,
-			`Workers AI only runs on Cloudflare, and this local Worker isn't connected to it. Start it with pnpm run dev -- --ai to use your account's Workers AI (it spends its neurons). ${free}`,
+			`Workers AI only runs on Cloudflare, and this local Worker isn't connected to it. Start it with pnpm run dev -- --ai to use your account's Workers AI (it spends its neurons). ${FREE}`,
 		);
 	if (/\b3036\b|neurons/i.test(said))
 		return new HttpError(
 			503,
-			`Today's free Workers AI allocation is used up, so the agent can't answer until it starts again at 00:00 UTC. On the Workers Paid plan it goes on past it. ${free}`,
+			`Today's free Workers AI allocation is used up, so the agent can't answer until it starts again at 00:00 UTC. On the Workers Paid plan it goes on past it. ${FREE}`,
 		);
 	if (/\b3040\b|capacity/i.test(said))
-		return new HttpError(503, `Workers AI is busy (out of capacity). Try again in a minute. ${free}`);
+		return new HttpError(503, `Workers AI is busy (out of capacity). Try again in a minute. ${FREE}`);
 	if (/\b(5007|3042|5028)\b/.test(said))
 		return new HttpError(
 			502,
-			`Workers AI has no model "${model}" (${said}). Set AI_MODEL to a text generation model with function calling from the Workers AI catalogue, or empty for the default. ${free}`,
+			`Workers AI has no model "${model}" (${said}). Set AI_MODEL to a text generation model with function calling from the Workers AI catalogue, or empty for the default. ${FREE}`,
 		);
-	return new HttpError(502, `Workers AI failed: ${said}. Try again. ${free}`);
+	return new HttpError(502, `Workers AI failed: ${said}. Try again. ${FREE}`);
 }
 
 const QUERY_BUDGET_USED =
@@ -526,6 +649,7 @@ export async function chat(
 				id: ids[i],
 				type: "function",
 				function: { name: c.name, arguments: JSON.stringify(c.arguments) },
+				...(c.extra === undefined ? {} : { extra_content: c.extra }),
 			})),
 		});
 		for (const [i, c] of asked.entries())

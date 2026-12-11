@@ -24,6 +24,7 @@ Other places data goes only if you set them up. Each one is your own choice and 
 
 - A bucket you name for the daily export (Amazon S3, Google Cloud Storage and others).
 - Slack, Discord and webhook addresses that alerts and reports send to.
+- A model provider you name for the agent (`AI_BASE_URL`), in place of Workers AI: the questions and the numbers it reads.
 
 For the reporting currency, Maywind downloads the European Central Bank's public rate files. Those requests send nothing
 about your games or players.

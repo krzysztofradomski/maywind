@@ -6,7 +6,8 @@ section: AI
 order: 3
 ---
 
-The agent spends the Workers AI **neurons** of the Cloudflare account the Worker runs in. MCP does not use Workers AI at all:
+The agent spends the Workers AI **neurons** of the Cloudflare account the Worker runs in. With `AI_BASE_URL` set it spends
+none: the provider you named bills its own account, and the daily limits below are what keeps that in check. MCP does not use Workers AI at all:
 your own AI client pays for its own model.
 
 ## The numbers

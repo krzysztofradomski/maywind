@@ -47,14 +47,15 @@ test("celld gets wrangler.jsonc without the keys it refuses, and nothing else ch
 	assert.equal(out.main, "src/index.ts");
 });
 
-// celld 0.6.3 has no Workers AI (docs/cloudflare-compat.md: "Workers AI | No"), so the agent's binding stays behind
-// and the admin shows how to get the agent, as on any deployment without it. AI_MODEL is a plain var and goes along.
+// celld 0.6.3 has no Workers AI (docs/cloudflare-compat.md: "Workers AI | No"), so the agent's binding stays behind.
+// AI_BASE_URL and AI_MODEL are plain vars and go along: with AI_BASE_URL set the agent runs on that provider.
 test("Workers AI stays behind on celld", () => {
 	assert.deepEqual(rawConfig.ai, { binding: "AI" });
 	assert.deepEqual(rawConfig.env?.hosted?.ai, { binding: "AI" }, "and the hosted deployment has it too");
 	const out = celldConfig(rawConfig);
 	assert.ok(!("ai" in out));
 	assert.ok(rawConfig.vars?.AI_MODEL);
+	assert.equal(rawConfig.vars?.AI_BASE_URL, "", "Workers AI unless a provider is named");
 	assert.deepEqual(out.vars, rawConfig.vars);
 });
 
@@ -114,6 +115,28 @@ test("a deploy passes the export's S3 key from the environment into vars, when i
 	assert.equal(run.status, 0, run.stderr);
 	const { vars } = JSON.parse(run.config) as { vars: Record<string, string> };
 	assert.deepEqual([vars.EXPORT_S3_KEY_ID, vars.EXPORT_S3_SECRET], ["AKIDCELLD", "sekret"]);
+});
+
+// celld has no Workers AI: the agent runs on an OpenAI-compatible provider named in the deploy's environment, its key in
+// vars as the token's is.
+test("a deploy passes the agent's provider, key and model from the environment into vars, when they are set", () => {
+	const unset = { ADMIN_TOKEN: "a-long-random-token", AI_BASE_URL: "", AI_API_KEY: "", AI_MODEL: "" };
+	const without = JSON.parse(deploy(unset).config) as { vars: Record<string, string> };
+	assert.equal(without.vars.AI_BASE_URL, rawConfig.vars?.AI_BASE_URL);
+	assert.equal(without.vars.AI_MODEL, rawConfig.vars?.AI_MODEL);
+	assert.ok(!("AI_API_KEY" in without.vars));
+	const run = deploy({
+		ADMIN_TOKEN: "a-long-random-token",
+		AI_BASE_URL: "http://10.0.0.5:11434/v1",
+		AI_API_KEY: "sk-celld",
+		AI_MODEL: "qwen3:30b",
+	});
+	assert.equal(run.status, 0, run.stderr);
+	const { vars } = JSON.parse(run.config) as { vars: Record<string, string> };
+	assert.deepEqual(
+		[vars.AI_BASE_URL, vars.AI_API_KEY, vars.AI_MODEL],
+		["http://10.0.0.5:11434/v1", "sk-celld", "qwen3:30b"],
+	);
 });
 
 test("a deploy without ADMIN_TOKEN stops before celld runs", () => {

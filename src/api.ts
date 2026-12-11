@@ -357,11 +357,12 @@ export async function me(c: RouteCtx): Promise<Response> {
 		// Signed in through Cloudflare Access: no passwords, and sign-out goes through Access.
 		access: accessOn(c.env),
 		// email: mail can go out (the Email Service binding and a From address), so invite links are emailed too.
-		// ai: the Workers AI binding is there, so the admin offers the agent. The generated Env says it always is, but a
-		// deployment can drop it from wrangler.jsonc, and celld has none.
+		// ai: the agent has a model, the Workers AI binding or a provider at AI_BASE_URL (src/agent.ts binding()), so the
+		// admin offers it. The generated Env says the binding is always there, but a deployment can drop it from
+		// wrangler.jsonc, and celld has none.
 		features: {
 			email: (await mailStatus(c.env, c.env.DB, c.url.hostname)).ready,
-			ai: Reflect.get(c.env, "AI") !== undefined,
+			ai: Reflect.get(c.env, "AI") !== undefined || !!c.env.AI_BASE_URL,
 		},
 	});
 }

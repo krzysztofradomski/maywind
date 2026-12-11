@@ -19,11 +19,12 @@ Tested with celld 0.6.3, which is a beta.
 | The session cookie is `Secure` because the URL is `https:`                                     | Start nodes with `CELLD_TRUST_FORWARDED_HEADERS=true` and have the proxy send `X-Forwarded-Proto` and `Host`, so the Worker sees the `https:` address and keeps `Secure` on the cookie                                                                                                                                                                                                                                                                                      |
 | KV reads are cached at the edge for 5 minutes                                                  | No edge cache: each event looks its game key up in KV. Correct, just one more internal hop                                                                                                                                                                                                                                                                                                                                                                                  |
 | Webhooks can't reach a private network: Workers' `fetch` only goes out to the internet         | The Worker can reach whatever the node can. Maywind refuses webhook addresses that are private IPs or local names, but a public name can still resolve to a private address. Block the nodes' outbound traffic to private and link-local ranges (169.254.0.0/16 included) for the celld process, with the firewall or an egress proxy                                                                                                                                       |
-| The `ai` binding runs the admin's agent on Workers AI                                          | celld has no Workers AI. The binding is dropped, so `/api/me` says `features.ai: false` and the admin offers no agent                                                                                                                                                                                                                                                                                                                                                       |
+| The `ai` binding runs the admin's agent on Workers AI                                          | celld has no Workers AI. The binding is dropped. Set `AI_BASE_URL`, `AI_API_KEY` and `AI_MODEL` at deploy to run the agent on an OpenAI-compatible provider ([below](#the-agent)); without them `/api/me` says `features.ai: false` and the admin offers no agent                                                                                                                                                                                                           |
 | `env.hosted`, `observability`                                                                  | Not used. The `vars` at the top of `wrangler.jsonc` (`INGEST_URL`, `DEMO_HOST`, `DEMO_READ_ONLY`) work as they do on Cloudflare                                                                                                                                                                                                                                                                                                                                             |
 
 `scripts/celld.ts` turns `wrangler.jsonc` into the config celld accepts: it drops `ratelimits`, `secrets`, `env`,
-`observability`, `ai` (and `routes`, `workers_dev`, `preview_urls` if you add them) and adds the token to `vars`. You keep
+`observability`, `ai` (and `routes`, `workers_dev`, `preview_urls` if you add them) and adds the token to `vars`, with
+the export's S3 key and the agent's provider when they are set. You keep
 one config. If you add a key to `wrangler.jsonc` that celld does not know, its deploy stops with an error, and a
 unit test (`test/unit/celld.test.ts`) fails first.
 
@@ -133,6 +134,8 @@ server {
 		proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 		proxy_set_header X-Forwarded-Proto $scheme;
 		proxy_set_header X-Client-Country $country;
+		# An agent question can take several model calls, none streamed: nginx's default of 60 s can cut it off.
+		proxy_read_timeout 600s;
 	}
 }
 
@@ -205,6 +208,22 @@ the status page (if you made it public) reads the components as down, as it shou
 there is no `EMAIL` binding: alerts and reports go to Slack, Discord or webhooks only (see the egress row above for what
 those calls can reach).
 
+### The agent
+
+celld has no Workers AI, so the agent runs on an OpenAI-compatible provider: OpenAI, OpenRouter, a model you run (Ollama,
+vLLM) or Workers AI's own REST API. Set it in the deploy's environment; celld has no secret store, so the key goes in
+vars beside the admin token:
+
+```bash
+CELLD_BUCKET=s3://my-maywind ADMIN_TOKEN=… AI_BASE_URL=https://api.openai.com/v1 AI_API_KEY=… AI_MODEL=… pnpm run deploy:celld
+```
+
+`AI_BASE_URL` is the API's base, the part before `/chat/completions`; `AI_MODEL` one of its models that calls tools. A
+model on your own network is allowed (`http://10.0.0.5:11434/v1`), because only you set the address: if you block the
+nodes' outbound traffic to private ranges (the egress row above), let that one host through. A question can take up to
+6 model calls of up to 90 seconds each, so give the proxy a long read timeout (`proxy_read_timeout` above). Locally,
+put the three in `.dev.vars` for `pnpm run dev:celld`. The rest is in [doc/agent.md](agent.md#another-provider).
+
 ### Bucket export
 
 The daily export (Settings > Data) works on celld through its S3-compatible target: any S3, R2 (S3 API), Google
@@ -228,6 +247,6 @@ call fails there. Use the S3 target on celld.
   headers, sign-in limits without the binding, events into D1 with the proxy's country, remote config out. It skips
   when celld is not installed. In CI, pull requests install celld 0.6.3 (pinned by SHA-256, its build attestation
   checked) and there the test must run; pushes to `main` skip it.
-- Not tested: a deploy to a real bucket and a fleet of nodes (the config passes `celld deploy --dry-run`), the
+- Not tested: the agent on a real provider from a celld node (the provider is a fake in the unit tests), a deploy to a real bucket and a fleet of nodes (the config passes `celld deploy --dry-run`), the
   `Secure` cookie behind a proxy (`celld dev` ignores `CELLD_TRUST_FORWARDED_HEADERS`), limits across several nodes,
   a cron tick fired by celld, and the move from Cloudflare.

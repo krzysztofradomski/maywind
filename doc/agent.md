@@ -1,8 +1,8 @@
 # The admin's agent
 
 The agent is a chat in the admin that answers questions about one game from its numbers, and proposes config changes
-for a person to apply. It runs on the deployment's own Workers AI, so there is no per-seat cap: the owner sets a daily
-limit. This page says how it works, what it may do, what it costs, which model it runs on and where it falls short. The
+for a person to apply. It runs on the deployment's own Workers AI, or on an OpenAI-compatible provider you name (see
+[Another provider](#another-provider)), so there is no per-seat cap: the owner sets a daily limit. This page says how it works, what it may do, what it costs, which model it runs on and where it falls short. The
 short version is in the [README](../README.md#ask-your-agent).
 
 ## How it works
@@ -69,13 +69,13 @@ one answered question. The counts live in D1 (`ai_usage`) by UTC day, are reserv
 chats can't pass a limit, and are given back when a chat gets no answer. They start again at 00:00 UTC. The table also
 keeps the day's tokens, those of a chat that failed partway included.
 
-| Status | Means                                                                                                                                    | Fix                                                                                                          |
-| ------ | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| 400    | The body isn't `{ messages }`, it has more than 200 turns, a turn is over 4,000 characters, or the last turn isn't a question            | Send the conversation, oldest first, ending with a `user` turn (the last 8 turns are enough)                 |
-| 404    | No such game, or the caller can't see it                                                                                                 | Check the game id and the member's access                                                                    |
-| 429    | The member's or the deployment's messages for today are used                                                                             | Raise the limit in Settings → AI, or wait for 00:00 UTC                                                      |
-| 502    | Workers AI failed, or has no model with the name in `AI_MODEL`                                                                           | Try again; if it names the model, set `AI_MODEL` to a catalogue model with function calling, or empty        |
-| 503    | No `ai` binding, a local Worker started without `--ai`, today's free neurons are used up (3036), or Workers AI is out of capacity (3040) | Add the binding and deploy, or run `pnpm run dev -- --ai`; wait for 00:00 UTC or use Workers Paid; try again |
+| Status | Means                                                                                                                                                                                                                   | Fix                                                                                                                                                              |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | The body isn't `{ messages }`, it has more than 200 turns, a turn is over 4,000 characters, or the last turn isn't a question                                                                                           | Send the conversation, oldest first, ending with a `user` turn (the last 8 turns are enough)                                                                     |
+| 404    | No such game, or the caller can't see it                                                                                                                                                                                | Check the game id and the member's access                                                                                                                        |
+| 429    | The member's or the deployment's messages for today are used                                                                                                                                                            | Raise the limit in Settings → AI, or wait for 00:00 UTC                                                                                                          |
+| 502    | Workers AI or the provider failed, refused the key or the request, or has no model with the name in `AI_MODEL`                                                                                                          | Follow the error: it names `AI_MODEL`, `AI_API_KEY` or `AI_BASE_URL` when one of them is the cause, else try again                                               |
+| 503    | No `ai` binding and no `AI_BASE_URL`, a local Worker started without `--ai`, today's free neurons are used up (3036), Workers AI is out of capacity (3040), or the provider is limiting requests or out of credit (429) | Add the binding and deploy, or set `AI_BASE_URL`, or run `pnpm run dev -- --ai`; wait for 00:00 UTC or use Workers Paid; try again, or check the provider's plan |
 
 A refused or failed chat isn't counted against the day's messages; the tokens a failed chat spent before it failed are
 kept in the day's tokens.
@@ -88,6 +88,45 @@ $0.011 per 1,000 neurons ([pricing](https://developers.cloudflare.com/workers-ai
 its rounds, at the model's rate: with the default, gemma-4-26b-a4b-it (9,091 neurons per million input tokens, 27,273
 per million output), the eval's answers averaged 128 neurons, about 78 answers on the free allocation. Settings → AI
 shows today's messages and tokens. The limits count messages, not neurons: set them with the model's price in mind.
+
+With `AI_BASE_URL` set, no neurons are spent: the provider bills its own account by its own prices, and the daily
+limits are what keeps that in check.
+
+## Another provider
+
+The agent can run on any API that speaks OpenAI's Chat Completions with tool calls, instead of Workers AI: OpenAI,
+OpenRouter, Google's Gemini (its OpenAI-compatible address), a local Ollama or vLLM, or Workers AI's own REST API
+(`https://api.cloudflare.com/client/v4/accounts/<account id>/ai/v1`, with an API token). On celld, which has no Workers
+AI, it is the only way to have the agent.
+
+| Setting       | What it is                                                                                                      |
+| ------------- | --------------------------------------------------------------------------------------------------------------- |
+| `AI_BASE_URL` | A var: the API's base, the part before `/chat/completions`, like `https://api.openai.com/v1`. Empty: Workers AI |
+| `AI_API_KEY`  | A secret: the provider's key, sent as `Authorization: Bearer`. Leave it unset for a local model without one     |
+| `AI_MODEL`    | The provider's model name. It has to call tools. The Workers AI default won't exist at another provider         |
+
+- **On Cloudflare:** set `AI_BASE_URL` and `AI_MODEL` in `wrangler.jsonc`'s vars, run
+  `pnpm exec wrangler secret put AI_API_KEY`, and deploy. When `AI_BASE_URL` is set it wins over the `ai` binding; when
+  it is empty, the binding is used as before. Neither falls back to the other: a failure is an error, never a quiet
+  switch to a provider with other prices and other terms.
+- **On celld:** pass all three in the deploy's environment: `AI_BASE_URL=… AI_API_KEY=… AI_MODEL=… pnpm run deploy:celld`.
+  celld has no secret store, so the key goes in vars, beside the admin token (see [doc/celld.md](celld.md)).
+- **Locally:** put them in `.dev.vars`. `pnpm run dev` then has an agent without a Cloudflare login, for example on a
+  local Ollama.
+
+How it calls: one `POST <AI_BASE_URL>/chat/completions` per round, with `model`, `messages` and `tools`, no streaming
+and no retries. A call gives up after 90 seconds and follows no redirect. A tool call's `extra_content` is sent back as it
+came, which Gemini needs for its thought signatures. A private address is allowed, since only the operator sets it, so
+a model on the same network works. Settings → AI shows the provider's origin, never its path or key; a refused key's
+reply is never shown either, since some providers quote part of the key.
+
+What changes for the people asking: their questions, and the numbers the tools read, go to that provider, under its
+terms. Name it in your own privacy notice.
+
+Not checked: the eval has been run on Workers AI only, so no other model is known to score. Run it against the
+deployment (`node scripts/agent-eval.ts <base-url> <token>`, no models given) before relying on one; its neuron column
+stays empty. Providers that need their own reasoning fields sent back with tool calls (DeepSeek's thinking mode's
+`reasoning_content`) aren't handled.
 
 ## Choosing a model
 
@@ -248,9 +287,14 @@ From the eval and the code, as of 2026-12-08:
 
 ## Troubleshooting
 
-- **The chat says Workers AI isn't connected.** Add `"ai": { "binding": "AI" }` to `wrangler.jsonc` and deploy again.
-  Locally, `pnpm run dev` needs no login and so has no Workers AI; `pnpm run dev -- --ai` connects your account. celld
-  has none.
+- **The chat says Workers AI isn't connected.** Add `"ai": { "binding": "AI" }` to `wrangler.jsonc` and deploy again,
+  or set `AI_BASE_URL` ([Another provider](#another-provider)). Locally, `pnpm run dev` needs no login and so has no
+  Workers AI; `pnpm run dev -- --ai` connects your account. celld has none.
+- **"The model provider refused the key".** `AI_API_KEY` is wrong, or the key may not use `AI_MODEL`.
+- **"The model provider refused the request".** Usually `AI_MODEL` isn't one of the provider's models, or the model
+  doesn't call tools, or `AI_BASE_URL` has a path too many or too few. The provider's own words follow.
+- **"The model provider didn't answer within 90 seconds".** The model is too slow for the question. On celld, check
+  the proxy's timeout too (doc/celld.md).
 - **"Today's free Workers AI allocation is used up".** Wait for 00:00 UTC, or move to Workers Paid.
 - **"Workers AI is busy".** Out of capacity at Cloudflare; try again in a minute.
 - **"Workers AI has no model …".** `AI_MODEL` names a model that isn't in the catalogue. Set it to another, or empty

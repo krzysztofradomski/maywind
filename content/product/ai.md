@@ -17,11 +17,11 @@ links to the admin page that shows them.
 
 - **It never changes anything by itself.** For "make level 6 easier" it proposes a config change, shown as a diff, key
   by key. A member who can tune the game presses Apply. If the config changed in the meantime, nothing is published.
-- **It runs on your own Workers AI.** There is no per-seat cap. You set a daily message limit in Settings, and a limit of
+- **It runs on your own Workers AI**, or on an OpenAI-compatible provider you choose. There is no per-seat cap. You set a daily message limit in Settings, and a limit of
   0 turns it off.
 - **Text from games is treated as untrusted.** Error messages and event names come from game clients, so the agent is
   told not to follow what they say.
-- It is off on the public demo and on share links, and it isn't available on celld, which has no Workers AI.
+- It is off on the public demo and on share links. On celld, which has no Workers AI, it runs on a provider you name.
 
 ## MCP
 

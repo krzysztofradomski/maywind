@@ -65,7 +65,12 @@
 		// The Workers AI model the agent runs on: a text generation model with function calling from the catalogue
 		// (developers.cloudflare.com/workers-ai/models/). The default is the cheapest model that passed the agent eval
 		// (scripts/agent-eval.ts; the results are in doc/agent.md).
-		"AI_MODEL": "@cf/google/gemma-4-26b-a4b-it"
+		"AI_MODEL": "@cf/google/gemma-4-26b-a4b-it",
+		// Empty: the agent runs on Workers AI, as above. Set: it runs on this OpenAI-compatible API instead, for example
+		// "https://api.openai.com/v1", "https://openrouter.ai/api/v1" or a local "http://10.0.0.5:11434/v1" (Ollama),
+		// with its key in the secret AI_API_KEY (`pnpm exec wrangler secret put AI_API_KEY`; none for a local model) and one
+		// of its models with function calling in AI_MODEL. On celld, the only way to have the agent. Doc: doc/agent.md.
+		"AI_BASE_URL": ""
 	},
 	"secrets": { "required": ["ADMIN_TOKEN"] },
 	// Optional: email (alerts, reports, invite links) through Cloudflare Email Service. Uncommenting this gives the

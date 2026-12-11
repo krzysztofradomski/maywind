@@ -37,7 +37,8 @@ Hosted plans: {{fact:hosted_plans}}. When a hosted admin exists, it will work li
   country.
 - **The audit log.** Who changed what and when, kept for 400 days. It never holds passwords or tokens.
 - **A session cookie.** See [cookies](/legal/cookies/).
-- **The AI agent.** A question is sent to a model on Cloudflare Workers AI along with the numbers it reads. The server
+- **The AI agent.** A question is sent to a model on Cloudflare Workers AI along with the numbers it reads, or to the
+  model provider a self-hosted deployment names instead. The server
   keeps counts of use by day, not the conversation.
 
 **Why.** To run the service you asked for, keep it secure, and meet legal duties. Where the law needs a basis, it is

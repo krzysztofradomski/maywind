@@ -1,5 +1,5 @@
-// The admin's agent (src/agent.ts): a tool-calling loop on Workers AI over the same tools as MCP. Workers AI is a fake
-// here: its run() returns scripted replies and records what the agent sent.
+// The admin's agent (src/agent.ts): a tool-calling loop on Workers AI, or an OpenAI-compatible provider, over the same
+// tools as MCP. Workers AI is a fake here: its run() returns scripted replies and records what the agent sent.
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
@@ -522,6 +522,131 @@ test("a Workers AI error is explained and not charged to the budget", async (t) 
 	const none = await ask(user("Hi"));
 	assert.equal(none.status, 503);
 	assert.match(none.body.error, /Workers AI isn't connected/);
+});
+
+// --- an OpenAI-compatible provider (AI_BASE_URL), in place of Workers AI. fetch is a fake here.
+
+type Asked = {
+	url: string;
+	init: RequestInit;
+	body: {
+		model: string;
+		messages: { role: string; content?: string | null; tool_calls?: { id: string; extra_content?: unknown }[] }[];
+		tools: unknown[];
+	};
+};
+// Each request answers with the next reply, once each (a clone's body couldn't be cancelled alone); an Error is thrown,
+// as fetch throws.
+function provider(t: TestContext, replies: (Response | Error)[]) {
+	const asked: Asked[] = [];
+	t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init: RequestInit = {}) => {
+		const url = input instanceof Request ? input.url : input.toString();
+		// The agent sends its body as a JSON string.
+		const body: Asked["body"] = JSON.parse(typeof init.body === "string" ? init.body : "null");
+		asked.push({ url, init, body });
+		const next = replies.at(asked.length - 1);
+		if (next === undefined) throw new Error("the provider was asked more often than the test scripted");
+		if (next instanceof Error) throw next;
+		return next;
+	});
+	return asked;
+}
+const withProvider = (over: Record<string, string>) => Object.assign({ ...env }, over);
+
+test("with AI_BASE_URL the agent asks the provider's chat completions, with the key, instead of Workers AI", async (t) => {
+	const workersAi = script([says("Workers AI should not answer.")]);
+	// Gemini returns a thought signature on each tool call, and refuses the next round (400) without it.
+	const asksConfig = Response.json({
+		choices: [
+			{
+				message: {
+					role: "assistant",
+					content: null,
+					tool_calls: [
+						{
+							id: "call_g1",
+							type: "function",
+							function: { name: "get_game_config", arguments: "{}" },
+							extra_content: { google: { thought_signature: "sig-A" } },
+						},
+					],
+				},
+			},
+		],
+		usage: { prompt_tokens: 900, completion_tokens: 10 },
+	});
+	const asked = provider(t, [asksConfig, Response.json(says("Coins are 100."))]);
+	const r = await chat(
+		Object.assign(withProvider({ AI_BASE_URL: "https://llm.example/v1/", AI_API_KEY: "sk-test", AI_MODEL: "gpt-x" }), {
+			AI: workersAi,
+		}),
+		owner,
+		"A",
+		user("What do coins start at?"),
+		"http://x",
+	);
+	assert.equal(workersAi.calls.length, 0, "the provider wins over the binding");
+	assert.equal(r.reply, "Coins are 100.");
+	assert.equal(r.model, "gpt-x");
+	assert.deepEqual(r.usage, { input: 2100, output: 40 });
+	assert.deepEqual(
+		asked.map((a) => a.url),
+		["https://llm.example/v1/chat/completions", "https://llm.example/v1/chat/completions"],
+	);
+	const first = asked[0];
+	assert.equal(first.init.method, "POST");
+	assert.equal(new Headers(first.init.headers).get("authorization"), "Bearer sk-test");
+	assert.equal(first.init.redirect, "manual");
+	assert.ok(first.init.signal, "a call gives up after a while");
+	assert.equal(first.body.model, "gpt-x");
+	assert.ok(first.body.tools.length > 0);
+	const replayed = asked[1].body.messages.find((m) => m.role === "assistant");
+	assert.deepEqual(replayed?.tool_calls?.[0].extra_content, { google: { thought_signature: "sig-A" } });
+	assert.equal(replayed?.tool_calls?.[0].id, "call_g1");
+});
+
+test("a provider without a key (a local model) gets no authorization header", async (t) => {
+	const asked = provider(t, [Response.json(says("Hello."))]);
+	await chat(withProvider({ AI_BASE_URL: "http://10.0.0.5:11434/v1" }), owner, "A", user("Hi"), "http://x");
+	assert.equal(asked[0].url, "http://10.0.0.5:11434/v1/chat/completions");
+	assert.equal(new Headers(asked[0].init.headers).get("authorization"), null);
+});
+
+test("a provider's error is explained, never shows the key, and isn't charged to the budget", async (t) => {
+	await resetBudget();
+	t.after(resetBudget);
+	Object.assign(env, { AI_BASE_URL: "https://llm.example/v1", AI_API_KEY: "sk-secret-key" });
+	t.after(() => {
+		Object.assign(env, { AI_BASE_URL: "" });
+		Reflect.deleteProperty(env, "AI_API_KEY");
+	});
+	const error = (status: number, message: string) => Response.json({ error: { message } }, { status });
+	const cases: [Response | Error, number, RegExp][] = [
+		[error(401, "Incorrect API key provided: sk-sec*****key"), 502, /AI_API_KEY/],
+		[error(404, "The model `gemma` does not exist"), 502, /AI_MODEL.*does not exist|does not exist.*AI_MODEL/s],
+		[error(400, "Function call is missing a thought_signature"), 502, /thought_signature/],
+		[error(429, "You exceeded your current quota"), 503, /limiting|credit/],
+		[error(500, "upstream fell over"), 502, /failed \(500\).*upstream fell over/],
+		[new Response(null, { status: 302, headers: { location: "https://elsewhere.example/" } }), 502, /redirect/],
+		[new Response("<html>gateway</html>", { status: 200 }), 502, /isn't JSON/],
+		[new TypeError("fetch failed"), 502, /couldn't be reached/],
+		[new DOMException("The operation timed out.", "TimeoutError"), 502, /didn't answer within \d+ seconds/],
+	];
+	for (const [reply, status, message] of cases) {
+		provider(t, [reply]);
+		const r = await ask(user("Hi"));
+		const label = reply instanceof Error ? reply.message : String(reply.status);
+		assert.equal(r.status, status, label);
+		assert.match(r.body.error, message, label);
+		assert.doesNotMatch(r.body.error, /sk-sec/, "the key, even masked, isn't shown");
+		assert.match(r.body.error, /Nothing was counted/, label);
+		t.mock.restoreAll();
+	}
+	Object.assign(env, { AI_BASE_URL: "ftp://llm.example" });
+	const wrong = await ask(user("Hi"));
+	assert.equal(wrong.status, 502);
+	assert.match(wrong.body.error, /AI_BASE_URL/);
+	assert.equal(await usage("*"), null, "nothing charged");
 });
 
 test("a chat that fails after the model has run gives its message back but keeps the tokens it spent", async (t) => {

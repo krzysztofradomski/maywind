@@ -9,7 +9,8 @@ order: 0
 There are two ways to ask a question about a game in plain words. Both answer from the same metric engine, with the same
 roles and the same game limits as the rest of the admin.
 
-- **The agent** is the chat built into the admin. It runs on your deployment's own Workers AI.
+- **The agent** is the chat built into the admin. It runs on your deployment's own Workers AI, or on an OpenAI-compatible
+  provider you name.
 - **The MCP server** lets your own AI client, such as Claude, Cursor or any other MCP client, read the game and tune its config.
 
 ## In this section

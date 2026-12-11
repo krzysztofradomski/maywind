@@ -268,7 +268,7 @@ Yes. Uncomment `routes` in `wrangler.jsonc` and name your hostnames. Games ship 
 ### Can I run it without Cloudflare?
 
 On your own machines, with celld, which runs Cloudflare Workers applications with the data in your own bucket. Workers AI
-and Email Service aren't available there.
+and Email Service aren't available there: the agent runs on an OpenAI-compatible provider you name instead.
 
 ### Is there a status page?
 

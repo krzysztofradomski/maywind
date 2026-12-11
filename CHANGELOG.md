@@ -4,6 +4,8 @@ What changed in Maywind, newest first, a day at a time.
 
 ## 11 December 2026
 
+- The agent can run on an OpenAI-compatible provider instead of Workers AI: set `AI_BASE_URL`, `AI_API_KEY` and
+  `AI_MODEL`. On celld, which has no Workers AI, the agent works this way
 - A game can get a new key on its Setup page. The old key works beside it until you turn it off, so builds already out
   keep reporting
 - Every SDK takes the game's earlier keys (`previousKeys`, `previous_keys`, `add_previous_key`), so players keep their

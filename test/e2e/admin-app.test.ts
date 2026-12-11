@@ -558,6 +558,17 @@ test("a token is shown once and listed afterwards by name only", async () => {
 	await until(() => /Revoked/.test(text($(".token-list"))), "revoked token");
 });
 
+// An OpenAI-compatible provider in AI_BASE_URL: the AI card names it by its origin, never its path or key.
+test("the AI card names the provider when AI_BASE_URL is set", async (t) => {
+	Object.assign(env, { AI_BASE_URL: "https://llm.example/v1" });
+	t.after(() => Object.assign(env, { AI_BASE_URL: "" }));
+	await open("#/settings");
+	const card = () => $$("section.panel").find((s) => text($("h2", s)) === "AI");
+	await until(() => /provider at https:\/\/llm\.example \(the AI_BASE_URL var\)/.test(text(card())), "the provider");
+	assert.doesNotMatch(text(card()), /\/v1/);
+	assert.match(text(card()), /a Workers AI model your provider won't know/);
+});
+
 // --- settings: email and channels
 
 test("configure From, send a test, see it worked", async (t) => {
@@ -3906,6 +3917,7 @@ test("without Workers AI the button explains how to enable it", async () => {
 	assert.match(text(panel), /"ai" binding/);
 	assert.match(text(panel), /wrangler\.jsonc/);
 	assert.match(text(panel), /celld/);
+	assert.match(text(panel), /AI_BASE_URL/, "and how to use another provider");
 	assert.equal(field("Your question", panel), undefined, "no chat");
 	assert.equal(control("Ask about this"), undefined, "no links on the charts either");
 });

@@ -10,6 +10,7 @@ import {
 	DEFAULT_DAILY_PER_MEMBER,
 	DEFAULT_MODEL,
 	limit,
+	providerOrigin,
 } from "./agent.ts";
 import { body, json } from "./api.ts";
 import { randomHex } from "./db.ts";
@@ -399,7 +400,8 @@ export async function testExport(c: RouteCtx) {
 	}
 }
 
-// The AI card: Workers AI's binding and model, the daily message limits (settings rows src/agent.ts enforces) and
+// The AI card: whether the agent has a model (Workers AI's binding, or the provider at AI_BASE_URL: its origin only),
+// the model, the daily message limits (settings rows src/agent.ts enforces) and
 // today's usage, the deployment's ('*') and the caller's own.
 const MAX_AI_LIMIT = 100_000;
 type Usage = { messages: number; input: number; output: number };
@@ -421,6 +423,7 @@ async function aiView(c: RouteCtx) {
 	};
 	return {
 		connected: binding(c.env) !== null,
+		provider: providerOrigin(c.env),
 		model: c.env.AI_MODEL || DEFAULT_MODEL,
 		daily_messages: all,
 		daily_messages_per_member: mine,

@@ -618,6 +618,8 @@ function DataCard() {
 type AiUsage = { messages: number; input: number; output: number };
 type AiSetting = {
 	connected: boolean;
+	/** The origin of AI_BASE_URL, or null on Workers AI. */
+	provider: string | null;
 	model: string;
 	daily_messages: number;
 	daily_messages_per_member: number;
@@ -628,7 +630,7 @@ type AiSetting = {
 const usedToday = (u: AiUsage) =>
 	`${u.messages} ${u.messages === 1 ? "message" : "messages"}, ${u.input.toLocaleString()} tokens in, ${u.output.toLocaleString()} out`;
 
-// The agent: Workers AI through the `ai` binding, the model, and how many questions a day it may answer. 0 turns it off.
+// The agent: Workers AI through the `ai` binding or an OpenAI-compatible provider (AI_BASE_URL), the model, and how many questions a day it may answer. 0 turns it off.
 function AiCard() {
 	const setting = useApi<AiSetting>("/settings/ai");
 	const ai = setting.data;
@@ -644,20 +646,23 @@ function AiCard() {
 		<section class="panel stack settings-card">
 			<h2>AI</h2>
 			<p>
-				The agent in each game answers questions from its numbers, using your deployment's own Workers AI. It can
-				propose a config change, never make one.
+				The agent in each game answers questions from its numbers, using your deployment's own Workers AI or an
+				OpenAI-compatible provider you name. It can propose a config change, never make one.
 			</p>
 			{!ai ? (
 				setting.loading && <p role="status">Loading…</p>
 			) : (
 				<>
 					<p role="status">
-						{ai.connected
-							? "Workers AI is connected."
-							: 'Workers AI is not connected. Add "ai": { "binding": "AI" } to wrangler.jsonc and deploy again. celld has no Workers AI.'}
+						{ai.provider
+							? `The agent uses the OpenAI-compatible provider at ${ai.provider} (the AI_BASE_URL var), with its key in the AI_API_KEY secret.`
+							: ai.connected
+								? "Workers AI is connected."
+								: 'Workers AI is not connected. Add "ai": { "binding": "AI" } to wrangler.jsonc and deploy again, or set AI_BASE_URL to an OpenAI-compatible provider (on celld, the only way).'}
 					</p>
 					<p>
-						Model: <code>{ai.model}</code>. Set the AI_MODEL var in wrangler.jsonc to change it; empty uses the default.
+						Model: <code>{ai.model}</code>. Set the AI_MODEL var to change it; empty uses the default
+						{ai.provider ? ", a Workers AI model your provider won't know" : ""}.
 					</p>
 					<form
 						class="stack"

@@ -244,15 +244,19 @@ function Disabled({ onClose }: { onClose: () => void }) {
 			</header>
 			<div class="body">
 				<p>
-					The agent answers questions about this game from its numbers. It runs on Workers AI, and this deployment
-					doesn't have it.
+					The agent answers questions about this game from its numbers. It runs on Workers AI or an OpenAI-compatible
+					provider, and this deployment has neither.
 				</p>
 				<p>
 					To turn it on, make sure wrangler.jsonc has the <code>"ai"</code> binding,{" "}
 					<code>{'{ "binding": "AI" }'}</code>, and deploy again. Running locally, <code>pnpm run dev -- --ai</code>{" "}
 					connects it to your Cloudflare account.
 				</p>
-				<p class="muted">Workers AI isn't available on celld, so the agent isn't either.</p>
+				<p>
+					Or set <code>AI_BASE_URL</code> to a provider's OpenAI-compatible API (OpenAI, OpenRouter, your own Ollama),
+					with its key in <code>AI_API_KEY</code> and one of its models in <code>AI_MODEL</code>. celld has no Workers
+					AI, so there this is the way.
+				</p>
 			</div>
 		</>
 	);

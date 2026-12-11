@@ -90,7 +90,13 @@
 				"description": "Workers AI, for the admin's agent: a chat that answers questions about your games from their numbers and proposes config changes you apply. It uses this account's Workers AI neurons (a free daily allowance, then paid)."
 			},
 			"AI_MODEL": {
-				"description": "The Workers AI model the agent runs on. Keep the default, or pick another text generation model with function calling from the Workers AI catalogue."
+				"description": "The Workers AI model the agent runs on. Keep the default, or pick another text generation model with function calling from the Workers AI catalogue. With AI_BASE_URL set: one of that provider's models with function calling."
+			},
+			"AI_BASE_URL": {
+				"description": "Leave empty to run the agent on Workers AI. To use an OpenAI-compatible provider instead (OpenAI, OpenRouter, your own Ollama or vLLM): its API's base address, like https://api.openai.com/v1, with its key in AI_API_KEY and one of its models in AI_MODEL."
+			},
+			"AI_API_KEY": {
+				"description": "Optional. The key for the provider in AI_BASE_URL. Kept as a Worker secret: never stored in the database or shown."
 			}
 		}
 	},

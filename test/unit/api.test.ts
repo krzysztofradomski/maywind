@@ -1896,6 +1896,17 @@ test("features.ai follows the binding", async (t) => {
 	assert.equal(await ai(), true);
 });
 
+// An OpenAI-compatible provider (AI_BASE_URL) turns the agent on without the binding, as on celld.
+test("features.ai and Settings → AI follow AI_BASE_URL too, showing only its origin", async (t) => {
+	t.after(() => Object.assign(env, { AI_BASE_URL: "" }));
+	Object.assign(env, { AI_BASE_URL: "https://user:pass@llm.example/v1?api-version=1" });
+	assert.equal((await api<{ features: { ai: boolean } }>("/me")).body.features.ai, true);
+	const view = await api<AiView>("/settings/ai");
+	assert.deepEqual([view.body.connected, view.body.provider], [true, "https://llm.example"]);
+	Object.assign(env, { AI_BASE_URL: "" });
+	assert.equal((await api<AiView>("/settings/ai")).body.provider, null, "Workers AI, or nothing");
+});
+
 test("POST /settings/email/test sends to the given address and says it worked; without To the admin token is asked for one", async (t) => {
 	const sent = emailBinding(t);
 	await api("/settings/email", { method: "PUT", body: { from: "alerts@game.example" } });
@@ -2567,6 +2578,8 @@ test("with a reporting currency a portfolio row's revenue is in it, whatever eac
 
 type AiView = {
 	connected: boolean;
+	/** The origin of AI_BASE_URL, or null on Workers AI. */
+	provider: string | null;
 	model: string;
 	daily_messages: number;
 	daily_messages_per_member: number;

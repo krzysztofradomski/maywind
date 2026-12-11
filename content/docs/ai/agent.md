@@ -59,7 +59,10 @@ member's tokens share that member's daily limit.
 - `AI_MODEL` names the Workers AI model. Empty uses the default.
 - **Settings → AI**, for owners and admins with access to every game, sets two daily limits: 200 messages for the deployment and
   50 for each member (shared with the API tokens they made). A limit of 0 turns the agent off.
-- celld has no Workers AI, so the agent is not available there. Locally, `pnpm run dev` has no Cloudflare login, so the agent
+- To use another provider instead, set `AI_BASE_URL` to its OpenAI-compatible API (like `https://api.openai.com/v1`, or a
+  local Ollama's `http://10.0.0.5:11434/v1`), the secret `AI_API_KEY` to its key, and `AI_MODEL` to one of its models that
+  calls tools. It then wins over the binding; your questions and the numbers the agent reads go to that provider.
+- celld has no Workers AI, so there the agent needs `AI_BASE_URL`. Locally, `pnpm run dev` has no Cloudflare login, so the agent
   cannot answer. `pnpm run dev -- --ai` connects it to your account.
 
 ## What it gets wrong

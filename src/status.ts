@@ -62,7 +62,9 @@ export async function checkComponents(env: Env): Promise<Check[]> {
 	];
 	const bound = (name: string) => Reflect.get(env, name) !== undefined;
 	if (bound("EMAIL")) checks.push({ component: "email", ok: true, ms: 0 });
-	if (bound("AI")) checks.push({ component: "ai", ok: true, ms: 0 });
+	// The agent's model: the binding, or a provider at AI_BASE_URL (src/agent.ts binding(), not imported to keep this
+	// module light). Configured is all that is checked: a call would spend tokens.
+	if (bound("AI") || env.AI_BASE_URL) checks.push({ component: "ai", ok: true, ms: 0 });
 	return checks;
 }
 

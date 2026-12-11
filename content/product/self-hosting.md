@@ -17,7 +17,7 @@ make, and both places run the same code from the same config.
 | Where the data is   | D1 and KV in your Cloudflare account                   | SQLite on your nodes, replicated to your S3, R2, Google Cloud or Azure bucket |
 | What you pay        | Cloudflare, for what you use; see [pricing](/pricing/) | Your machines and your bucket                                                 |
 | HTTPS and hostnames | Cloudflare                                             | Your proxy                                                                    |
-| AI agent            | Yes, on Workers AI                                     | No: celld has no Workers AI                                                   |
+| AI agent            | Yes, on Workers AI or a provider you name              | With a provider you name (OpenAI-compatible): celld has no Workers AI         |
 | Email alerts        | Yes, through Email Service                             | No: alerts and reports go to Slack, Discord or webhooks                       |
 | Maturity            | Cloudflare's own platform                              | celld is a beta, and a fleet of several nodes is not tested yet               |
 

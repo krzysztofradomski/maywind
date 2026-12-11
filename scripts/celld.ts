@@ -1,6 +1,7 @@
 // Maywind on celld (github.com/denoland/celld), which runs this Worker on your own machines. See doc/celld.md.
 //   node scripts/celld.ts deploy        ADMIN_TOKEN and CELLD_BUCKET (and, for the bucket export, EXPORT_S3_KEY_ID and
-//                                       EXPORT_S3_SECRET) from the environment: writes wrangler.celld.json,
+//                                       EXPORT_S3_SECRET; for the agent, AI_BASE_URL, AI_API_KEY and AI_MODEL) from
+//                                       the environment: writes wrangler.celld.json,
 //                                       deploys it, then applies migrations/ through a running node
 //   node scripts/celld.ts dev [args]    runs it locally on `celld dev` with migrations/ applied; the token comes
 //                                       from .dev.vars; args go to celld dev (--port N, --clean, --no-watch...)
@@ -10,7 +11,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { experimental_readRawConfig, type Unstable_RawConfig } from "wrangler";
 
 // Keys celld refuses. The rate limits fall back to src/limit.ts and the token goes in vars; the hosted env and
-// observability are Cloudflare's; celld has no Workers AI, so the admin hides the agent and says how to get it. Any
+// observability are Cloudflare's; celld has no Workers AI, so the agent runs on AI_BASE_URL's provider there, or not at all. Any
 // other key celld doesn't know stops its deploy loudly, so this is no allowlist.
 const UNSUPPORTED = ["ratelimits", "secrets", "env", "observability", "routes", "workers_dev", "preview_urls", "ai"];
 
@@ -43,14 +44,15 @@ if (import.meta.main) {
 			process.exit(1);
 		}
 		const db = raw.d1_databases?.[0]?.database_name ?? "maywind";
-		// celld has no secret store: the bucket export's S3 key (src/jobs/export.ts) goes in vars too, when it is set.
-		const exportKey = Object.fromEntries(
-			["EXPORT_S3_KEY_ID", "EXPORT_S3_SECRET"].flatMap((name) => {
+		// celld has no secret store: the bucket export's S3 key (src/jobs/export.ts) goes in vars too, when it is set. So
+		// does the agent's provider (celld has no Workers AI): its address, key and model.
+		const fromEnv = Object.fromEntries(
+			["EXPORT_S3_KEY_ID", "EXPORT_S3_SECRET", "AI_BASE_URL", "AI_API_KEY", "AI_MODEL"].flatMap((name) => {
 				const value = process.env[name];
 				return value ? [[name, value]] : [];
 			}),
 		);
-		write(CONFIG, celldConfig(raw, { vars: { ADMIN_TOKEN: token, ...exportKey } }));
+		write(CONFIG, celldConfig(raw, { vars: { ADMIN_TOKEN: token, ...fromEnv } }));
 		// ponytail: code first, then schema, because `celld d1` needs a node serving a deployment (on a first deploy
 		// there is none before this one). Between the two, new code can meet the old schema for a moment.
 		celld("deploy", CONFIG);
