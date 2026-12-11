@@ -129,7 +129,8 @@ func _dir() -> String:
 func _open(fake: Node, dir: String) -> Node:
 	var sdk: Node = SDK.new()
 	root.add_child(sdk)
-	sdk.start({key = "pk_test", version = "1.2.3", endpoint = fake.endpoint + "/", dir = dir, flush_interval = 3600})
+	sdk.start({key = "pk_test", version = "1.2.3", endpoint = fake.endpoint + "//", dir = dir, flush_interval = 3600})
+	check(sdk._endpoint == fake.endpoint, "every trailing slash of the endpoint is dropped")
 	await _settle(sdk)
 	return sdk
 

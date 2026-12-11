@@ -2,6 +2,10 @@
 
 What changed in Maywind, newest first, a day at a time.
 
+## 11 December 2026
+
+- The Godot SDK drops every trailing slash of an endpoint, not just one, as the other SDKs do
+
 ## 9 December 2026
 
 - Members can sign in through Cloudflare Access instead of a password. Access makes no one an owner: the first owner

@@ -122,7 +122,7 @@ func start(options: Dictionary) -> bool:
 	_started = true
 	_key = key
 	_version = version
-	_endpoint = String(options.get("endpoint", DEFAULT_ENDPOINT)).trim_suffix("/")
+	_endpoint = String(options.get("endpoint", DEFAULT_ENDPOINT)).rstrip("/")
 	_performance = options.get("performance", true)
 	_memory = options.get("memory", true)
 	var safe := ""
