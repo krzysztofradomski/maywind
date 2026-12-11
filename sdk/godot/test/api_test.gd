@@ -13,7 +13,12 @@ func run(t) -> void:
 	var dir := "user://api-%d" % Time.get_ticks_usec()
 	# Nothing listens there: everything stays queued.
 	var options := {
-		key = "pk_api", version = "1.0.0", endpoint = "http://127.0.0.1:9", dir = dir, flush_interval = 3600
+		key = "pk_api",
+		version = "1.0.0",
+		endpoint = "http://127.0.0.1:9",
+		dir = dir,
+		flush_interval = 3600,
+		previous_keys = ["pk_before"]
 	}
 	t.check(maywind.start(options), "starts")
 	t.check(maywind.start({key = "pk_other", version = "9"}), "a second start is ignored")

@@ -178,11 +178,13 @@ export type Project = {
 	id: string;
 	name: string;
 	public_key: string | null;
+	/** The key before this one, which works until it is turned off (retireKey). */
+	previous_key: string | null;
 	created_at: number;
 	/** How many days of events the game keeps (RETENTION_DAYS); null keeps them until the game is deleted. */
 	retention_days: number | null;
 };
-const PROJECT_COLUMNS = "id, name, public_key, created_at, retention_days";
+const PROJECT_COLUMNS = "id, name, public_key, previous_key, created_at, retention_days";
 
 // Every project, on purpose: callers keep only the games their principal sees (seesGame) before showing any.
 export async function listProjects(db: D1Database) {
@@ -346,7 +348,7 @@ export async function eraseProject(db: D1Database, keys: KVNamespace, id: string
 		// Its export cursors (export:<id>:<day>) go too, so the export walk doesn't visit it for what is gone.
 		db.prepare("DELETE FROM settings WHERE key > 'export:' || ?1 || ':' AND key < 'export:' || ?1 || ';'").bind(id),
 	]);
-	if (row?.public_key && !reset) await keys.delete(row.public_key);
+	if (!reset) for (const key of [row?.public_key, row?.previous_key]) if (key) await keys.delete(key);
 	await keys.delete(liveConfigKey(id));
 }
 
@@ -493,6 +495,35 @@ export async function append(
 export const randomHex = (bytes: number) =>
 	Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
 
+const newKey = () => `pk_${randomHex(18)}`;
+
+/** Gives a game a new key and keeps the present one working as its previous_key. Null when it still has an old one, or
+ *  another request got there first. The new key works before the game names it, so a failure between the two leaves at
+ *  most a key nobody was told. */
+export async function rotateKey(db: D1Database, keys: KVNamespace, g: Project): Promise<string | null> {
+	const key = newKey();
+	await keys.put(key, g.id);
+	const done = await db
+		.prepare(
+			"UPDATE projects SET previous_key = public_key, public_key = ?2 WHERE id = ?1 AND public_key IS ?3 AND previous_key IS NULL",
+		)
+		.bind(g.id, key, g.public_key)
+		.run();
+	if (done.meta.changes === 1) return key;
+	await keys.delete(key);
+	return null;
+}
+
+/** Turns a game's old key off, within minutes (the edge caches key lookups). The key goes first, so a failure between
+ *  the two can be tried again. */
+export async function retireKey(db: D1Database, keys: KVNamespace, id: string, previous: string): Promise<void> {
+	await keys.delete(previous);
+	await db
+		.prepare("UPDATE projects SET previous_key = NULL WHERE id = ? AND previous_key = ?")
+		.bind(id, previous)
+		.run();
+}
+
 // Creates a project and its public key. The same setupKey always returns the same project, so retries are safe.
 export async function setUpGame(
 	db: D1Database,
@@ -513,7 +544,7 @@ export async function setUpGame(
 		// Check creation permission before any write, while allowing callers to inspect an existing retry.
 		beforeCreate?.();
 		const id = fixed?.id ?? `p_${randomHex(6)}`,
-			key = fixed?.key ?? `pk_${randomHex(18)}`;
+			key = fixed?.key ?? newKey();
 		const res = await db
 			.prepare(
 				"INSERT INTO projects (id, name, created_at, public_key, setup_key) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",

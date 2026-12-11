@@ -1410,6 +1410,14 @@
 			"note": "TS init({ errors?: boolean }) defaults true in browsers; Rust and C++ capture_panics() and Swift captureExceptions() opt in to native capture"
 		},
 		{
+			"ts": "init.previousKeys",
+			"rust": "previous_keys",
+			"swift": "previousKeys",
+			"godot": "previous_keys",
+			"cpp": "add_previous_key",
+			"note": "the game's earlier keys, newest first, for a build with a new key: what the game saved under the first of them that has anything becomes the new key's, unless the new key already has its own. TS moves the queue, config and ab entries (the install id and opt-out are per browser); the others rename the folder maywind/<old key>, or use it where it is when it can't be renamed, and ignore this with a data folder of the game's own. C: maywind_add_previous_key before init, once per key"
+		},
+		{
 			"ts": "ready",
 			"rust": "wait_ready",
 			"swift": "ready",

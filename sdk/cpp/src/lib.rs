@@ -19,6 +19,9 @@ const SDK_ID: &str = concat!("cpp/", env!("CARGO_PKG_VERSION"));
 /// Whether the SDK samples memory by itself, set by maywind_set_auto_memory before maywind_init.
 static AUTO_MEMORY: AtomicBool = AtomicBool::new(true);
 
+/// The game's earlier keys, newest first, named by maywind_add_previous_key before maywind_init.
+static PREVIOUS_KEYS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 /// Opaque C handle. The header defines its ownership and synchronization rules.
 #[allow(non_camel_case_types)]
 pub struct maywind_fields(maywind::Fields);
@@ -95,13 +98,14 @@ fn give(s: &str, out: *mut c_char, cap: usize) -> usize {
 	need
 }
 
-/// What maywind_init starts with, including what maywind_set_auto_memory said before it.
+/// What maywind_init starts with, including what maywind_set_auto_memory and maywind_add_previous_key said before it.
 fn start_options(key: String, version: String, endpoint: Option<String>, data_dir: Option<String>) -> Options {
 	let mut o = Options::new(key, version);
 	if let Some(e) = endpoint.filter(|e| !e.is_empty()) {
 		o.endpoint = e;
 	}
 	o.memory = AUTO_MEMORY.load(Ordering::Relaxed);
+	o.previous_keys = PREVIOUS_KEYS.lock().unwrap_or_else(|e| e.into_inner()).clone();
 	o.data_dir = data_dir.filter(|d| !d.is_empty()).map(PathBuf::from);
 	o
 }
@@ -364,6 +368,14 @@ pub extern "C" fn maywind_set_auto_memory(on: bool) {
 	AUTO_MEMORY.store(on, Ordering::Relaxed);
 }
 
+/// Names an earlier key of this game, for a build with a new one. Call it before maywind_init, newest first.
+#[unsafe(no_mangle)]
+pub extern "C" fn maywind_add_previous_key(key: *const c_char) {
+	if let Some(key) = opt_text(key) {
+		PREVIOUS_KEYS.lock().unwrap_or_else(|e| e.into_inner()).push(key);
+	}
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn maywind_playable() {
 	maywind::playable();
@@ -503,6 +515,15 @@ mod tests {
 		);
 		maywind_set_auto_memory(true);
 		assert!(start_options("k".into(), "1".into(), None, None).memory);
+	}
+
+	#[test]
+	fn previous_keys_are_named_one_at_a_time_before_init() {
+		maywind_add_previous_key(std::ptr::null());
+		maywind_add_previous_key(c"pk_newer".as_ptr());
+		maywind_add_previous_key(c"pk_older".as_ptr());
+		let o = start_options("k".into(), "1".into(), None, None);
+		assert_eq!(o.previous_keys, ["pk_newer", "pk_older"]);
 	}
 
 	#[test]

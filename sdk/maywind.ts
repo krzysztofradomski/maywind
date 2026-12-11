@@ -67,6 +67,7 @@ let AB: string = STORAGE.ab;
 export type Options = {
 	key: string;
 	version: string;
+	previousKeys?: string[]; // the game's earlier keys, newest first: what they saved here moves to this one
 	endpoint?: string; // your deployment; default https://in.maywind.app
 	flushInterval?: number; // ms, default 10000
 	errors?: boolean; // capture uncaught browser errors and rejections; default true
@@ -77,7 +78,7 @@ type Event = WireEvent & { s: string; v: string }; // queued with the session an
 type Variant = { name: string; weight: number; values: Record<string, unknown> };
 type Remote = { v: number; values: Record<string, unknown>; experiments: { id: string; variants: Variant[] }[] };
 
-let opts: Required<Options> | null = null;
+let opts: (Options & Required<Omit<Options, "previousKeys">>) | null = null;
 let where: { platform: Platform; runtime: Runtime } = { platform: "other", runtime: "browser" };
 let queue: Event[] = [];
 let seq = 0; // the next event number in this session
@@ -461,15 +462,27 @@ function encodable(s: string): boolean {
 	}
 }
 
+// The entry `name` of this game. After a key change, one saved under an earlier key moves here, unless there is one.
+function entry(name: string, o: Options): string {
+	const own = `${name}:${o.key}`;
+	const old = o.previousKeys?.map((k) => `${name}:${k}`).find((k) => store.get(k) !== null);
+	if (old && store.get(own) === null) {
+		const saved = store.get(old)!;
+		store.del(old); // first, so storage that is nearly full has room for it
+		store.set(own, saved);
+	}
+	return own;
+}
+
 export function init(o: Options): void {
 	if (opts) return;
 	if (!o.key || !o.version || !encodable(o.key)) throw new Error("maywind.init needs key and version");
 	opts = { endpoint: DEFAULT_ENDPOINT, flushInterval: FLUSH_INTERVAL_MS, performance: true, errors: true, ...o };
 	where = detect();
 	opts.endpoint = opts.endpoint.replace(/\/+$/, "");
-	Q = `${STORAGE.queue}:${o.key}`;
-	CFG = `${STORAGE.config}:${o.key}`;
-	AB = `${STORAGE.ab}:${o.key}`;
+	Q = entry(STORAGE.queue, o);
+	CFG = entry(STORAGE.config, o);
+	AB = entry(STORAGE.ab, o);
 	// ponytail: one saved queue per game, so two open tabs overwrite each other's saved queue (a batch both send is stored once, by session and n). Key it per tab if that shows up.
 	try {
 		queue = JSON.parse(store.get(Q) ?? "[]");

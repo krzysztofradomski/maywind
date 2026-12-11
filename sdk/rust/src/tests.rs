@@ -613,6 +613,60 @@ fn opting_out_stops_everything_and_is_remembered() {
 }
 
 #[test]
+fn a_build_with_a_new_key_takes_over_what_the_game_saved_under_its_old_ones() {
+	let fake = Fake::new();
+	let base = temp_dir();
+	let options = |key: &str, previous: &[&str]| Options {
+		previous_keys: previous.iter().map(|k| (*k).to_string()).collect(),
+		..Options::new(key, "1")
+	};
+	let folder = |o: &Options| own_dir(o, Some(base.clone())).unwrap();
+
+	let old = folder(&options("pk_old", &[]));
+	assert_eq!(old, base.join("maywind").join("pk_old"));
+	let before = open(&fake, &old);
+	before.opt_out(true);
+	let install = before.install.clone();
+	drop(before);
+
+	// "" and a key without a usable character name no folder of their own: they must not move the others'.
+	let new = folder(&options("pk_new", &["", "/", "pk_never_played", "pk_old"]));
+	assert_eq!(new, base.join("maywind").join("pk_new"));
+	let after = open(&fake, &new);
+	assert_eq!(after.install, install, "the same install");
+	assert!(lock(&after.state).opted_out, "still opted out");
+	assert!(!old.exists(), "moved, not copied");
+
+	// What the new key already has wins, and a folder the game chose itself is left alone.
+	fs::create_dir_all(&old).unwrap();
+	assert_eq!(folder(&options("pk_new", &["pk_old"])), new);
+	assert!(old.exists());
+	let chosen = Options {
+		data_dir: Some(base.join("chosen")),
+		..options("pk_newer", &["pk_old"])
+	};
+	assert_eq!(folder(&chosen), base.join("chosen"));
+	assert!(old.exists());
+	assert!(matches!(
+		own_dir(&options("pk_new", &[]), None),
+		Err(InitError::NoDataDir)
+	));
+}
+
+#[test]
+fn a_folder_that_cannot_be_renamed_is_used_where_it_is() {
+	let base = temp_dir();
+	let old = base.join("maywind").join("pk_old");
+	fs::create_dir_all(&old).unwrap();
+	let o = Options {
+		// Too long for a folder name, so the rename fails.
+		previous_keys: vec!["pk_old".into()],
+		..Options::new("k".repeat(300), "1")
+	};
+	assert_eq!(own_dir(&o, Some(base)).unwrap(), old);
+}
+
+#[test]
 fn remote_config_values_variants_and_listeners() {
 	let fake = Fake::new();
 	let dir = temp_dir();

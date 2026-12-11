@@ -107,6 +107,8 @@ func _run() -> void:
 	await _beacon_keeps()
 	_test("opting out stops everything and is remembered")
 	await _opt_out()
+	_test("a build with a new key takes over what the game saved under its old ones")
+	await _previous_keys()
 	_test("remote config values, variants and signals")
 	await _config()
 	_test("going to the background ends the session with its frame rate")
@@ -433,6 +435,40 @@ func _opt_out() -> void:
 	again.opt_out(false)
 	check(_kinds(again) == ["session_start"], "back on")
 	again.queue_free()
+	fake.queue_free()
+
+
+func _previous_keys() -> void:
+	var fake := _fake()
+	var tag := str(Time.get_ticks_usec())
+	var root_dir := "user://maywind/"
+	var start := func(key: String, previous: Array) -> Node:
+		var sdk: Node = SDK.new()
+		root.add_child(sdk)
+		sdk.start({key = key, version = "1", endpoint = fake.endpoint, previous_keys = previous, flush_interval = 3600})
+		return sdk
+	var before: Node = start.call("pk_old" + tag, [])
+	await _settle(before)
+	before.opt_out(true)
+	var install: String = before.install_id()
+	before.queue_free()
+	# "" and a key without a usable character name no folder of their own: they must not move the others'.
+	var after: Node = start.call("pk_new" + tag, ["", "/", "pk_never_played", "pk_old" + tag])
+	await _settle(after)
+	check(after.install_id() == install, "the same install")
+	check(after.is_opted_out(), "still opted out")
+	check(not DirAccess.dir_exists_absolute(root_dir + "pk_old" + tag), "moved, not copied")
+	check(DirAccess.dir_exists_absolute(root_dir + "pk_new" + tag), "to the new key's folder")
+	after.queue_free()
+	# What the new key already has wins.
+	DirAccess.make_dir_recursive_absolute(root_dir + "pk_old" + tag)
+	var own: String = SDK._own_dir("pk_new" + tag, ["pk_old" + tag])
+	check(own == root_dir + "pk_new" + tag, "its own folder: %s" % own)
+	check(DirAccess.dir_exists_absolute(root_dir + "pk_old" + tag), "the old one is left alone")
+	for key in ["pk_old", "pk_new"]:
+		for file in DirAccess.get_files_at(root_dir + key + tag):
+			DirAccess.remove_absolute(root_dir + key + tag + "/" + file)
+		DirAccess.remove_absolute(root_dir + key + tag)
 	fake.queue_free()
 
 

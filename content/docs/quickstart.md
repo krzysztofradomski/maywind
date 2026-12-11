@@ -28,7 +28,8 @@ You can add other people later, with a role each. See [Members and roles](/docs/
 ## 3. Add a game
 
 On the Games page, type a name under **Add a game** and press **Add game**. You get a key (it starts with `pk_`) and
-the code to paste into your game. The key is public: it ships inside the game.
+the code to paste into your game. The key is public: it ships inside the game. If someone misuses it, you can
+[give the game a new one](/docs/game-keys/).
 
 You can also load the demo game first, "Paper Kites", to see every screen with data in it. It is a made-up game with
 90 days of installs, purchases, errors and an A/B test. It is kept apart from your real games, and you can delete it.

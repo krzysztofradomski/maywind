@@ -44,6 +44,11 @@ void maywind_fields_free(maywind_fields *fields);
  * Returns 0 when started, 1 when key or version is missing, 2 when data_dir is needed, 3 when it can't be made. */
 int maywind_init(const char *key, const char *version, const char *endpoint, const char *data_dir);
 
+/* For a build with a new key: names one of the game's earlier keys. Call it before maywind_init, once per key, newest
+ * first. The first of their folders found becomes the new key's, unless it has its own already, so players keep their
+ * install id and opt-out. Not used with a data_dir. */
+void maywind_add_previous_key(const char *key);
+
 /* Waits until the first remote config download has finished or failed, at most timeout_ms. Returns whether it did. */
 bool maywind_wait_ready(uint64_t timeout_ms);
 

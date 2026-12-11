@@ -89,19 +89,23 @@ public enum Maywind {
 
 	/// Starts the SDK: a session, the remote config download, and sending every 10 seconds. Runs once; later calls do
 	/// nothing. `dataDirectory` is where the queue, the install id and the cached config are kept (default:
-	/// Application Support/maywind/<key>).
+	/// Application Support/maywind/<key>). `previousKeys` is for a build with a new key: the game's earlier keys, newest
+	/// first. The first of their folders found becomes the new key's, unless it has its own already, so players keep
+	/// their install id and opt-out. Not used with `dataDirectory`.
 	public static func start(
 		key: String,
 		version: String,
 		endpoint: URL = Contract.defaultEndpoint,
 		performance: Bool = true,
 		dataDirectory: URL? = nil,
-		memory: Bool = true
+		memory: Bool = true,
+		previousKeys: [String] = []
 	) throws {
 		try shared.update { current in
 			guard current == nil else { return }
 			let core = try Core(
-				key: key, version: version, endpoint: endpoint, directory: dataDirectory, memory: memory)
+				key: key, version: version, endpoint: endpoint, directory: dataDirectory, memory: memory,
+				previousKeys: previousKeys)
 			core.run()
 			Lifecycle.watch(core, performance: performance)
 			current = core
@@ -862,7 +866,7 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 
 	init(
 		key: String, version: String, endpoint: URL, directory: URL?, session: URLSession = .shared,
-		callbacks: DispatchQueue = .main, memory: Bool = true
+		callbacks: DispatchQueue = .main, memory: Bool = true, previousKeys: [String] = []
 	) throws {
 		guard !key.isEmpty, !version.isEmpty else { throw Maywind.StartError.missingKeyOrVersion }
 		self.key = key
@@ -879,8 +883,7 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 		#else
 			let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
 		#endif
-		let safe = key.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
-		dir = directory ?? base.appendingPathComponent("maywind").appendingPathComponent(safe)
+		dir = directory ?? Core.ownFolder(base: base, key: key, previousKeys: previousKeys)
 		do {
 			try fm.createDirectory(at: dir, withIntermediateDirectories: true)
 		} catch {
@@ -902,6 +905,22 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 			apply(remote)
 		}
 		locked { startSession(&$0) }
+	}
+
+	/// `maywind/<key>` under `base`. After a key change an earlier key's folder is renamed to this key's. One that can't
+	/// be renamed is used where it is: starting afresh would forget the player's opt-out.
+	static func ownFolder(base: URL, key: String, previousKeys: [String]) -> URL {
+		let fm = FileManager.default
+		let root = base.appendingPathComponent("maywind")
+		func safe(_ key: String) -> String {
+			key.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
+		}
+		let own = root.appendingPathComponent(safe(key))
+		guard !fm.fileExists(atPath: own.path) else { return own }
+		let earlier = previousKeys.map(safe).filter { !$0.isEmpty }.map { root.appendingPathComponent($0) }
+		guard let old = earlier.first(where: { fm.fileExists(atPath: $0.path) }) else { return own }
+		do { try fm.moveItem(at: old, to: own) } catch { return old }
+		return own
 	}
 
 	func locked<R>(_ f: (inout State) -> R) -> R {

@@ -78,6 +78,10 @@ inline bool init(const std::string &key, const std::string &version, const std::
 	return maywind_init(key.c_str(), version.c_str(), endpoint.c_str(), data_dir.c_str()) == 0;
 }
 
+/// For a build with a new key: names one of the game's earlier keys, so players keep their install id and opt-out.
+/// Call it before init, once per key, newest first. Not used with a data_dir.
+inline void add_previous_key(const std::string &key) { maywind_add_previous_key(key.c_str()); }
+
 /// Waits until the first remote config download has finished or failed. Returns whether it did in time.
 inline bool wait_ready(std::chrono::milliseconds timeout) {
 	return maywind_wait_ready(static_cast<uint64_t>(timeout.count()));

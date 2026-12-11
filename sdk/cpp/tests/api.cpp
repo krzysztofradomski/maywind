@@ -23,6 +23,7 @@ int main() {
 	// A failed assertion leaves the queue behind; each run needs a fresh directory.
 	auto dir = std::filesystem::temp_directory_path() /
 		("maywind-cpp-api-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+	maywind::add_previous_key("pk_before");
 	// Nothing listens there: everything stays queued.
 	assert(maywind::init("pk_api", "1.0.0", "http://127.0.0.1:9", dir.string()));
 	assert(maywind::init("pk_other", "9.9.9"));  // ignored

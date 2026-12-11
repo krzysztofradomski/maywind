@@ -1355,6 +1355,48 @@ test("setup keeps a game's events for a chosen period, and erases one install on
 	assert.equal((await server<Read>(`/api/games/${id}`)).retention_days, null);
 });
 
+test("setup makes a new game key, shows how to ship it, and turns the old one off only after a warning", async (t) => {
+	const made = await server<Created>("/api/games", { method: "POST", body: { name: "Rekeyed Game" } });
+	t.after(() => server(`/api/games/${made.id}`, { method: "DELETE", body: { confirm: "Rekeyed Game" } }));
+	type Read = { public_key: string; previous_key: string | null };
+	const read = () => server<Read>(`/api/games/${made.id}`);
+	await open(`#/g/${made.id}/setup`);
+	await until(() => control("Make a new key"), "the key panel");
+	const asked: string[] = [];
+	let answer = false;
+	Object.assign(globalThis, {
+		confirm: (message: string) => {
+			asked.push(message);
+			return answer;
+		},
+	});
+	assert.equal(control("Turn off the old key"), undefined, "no old key yet");
+	assert.doesNotMatch(text(), /previousKeys/);
+	await click("Make a new key");
+	await until(() => control("Turn off the old key"), "the old key shown");
+	const { public_key: key, previous_key } = await read();
+	assert.equal(previous_key, made.key);
+	assert.equal(control("Make a new key"), undefined, "one old key at a time");
+	assert.ok(text().includes(`key: "${key}"`), "the start code has the new key");
+	assert.ok(text().includes(`previousKeys: ["${made.key}"]`), "and names the old one");
+
+	await click("Turn off the old key");
+	assert.match(asked.at(-1) ?? "", /can’t be undone/);
+	assert.equal((await read()).previous_key, made.key, "declined: still on");
+	// Someone else turned it off meanwhile: the refusal is shown.
+	answer = true;
+	await server(`/api/games/${made.id}/key/previous`, { method: "DELETE" });
+	await click("Turn off the old key");
+	await until(() => /no old key to turn off/.test(text($(".err"))), "the refusal");
+	await until(() => control("Make a new key"), "the panel follows the game");
+
+	await click("Make a new key");
+	await until(() => control("Turn off the old key"), "an old key again");
+	await click("Turn off the old key");
+	await until(() => control("Make a new key"), "turned off");
+	assert.equal((await read()).previous_key, null);
+});
+
 test("a game, page or dashboard that does not exist says so and offers a way back", async () => {
 	await open("#/g/nope/overview");
 	await until(() => /No such game/.test(text()), "the message");
@@ -3184,6 +3226,7 @@ test("a widget for an unknown metric, a failed request and an empty period each 
 			id: "demo",
 			name: "Paper Kites (demo)",
 			public_key: null,
+			previous_key: null,
 			ingest_url: "",
 			retention_days: null,
 			meta: {

@@ -196,6 +196,9 @@ pub struct Options {
 	/// (`%APPDATA%`, `~/Library/Application Support`, `$XDG_DATA_HOME` or `~/.local/share`), then `maywind/<key>`.
 	/// Android has no such folder that a library can find: pass the app's files directory there.
 	pub data_dir: Option<PathBuf>,
+	/// For a build with a new key: the game's earlier keys, newest first. The first of their folders found becomes the
+	/// new key's, unless it has its own already, so players keep their install id and opt-out. Not used with `data_dir`.
+	pub previous_keys: Vec<String>,
 	/// Sample resident memory every 60 seconds while the game is in front. Default true. It reads `/proc` on Linux
 	/// and Android and sends nothing elsewhere (Apple platforms would need the `libc` crate): call `memory` yourself.
 	pub memory: bool,
@@ -220,6 +223,7 @@ impl Default for Options {
 			endpoint: DEFAULT_ENDPOINT.into(),
 			flush_interval: FLUSH_INTERVAL,
 			data_dir: None,
+			previous_keys: Vec::new(),
 			memory: true,
 		}
 	}
@@ -1133,6 +1137,30 @@ fn default_dir() -> Option<PathBuf> {
 	}
 }
 
+/// The folder this game's files are kept in: `data_dir`, or `maywind/<key>` under `base`. After a key change an earlier
+/// key's folder is renamed to this key's. One that can't be renamed is used where it is: starting afresh would forget
+/// the player's opt-out.
+fn own_dir(o: &Options, base: Option<PathBuf>) -> Result<PathBuf, InitError> {
+	if let Some(dir) = &o.data_dir {
+		return Ok(dir.clone());
+	}
+	let root = base.ok_or(InitError::NoDataDir)?.join("maywind");
+	let safe = |key: &str| -> String {
+		key.chars()
+			.filter(|c| c.is_ascii_alphanumeric() || "_-".contains(*c))
+			.collect()
+	};
+	let dir = root.join(safe(&o.key));
+	if dir.exists() {
+		return Ok(dir);
+	}
+	let mut names = o.previous_keys.iter().map(|k| safe(k)).filter(|name| !name.is_empty());
+	let Some(old) = names.find_map(|name| Some(root.join(name)).filter(|old| old.is_dir())) else {
+		return Ok(dir);
+	};
+	Ok(if fs::rename(&old, &dir).is_ok() { dir } else { old })
+}
+
 /// Writes through a temporary file, so a crash mid-write never leaves a damaged file.
 fn write_file(path: &Path, data: &str) {
 	let tmp = path.with_extension("tmp");
@@ -1238,17 +1266,7 @@ impl Core {
 		if o.key.is_empty() || o.version.is_empty() {
 			return Err(InitError::MissingKeyOrVersion);
 		}
-		let dir = match o.data_dir {
-			Some(d) => d,
-			None => {
-				let safe: String = o
-					.key
-					.chars()
-					.filter(|c| c.is_ascii_alphanumeric() || "_-".contains(*c))
-					.collect();
-				default_dir().ok_or(InitError::NoDataDir)?.join("maywind").join(safe)
-			}
-		};
+		let dir = own_dir(&o, default_dir())?;
 		fs::create_dir_all(&dir).map_err(InitError::DataDir)?;
 		let install = match read_file(&dir.join(INSTALL_FILE)) {
 			Some(id) if !id.trim().is_empty() => id.trim().to_string(),

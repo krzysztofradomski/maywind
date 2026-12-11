@@ -30,6 +30,8 @@ import {
 	projectQuery,
 	RETENTION_DAYS,
 	randomHex,
+	retireKey,
+	rotateKey,
 	setUpGame,
 	updateProject,
 } from "./db.ts";
@@ -472,6 +474,23 @@ export async function updateGame(c: RouteCtx): Promise<Response> {
 		...(change.name === undefined ? {} : { name: change.name }),
 		...(change.retention === undefined ? {} : { retention_days: change.retention }),
 	});
+}
+
+// A new key for the game. The old one works beside it until it is turned off, one old key at a time.
+export async function rotateGameKey(c: RouteCtx): Promise<Response> {
+	const g = c.game!;
+	if (g.id === DEMO_ID) throw new HttpError(400, "The demo game keeps its key: the example page uses it.");
+	const key = g.previous_key === null ? await rotateKey(c.env.DB, c.env.KEYS, g) : null;
+	if (key === null)
+		throw new HttpError(409, "This game already has an old key that still works. Turn off the old key first.");
+	return json({ public_key: key, previous_key: g.public_key });
+}
+
+export async function retireGameKey(c: RouteCtx): Promise<Response> {
+	const g = c.game!;
+	if (g.previous_key === null) throw new HttpError(409, "This game has no old key to turn off.");
+	await retireKey(c.env.DB, c.env.KEYS, g.id, g.previous_key);
+	return json({ public_key: g.public_key, previous_key: null });
 }
 
 // Erases one install of the game on request (a player asking for their data to go). The id is checked as the event

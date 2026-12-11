@@ -69,14 +69,15 @@ maywind.init({
 
 ### Options
 
-| Option          | Default                  | What it is                                                             |
-| --------------- | ------------------------ | ---------------------------------------------------------------------- |
-| `key`           | required                 | The game's public key, from the admin                                  |
-| `version`       | required                 | The game's version: letters, digits and `. _ + -`, up to 32 characters |
-| `endpoint`      | `https://in.maywind.app` | Your deployment                                                        |
-| `flushInterval` | `10000`                  | How often queued events are sent, in milliseconds                      |
-| `performance`   | `true`                   | Measure load time, web vitals and frame rate                           |
-| `errors`        | `true`                   | Report uncaught errors and unhandled rejections                        |
+| Option          | Default                  | What it is                                                                                        |
+| --------------- | ------------------------ | ------------------------------------------------------------------------------------------------- |
+| `key`           | required                 | The game's public key, from the admin                                                             |
+| `version`       | required                 | The game's version: letters, digits and `. _ + -`, up to 32 characters                            |
+| `previousKeys`  | none                     | For a build with a new key: the game's earlier keys, newest first, so its unsent events move over |
+| `endpoint`      | `https://in.maywind.app` | Your deployment                                                                                   |
+| `flushInterval` | `10000`                  | How often queued events are sent, in milliseconds                                                 |
+| `performance`   | `true`                   | Measure load time, web vitals and frame rate                                                      |
+| `errors`        | `true`                   | Report uncaught errors and unhandled rejections                                                   |
 
 `init` throws when `key` or `version` is missing, and does nothing the second time. Calls before `init` do nothing.
 

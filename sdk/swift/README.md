@@ -31,12 +31,13 @@ try Maywind.start(
 )
 ```
 
-| Parameter        | Default                             | What it is                                                                                                  |
-| ---------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `key`, `version` | required                            | As above                                                                                                    |
-| `endpoint`       | `https://in.maywind.app`            | Your deployment                                                                                             |
-| `performance`    | `true`                              | Measure frame rate on iOS, tvOS and visionOS                                                                |
-| `dataDirectory`  | Application Support/maywind/`<key>` | Where the queue, install id and cached config are kept (Caches on tvOS, which keeps no Application Support) |
+| Parameter        | Default                             | What it is                                                                                                                                     |
+| ---------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `key`, `version` | required                            | As above                                                                                                                                       |
+| `endpoint`       | `https://in.maywind.app`            | Your deployment                                                                                                                                |
+| `performance`    | `true`                              | Measure frame rate on iOS, tvOS and visionOS                                                                                                   |
+| `dataDirectory`  | Application Support/maywind/`<key>` | Where the queue, install id and cached config are kept (Caches on tvOS, which keeps no Application Support)                                    |
+| `previousKeys`   | `[]`                                | For a build with a new key: the game's earlier keys, newest first, so players keep their install id and opt-out. Not used with `dataDirectory` |
 
 SDK version: **1.0.0**. Every batch says `swift/1.0.0`, so the admin can tell which build of the SDK a game runs.
 

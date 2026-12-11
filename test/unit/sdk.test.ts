@@ -429,6 +429,39 @@ test("two games on one site never send each other's saved events or use each oth
 	assert.ok(!(await stored(b.id)).some((r) => r.name === "whose"));
 });
 
+test("a build with a new key takes over what the game saved under its old ones", async () => {
+	const game = await newGame();
+	await adminApi(`/games/${game.id}/config`, "PUT", { values: { speed: 9 }, expected_version: 0 });
+	const before = await start(game);
+	const install = before.installId();
+	net.mode = "offline";
+	before.design("saved-under-the-old-key");
+	await before.flush();
+
+	const { public_key: key } = await adminApi<{ public_key: string }>(`/games/${game.id}/key`, "POST");
+	const after = await start({ ...game, key }, { previousKeys: ["pk_never_played", game.key] });
+	assert.equal(after.config("speed", 1), 9, "the cached config, while offline");
+	assert.equal(after.installId(), install);
+	assert.deepEqual(
+		[...page.storage.keys()].filter((k) => k.endsWith(`:${game.key}`)),
+		[],
+		"moved, not copied",
+	);
+	net.mode = "online";
+	net.posts = [];
+	await after.flush();
+	assert.ok(net.posts.length > 0 && net.posts.every((p) => p.query === `k=${key}`), "sent with the new key");
+	assert.equal((await stored(game.id)).filter((r) => r.name === "saved-under-the-old-key").length, 1);
+
+	// What the new key already has wins: an old tab's leftovers don't replace it.
+	const leftover = JSON.stringify([
+		{ type: "design", name: "leftover", ts: Date.now(), s: "session-old-1", n: 0, v: "1" },
+	]);
+	browser({ [`mw_q:${key}`]: "[]", [`mw_q:${game.key}`]: leftover });
+	await (await start({ ...game, key }, { previousKeys: [game.key] })).flush();
+	assert.ok(!(await stored(game.id)).some((r) => r.name === "leftover"));
+});
+
 test("a batch the server refuses for good is dropped, and the developer is told why once", async () => {
 	const game = await newGame();
 	const sdk = await start(game, { version: "1.0 (beta)" });

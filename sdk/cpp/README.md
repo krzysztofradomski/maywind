@@ -125,6 +125,16 @@ A value of another type than the fallback (`1.5` for an `int`) gives the fallbac
 own thread: hand the news to your game loop rather than touching game state there. The function is kept for the
 life of the program, even after `stop`, so a call already under way can't outlive it.
 
+## A new game key
+
+When the game gets a new key, name its earlier keys before `init`, newest first, so players keep their install id and
+opt-out. It isn't needed with a `data_dir` of your own.
+
+```cpp
+maywind::add_previous_key("pk_old"); // C: maywind_add_previous_key
+maywind::init("pk_new", "1.1.0", "https://your-maywind.example");
+```
+
 ## Tell it what the game is doing
 
 ```cpp

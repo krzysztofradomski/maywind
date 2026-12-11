@@ -17,6 +17,7 @@ fn every_call_in_the_api_table() {
 		let mut o = maywind::Options::new(key, "1.0.0");
 		o.endpoint = "http://127.0.0.1:9".into(); // nothing listens: everything stays queued
 		o.data_dir = Some(dir.clone());
+		o.previous_keys = vec!["pk_before".into()];
 		o
 	};
 	assert!(maywind::init(options("")).is_err());

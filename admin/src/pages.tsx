@@ -991,6 +991,7 @@ export function SharedView() {
 		id: about.data.id,
 		name: about.data.name,
 		public_key: null,
+		previous_key: null,
 		ingest_url: "",
 		retention_days: null,
 		meta: {

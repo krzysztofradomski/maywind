@@ -288,6 +288,8 @@ export type Game = {
 	id: string;
 	name: string;
 	public_key: string | null;
+	/** The key before this one, still working; null once it is turned off. */
+	previous_key: string | null;
 	ingest_url: string;
 	/** Days of events the game keeps; null keeps them until the game is deleted. */
 	retention_days: number | null;

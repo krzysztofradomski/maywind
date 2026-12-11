@@ -110,7 +110,8 @@ var _currency_rule := RegEx.create_from_string("^[A-Z]{3}$")
 
 ## Starts the SDK: a session, the remote config download, and sending every 10 seconds. Runs once. Options: key and
 ## version (required), endpoint, performance (default true), memory (sample memory every 60 seconds, default true),
-## dir (default user://maywind/<key>). Returns false when key or version is missing.
+## dir (default user://maywind/<key>), previous_keys (for a build with a new key: the game's earlier keys, newest first,
+## so players keep their install id and opt-out; not used with dir). Returns false when key or version is missing.
 func start(options: Dictionary) -> bool:
 	if _started:
 		return true
@@ -125,11 +126,7 @@ func start(options: Dictionary) -> bool:
 	_endpoint = String(options.get("endpoint", DEFAULT_ENDPOINT)).rstrip("/")
 	_performance = options.get("performance", true)
 	_memory = options.get("memory", true)
-	var safe := ""
-	for c in key:
-		if c == "_" or c == "-" or (c.unicode_at(0) < 128 and (c.is_valid_int() or c.to_upper() != c.to_lower())):
-			safe += c
-	_dir = options.get("dir", "user://maywind/" + safe)
+	_dir = options.dir if options.has("dir") else _own_dir(key, options.get("previous_keys", []))
 	DirAccess.make_dir_recursive_absolute(_dir)
 	_platform = detect_platform()
 	_runtime = "browser" if OS.has_feature("web") else "app"
@@ -351,6 +348,28 @@ func problem(e: Dictionary) -> String:
 	if type == "perf" and (not number or value < 0):
 		return "perf needs a value >= 0"
 	return _fields_problem(e.fields) if e.has("fields") else ""
+
+
+## user://maywind/<key>. After a key change an earlier key's folder is renamed to this key's. One that can't be renamed
+## is used where it is: starting afresh would forget the player's opt-out.
+static func _own_dir(key: String, previous_keys: Array) -> String:
+	var parent := "user://maywind/"
+	var own := parent + _folder_name(key)
+	if DirAccess.dir_exists_absolute(own):
+		return own
+	for previous in previous_keys:
+		var folder := _folder_name(str(previous))
+		if not folder.is_empty() and DirAccess.dir_exists_absolute(parent + folder):
+			return own if DirAccess.rename_absolute(parent + folder, own) == OK else parent + folder
+	return own
+
+
+static func _folder_name(key: String) -> String:
+	var safe := ""
+	for c in key:
+		if c == "_" or c == "-" or (c.unicode_at(0) < 128 and (c.is_valid_int() or c.to_upper() != c.to_lower())):
+			safe += c
+	return safe
 
 
 static func _error_pattern(pattern: String) -> RegEx:

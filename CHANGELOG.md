@@ -4,6 +4,10 @@ What changed in Maywind, newest first, a day at a time.
 
 ## 11 December 2026
 
+- A game can get a new key on its Setup page. The old key works beside it until you turn it off, so builds already out
+  keep reporting
+- Every SDK takes the game's earlier keys (`previousKeys`, `previous_keys`, `add_previous_key`), so players keep their
+  install id, opt-out and unsent events when a build has a new key
 - The Godot SDK drops every trailing slash of an endpoint, not just one, as the other SDKs do
 
 ## 9 December 2026

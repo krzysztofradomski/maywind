@@ -17,6 +17,7 @@ int main(void) {
 	maywind_spend("coins", 1, NULL, fields);
 	maywind_ad("end", MAYWIND_AD_SHOW, NULL, NULL, fields);
 	maywind_set_auto_memory(true);
+	maywind_add_previous_key("pk_before");
 	maywind_playable();
 	maywind_memory(1.5);
 	maywind_capture_panics();

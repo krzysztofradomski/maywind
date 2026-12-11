@@ -408,6 +408,16 @@ Settings > Data shows the last run: the day, the files written, and the error wi
 
 Each game keeps its events for as long as you choose (7 to 3650 days, or forever), set on the game's Setup page (`PATCH /api/games/<game>` with `retention_days`). The daily `prune` job deletes the events of days before the cut-off; installs stay. Export a day to your bucket first if you want to keep it: the export runs the day after, long before any retention period.
 
+### A new game key
+
+A game's key is public, because it ships inside the game: anyone who copies it can send made-up events. If someone does, give the game a new key on its Setup page (`POST /api/games/<game>/key`).
+
+1. Make the new key. The old one keeps working beside it, and both fill the same game.
+2. Ship a build with the new key that lists the old one as a previous key (`previousKeys` in the TypeScript and Swift SDKs, `previous_keys` in Rust and Godot, `add_previous_key` in C++). Keep it listed in later builds. Without it, players of native games count as new installs and their opt-out is forgotten.
+3. Once few players are left on older versions, turn the old key off (`DELETE /api/games/<game>/key/previous`). Within about 5 minutes, builds that use it are refused: their events are lost and they get no remote config. It can't be undone.
+
+A game has one old key at a time. A new key doesn't keep anyone out for good, since it can be copied from the new build, and events already sent stay. Don't give out rewards or rank players by what clients send.
+
 ### Erasing an install
 
 When a player asks for their data to be erased, ask them for their install id: show `installId()` where they can copy it (the TypeScript SDK; `installId()` in Swift, `install_id()` in Rust and C++, `Maywind.install_id()` in Godot). On the game's Setup page, Erase an install deletes that install's events, its first-seen record, its A/B assignments and its segment membership in that game (`POST /api/games/<game>/installs/<install>/erase`; it can't be undone). A very heavy install may need the call repeated: the answer's `more` says so. If the same install sends again it is counted as a new install. The audit log keeps the id's SHA-256, not the id. Events already exported to your bucket are yours to delete there.

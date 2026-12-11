@@ -26,6 +26,7 @@ import {
 	dayLabel,
 	fmt,
 	focusNow,
+	type Game,
 	type HealthReport,
 	type PortfolioRow,
 	portfolioTotals,
@@ -1790,6 +1791,80 @@ function Retention({ gameId, days, saved }: { gameId: string; days: number | nul
 	);
 }
 
+// The game's key, and its rotation: the old key works beside the new one until someone turns it off.
+function GameKey({ game, saved }: { game: Game; saved: () => void }) {
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState("");
+	const change = async (method: "POST" | "DELETE", path: string) => {
+		setBusy(true);
+		setError("");
+		try {
+			await api(`/games/${game.id}${path}`, { method });
+		} catch (err) {
+			setError(err instanceof Error ? err.message : String(err));
+		} finally {
+			setBusy(false);
+			saved(); // after a refusal too: someone else may have changed the key
+		}
+	};
+	return (
+		<div class="panel stack">
+			<h2>Game key</h2>
+			<div class="field">
+				<span>Key (public: it ships inside the game)</span>
+				<Code text={game.public_key ?? ""} />
+			</div>
+			{game.previous_key === null ? (
+				<>
+					<p class="muted">
+						Is someone sending fake events with this key? Make a new one. The old key keeps working until you turn it
+						off, so players have time to update.
+					</p>
+					<div class="row">
+						<button type="button" class="btn" disabled={busy} onClick={() => void change("POST", "/key")}>
+							Make a new key
+						</button>
+					</div>
+				</>
+			) : (
+				<>
+					<div class="field">
+						<span>Old key (still works)</span>
+						<Code text={game.previous_key} />
+					</div>
+					<p class="muted">
+						Ship a build with the new key, and list the old one in <code>previousKeys</code>, as in the start code on
+						this page. Keep it there in later builds: without it, players of native games count as new installs and
+						their opt-out is forgotten. Turn the old key off once few players are left on older versions.
+					</p>
+					<div class="row">
+						<button
+							type="button"
+							class="btn danger"
+							disabled={busy}
+							onClick={() => {
+								if (
+									confirm(
+										"Turn off the old key? Builds that use it are refused within about 5 minutes: their events are lost and they get no remote config. This can’t be undone.",
+									)
+								)
+									void change("DELETE", "/key/previous");
+							}}
+						>
+							Turn off the old key
+						</button>
+					</div>
+				</>
+			)}
+			{error && (
+				<p class="err" role="alert">
+					{error}
+				</p>
+			)}
+		</div>
+	);
+}
+
 // Erasing one install on request: a player gives the id their game shows (installId() in the SDK).
 function EraseInstall({ gameId }: { gameId: string }) {
 	const [install, setInstall] = useState("");
@@ -1948,7 +2023,7 @@ export function SetupPage() {
 							<div class="stack">
 								<b>Start it when the game starts</b>
 								<Code
-									text={`import * as maywind from "./maywind.js";\n\nmaywind.init({\n  key: "${game.public_key}",\n  version: "1.0.0", // your game's version\n  endpoint: "${origin}",\n});`}
+									text={`import * as maywind from "./maywind.js";\n\nmaywind.init({\n  key: "${game.public_key}",\n${game.previous_key === null ? "" : `  previousKeys: ["${game.previous_key}"], // keep this in later builds too\n`}  version: "1.0.0", // your game's version\n  endpoint: "${origin}",\n});`}
 								/>
 							</div>
 						</li>
@@ -2020,11 +2095,8 @@ export function SetupPage() {
 										</button>
 									</div>
 								</label>
-								<div class="field">
-									<span>Key (public: it ships inside the game)</span>
-									<Code text={game.public_key ?? ""} />
-								</div>
 							</form>
+							<GameKey game={game} saved={reloadGame} />
 							<Retention gameId={game.id} days={game.retention_days} saved={reloadGame} />
 							<EraseInstall gameId={game.id} />
 							<form

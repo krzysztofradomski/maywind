@@ -497,6 +497,24 @@ export const ROUTES: Route[] = [
 	},
 	{
 		method: "POST",
+		path: "/games/:game/key",
+		need: "manage_games",
+		summary:
+			"Give a game a new key. Answers { public_key, previous_key }: the old key keeps working beside the new one until you turn it off, so builds already out still report. 409 while an earlier old key is still on. In the build that ships the new key, name the old one in the SDK's previous keys option, or native players lose their install id and opt-out.",
+		audit: "game.rotate_key",
+		handler: (c) => api.rotateGameKey(c),
+	},
+	{
+		method: "DELETE",
+		path: "/games/:game/key/previous",
+		need: "manage_games",
+		summary:
+			"Turn off a game's old key. It can't be undone: within about 5 minutes, builds that use it are refused and get no remote config, and the events they send are lost. 409 when there is no old key.",
+		audit: "game.retire_key",
+		handler: (c) => api.retireGameKey(c),
+	},
+	{
+		method: "POST",
 		path: "/games/:game/installs/:install/erase",
 		need: "manage_games",
 		summary:

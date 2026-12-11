@@ -2296,6 +2296,76 @@ test("a game's retention is 7 to 3650 days or forever, set by PATCH and read bac
 	await api(`/games/${made.id}`, { method: "DELETE", body: { confirm: "Retained 3" } });
 });
 
+// --- a new game key, and turning the old one off
+
+test("a game gets a new key, both keys work until the old one is turned off, and its data stays", async () => {
+	const made = (await api<Created>("/games", { method: "POST", body: { name: "Rekeyed" } })).body;
+	type Read = { public_key: string; previous_key: string | null };
+	const read = async () => (await api<Read>(`/games/${made.id}`)).body;
+	const sends = async (key: string, install: string) => (await post(batch({ key, install }))).status;
+	assert.equal((await read()).previous_key, null);
+	assert.equal(
+		(await api<Refusal>(`/games/${made.id}/key/previous`, { method: "DELETE" })).status,
+		409,
+		"no old key to turn off",
+	);
+
+	const rotated = await api<Read>(`/games/${made.id}/key`, { method: "POST" });
+	assert.equal(rotated.status, 200);
+	assert.match(rotated.body.public_key, /^pk_[0-9a-f]{36}$/);
+	assert.notEqual(rotated.body.public_key, made.key);
+	assert.equal(rotated.body.previous_key, made.key);
+	const { public_key, previous_key } = await read();
+	assert.deepEqual({ public_key, previous_key }, rotated.body);
+	assert.equal(await sends(made.key, "rekey-old-0001"), 204, "builds already out keep sending");
+	assert.equal(await sends(public_key, "rekey-new-0001"), 204);
+	assert.equal(await count(made.id), 2, "one game's events, whichever key sent them");
+
+	const again = await api<Refusal>(`/games/${made.id}/key`, { method: "POST" });
+	assert.equal(again.status, 409, "one old key at a time");
+	assert.match(again.body.error, /Turn off the old key first/);
+	assert.deepEqual(await read().then((g) => [g.public_key, g.previous_key]), [public_key, made.key]);
+
+	const retired = await api<Read>(`/games/${made.id}/key/previous`, { method: "DELETE" });
+	assert.deepEqual([retired.status, retired.body], [200, { public_key, previous_key: null }]);
+	assert.equal(await env.KEYS.get(made.key), null, "the old key is gone");
+	assert.equal(await env.KEYS.get(public_key), made.id);
+	assert.equal(await sends(public_key, "rekey-new-0002"), 204);
+	const { results } = await env.DB.prepare("SELECT action FROM audit WHERE game = ? ORDER BY id")
+		.bind(made.id)
+		.all<{ action: string }>();
+	assert.deepEqual(
+		results.map((r) => r.action),
+		["game.create", "game.rotate_key", "game.retire_key"],
+		"a refusal isn't audited",
+	);
+
+	// Deleting the game in the middle of a rotation takes both keys.
+	const last = (await api<Read>(`/games/${made.id}/key`, { method: "POST" })).body;
+	await api(`/games/${made.id}`, { method: "DELETE", body: { confirm: "Rekeyed" } });
+	assert.deepEqual([await env.KEYS.get(last.public_key), await env.KEYS.get(public_key)], [null, null]);
+});
+
+test("two requests for a new key at once make one, and leave no stray key working", async () => {
+	const made = (await api<Created>("/games", { method: "POST", body: { name: "Rekeyed twice" } })).body;
+	const replies = await Promise.all([0, 1].map(() => api(`/games/${made.id}/key`, { method: "POST" })));
+	assert.deepEqual(
+		replies.map((r) => r.status).sort((a, b) => a - b),
+		[200, 409],
+	);
+	const { keys } = await env.KEYS.list({ prefix: "pk_" });
+	const working: string[] = [];
+	for (const { name } of keys) if ((await env.KEYS.get(name)) === made.id) working.push(name);
+	assert.equal(working.length, 2, "the new key and the old one");
+	await api(`/games/${made.id}`, { method: "DELETE", body: { confirm: "Rekeyed twice" } });
+});
+
+test("the demo game keeps its key: the example page and the docs name it", async () => {
+	const res = await api<Refusal>("/games/demo/key", { method: "POST" });
+	assert.equal(res.status, 400);
+	assert.match(res.body.error, /demo game/);
+});
+
 const sha256 = async (text: string) =>
 	Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))).toString("hex");
 

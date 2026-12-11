@@ -412,6 +412,34 @@ func queuedNs(_ core: Core) -> [Int64] { core.locked { $0.queue.map { $0.e.n! } 
 	#expect(kinds(again) == ["session_start"])
 }
 
+@Test func aBuildWithANewKeyTakesOverWhatTheGameSavedUnderItsOldOnes() throws {
+	let base = tempDir()
+	let fm = FileManager.default
+	func folder(_ key: String, _ previous: [String] = []) -> URL {
+		Core.ownFolder(base: base, key: key, previousKeys: previous)
+	}
+	let nowhere = URL(string: "http://127.0.0.1:9")!
+	let old = folder("pk_old")
+	#expect(old.path == base.appendingPathComponent("maywind/pk_old").path)
+	let before = try Core(key: "pk_old", version: "1", endpoint: nowhere, directory: old)
+	before.optOut(true)
+
+	// "" and a key without a usable character name no folder of their own: they must not move the others'.
+	let new = folder("pk_new", ["", "/", "pk_never_played", "pk_old"])
+	#expect(new.path == base.appendingPathComponent("maywind/pk_new").path)
+	let after = try Core(key: "pk_new", version: "1", endpoint: nowhere, directory: new)
+	#expect(after.install == before.install)
+	#expect(after.locked { $0.optedOut }, "still opted out")
+	#expect(!fm.fileExists(atPath: old.path), "moved, not copied")
+
+	// What the new key already has wins.
+	try fm.createDirectory(at: old, withIntermediateDirectories: true)
+	#expect(folder("pk_new", ["pk_old"]).path == new.path)
+	#expect(fm.fileExists(atPath: old.path))
+	// Too long for a folder name, so it can't be moved: it is used where it is.
+	#expect(folder(String(repeating: "k", count: 300), ["pk_old"]).path == old.path)
+}
+
 @Test func remoteConfigValuesVariantsAndListeners() async throws {
 	let fake = Fake()
 	let dir = tempDir()
