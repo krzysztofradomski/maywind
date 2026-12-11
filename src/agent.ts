@@ -285,6 +285,7 @@ export function providerOrigin(env: Env): string | null {
 }
 
 // What a provider's error reply says: OpenAI's { error: { message } }, or a bare error or message, folded and clipped.
+// It goes to the Worker log only, never to the person asking.
 function detail(text: string): string {
 	let parsed: unknown;
 	try {
@@ -301,8 +302,9 @@ function detail(text: string): string {
 // <AI_BASE_URL>/chat/completions with the key as a bearer token when there is one. ponytail: one call, no streaming and
 // no retries; the agent's rounds and the daily limits bound the rest. AI_BASE_URL is the operator's own setting, so a
 // private address (a model on the same network, on celld) is allowed, unlike a webhook's. No redirect is followed, as
-// the key would go with it, and a refused key's reply is never shown: some providers quote part of the key in it.
-// Every failure is an HttpError that says what to fix.
+// the key would go with it. A provider's error text never reaches the person asking (any member who can read the game):
+// it can quote the request, or part of the key, as OpenAI's 401 does. It goes to the Worker log with the key taken out,
+// except a refused key's, which isn't kept at all. Every failure is an HttpError that says what to fix.
 function provider(base: string, key: string | undefined): AiRunner {
 	return {
 		async run(model, inputs) {
@@ -346,17 +348,24 @@ function provider(base: string, key: string | undefined): AiRunner {
 			}
 			if (!res.ok) {
 				const said = detail(await res.text().catch(() => ""));
-				const quoted = said ? `: ${said}` : "";
+				console.error(
+					JSON.stringify({
+						message: "agent provider error",
+						status,
+						model,
+						said: key ? said.replaceAll(key, "[AI_API_KEY]") : said,
+					}),
+				);
+				const log = "The provider's own message is in the Worker log.";
 				if (status === 429)
 					throw new HttpError(
 						503,
-						`The model provider is limiting requests, or the account is out of credit (429${quoted}). Try again later, or check the provider's plan. ${FREE}`,
+						`The model provider is limiting requests, or the account is out of credit (429). Try again later, or check the provider's plan. ${log} ${FREE}`,
 					);
-				if (status >= 500)
-					throw new HttpError(502, `The model provider failed (${status})${quoted}. Try again. ${FREE}`);
+				if (status >= 500) throw new HttpError(502, `The model provider failed (${status}). Try again. ${log} ${FREE}`);
 				throw new HttpError(
 					502,
-					`The model provider refused the request (${status})${quoted}. Check that AI_MODEL ("${model}") is one of its models with function calling, and that AI_BASE_URL is its API's base, the part before /chat/completions. ${FREE}`,
+					`The model provider refused the request (${status}). Check that AI_MODEL ("${model}") is one of its models with function calling, and that AI_BASE_URL is its API's base, the part before /chat/completions. ${log} ${FREE}`,
 				);
 			}
 			try {

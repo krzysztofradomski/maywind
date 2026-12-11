@@ -612,7 +612,9 @@ test("a provider without a key (a local model) gets no authorization header", as
 	assert.equal(new Headers(asked[0].init.headers).get("authorization"), null);
 });
 
-test("a provider's error is explained, never shows the key, and isn't charged to the budget", async (t) => {
+// A provider's error text can quote the request, or part of the key (OpenAI does on a 401): it goes to the Worker log,
+// with the key taken out, and never to the person asking, who may be a viewer.
+test("a provider's error is explained, its text goes only to the log without the key, and isn't charged", async (t) => {
 	await resetBudget();
 	t.after(resetBudget);
 	Object.assign(env, { AI_BASE_URL: "https://llm.example/v1", AI_API_KEY: "sk-secret-key" });
@@ -621,25 +623,38 @@ test("a provider's error is explained, never shows the key, and isn't charged to
 		Reflect.deleteProperty(env, "AI_API_KEY");
 	});
 	const error = (status: number, message: string) => Response.json({ error: { message } }, { status });
-	const cases: [Response | Error, number, RegExp][] = [
-		[error(401, "Incorrect API key provided: sk-sec*****key"), 502, /AI_API_KEY/],
-		[error(404, "The model `gemma` does not exist"), 502, /AI_MODEL.*does not exist|does not exist.*AI_MODEL/s],
-		[error(400, "Function call is missing a thought_signature"), 502, /thought_signature/],
-		[error(429, "You exceeded your current quota"), 503, /limiting|credit/],
-		[error(500, "upstream fell over"), 502, /failed \(500\).*upstream fell over/],
-		[new Response(null, { status: 302, headers: { location: "https://elsewhere.example/" } }), 502, /redirect/],
-		[new Response("<html>gateway</html>", { status: 200 }), 502, /isn't JSON/],
-		[new TypeError("fetch failed"), 502, /couldn't be reached/],
-		[new DOMException("The operation timed out.", "TimeoutError"), 502, /didn't answer within \d+ seconds/],
+	const cases: [Response | Error, number, RegExp, string | null][] = [
+		[error(401, "Incorrect API key provided: sk-sec*****key"), 502, /AI_API_KEY/, null],
+		[error(404, "The model `zebra-9` does not exist"), 502, /AI_MODEL/, "The model `zebra-9` does not exist"],
+		[
+			error(400, "Bad header Authorization: Bearer sk-secret-key for thought_signature"),
+			502,
+			/refused the request \(400\)/,
+			"Bad header Authorization: Bearer [AI_API_KEY] for thought_signature",
+		],
+		[error(429, "You exceeded your current quota"), 503, /limiting|credit/, "You exceeded your current quota"],
+		[error(500, "upstream fell over"), 502, /failed \(500\)/, "upstream fell over"],
+		[new Response(null, { status: 302, headers: { location: "https://elsewhere.example/" } }), 502, /redirect/, null],
+		[new Response("<html>gateway</html>", { status: 200 }), 502, /isn't JSON/, null],
+		[new TypeError("fetch failed"), 502, /couldn't be reached/, null],
+		[new DOMException("The operation timed out.", "TimeoutError"), 502, /didn't answer within \d+ seconds/, null],
 	];
-	for (const [reply, status, message] of cases) {
+	for (const [reply, status, message, logged] of cases) {
 		provider(t, [reply]);
+		const log: string[] = [];
+		t.mock.method(console, "error", (line: unknown) => log.push(String(line)));
 		const r = await ask(user("Hi"));
 		const label = reply instanceof Error ? reply.message : String(reply.status);
 		assert.equal(r.status, status, label);
 		assert.match(r.body.error, message, label);
-		assert.doesNotMatch(r.body.error, /sk-sec/, "the key, even masked, isn't shown");
 		assert.match(r.body.error, /Nothing was counted/, label);
+		assert.doesNotMatch(r.body.error, /sk-sec|zebra|quota|upstream|thought_signature/, "no provider text in the reply");
+		assert.ok(!log.join("\n").includes("sk-secret-key"), "nor the key in the log");
+		if (logged)
+			assert.ok(
+				log.some((l) => l.includes(logged)),
+				`${label}: the provider's text is in the log`,
+			);
 		t.mock.restoreAll();
 	}
 	Object.assign(env, { AI_BASE_URL: "ftp://llm.example" });

@@ -117,8 +117,10 @@ AI, it is the only way to have the agent.
 How it calls: one `POST <AI_BASE_URL>/chat/completions` per round, with `model`, `messages` and `tools`, no streaming
 and no retries. A call gives up after 90 seconds and follows no redirect. A tool call's `extra_content` is sent back as it
 came, which Gemini needs for its thought signatures. A private address is allowed, since only the operator sets it, so
-a model on the same network works. Settings → AI shows the provider's origin, never its path or key; a refused key's
-reply is never shown either, since some providers quote part of the key.
+a model on the same network works. Settings → AI shows the provider's origin, never its path or key. A provider's error
+text never reaches the person asking, who may be a viewer: it can quote the request, or part of the key, as OpenAI's
+401 does. It goes to the Worker log with the key taken out (a refused key's isn't kept at all), and the reply says what
+to check.
 
 What changes for the people asking: their questions, and the numbers the tools read, go to that provider, under its
 terms. Name it in your own privacy notice.
@@ -292,7 +294,8 @@ From the eval and the code, as of 2026-12-08:
   Workers AI; `pnpm run dev -- --ai` connects your account. celld has none.
 - **"The model provider refused the key".** `AI_API_KEY` is wrong, or the key may not use `AI_MODEL`.
 - **"The model provider refused the request".** Usually `AI_MODEL` isn't one of the provider's models, or the model
-  doesn't call tools, or `AI_BASE_URL` has a path too many or too few. The provider's own words follow.
+  doesn't call tools, or `AI_BASE_URL` has a path too many or too few. The provider's own words are in the Worker log
+  (`wrangler tail`, or the celld node's output), with the key taken out.
 - **"The model provider didn't answer within 90 seconds".** The model is too slow for the question. On celld, check
   the proxy's timeout too (doc/celld.md).
 - **"Today's free Workers AI allocation is used up".** Wait for 00:00 UTC, or move to Workers Paid.
