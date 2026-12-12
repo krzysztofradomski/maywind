@@ -866,8 +866,10 @@ test("changing or re-creating an alert never moves it ahead of another game's al
 				body: { name: "Quiet", rule: { kind: "quiet", hours } },
 			})
 		).body.id;
-	const bAlert = await make(b, 6);
+	// A minute apart: made at the same time, their random ids would decide which is checked first.
 	let aAlert = await make(a, 1);
+	mock.timers.setTime(at - 19 * MINUTE);
+	const bAlert = await make(b, 6);
 	const tick = async (time: number) => {
 		mock.timers.setTime(time);
 		const [ran] = await runDue(env, time, "alerts-fast");
