@@ -4,6 +4,8 @@ What changed in Maywind, newest first, a day at a time.
 
 ## 12 December 2026
 
+- The docs say [what counts as an install](https://maywind.app/docs/analysis/retention/#what-counts-as-an-install), in a
+  browser and in an app, and why retention in browsers reads low. The New installs chart says it too
 - The session cookie is now `__Host-mw_session`: always Secure, including behind celld's TLS proxy, and only ever set by
   the admin's own host. Everyone signs in again once. A localhost dev server keeps plain `mw_session`
 - Every reply carries HSTS (a year) and nosniff. Admin API and MCP replies are never cached and never readable by

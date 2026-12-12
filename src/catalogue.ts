@@ -64,7 +64,8 @@ export const METRICS: MetricDef[] = [
 		dims: SEG,
 		good: "up",
 		additive: true,
-		about: "Installs seen for the first time that day. By the hour (UTC) it is the hour of the install's first event.",
+		about:
+			"Installs seen for the first time that day. In a browser an install is one browser at one web address, so a returning player whose browser storage was cleared counts as new. By the hour (UTC) it is the hour of the install's first event.",
 	},
 	{
 		id: "returning_installs",

@@ -16,7 +16,35 @@ the earliest day Maywind saw the install. Days are UTC.
 So day-1 retention is the share of installs first seen on a day that played again the next day. An install that skips day 1
 and returns on day 2 is a day-2 return, not a day-1 one.
 
-An install is one copy of a game on one device. One person on two devices counts twice.
+It counts installs, not people. What that means depends on where the game runs.
+
+## What counts as an install
+
+An install is one copy of a game on one device, known by a random id the SDK makes the first time the game runs. In a
+browser nothing is installed, so an install is **one browser at one web address**. It counts as soon as the SDK starts,
+even if the visitor never gets past the title screen.
+
+|                              | In a browser                                                                               | Native SDKs                                        |
+| ---------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------- |
+| Where the id is kept         | The browser's storage for that address                                                     | A file in the game's own data folder               |
+| One person counts twice      | On two devices, in two browsers, or at two addresses (`example.com` and `www.example.com`) | On two devices                                     |
+| Several people count once    | When they share a browser                                                                  | When they share a login on one device              |
+| A returning player looks new | After clearing site data, in a private window, or in Safari after 7 days                   | After deleting and reinstalling the app on a phone |
+
+Safari deletes what a site stored after 7 days of using Safari without touching that site. So **retention in browsers
+reads lower than it really is**, day 7 and day 30 most of all. Compare browser numbers with browser numbers, and split by
+runtime before comparing them with an app.
+
+A few cases sit in between:
+
+- **Web games in an app** (Capacitor, Electron) use the web SDK, so the id is in the web view's storage. There are no
+  other browsers or private windows there, but a phone's system can clear it when space runs low.
+- **Godot web exports** run in a browser, so the browser column applies.
+- **Apple TV** keeps no permanent files for an app. The id is in the cache folder, which the system may empty.
+
+Players who opted out are not counted, and neither is a download that was never opened, so expect fewer installs than a
+store reports. To count only those who started playing, make a [funnel](/docs/analysis/funnels/) whose first step is a
+`progress` start.
 
 ## The Retention dashboard
 

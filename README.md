@@ -283,7 +283,7 @@ Every metric has its definition one click away in the admin (the "i" on each cha
 | Performance   | Page load, interaction and frame-rate measurements in browsers; boot time and memory use                                                                                                                                                 |
 | Audience      | Platforms, game versions, countries                                                                                                                                                                                                      |
 
-Retention is strict: an install counts for day N only if it played exactly N days after its first day. Days are UTC. An install is one copy of the game on one device, so one person on two devices counts twice.
+Retention is strict: an install counts for day N only if it played exactly N days after its first day. Days are UTC. An install is one copy of the game on one device, so one person on two devices counts twice. In a browser it is one browser at one web address, and a player whose browser storage was cleared counts as new: see [what counts as an install](content/docs/analysis/retention.md#what-counts-as-an-install).
 
 ### Distributions, the feature matrix and performance
 

@@ -11,7 +11,7 @@ One title a studio collects data for. Its events, config, experiments and dashbo
 _Avoid_: tenant, app, title. "Project" means the same thing in storage names only.
 
 **Install**:
-One copy of a game on one device, known only by a random id. One person on two devices is two installs.
+One copy of a game on one device, known only by a random id. One person on two devices is two installs. In a browser, where nothing is installed, it is one browser at one web address.
 _Avoid_: user, player (as a count), device, account
 
 **Session**:

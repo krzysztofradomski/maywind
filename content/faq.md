@@ -107,7 +107,8 @@ performance and audience. The [metrics reference](/docs/metrics/) lists each one
 ### Does it count players?
 
 It counts installs. An install is one copy of a game on one device, known only by a random id. One person on two
-devices is two installs.
+devices is two installs. In a browser, an install is one browser at one web address. See
+[what counts as an install](/docs/analysis/retention/#what-counts-as-an-install).
 
 ### How is retention counted?
 
