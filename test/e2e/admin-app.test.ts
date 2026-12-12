@@ -1680,6 +1680,48 @@ test("a built-in dashboard is duplicated, edited, saved and deleted", async () =
 	);
 });
 
+test("dashboards are put in order and hidden on the Arrange page, and the sidebar follows", async (t) => {
+	t.after(() => server("/api/games/demo/dashboards", { method: "PUT", body: { order: [], hidden: [] } }));
+	const side = () =>
+		$$("a.nav", $(".side"))
+			.filter((a) => a.getAttribute("href")?.includes("/d/"))
+			.map(text);
+	const rows = () => $$(".arrange li").map((li) => text($("b", li)));
+	await open("#/g/demo/overview");
+	await until(() => side().length > 8, "the sidebar's dashboards");
+	assert.deepEqual(side().slice(0, 3), ["Engagement", "Retention", "Progression"]);
+
+	await click("Arrange", $(".side"));
+	await until(() => rows().length > 8, "the Arrange page");
+	await click("Move Retention up");
+	assert.deepEqual(rows().slice(0, 2), ["Retention", "Engagement"]);
+	await click("Move Retention up");
+	assert.equal(rows()[0], "Retention", "the first one stays first");
+	await click("Move Progression down");
+	const show = field("Show Economy") as PageInput;
+	show.checked = false;
+	show.dispatchEvent(new win.Event("change", { bubbles: true }));
+	await tick();
+	assert.equal(side()[0], "Engagement", "nothing changes before it is saved");
+	await click("Save");
+	await until(() => side()[0] === "Retention", "the sidebar's new order");
+	assert.deepEqual(side().slice(0, 4), ["Retention", "Engagement", "Monetization", "Progression"]);
+	assert.ok(!side().includes("Economy"), "hidden");
+
+	// Hidden only from the sidebar: its address and the command palette still open it.
+	win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }));
+	const palette = await until(() => $(".palette"), "the palette");
+	assert.ok($$("[role=option]", palette).some((o) => text(o) === "EconomyDashboard"));
+	await open("#/g/demo/d/economy");
+	await until(() => text($(".head h1")) === "Economy", "the hidden dashboard, by its address");
+
+	await open("#/g/demo/dashboards");
+	await until(() => rows()[0] === "Retention", "the saved order, after a reload");
+	await click("Use the default order");
+	await until(() => side()[0] === "Engagement" && side().includes("Economy"), "every dashboard back in its place");
+	assert.equal(rows()[0], "Engagement");
+});
+
 test("a new dashboard opens empty, ready for its first chart; cancelling an edit changes nothing", async () => {
 	await open("#/g/demo/overview");
 	await click("New dashboard");
@@ -1803,7 +1845,7 @@ test("a dashboard saved as a template starts the same dashboard in another game"
 
 test("the Performance dashboard shows web vitals in milliseconds and seconds, and frame rate", async () => {
 	await open("#/g/demo/d/performance");
-	assert.equal(text($(".side [aria-current=page]")), "Performance");
+	await until(() => text($(".side [aria-current=page]")) === "Performance", "the current dashboard, marked");
 	const lcp = await loaded("Largest contentful paint");
 	const api = await server<SeriesResult>("/api/games/demo/metrics/lcp");
 	const lcpTotal = api.total ?? 0;
@@ -2527,7 +2569,7 @@ test("the sidebar switches games and marks the current page; the theme toggle is
 	const { id } = await server<Created>("/api/games", { method: "POST", body: { name: "Second Game" } });
 	await open("#/g/demo/d/retention");
 	await until(() => text($(".gamepick")) === "Paper Kites (demo)", "the game's name");
-	assert.equal(text($(".side [aria-current=page]")), "Retention");
+	await until(() => text($(".side [aria-current=page]")) === "Retention", "the current dashboard, marked");
 	$(".gamepick")?.click();
 	await click("Second Game", await until(() => $(".menu"), "the game menu"));
 	await until(() => location.hash === `#/g/${id}/overview`, "the other game");
@@ -2889,6 +2931,7 @@ test("on the public demo's address the app opens without signing in and shows ca
 			"Audit",
 			"Sign out",
 			"New dashboard",
+			"Arrange",
 			"Setup",
 			"Remote config",
 			"A/B tests",

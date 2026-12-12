@@ -29,7 +29,7 @@ import {
 	useApp,
 	type WidgetSpec,
 } from "./lib.ts";
-import { OVERVIEW, PRESETS, RETENTION_DEFAULT } from "./presets.ts";
+import { type ArrangedDashboard, OVERVIEW, PRESETS, RETENTION_DEFAULT } from "./presets.ts";
 import { EventPick, namesFor } from "./segments.tsx";
 import { Delta, defaultViz, Icon, Sheet, VIZ_OPTIONS, Widget, widgetMissing, widgetTitle } from "./widgets.tsx";
 import { wind } from "./wind.ts";
@@ -935,6 +935,125 @@ export function DashboardPage({ id }: { id: string }) {
 					onAdd={(s) => setDraft({ ...draft, layout: [...draft.layout, s] })}
 				/>
 			)}
+		</>
+	);
+}
+
+/** The order of the sidebar's dashboards and which are hidden from it, for everyone who sees the game. */
+export function ArrangePage({ boards }: { boards: ArrangedDashboard[] }) {
+	const { game, reloadDashboards } = useApp();
+	// A draft is a change to one saved arrangement: it goes when a new one arrives, not before, so the rows don't jump
+	// back while a save reaches the sidebar.
+	const saved = JSON.stringify(boards);
+	const [edited, setEdited] = useState<{ from: string; rows: ArrangedDashboard[] } | null>(null);
+	const draft = edited?.from === saved ? edited.rows : null;
+	const setDraft = (rows: ArrangedDashboard[]) => setEdited({ from: saved, rows });
+	const [over, setOver] = useState("");
+	const [busy, setBusy] = useState(false);
+	const [problem, setProblem] = useState("");
+	if (!game) return null;
+	const rows = draft ?? boards;
+	const move = (from: number, to: number) => {
+		if (from < 0 || to < 0 || to >= rows.length || from === to) return;
+		const next = [...rows];
+		next.splice(to, 0, ...next.splice(from, 1));
+		setDraft(next);
+	};
+	const save = async (list: ArrangedDashboard[]) => {
+		setBusy(true);
+		setProblem("");
+		try {
+			await api(`/games/${game.id}/dashboards`, {
+				method: "PUT",
+				body: { order: list.map((d) => d.id), hidden: list.filter((d) => d.hidden).map((d) => d.id) },
+			});
+			if (!list.length) setEdited(null);
+			reloadDashboards();
+		} catch (e) {
+			setProblem((e as Error).message);
+		} finally {
+			setBusy(false);
+		}
+	};
+	return (
+		<>
+			<div class="head">
+				<div>
+					<h1>Arrange dashboards</h1>
+					<p class="sub">
+						The order in the sidebar, for everyone who sees this game. A hidden dashboard keeps its charts and still
+						opens by its link and from search.
+					</p>
+				</div>
+				<div class="actions">
+					<button type="button" class="btn quiet" disabled={busy} onClick={() => save([])}>
+						Use the default order
+					</button>
+					<button type="button" class="btn primary" disabled={busy || !draft} onClick={() => save(rows)}>
+						Save
+					</button>
+				</div>
+			</div>
+			{problem && (
+				<p class="err" role="alert">
+					{problem}
+				</p>
+			)}
+			<ol class="panel arrange">
+				{rows.map((d, i) => (
+					<li
+						key={d.id}
+						class={`${over === d.id ? "over" : ""}${d.hidden ? " off" : ""}`}
+						draggable
+						onDragStart={(e) => e.dataTransfer?.setData("text/plain", d.id)}
+						onDragOver={(e) => {
+							e.preventDefault();
+							setOver(d.id);
+						}}
+						onDragLeave={() => setOver("")}
+						onDrop={(e) => {
+							e.preventDefault();
+							setOver("");
+							const dragged = e.dataTransfer?.getData("text/plain");
+							move(
+								rows.findIndex((r) => r.id === dragged),
+								i,
+							);
+						}}
+					>
+						<Icon name={d.own ? "grid" : "chart"} />
+						<b>{d.name}</b>
+						<label>
+							<input
+								type="checkbox"
+								aria-label={`Show ${d.name}`}
+								checked={!d.hidden}
+								onChange={(e) => {
+									const hidden = !e.currentTarget.checked;
+									setDraft(rows.map((r) => (r.id === d.id ? { ...r, hidden } : r)));
+								}}
+							/>{" "}
+							Show
+						</label>
+						{([-1, 1] as const).map((by) => (
+							<button
+								key={by}
+								type="button"
+								class="tool"
+								title={`Move ${d.name} ${by < 0 ? "up" : "down"}`}
+								onClick={(e) => {
+									const button = e.currentTarget;
+									move(i, i + by);
+									// The row moves in the page, which drops its focus: give it back, to press again.
+									setTimeout(() => button.focus());
+								}}
+							>
+								<Icon name={by < 0 ? "up" : "down"} />
+							</button>
+						))}
+					</li>
+				))}
+			</ol>
 		</>
 	);
 }

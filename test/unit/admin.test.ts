@@ -31,10 +31,38 @@ import {
 	type WidgetSpec,
 } from "../../admin/src/lib.ts";
 import { type Inline, parseMarkdown } from "../../admin/src/markdown.ts";
-import { demoCharts, OVERVIEW, PRESETS, RETENTION_DEFAULT } from "../../admin/src/presets.ts";
+import { arranged, demoCharts, OVERVIEW, PRESETS, RETENTION_DEFAULT } from "../../admin/src/presets.ts";
 import { proposalDiff } from "../../admin/src/proposal.ts";
 import { describeSchedule, EMPTY, reportBody } from "../../admin/src/report-draft.ts";
 import { METRIC } from "../../src/catalogue.ts";
+
+test("dashboards follow the game's arrangement, and what it doesn't name comes after in the usual order", () => {
+	const own = [
+		{ id: "mine", name: "Mine", layout: [] },
+		{ id: "late", name: "Late", layout: [] },
+	];
+	const usual = [...PRESETS.map((p) => p.id), "mine", "late"];
+	const ids = (order: string[], hidden: string[] = []) => arranged(own, { order, hidden }).map((d) => d.id);
+	assert.deepEqual(ids([]), usual);
+	assert.deepEqual(
+		arranged(own, {}).map((d) => d.id),
+		usual,
+		"an answer without an arrangement",
+	);
+	// "gone" was deleted since: it is passed over.
+	assert.deepEqual(ids(["mine", "gone", "quality"]), [
+		"mine",
+		"quality",
+		...usual.filter((id) => id !== "mine" && id !== "quality"),
+	]);
+	const some = arranged(own, { order: ["mine"], hidden: ["mine", "economy"] });
+	assert.deepEqual(
+		some.filter((d) => d.hidden).map((d) => d.id),
+		["mine", "economy"],
+		"hidden ones stay in the list, marked",
+	);
+	assert.deepEqual(some[0], { id: "mine", name: "Mine", own: true, hidden: true });
+});
 
 test("the Performance dashboard shows boot time, memory and frame rate by platform", () => {
 	const perf = PRESETS.find((p) => p.id === "performance");

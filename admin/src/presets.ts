@@ -2,7 +2,7 @@
 // so any of them can be duplicated and changed.
 import { type Dim, SEGMENTS } from "../../src/catalogue.ts";
 import type { Matcher } from "../../src/segments.ts";
-import type { Dashboard } from "./lib.ts";
+import type { Boards, Dashboard } from "./lib.ts";
 
 // A new retention-from-an-event chart starts as ordinary retention: counted from the first launch, back on any launch.
 export const RETENTION_DEFAULT: { start: Matcher; back: Matcher } = {
@@ -178,3 +178,17 @@ export const PRESETS: (Dashboard & { about: string })[] = [
 		],
 	},
 ];
+
+/** One line of the sidebar's dashboards: a built-in one or the game's own. */
+export type ArrangedDashboard = { id: string; name: string; own: boolean; hidden: boolean };
+/** Every dashboard of a game in its arrangement's order, the hidden ones marked. What the arrangement doesn't name
+ *  comes after, in the usual order: the built-in ones, then the game's own. */
+export function arranged(
+	own: Dashboard[],
+	{ order = [], hidden = [] }: Omit<Boards, "dashboards">,
+): ArrangedDashboard[] {
+	const place = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
+	return [...PRESETS.map((d) => ({ ...d, own: false })), ...own.map((d) => ({ ...d, own: true }))]
+		.map((d) => ({ id: d.id, name: d.name, own: d.own, hidden: hidden.includes(d.id) }))
+		.sort((a, b) => place(a.id) - place(b.id));
+}

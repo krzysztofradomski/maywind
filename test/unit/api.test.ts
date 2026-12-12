@@ -145,6 +145,36 @@ test("custom dashboards are saved per game", async () => {
 	assert.deepEqual(await dashboards("A"), []);
 });
 
+test("a game's dashboards are put in order and hidden, for that game only", async () => {
+	type Arranged = { order: string[]; hidden: string[] };
+	const read = async (game: string) => {
+		const { order, hidden } = (await api<Arranged>(`/games/${game}/dashboards`)).body;
+		return { order, hidden };
+	};
+	const put = (body: unknown) => api<Refusal>("/games/A/dashboards", { method: "PUT", body });
+	assert.deepEqual(await read("A"), { order: [], hidden: [] }, "as they ship until someone arranges them");
+	assert.equal((await put({ order: ["quality", "mine", "retention"], hidden: ["economy"] })).status, 200);
+	assert.deepEqual(await read("A"), { order: ["quality", "mine", "retention"], hidden: ["economy"] });
+	assert.deepEqual(await read("B"), { order: [], hidden: [] });
+
+	for (const bad of [
+		{},
+		{ order: ["quality"] },
+		{ order: "quality", hidden: [] },
+		{ order: ["no spaces"], hidden: [] },
+		{ order: [1], hidden: [] },
+		{ order: ["quality", "quality"], hidden: [] },
+		{ order: [], hidden: Array.from({ length: 501 }, (_, i) => `d${i}`) },
+	]) {
+		const refused = await put(bad);
+		assert.equal(refused.status, 400, JSON.stringify(bad).slice(0, 80));
+		assert.match(refused.body.error, /order and hidden/);
+	}
+	assert.deepEqual((await read("A")).hidden, ["economy"], "a refused change leaves it as it was");
+	assert.equal((await put({ order: [], hidden: [] })).status, 200);
+	assert.deepEqual(await read("A"), { order: [], hidden: [] });
+});
+
 test("signing out clears the cookie, Basic auth carries the token, and a body that is not JSON is refused", async () => {
 	const out = await api("/logout", { method: "POST", token: null });
 	assert.match(out.headers.get("set-cookie") ?? "", /^__Host-mw_session=;.*Max-Age=0/);
@@ -1456,6 +1486,7 @@ test("a share link sees its game's name, its own dashboard and nothing else", as
 		boards.body.dashboards.map((d) => d.id),
 		["share_scope"],
 	);
+	assert.deepEqual(Object.keys(boards.body), ["dashboards"], "not the ids of the game's other dashboards");
 	for (const path of [
 		"/games",
 		"/games/A/segments",
@@ -1477,6 +1508,7 @@ test("a share link sees its game's name, its own dashboard and nothing else", as
 	for (const [method, path] of [
 		["PUT", "/games/A/dashboards/share_scope"],
 		["DELETE", "/games/A/dashboards/share_scope"],
+		["PUT", "/games/A/dashboards"],
 		["POST", "/games/A/shares"],
 		["POST", "/tokens"],
 		["PUT", "/templates/t"],

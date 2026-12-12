@@ -432,6 +432,8 @@ export type WidgetSpec = {
 	funnel_deleted?: boolean;
 };
 export type Dashboard = { id: string; name: string; layout: WidgetSpec[]; position?: number };
+/** GET /games/<id>/dashboards: the game's own dashboards, and how all of them are arranged (not told to a share link). */
+export type Boards = { dashboards: Dashboard[]; order?: string[]; hidden?: string[] };
 /** GET /templates: a layout every game can start a dashboard from. */
 export type Template = { id: string; name: string; layout: WidgetSpec[]; updated_at: number };
 /** GET /games/<id>/shares: a live share link, without the link itself (it is shown once). */

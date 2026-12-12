@@ -576,8 +576,23 @@ export const ROUTES: Route[] = [
 		method: "GET",
 		path: "/games/:game/dashboards",
 		need: "read",
-		summary: "List custom dashboards.",
+		summary:
+			"List custom dashboards, and how the game arranges all of its dashboards: order and hidden (empty until someone arranges them).",
 		handler: (c) => api.dashboards(c),
+	},
+	{
+		method: "PUT",
+		path: "/games/:game/dashboards",
+		body: {
+			order:
+				"Dashboard ids in the order the sidebar lists them, built-in ones (engagement, retention, …) included. One left out comes after these, in the usual order. Up to 500.",
+			hidden:
+				"Ids of the dashboards the sidebar leaves out. They still open by their address, from findings and from the command palette. Up to 500.",
+		},
+		need: "analyse",
+		summary: "Arrange a game's dashboards for everyone who sees it. Two empty lists go back to the usual order.",
+		audit: "dashboard.arrange",
+		handler: (c) => api.arrangeDashboards(c),
 	},
 	{
 		method: "PUT",

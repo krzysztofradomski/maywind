@@ -346,6 +346,10 @@ The Explore page asks any metric any question: pick a metric, split it, filter i
 
 The Errors page lists error groups: errors with the same fingerprint (or the same message, when sent without one), with counts, versions, platforms, the last five stack traces and a note. A group is open, resolved or ignored. Resolving a group records when, and the versions it had been seen in; if it is later seen in a version it was not resolved in, it is **regressed** and listed first. Setting the status a group already has changes only its note, so editing a note never clears a regression; "resolve again" records the versions seen so far afresh. A group that has been quiet for 90 days or more cannot be resolved. Statuses belong to one game.
 
+### Arranging dashboards
+
+Editors and higher put a game's dashboards in order and hide the ones it doesn't need, built-in ones included, on the Arrange page in the sidebar (`PUT /api/games/<game>/dashboards` with `order` and `hidden`, two lists of dashboard ids). Everyone who sees the game gets the same arrangement. A hidden dashboard only leaves the sidebar: its address, share links and the command palette still open it.
+
 ### Dashboard templates
 
 Any dashboard can be saved as a template that every game can start a dashboard from. Owners, and admins with access to all games, save and delete templates; editors and higher list them (a template carries the names and ids of the game it was saved in). An owner's API token with writes may save and delete them too. A chart whose segment or funnel the new game does not have shows as deleted there. Deleting a template leaves the dashboards made from it.

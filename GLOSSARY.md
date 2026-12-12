@@ -157,6 +157,10 @@ _Avoid_: overview (that is one game's), dashboard
 A saved arrangement of metric charts for one game. Default dashboards ship with Maywind; custom ones belong to the game.
 _Avoid_: report, board
 
+**Arrangement**:
+The order of a game's dashboards in the sidebar, and which are hidden from it. Everyone who sees the game shares it. A hidden dashboard still opens by its address.
+_Avoid_: layout (that is a dashboard's charts), favourites
+
 ### What is tuned
 
 **Remote config**:

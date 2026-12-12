@@ -4,6 +4,9 @@ What changed in Maywind, newest first, a day at a time.
 
 ## 12 December 2026
 
+- A game's dashboards can be put in order and hidden, built-in ones included, on the new Arrange page in the sidebar.
+  `PUT /api/games/<game>/dashboards` takes `order` and `hidden`, and the `GET` answers with them. Upgrading applies
+  migration 0017
 - The docs say [what counts as an install](https://maywind.app/docs/analysis/retention/#what-counts-as-an-install), in a
   browser and in an app, and why retention in browsers reads low. The New installs chart says it too
 - The session cookie is now `__Host-mw_session`: always Secure, including behind celld's TLS proxy, and only ever set by

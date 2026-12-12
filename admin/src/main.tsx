@@ -13,9 +13,9 @@ import {
 	type App,
 	AppCtx,
 	api,
+	type Boards,
 	can,
 	canManageDeployment,
-	type Dashboard,
 	type Filters,
 	focusNow,
 	type Game,
@@ -28,8 +28,8 @@ import {
 	useApi,
 } from "./lib.ts";
 import { ConfigPage, ExperimentsPage, GamesPage, Login, SetupPage } from "./manage.tsx";
-import { DashboardPage, LivePage, newDashboard, Overview, SharedView } from "./pages.tsx";
-import { PRESETS } from "./presets.ts";
+import { ArrangePage, DashboardPage, LivePage, newDashboard, Overview, SharedView } from "./pages.tsx";
+import { arranged, PRESETS } from "./presets.ts";
 import { ReportsPage } from "./reports.tsx";
 import { SegmentsPage } from "./segments.tsx";
 import { SettingsPage } from "./settings.tsx";
@@ -133,7 +133,7 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 	const [, gameId, page = "overview", sub] = hash.match(/^#\/g\/([^/?]+)(?:\/([^/?]+))?(?:\/([^/?]+))?/) ?? [];
 	const games = useApi<{ games: GameListItem[] }>("/games");
 	const gameApi = useApi<Game>(gameId ? `/games/${gameId}` : null);
-	const dash = useApi<{ dashboards: Dashboard[] }>(gameId ? `/games/${gameId}/dashboards` : null);
+	const dash = useApi<Boards>(gameId ? `/games/${gameId}/dashboards` : null);
 	const segs = useApi<{ segments: SavedSegment[] }>(gameId ? `/games/${gameId}/segments` : null);
 	const [filters, setF] = useState<Filters>({
 		days: 30,
@@ -234,6 +234,9 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 			: undefined,
 	};
 	const g = (p: string) => `#/g/${gameId}/${p}`;
+	const boards = arranged(app.dashboards, dash.data ?? {});
+	// Nothing until the game's arrangement is known, so a hidden dashboard doesn't flash by.
+	const listed = dash.data || dash.error ? boards.filter((d) => !d.hidden) : [];
 	const addDashboard = async () => {
 		const id = await newDashboard(gameId, app.dashboards.length);
 		dash.reload();
@@ -254,8 +257,11 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 				? [
 						{ label: "Overview", hint: "Page", run: () => go(g("overview")) },
 						{ label: "Live", hint: "Page", run: () => go(g("live")) },
-						...PRESETS.map((p) => ({ label: p.name, hint: "Dashboard", run: () => go(g(`d/${p.id}`)) })),
-						...app.dashboards.map((d) => ({ label: d.name, hint: "Your dashboard", run: () => go(g(`d/${d.id}`)) })),
+						...boards.map((d) => ({
+							label: d.name,
+							hint: d.own ? "Your dashboard" : "Dashboard",
+							run: () => go(g(`d/${d.id}`)),
+						})),
 						{ label: "Explore", hint: "Page", run: () => go(g("explore")) },
 						{ label: "Segments", hint: "Page", run: () => go(g("segments")) },
 						{ label: "Funnels", hint: "Page", run: () => go(g("funnels")) },
@@ -274,7 +280,12 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 									{ label: "A/B tests", hint: "Tune", run: () => go(g("tests")) },
 								]),
 						...(viewer ? [] : [{ label: "Set up the SDK", hint: "Game", run: () => go(g("setup")) }]),
-						...(analyse ? [{ label: "New dashboard", hint: "Action", run: addDashboard }] : []),
+						...(analyse
+							? [
+									{ label: "New dashboard", hint: "Action", run: addDashboard },
+									{ label: "Arrange dashboards", hint: "Page", run: () => go(g("dashboards")) },
+								]
+							: []),
 						...METRICS.map((m) => ({
 							label: m.title,
 							hint: `Metric in ${m.group}`,
@@ -312,7 +323,7 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 			{ label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", hint: "Action", run: toggleTheme },
 			...(viewer ? [] : [{ label: "Sign out", hint: "Action", run: signOut }]),
 		],
-		[gameId, app.games, app.dashboards, theme, viewer, team, deployment, tokens, tune, analyse, askable],
+		[gameId, app.games, dash.data, theme, viewer, team, deployment, tokens, tune, analyse, askable],
 	);
 
 	const Nav = ({
@@ -363,6 +374,8 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 			<ExplorePage />
 		) : page === "d" && sub ? (
 			<DashboardPage id={sub} />
+		) : page === "dashboards" && analyse ? (
+			<ArrangePage boards={boards} />
 		) : page === "segments" ? (
 			<SegmentsPage />
 		) : page === "funnels" ? (
@@ -441,13 +454,8 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 									Explore
 								</Nav>
 								<div class="navgroup">Dashboards</div>
-								{PRESETS.map((p) => (
-									<Nav key={p.id} to={`d/${p.id}`} icon="chart" match={page === "d" && sub === p.id}>
-										{p.name}
-									</Nav>
-								))}
-								{app.dashboards.map((d) => (
-									<Nav key={d.id} to={`d/${d.id}`} icon="grid" match={page === "d" && sub === d.id}>
+								{listed.map((d) => (
+									<Nav key={d.id} to={`d/${d.id}`} icon={d.own ? "grid" : "chart"} match={page === "d" && sub === d.id}>
 										{d.name}
 									</Nav>
 								))}
@@ -456,6 +464,11 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 										<Icon name="plus" />
 										New dashboard
 									</button>
+								)}
+								{analyse && (
+									<Nav to="dashboards" icon="sliders">
+										Arrange
+									</Nav>
 								)}
 								<Nav to="segments" icon="people">
 									Segments

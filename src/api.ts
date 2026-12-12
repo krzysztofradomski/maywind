@@ -30,10 +30,12 @@ import {
 	projectQuery,
 	RETENTION_DAYS,
 	randomHex,
+	readArrangement,
 	retireKey,
 	rotateKey,
 	setUpGame,
 	updateProject,
+	writeArrangement,
 } from "./db.ts";
 import { DEMO_ID, DEMO_PARTS, seedDemo, simulateLive } from "./demo.ts";
 import { changeStatus, type ErrorStatus, errorDetail, isStatus, listErrors, readChange, STATUSES } from "./errors.ts";
@@ -558,9 +560,31 @@ export async function dashboards(c: RouteCtx): Promise<Response> {
 				...(typeof w.funnel === "string" && !funnels.has(w.funnel) ? { funnel_deleted: true } : {}),
 			};
 		});
-	// A share link sees its own dashboard only.
-	const shown = c.p.kind === "share" ? results.filter((d) => d.id === c.p.dashboard) : results;
-	return json({ dashboards: shown.map((d) => ({ ...d, layout: widgets(d.layout) })) });
+	// A share link sees its own dashboard only, and not how the game arranges the others.
+	const share = c.p.kind === "share";
+	const shown = share ? results.filter((d) => d.id === c.p.dashboard) : results;
+	return json({
+		dashboards: shown.map((d) => ({ ...d, layout: widgets(d.layout) })),
+		...(share ? {} : await readArrangement(env.DB, id)),
+	});
+}
+
+const MAX_ARRANGED = 500;
+const dashboardIds = (v: unknown): v is string[] =>
+	Array.isArray(v) &&
+	v.length <= MAX_ARRANGED &&
+	v.every((id) => typeof id === "string" && DASHBOARD_ID.test(id)) &&
+	new Set(v).size === v.length;
+
+export async function arrangeDashboards(c: RouteCtx): Promise<Response> {
+	const { order, hidden } = await body(c.req);
+	if (!dashboardIds(order) || !dashboardIds(hidden))
+		throw new HttpError(
+			400,
+			`Send order and hidden, each a list of up to ${MAX_ARRANGED} different dashboard ids. Two empty lists go back to the usual order.`,
+		);
+	await writeArrangement(c.env.DB, c.params.game, { order, hidden });
+	return json({ order, hidden });
 }
 
 // --- share links: a dashboard shown read-only to whoever holds the link, without an account

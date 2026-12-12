@@ -254,6 +254,24 @@ export const updateProject = (
 		.bind(id, name === undefined ? 0 : 1, name ?? null, retention === undefined ? 0 : 1, retention ?? null)
 		.run();
 
+/** How a game's dashboards are arranged: ids in their order, and the ids the sidebar leaves out. A dashboard neither
+ *  names comes after, in the usual order; an id that is gone is passed over. */
+export type Arrangement = { order: string[]; hidden: string[] };
+
+export async function readArrangement(db: D1Database, id: string): Promise<Arrangement> {
+	const row = await db
+		.prepare("SELECT dashboards_arranged AS saved FROM projects WHERE id = ?")
+		.bind(id)
+		.first<{ saved: string | null }>();
+	return row?.saved ? (JSON.parse(row.saved) as Arrangement) : { order: [], hidden: [] };
+}
+
+export const writeArrangement = (db: D1Database, id: string, a: Arrangement) =>
+	db
+		.prepare("UPDATE projects SET dashboards_arranged = ? WHERE id = ?")
+		.bind(a.order.length || a.hidden.length ? JSON.stringify(a) : null, id)
+		.run();
+
 // --- a game's retention period, and erasing one install
 
 /** The retention periods a game may choose, in days. */

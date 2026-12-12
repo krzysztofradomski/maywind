@@ -47,6 +47,17 @@ Editors and above can save and delete custom dashboards.
 
 Or build a chart on the [Explore](/docs/analysis/explore/) page and press **Add to dashboard**.
 
+## Order and hiding
+
+Press **Arrange** in the sidebar to put a game's dashboards in your order and hide the ones it doesn't need, default ones
+included. Drag a row or use its arrows, clear **Show** to hide it, then save. **Use the default order** brings everything
+back.
+
+- The arrangement belongs to the game: everyone who sees it gets the same sidebar. Editors and above can change it.
+- A hidden dashboard is not deleted. Its address, share links, the command palette and the findings that link to it still
+  open it.
+- A dashboard made later goes to the end.
+
 ## Templates
 
 Any dashboard can be saved as a template that every game can start a dashboard from. Owners, and admins with access to all
