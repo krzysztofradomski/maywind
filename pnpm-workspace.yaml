@@ -17,3 +17,7 @@ strictDepBuilds: true
 allowBuilds:
   esbuild: true # picks the binary for this machine
   workerd: true # the local Workers runtime behind wrangler dev and the tests
+
+# Versions forced past a known advisory until the packages that pin them move on.
+overrides:
+  ws: ^8.23.0 # GHSA-37g9-w4hg-h9qr (memory DoS); miniflare pins 8.21.0

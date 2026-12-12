@@ -68,7 +68,7 @@ test("user sessions and API tokens cannot apply migration SQL", async () => {
 		.bind(hash)
 		.run();
 	const credentials: Record<string, string>[] = [
-		{ cookie: `mw_session=${await userSession(env, "migration-viewer", 0)}` },
+		{ cookie: `__Host-mw_session=${await userSession(env, "migration-viewer", 0)}` },
 		{ authorization: `Bearer ${token}` },
 	];
 	for (const headers of credentials) {

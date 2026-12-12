@@ -278,6 +278,8 @@ test("site/_headers sets a content security policy and the safe defaults on ever
 	assert.equal(directive("img-src"), "img-src 'self' data:");
 	assert.equal(header("X-Content-Type-Options"), "nosniff");
 	assert.equal(header("Referrer-Policy"), "strict-origin-when-cross-origin");
+	assert.equal(directive("frame-ancestors"), "frame-ancestors 'none'", "no other site frames the landing page");
+	assert.equal(header("Strict-Transport-Security"), "max-age=31536000");
 });
 
 test("the landing page gets the shared header and footer", () => {

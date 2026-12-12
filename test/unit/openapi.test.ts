@@ -149,7 +149,7 @@ test("the document has OpenAPI 3.1 structure and resolvable references", () => {
 	assert.deepEqual(doc.servers, [{ url: "https://example.com" }]);
 	assert.deepEqual(doc.components.securitySchemes, {
 		bearer: { type: "http", scheme: "bearer", description: "An API token (mw_…) or the admin token" },
-		cookie: { type: "apiKey", in: "cookie", name: "mw_session" },
+		cookie: { type: "apiKey", in: "cookie", name: "__Host-mw_session" },
 	});
 	assert.deepEqual(doc.tags.map((t) => t.name).sort(), [...new Set(ROUTES.map((r) => r.path.split("/")[1]))].sort());
 	function check(value: unknown) {
@@ -180,11 +180,11 @@ test("the public document never reads credentials or data bindings", async () =>
 	});
 	for (const host of ["example.com", "demo.example.com"]) {
 		const request = new Request(`https://${host}/api/openapi.json`, {
-			headers: { authorization: "Bearer invalid", cookie: "mw_session=invalid" },
+			headers: { authorization: "Bearer invalid", cookie: "__Host-mw_session=invalid" },
 		});
 		const response = await handle(request, bindings);
 		assert.equal(response.status, 200);
-		assert.equal(response.headers.get("cache-control"), "public, max-age=300");
+		assert.equal(response.headers.get("cache-control"), "private, max-age=300");
 		assert.deepEqual(await response.json(), openapi(`https://${host}`));
 	}
 	const refused = await handle(new Request("https://demo.example.com/api/games"), bindings);
@@ -196,7 +196,7 @@ describe("OpenAPI HTTP surface", () => {
 	test("the document needs no sign-in", async () => {
 		const reply = await api<Document>("/openapi.json", { token: null });
 		assert.equal(reply.status, 200);
-		assert.equal(reply.headers.get("cache-control"), "public, max-age=300");
+		assert.equal(reply.headers.get("cache-control"), "private, max-age=300");
 		assert.deepEqual(reply.body, openapi("http://x"));
 	});
 
@@ -204,7 +204,7 @@ describe("OpenAPI HTTP surface", () => {
 		const bindings = { ...env, DEMO_HOST: "demo.example.com" };
 		const doc = await handle(new Request("https://demo.example.com/api/openapi.json"), bindings);
 		assert.equal(doc.status, 200);
-		assert.equal(doc.headers.get("cache-control"), "public, max-age=300");
+		assert.equal(doc.headers.get("cache-control"), "private, max-age=300");
 		assert.deepEqual(await doc.json(), openapi("https://demo.example.com"));
 		for (const [path, method] of [
 			["/games", "GET"],

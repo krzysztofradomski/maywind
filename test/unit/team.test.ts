@@ -125,7 +125,7 @@ test("a revoked token stops at once", async () => {
 test("a reset link ends the user's other sessions", async () => {
 	const user = await member("editor");
 	const before = await oneRow<{ gen: number }>("SELECT gen FROM users WHERE id = ?", user.id);
-	const otherCookie = `mw_session=${await userSession(env, user.id, before.gen)}`;
+	const otherCookie = `__Host-mw_session=${await userSession(env, user.id, before.gen)}`;
 	const reset = await api<{ link: string }>(`/users/${user.id}/reset`, { method: "POST" });
 	assert.equal(reset.status, 200);
 	const accepted = await api(invitePath(reset.body.link), {

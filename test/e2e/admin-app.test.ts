@@ -379,13 +379,13 @@ test("a wrong token shows why; the right one opens the games list; signing out r
 	await click("Sign in");
 	await until(() => $(".shell"), "the app");
 	assert.match(text($(".head")), /Your games/);
-	assert.match(jar, /^mw_session=\d+\.[0-9a-f]{64}$/, "the session cookie is set");
+	assert.match(jar, /^__Host-mw_session=\d+\.[0-9a-f]{64}$/, "the session cookie is set");
 	win.sessionStorage.setItem("mw_agent:demo", JSON.stringify([{ role: "user", text: "Where do players quit?" }]));
 	await click("Sign out");
 	// The app reloads the page after signing out; here that is a fresh start with the cleared cookie.
 	await until(() => lastRequest("POST /api/logout"), "the sign-out call");
 	// The answer, which clears the cookie, comes once the server has ended the session.
-	await until(() => jar === "mw_session=", "the cleared cookie");
+	await until(() => jar === "__Host-mw_session=", "the cleared cookie");
 	// The next person at this browser doesn't see the agent conversation (it can quote the game's numbers).
 	await until(() => win.sessionStorage.length === 0, "the agent history to be forgotten");
 });

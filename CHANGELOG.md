@@ -2,6 +2,15 @@
 
 What changed in Maywind, newest first, a day at a time.
 
+## 12 December 2026
+
+- The session cookie is now `__Host-mw_session`: always Secure, including behind celld's TLS proxy, and only ever set by
+  the admin's own host. Everyone signs in again once. A localhost dev server keeps plain `mw_session`
+- Every reply carries HSTS (a year) and nosniff. Admin API and MCP replies are never cached and never readable by
+  another origin; `openapi.json` is cached only by the browser that asked. The landing page cannot be framed
+- serde_json 1.0.157 in the Rust and C/C++ SDKs (RustSec advisories, none reachable from the SDK), and ws 8.23 in
+  the dev tools
+
 ## 11 December 2026
 
 - The agent can run on an OpenAI-compatible provider instead of Workers AI: set `AI_BASE_URL`, `AI_API_KEY` and

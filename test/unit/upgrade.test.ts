@@ -83,10 +83,10 @@ test("a cookie signed before accounts existed still signs in", async () => {
 	// `<issued>.` plus the hex HMAC-SHA256 of `maywind-session-v2:<issued>`, keyed by the admin token.
 	const issued = String(Date.now() - 3600_000);
 	const signature = createHmac("sha256", TOKEN).update(`maywind-session-v2:${issued}`).digest("hex");
-	const me = await get("/api/me", { cookie: `mw_session=${issued}.${signature}` });
+	const me = await get("/api/me", { cookie: `__Host-mw_session=${issued}.${signature}` });
 	assert.equal(me.status, 200);
 	assert.equal((await me.json<Me>()).kind, "admin_token");
-	const forged = await get("/api/me", { cookie: `mw_session=${issued}.${"0".repeat(64)}` });
+	const forged = await get("/api/me", { cookie: `__Host-mw_session=${issued}.${"0".repeat(64)}` });
 	assert.equal(forged.status, 401);
 });
 

@@ -4,10 +4,10 @@ import { isPlatform, isRuntime, NAME, PLATFORMS, RUNTIMES } from "../sdk/wire.ts
 import { ACCESS_LOGOUT, ACCESS_ONLY, accessEmail, accessOn } from "./access.ts";
 import {
 	authenticate,
-	COOKIE,
 	digest,
 	same,
 	seesGame,
+	sessionCookie,
 	sessionResponse,
 	sessionValue,
 	sharedBy,
@@ -325,7 +325,7 @@ export async function logout(c: PublicCtx): Promise<Response> {
 			.run();
 	// With Cloudflare Access the browser ends Access's own session too.
 	return json(accessOn(c.env) ? { ok: true, logout: ACCESS_LOGOUT } : { ok: true }, {
-		headers: { "set-cookie": `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0` },
+		headers: { "set-cookie": sessionCookie(c.url, "", 0) },
 	});
 }
 

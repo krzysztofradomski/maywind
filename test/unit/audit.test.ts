@@ -197,7 +197,7 @@ describe("audit log", () => {
 		await env.DB.prepare(
 			"INSERT INTO users (id, email, name, role, games, created_at) VALUES ('audit-admin', 'scoped-audit@example.test', 'Admin', 'admin', '[\"A\"]', 0)",
 		).run();
-		const auth = { token: null, headers: { cookie: `mw_session=${await userSession(env, "audit-admin", 0)}` } };
+		const auth = { token: null, headers: { cookie: `__Host-mw_session=${await userSession(env, "audit-admin", 0)}` } };
 		const page = await api<Page>("/audit", auth);
 		assert.equal(page.status, 200);
 		assert.ok(page.body.entries.length > 0);
@@ -256,7 +256,7 @@ describe("audit log", () => {
 	});
 
 	test("user and API-token writes keep their own actor ids and route targets", async () => {
-		const auth = { token: null, headers: { cookie: `mw_session=${await userSession(env, "audit-admin", 0)}` } };
+		const auth = { token: null, headers: { cookie: `__Host-mw_session=${await userSession(env, "audit-admin", 0)}` } };
 		assert.equal((await api("/games/A", { ...auth, method: "PATCH", body: { name: "Member rename" } })).status, 200);
 		assert.equal((await rows())[0].actor, "audit-admin");
 		assert.equal((await rows())[0].actor_kind, "user");

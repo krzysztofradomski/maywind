@@ -48,7 +48,13 @@ export async function checkPassword(
 	return diff === 0;
 }
 
-export const COOKIE = "mw_session";
+// A local dev host (localhost, 127.x, ::1, *.localhost) runs on plain http, where a browser may refuse a Secure
+// cookie. Every other host is HTTPS to the browser, even when celld's TLS proxy hands the Worker http.
+export const isLocal = (url: URL) => /^(localhost|127(\.\d{1,3}){3}|\[::1\])$|\.localhost$/.test(url.hostname);
+// __Host- makes the browser refuse the cookie from a sibling subdomain or over http: nobody can plant a session.
+const cookieName = (url: URL) => (isLocal(url) ? "mw_session" : "__Host-mw_session");
+export const sessionCookie = (url: URL, value: string, maxAge: number) =>
+	`${cookieName(url)}=${value}; Path=/; HttpOnly;${isLocal(url) ? "" : " Secure;"} SameSite=Strict; Max-Age=${maxAge}`;
 const SESSION_SECONDS = 30 * 86400;
 // Valid fixed storage makes unknown emails pay the same PBKDF2 cost as a wrong password.
 export const DUMMY_SALT = "000102030405060708090a0b0c0d0e0f";
@@ -218,10 +224,11 @@ export async function authenticate(req: Request, env: Env): Promise<Principal | 
 			return null;
 		}
 	}
+	const name = `${cookieName(new URL(req.url))}=`;
 	const cookie = (req.headers.get("cookie") ?? "")
 		.split(/;\s*/)
-		.find((c) => c.startsWith(`${COOKIE}=`))
-		?.slice(COOKIE.length + 1);
+		.find((c) => c.startsWith(name))
+		?.slice(name.length);
 	if (!cookie) return null;
 	if (cookie.startsWith("u.")) {
 		const parts = cookie.split(".");
@@ -361,13 +368,12 @@ async function shareAsks(db: D1Database, project: string, layout: Record<string,
 
 // Login and invitation acceptance must issue identical session cookies.
 export function sessionResponse(url: URL, cookie: string): Response {
-	const secure = url.protocol === "https:" ? " Secure;" : "";
 	return Response.json(
 		{ ok: true },
 		{
 			headers: {
 				"cache-control": "no-store",
-				"set-cookie": `${COOKIE}=${cookie}; Path=/; HttpOnly;${secure} SameSite=Strict; Max-Age=${SESSION_SECONDS}`,
+				"set-cookie": sessionCookie(url, cookie, SESSION_SECONDS),
 			},
 		},
 	);

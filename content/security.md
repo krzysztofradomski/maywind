@@ -42,8 +42,10 @@ its own on top of that.
 ## Authentication, roles and the audit log
 
 - **Sign-in.** Members sign in with a password of at least 12 characters, kept as a PBKDF2 hash with a salt. The session
-  is one cookie (`mw_session`, HttpOnly, SameSite=Strict, 30 days, and Secure over HTTPS). Sign-in tries are rate
-  limited per address.
+  is one cookie (`__Host-mw_session`: Secure, HttpOnly, SameSite=Strict, 30 days, locked to the admin's host; plain
+  `mw_session` on a localhost dev server). Sign-in tries are rate limited per address.
+- **Headers.** Every reply carries HSTS and nosniff. The admin and the landing page cannot be framed by another site,
+  and the admin API and MCP replies are never cached and never readable by another origin.
 - **Roles.** Viewer, editor, admin and owner, each with access to all games or a list. A member can only give access they
   have, and can't change their own role.
 - **API tokens.** Shown once and stored only as a SHA-256 hash. A token never has more access than its member, can't

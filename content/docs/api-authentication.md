@@ -13,7 +13,7 @@ Every route is in the [REST API reference](/docs/api/), which is generated from 
 
 - **An API token**, sent as `Authorization: Bearer mw_…`. For scripts and agents.
 - **The admin token**, `ADMIN_TOKEN`, sent the same way. The break-glass owner.
-- **A session cookie**, `mw_session`, from signing in to the admin.
+- **A session cookie**, `__Host-mw_session` (`mw_session` on a localhost dev server), from signing in to the admin.
 
 `GET /api/openapi.json` returns the OpenAPI 3.1 reference without signing in.
 

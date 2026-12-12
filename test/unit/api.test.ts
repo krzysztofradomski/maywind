@@ -74,14 +74,14 @@ test("the admin API needs the token; signing in sets a cookie that works", async
 	assert.doesNotMatch(cookie, /s3cret/);
 	const withCookie = { token: null, headers: { cookie: cookie.split(";")[0] } };
 	assert.equal((await api("/games", withCookie)).status, 200);
-	assert.equal((await api("/games", { token: null, headers: { cookie: "mw_session=forged" } })).status, 401);
+	assert.equal((await api("/games", { token: null, headers: { cookie: "__Host-mw_session=forged" } })).status, 401);
 	// a cookie older than 30 days is refused even if the browser kept it
 	const old = String(Date.now() - 31 * 86400000);
 	assert.equal(
 		(
 			await api("/games", {
 				token: null,
-				headers: { cookie: `mw_session=${old}.${cookie.split(";")[0].split(".")[1]}` },
+				headers: { cookie: `__Host-mw_session=${old}.${cookie.split(";")[0].split(".")[1]}` },
 			})
 		).status,
 		401,
@@ -147,7 +147,7 @@ test("custom dashboards are saved per game", async () => {
 
 test("signing out clears the cookie, Basic auth carries the token, and a body that is not JSON is refused", async () => {
 	const out = await api("/logout", { method: "POST", token: null });
-	assert.match(out.headers.get("set-cookie") ?? "", /mw_session=;.*Max-Age=0/);
+	assert.match(out.headers.get("set-cookie") ?? "", /^__Host-mw_session=;.*Max-Age=0/);
 	const basic = (password: string) =>
 		send("/api/me", { headers: { authorization: `Basic ${btoa(`anyone:${password}`)}` } });
 	assert.equal((await basic("s3cret")).status, 200);
@@ -218,6 +218,7 @@ test("the admin page carries no inline script, and ships a content policy that w
 	);
 	assert.match(headers, /X-Content-Type-Options: nosniff/);
 	assert.match(headers, /Referrer-Policy: no-referrer/);
+	assert.match(headers, /Strict-Transport-Security: max-age=31536000\n/);
 });
 
 test("a name that is not text is refused, never stored as [object Object]", async () => {
@@ -271,7 +272,7 @@ test("the public demo's address says it is the demo and serves no data at all, t
 
 	const document = await visit("/api/openapi.json");
 	assert.equal(document.status, 200);
-	assert.equal(document.headers.get("cache-control"), "public, max-age=300");
+	assert.equal(document.headers.get("cache-control"), "private, max-age=300");
 	assert.equal((await visit("/api/openapi.json", { method: "POST" })).status, 403);
 
 	// No game's data, the demo game's included, with or without the owner's token. The app shows canned files.
@@ -352,7 +353,7 @@ test("a user signs in with email and password and gets their own role", async ()
 	});
 	assert.equal(login.status, 200);
 	const cookie = login.headers.get("set-cookie") ?? "";
-	assert.match(cookie, /^mw_session=u\./);
+	assert.match(cookie, /^__Host-mw_session=u\./);
 	assert.match(cookie, /HttpOnly;.*SameSite=Strict; Max-Age=2592000/);
 	const me = await api("/me", { token: null, headers: { cookie: cookie.split(";")[0] } });
 	assert.equal(me.status, 200);
@@ -408,7 +409,7 @@ test("API tokens can read games and stop working with their owner", async () => 
 
 test("bumping gen ends the user's sessions", async () => {
 	await account("generation-user");
-	const cookie = `mw_session=${await userSession(env, "generation-user", 0)}`;
+	const cookie = `__Host-mw_session=${await userSession(env, "generation-user", 0)}`;
 	assert.equal((await api("/me", { token: null, headers: { cookie } })).status, 200);
 	await env.DB.prepare("UPDATE users SET gen = gen + 1 WHERE id = 'generation-user'").run();
 	assert.equal((await api("/me", { token: null, headers: { cookie } })).status, 401);
@@ -427,8 +428,12 @@ test("a disabled user is refused", async () => {
 		401,
 	);
 	assert.equal(
-		(await api("/me", { token: null, headers: { cookie: `mw_session=${await userSession(env, "disabled-user", 0)}` } }))
-			.status,
+		(
+			await api("/me", {
+				token: null,
+				headers: { cookie: `__Host-mw_session=${await userSession(env, "disabled-user", 0)}` },
+			})
+		).status,
 		401,
 	);
 });
@@ -439,7 +444,7 @@ test("the pre-accounts admin cookie still works", async () => {
 	const signature = createHmac("sha256", env.ADMIN_TOKEN).update(`maywind-session-v2:${issued}`).digest("hex");
 	const me = await api<{ role: string; kind: string }>("/me", {
 		token: null,
-		headers: { cookie: `mw_session=${issued}.${signature}` },
+		headers: { cookie: `__Host-mw_session=${issued}.${signature}` },
 	});
 	assert.equal(me.status, 200);
 	assert.equal(me.body.role, "owner");
@@ -1496,7 +1501,7 @@ test("only a signed-in member or the admin token makes a share link, and it live
 	await account("share-maker");
 	const set = (sql: string) => env.DB.prepare(`UPDATE users SET ${sql} WHERE id = 'share-maker'`).run();
 	await set("role = 'editor'");
-	const cookie = `mw_session=${await userSession(env, "share-maker", 0)}`;
+	const cookie = `__Host-mw_session=${await userSession(env, "share-maker", 0)}`;
 	await api("/games/A/dashboards/share_maker", { method: "PUT", body: { name: "Maker", layout: [{ metric: "dau" }] } });
 	const made = await api<ShareLink & Refusal>("/games/A/shares", {
 		method: "POST",
@@ -2611,7 +2616,7 @@ test("AI limits are settable by owners only", async () => {
 	assert.match(audit.detail, /30/);
 	// A member without manage_team is refused, and nothing changes.
 	await account("ai-viewer");
-	const cookie = `mw_session=${await userSession(env, "ai-viewer", 0)}`;
+	const cookie = `__Host-mw_session=${await userSession(env, "ai-viewer", 0)}`;
 	const refused = await api("/settings/ai", {
 		method: "PUT",
 		token: null,

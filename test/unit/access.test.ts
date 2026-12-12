@@ -209,8 +209,11 @@ describe("Cloudflare Access", () => {
 		const member = await userSession(env, "u_pw", 0);
 		const admin = await sessionValue(env.ADMIN_TOKEN);
 		for (const cookie of [member, admin]) {
-			assert.ok(await authenticate(req(undefined, { cookie: `mw_session=${cookie}` }), env), "off: the cookie works");
-			assert.equal(await authenticate(req(undefined, { cookie: `mw_session=${cookie}` }), on), null);
+			assert.ok(
+				await authenticate(req(undefined, { cookie: `__Host-mw_session=${cookie}` }), env),
+				"off: the cookie works",
+			);
+			assert.equal(await authenticate(req(undefined, { cookie: `__Host-mw_session=${cookie}` }), on), null);
 		}
 		// The admin token as a Bearer header is for scripts and the job runner, as API tokens are.
 		assert.equal(

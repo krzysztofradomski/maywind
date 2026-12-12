@@ -18,9 +18,9 @@ so there is nothing to accept or decline.
 
 A Maywind admin, whether you run it or it is hosted, sets one cookie, and only when a member signs in:
 
-| Cookie       | Purpose                  | Kind      | Lifetime | Flags                                            |
-| ------------ | ------------------------ | --------- | -------- | ------------------------------------------------ |
-| `mw_session` | Keeps a member signed in | Essential | 30 days  | HttpOnly, SameSite=Strict, and Secure over HTTPS |
+| Cookie              | Purpose                  | Kind      | Lifetime | Flags                                             |
+| ------------------- | ------------------------ | --------- | -------- | ------------------------------------------------- |
+| `__Host-mw_session` | Keeps a member signed in | Essential | 30 days  | Secure, HttpOnly, SameSite=Strict, this host only |
 
 It holds a signed value, not a password. Changing a member's role or password ends their sessions. Signing out and
 changing `ADMIN_TOKEN` also end them.

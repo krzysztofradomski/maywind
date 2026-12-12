@@ -77,7 +77,7 @@ export const ROUTES: Route[] = [
 		path: "/openapi.json",
 		need: "public",
 		summary: "Read the OpenAPI document.",
-		handler: async (c) => api.json(openapi(c.url.origin), { headers: { "cache-control": "public, max-age=300" } }),
+		handler: async (c) => api.json(openapi(c.url.origin), { headers: { "cache-control": "private, max-age=300" } }),
 	},
 	{
 		method: "GET",

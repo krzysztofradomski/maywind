@@ -63,7 +63,7 @@ test("mcp accepts API tokens and user sessions with their own permissions", asyn
 	await env.DB.prepare(
 		"INSERT INTO users (id, email, name, role, created_at) VALUES ('mcp-user', 'mcp@example.test', 'Owner', 'owner', 0)",
 	).run();
-	const cookie = `mw_session=${await userSession(env, "mcp-user", 0)}`;
+	const cookie = `__Host-mw_session=${await userSession(env, "mcp-user", 0)}`;
 	const credentials: Record<string, string>[] = [{ cookie }, { cookie, origin: "https://x" }];
 	for (const headers of credentials) assert.equal((await mcp("tools/list", {}, { token: null, headers })).status, 200);
 });
@@ -448,7 +448,7 @@ test("MCP scopes games and refuses viewer writes", async () => {
 	).run();
 	const auth = {
 		token: null,
-		headers: { cookie: `mw_session=${await userSession(env, "mcp-viewer", 0)}`, origin: "http://x" },
+		headers: { cookie: `__Host-mw_session=${await userSession(env, "mcp-viewer", 0)}`, origin: "http://x" },
 	};
 	const tool = async <T = Record<string, unknown>>(name: string, args: Record<string, unknown>) =>
 		(await mcp<ToolResult<T>>("tools/call", { name, arguments: args }, auth)).body.result;
@@ -479,7 +479,7 @@ test("MCP setup hides another game's idempotent retry and refuses restricted cre
 	).run();
 	const auth = {
 		token: null,
-		headers: { cookie: `mw_session=${await userSession(env, "mcp-admin-a", 0)}`, origin: "http://x" },
+		headers: { cookie: `__Host-mw_session=${await userSession(env, "mcp-admin-a", 0)}`, origin: "http://x" },
 	};
 	const setup = async (idempotency_key: string) =>
 		(
@@ -524,7 +524,10 @@ test("every MCP write tool refuses exactly when can() refuses, and scoped member
 		await env.DB.prepare("INSERT INTO users (id, email, name, role, games, created_at) VALUES (?, ?, ?, ?, ?, 0)")
 			.bind(id, `${id}@example.test`, id, role, games === "*" ? "*" : JSON.stringify(games))
 			.run();
-		return { token: null, headers: { cookie: `mw_session=${await userSession(env, id, 0)}`, origin: "http://x" } };
+		return {
+			token: null,
+			headers: { cookie: `__Host-mw_session=${await userSession(env, id, 0)}`, origin: "http://x" },
+		};
 	};
 	const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("mw_ro_secret"))).toString(
 		"hex",

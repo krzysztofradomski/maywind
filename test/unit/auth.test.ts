@@ -15,12 +15,13 @@ import {
 	type Role,
 	SHARE_HEADER,
 	seesGame,
+	sessionResponse,
 	sessionValue,
 	signIn,
 	userSession,
 } from "../../src/auth.ts";
 import { can as pureCan, seesGame as pureSeesGame } from "../../src/roles.ts";
-import { api, env, oneRow, send, useWorker } from "../worker.ts";
+import { api, env, handle, oneRow, send, useWorker } from "../worker.ts";
 
 const p = (role: Role, games: "*" | string[] = "*", write = true): Principal => ({
 	kind: "user",
@@ -213,7 +214,10 @@ test("an unknown email still runs one PBKDF2 check against the fixed dummy salt"
 
 const request = (authorization?: string, cookie?: string) =>
 	new Request("http://x", {
-		headers: { ...(authorization ? { authorization } : {}), ...(cookie ? { cookie: `mw_session=${cookie}` } : {}) },
+		headers: {
+			...(authorization ? { authorization } : {}),
+			...(cookie ? { cookie: `__Host-mw_session=${cookie}` } : {}),
+		},
 	});
 const owner: Principal = {
 	kind: "admin_token",
@@ -302,7 +306,7 @@ describe("authentication", () => {
 
 	test("signing out ends the session on the server, not only in the browser", async (t) => {
 		const logout = (cookie: string) =>
-			send("/api/logout", { method: "POST", headers: { cookie: `mw_session=${cookie}` } });
+			send("/api/logout", { method: "POST", headers: { cookie: `__Host-mw_session=${cookie}` } });
 		// A member's sign-out ends their sessions everywhere: a copied cookie stops working too.
 		await env.DB.prepare(
 			"INSERT INTO users (id, email, name, role, games, created_at) VALUES ('leaving-user', 'leaving@example.test', 'Leaving', 'viewer', '*', 0)",
@@ -519,5 +523,37 @@ describe("share links", () => {
 		assert.ok(await authenticateShare({ ...env, ADMIN_TOKEN: "" }, token));
 		await env.DB.prepare("DELETE FROM dashboards WHERE id = 'shown'").run();
 		assert.equal(await authenticateShare(env, token), null);
+	});
+});
+
+describe("the session cookie", () => {
+	useWorker();
+	const set = (url: string) => sessionResponse(new URL(url), "u.v").headers.get("set-cookie");
+	test("is Secure and host-locked on every real host, whatever scheme reached the Worker", () => {
+		// celld's TLS proxy hands the Worker http: the browser still sees HTTPS.
+		for (const url of ["https://app.example.test/api/login", "http://app.example.test/api/login"])
+			assert.equal(set(url), "__Host-mw_session=u.v; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000", url);
+	});
+	test("is plain on a local dev host, where a browser may refuse a Secure cookie over http", () => {
+		for (const host of ["localhost:8787", "127.0.0.1:9876", "[::1]:8787", "maywind.localhost"])
+			assert.equal(
+				set(`http://${host}/api/login`),
+				"mw_session=u.v; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000",
+				host,
+			);
+	});
+	test("is read only under its own host's name, so a cookie planted without the prefix is ignored", async () => {
+		const value = await sessionValue("s3cret");
+		const at = (url: string, cookie: string) => authenticate(new Request(url, { headers: { cookie } }), env);
+		assert.equal((await at("https://app.example.test/", `__Host-mw_session=${value}`))?.role, "owner");
+		assert.equal(await at("https://app.example.test/", `mw_session=${value}`), null);
+		assert.equal((await at("http://localhost:8787/", `mw_session=${value}`))?.role, "owner");
+	});
+	test("is cleared under the same name and flags on sign-out", async () => {
+		const out = await handle(new Request("https://app.example.test/api/logout", { method: "POST" }), env);
+		assert.equal(
+			out.headers.get("set-cookie"),
+			"__Host-mw_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0",
+		);
 	});
 });

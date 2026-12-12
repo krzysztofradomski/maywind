@@ -1,6 +1,8 @@
-# Response headers for the static files: the admin app and the SDK example page (the Worker's own JSON replies
-# are not touched). The admin shows text that any game client can send, so scripts may only come from this deployment.
+# Response headers for the static files: the admin app and the SDK example page (the Worker's own replies get
+# theirs from src/index.ts). The admin shows text that any game client can send, so scripts may only come from this
+# deployment. Browsers ignore HSTS over plain-http localhost, so dev is unaffected.
 /*
+  Strict-Transport-Security: max-age=31536000
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   X-Frame-Options: DENY

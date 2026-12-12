@@ -102,7 +102,7 @@ export function openapi(origin: string): Record<string, unknown> {
 		components: {
 			securitySchemes: {
 				bearer: { type: "http", scheme: "bearer", description: "An API token (mw_…) or the admin token" },
-				cookie: { type: "apiKey", in: "cookie", name: "mw_session" },
+				cookie: { type: "apiKey", in: "cookie", name: "__Host-mw_session" },
 			},
 		},
 		tags: [...tags].map((name) => ({ name })),
