@@ -10,6 +10,9 @@ What changed in Maywind, newest first, a day at a time.
   another origin; `openapi.json` is cached only by the browser that asked. The landing page cannot be framed
 - serde_json 1.0.157 in the Rust and C/C++ SDKs (RustSec advisories, none reachable from the SDK), and ws 8.23 in
   the dev tools
+- The celld end-to-end test builds again: it copies `package.json`, which the API description reads its version from
+- Commit titles follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), checked by a commit-msg
+  hook
 
 ## 11 December 2026
 

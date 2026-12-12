@@ -1,0 +1,4 @@
+#!/bin/sh
+# Refuses a commit whose title is not Conventional Commits (scripts/commit-msg.ts).
+# `pnpm install` switches it on (the "prepare" script). Skip it once with `git commit --no-verify`.
+exec node scripts/commit-msg.ts "$1"

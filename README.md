@@ -659,7 +659,10 @@ New behaviour is written test first, and a bug fix comes with a test that failed
 | TypeScript (`pnpm run typecheck`)              | The Worker, the admin app, and the tests and scripts (all in strict mode)                                                         | `tsconfig.json`, `admin/tsconfig.json`, `test/tsconfig.json` |
 | actionlint, zizmor (`pnpm run lint:workflows`) | The pipeline's own files: mistakes and security problems. Runs in the pipeline; locally it needs `brew install actionlint zizmor` | `.github/workflows/test.yml`                                 |
 
-A pre-commit hook (`.githooks/pre-commit`) runs `pnpm run lint` and `pnpm run typecheck` before each commit. `pnpm install` switches it on in a fresh clone; `git commit --no-verify` skips it once.
+A pre-commit hook (`.githooks/pre-commit`) runs `pnpm run lint` and `pnpm run typecheck` before each commit, and a
+commit-msg hook (`.githooks/commit-msg`) refuses a title that is not
+[Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) (`fix(api): ...`, `feat!: ...`). `pnpm install`
+switches both on in a fresh clone; `git commit --no-verify` skips them once.
 
 Each rule that is switched off, and each place a rule is silenced in the code, says why next to it.
 
