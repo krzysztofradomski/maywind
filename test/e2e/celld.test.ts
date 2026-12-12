@@ -46,7 +46,16 @@ before(async () => {
 	// A copy of what the Worker is built from, so celld's local state (PROJECT/.celld/dev) starts empty and stays
 	// out of the project.
 	const dir = mkdtempSync(join(tmpdir(), "maywind-celld-e2e-"));
-	for (const path of ["wrangler.jsonc", "src", "sdk/wire.ts", "public", "migrations", "scripts/celld-dev.ts"])
+	// package.json: src/openapi.ts reads the version from it.
+	for (const path of [
+		"wrangler.jsonc",
+		"package.json",
+		"src",
+		"sdk/wire.ts",
+		"public",
+		"migrations",
+		"scripts/celld-dev.ts",
+	])
 		cpSync(path, join(dir, path), { recursive: true });
 	writeFileSync(join(dir, ".dev.vars"), `ADMIN_TOKEN=${TOKEN}\n`);
 	const port = await freePort();
