@@ -314,7 +314,7 @@ test("the feature matrix names each point's quadrant by the middle of the points
 			["secret:door", 5, 0.1, 1, "rare"],
 		],
 	);
-	assert.deepEqual(t.csv.columns, ["Event", "Reach (%)", "Frequency (per active day)", "Installs", "Reading"]);
+	assert.deepEqual(t.csv.columns, ["Event", "Reach (%)", "Frequency (per active day)", "Players", "Reading"]);
 	assert.deepEqual(t.csv.rows[0], ["shop:open", 80, 3, 8, "core"]);
 	assert.deepEqual(scatterMiddle([]), { x: 0, y: 0 });
 	const one = [{ key: "only", x: 5, y: 1, n: 1 }];

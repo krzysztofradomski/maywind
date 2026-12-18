@@ -422,7 +422,7 @@ function Count({ gameId, draft }: { gameId: string; draft: Draft }) {
 			{error
 				? `Can't count these rules: ${error}`
 				: data
-					? `${fmt(data.installs, "count")} installs played in the last 30 days and match.`
+					? `${fmt(data.installs, "count")} players played in the last 30 days and match.`
 					: "Counting…"}
 		</p>
 	);
@@ -462,8 +462,7 @@ export function SegmentsPage() {
 		}
 	};
 	const remove = async () => {
-		if (!draft?.id || !confirm(`Delete the segment “${draft.name}”? Charts that use it will show all installs.`))
-			return;
+		if (!draft?.id || !confirm(`Delete the segment “${draft.name}”? Charts that use it will show all players.`)) return;
 		await api(`/games/${game.id}/segments/${draft.id}`, { method: "DELETE" });
 		setGone(draft.id);
 		setDraft(null);
@@ -477,7 +476,7 @@ export function SegmentsPage() {
 				<div>
 					<h1>Segments</h1>
 					<p class="sub">
-						A segment picks installs by rules. Pick one in the filter bar to narrow every chart to it, or compare up to
+						A segment picks players by rules. Pick one in the filter bar to narrow every chart to it, or compare up to
 						four side by side.
 					</p>
 				</div>
@@ -501,8 +500,8 @@ export function SegmentsPage() {
 				<div class="panel">
 					<h2>No saved segments yet</h2>
 					<p>
-						Payers on Windows, installs that finished the tutorial this week, players who never saw an ad: a segment
-						narrows every chart to the installs its rules pick.
+						Payers on Windows, players who finished the tutorial this week, players who never saw an ad: a segment
+						narrows every chart to the players its rules pick.
 					</p>
 				</div>
 			) : (
@@ -539,8 +538,8 @@ export function SegmentsPage() {
 								label="Match"
 								value={draft.def.match}
 								options={[
-									["all", "Installs that match every rule"],
-									["any", "Installs that match any rule"],
+									["all", "Players who match every rule"],
+									["any", "Players who match any rule"],
 								]}
 								off={!edit}
 								set={(match) => change({ def: { ...draft.def, match } })}

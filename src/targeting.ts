@@ -1,5 +1,5 @@
 // Who gets which config. A rule gives other values to an audience (platform, runtime, version, country or a saved
-// segment) or to a percentage of installs; an experiment can be for an audience or a share of traffic. The Worker
+// segment) or to a percentage of players; an experiment can be for an audience or a share of traffic. The Worker
 // resolves the live document for each GET /v1/c, so rules and audiences never reach a game: it gets the same shape as
 // before (v, values, experiments), already worked out for the install that asked. An install that doesn't say who it is
 // (an SDK from before rules) gets the base values and only the experiments that are for everyone.
@@ -112,7 +112,7 @@ export function checkRules(rules: unknown): ConfigRule[] {
 			throw new ConfigError(`${where}: its name is text of up to ${MAX_NAME} characters.`);
 		const rollout = field(r, "rollout");
 		if (typeof rollout !== "number" || !Number.isInteger(rollout) || rollout < 0 || rollout > 100)
-			throw new ConfigError(`${where}: rollout is a whole number from 0 to 100 (the percentage of installs).`);
+			throw new ConfigError(`${where}: rollout is a whole number from 0 to 100 (the percentage of players).`);
 		return {
 			id,
 			name: name || id,

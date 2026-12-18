@@ -12,9 +12,9 @@ The **Games** page shows every game you can see side by side. It is the **portfo
 
 For the last 7 or 30 days, each game's row has:
 
-- daily active installs: the average of daily active installs over the period, not the period's distinct active installs
+- daily players: the average of daily players over the period, not the period's distinct active players
   that the Overview shows
-- new installs
+- new players
 - day 1 and day 7 retention
 - sessions
 - revenue

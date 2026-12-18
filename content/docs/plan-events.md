@@ -18,7 +18,7 @@ The SDK calls below are the TypeScript ones. The other SDKs have the same calls.
 - The country, a two-letter code that Cloudflare finds at the edge.
 - In a browser: load, response and frame-rate [measurements](/docs/measurements/), and uncaught [errors](/docs/errors-and-stacks/).
 
-That is enough for active installs, new installs, retention, session length and the audience pages. The rest is up to you.
+That is enough for active players, new players, retention, session length and the audience pages. The rest is up to you.
 
 ## What to report
 

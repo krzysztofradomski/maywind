@@ -1,13 +1,13 @@
 ---
 
 title: Rules and rollouts
-description: Lay different config values over the base for an audience, up to a percent of its installs, with a rollout that stays stable as it grows.
+description: Lay different config values over the base for an audience, up to a percent of its players, with a rollout that stays stable as it grows.
 section: Live ops
 order: 2
 ---
 
-A **config rule** is a set of config values laid over the base values for the installs in its audience, up to its rollout. It
-is the way to give iOS a different reward, to try a change on 10% of installs, or to hold a feature back from old versions.
+A **config rule** is a set of config values laid over the base values for the players in its audience, up to its rollout. It
+is the way to give iOS a different reward, to try a change on 10% of players, or to hold a feature back from old versions.
 
 ## Parts of a rule
 
@@ -25,15 +25,15 @@ is, or is not, one of a list. A version can also be at least, or below, one you 
 
 ## The rollout
 
-The rollout is a whole percent of the audience's installs, chosen by a stable hash of the install. The same installs stay in
-as the percent grows. At 10%, the same tenth of installs get the rule today and tomorrow. At 20%, they are still in, and
+The rollout is a whole percent of the audience's players, chosen by a stable hash of the install id. The same players stay in
+as the percent grows. At 10%, the same tenth of players get the rule today and tomorrow. At 20%, they are still in, and
 another tenth joins.
 
 At 100%, the rule applies to the whole audience. At 0%, to nobody, which is a way to prepare a rule before using it.
 
 ## How rules combine
 
-An install gets the base values, with the values of **every rule it is in**, applied in order. A later rule wins a key that two
+A player gets the base values, with the values of **every rule they are in**, applied in order. A later rule wins a key that two
 rules both set. Order matters, and the Config page lets you change it.
 
 Rules are published with the values, as one version. Publishing values alone keeps the current rules.
@@ -45,8 +45,8 @@ Base: `daily_reward_coins` is 100. Add:
 1. A rule for the audience "platform is ios" at 100%: `daily_reward_coins` is 150.
 2. A rule for the audience "version is 1.1.1" at 50%: `daily_reward_coins` is 200.
 
-An iOS install on 1.1.1 that falls in the 50% gets 200, because the later rule wins. An iOS install on 1.0.1 gets 150. An
-Android install gets 100.
+An iOS player on 1.1.1 that falls in the 50% gets 200, because the later rule wins. An iOS player on 1.0.1 gets 150. An
+Android player gets 100.
 
 ## Rules made by experiments
 

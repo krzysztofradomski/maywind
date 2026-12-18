@@ -10,8 +10,8 @@ Live ops is changing the game after it shipped, without a new build. Maywind giv
 one config.
 
 - **Remote config** holds named settings the game downloads at launch.
-- **Rules** lay different values over the base for some installs, up to a percent.
-- **Experiments** split installs into variants that get different values, and say which variant won.
+- **Rules** lay different values over the base for some players, up to a percent.
+- **Experiments** split players into variants that get different values, and say which variant won.
 
 The game side is two calls:
 

@@ -4,6 +4,10 @@ What changed in Maywind, newest first, a day at a time.
 
 ## 18 December 2026
 
+- The admin, reports, alerts and docs say players where they said installs: "Daily active installs" is now "Daily players",
+  with "New players" and "Returning players" beside it. The numbers are counted as before, so one person on two devices is
+  still two players. Names in the API, exports and the agent tools (`dau`, `new_installs`) are the same. A CSV downloaded from
+  a chart has the new titles in its header, and a chart you saved under its old title keeps it
 - Raw events pages (`GET /api/games/<game>/events`) and the Data page's download no longer carry `rid`: it counts the
   whole deployment's events, so it told one game's members how busy the others are. `next` is now an opaque cursor
   that only works for the game it came from; `after` takes it or `0`, and a plain number is refused. The daily bucket

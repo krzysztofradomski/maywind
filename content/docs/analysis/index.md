@@ -10,17 +10,17 @@ The **Overview** is the first page of a game. It does not start with charts. It 
 
 ## Headlines and findings
 
-A **headline** is a metric's single figure for a whole period: active installs, new installs, day-1 and day-7 retention,
+A **headline** is a metric's single figure for a whole period: active players, new players, day-1 and day-7 retention,
 sessions, revenue, error-free sessions. Each is shown against the period before.
 
 A **finding** is a sentence the Overview writes about what changed or where players stop. Each links to the dashboard that
 shows it. In the demo game, "Paper Kites", the findings for the last 30 days read:
 
-- Players are up 78%: 1,856 active installs, against 1,044 in the period before.
+- Players are up 78%: 1,856 active players, against 1,044 in the period before.
 - Day 1 retention rose to 46.5%: it was 39.7% in the period before.
-- level-06 is where players stop: 13% of the 970 installs that reached it never got to the next stage. Its win rate is 48%.
+- level-06 is where players stop: 13% of the 970 players who reached it never got to the next stage. Its win rate is 48%.
 - 3% of sessions hit an error: 455 in 8,780 sessions.
-- Revenue is up 128%: 525.63 USD from 95 paying installs.
+- Revenue is up 128%: 525.63 USD from 95 paying players.
 
 The numbers come from the same metric engine that draws every chart, the API, alerts and the agent. A finding is never a
 second calculation, so it agrees with the chart it links to.
@@ -41,8 +41,8 @@ Every other page of a game's analysis:
 
 - [x] [Dashboards](/docs/analysis/dashboards/): {{fact:dashboard_count}} built-in ones, and your own
 - [x] [Explore](/docs/analysis/explore/): any metric, any question
-- [x] [Segments and cohorts](/docs/analysis/segments/): saved rules that pick installs
-- [x] [Funnels](/docs/analysis/funnels/): where installs drop out of a series of steps
+- [x] [Segments and cohorts](/docs/analysis/segments/): saved rules that pick players
+- [x] [Funnels](/docs/analysis/funnels/): where players drop out of a series of steps
 - [x] [Retention](/docs/analysis/retention/): day-N retention, the curve and retention from any event
 - [x] [Distributions and the feature matrix](/docs/analysis/distributions/)
 - [x] [Errors](/docs/analysis/errors/): error groups, statuses and regressions

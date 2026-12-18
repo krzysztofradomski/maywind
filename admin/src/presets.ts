@@ -17,10 +17,10 @@ export const DEMO_RETENTION: { start: Matcher; back: Matcher }[] = [
 ];
 
 export const OVERVIEW: Dashboard["layout"] = [
-	{ metric: "dau", viz: "area", w: 8, title: "Daily active installs" },
+	{ metric: "dau", viz: "area", w: 8, title: "Daily players" },
 	{ metric: "retention_curve", w: 4 },
 	{ metric: "funnel", w: 12 },
-	{ metric: "new_installs", dim: "platform", viz: "bar", w: 6, title: "New installs by platform" },
+	{ metric: "new_installs", dim: "platform", viz: "bar", w: 6, title: "New players by platform" },
 	{ metric: "dau", dim: "version", viz: "line", w: 6, title: "Version adoption" },
 	{ metric: "top_events", w: 6 },
 	{ metric: "top_errors", w: 6 },
@@ -128,7 +128,7 @@ export const PRESETS: (Dashboard & { about: string })[] = [
 			{ metric: "event_count", dim: "name", viz: "bar", w: 12, title: "Custom events per day" },
 			{ metric: "top_events", w: 12 },
 			{ metric: "feature_matrix", w: 12 },
-			{ metric: "event_installs", dim: "name", w: 6, title: "Installs doing each event" },
+			{ metric: "event_installs", dim: "name", w: 6, title: "Players doing each event" },
 			{ metric: "event_value", dim: "name", viz: "bar", w: 6, title: "Event value per day" },
 		],
 	},
@@ -170,8 +170,8 @@ export const PRESETS: (Dashboard & { about: string })[] = [
 		name: "Audience",
 		about: "Who plays: platforms, countries and game versions.",
 		layout: [
-			{ metric: "dau", dim: "platform", w: 6, title: "Active installs by platform" },
-			{ metric: "new_installs", dim: "country", viz: "bar", w: 6, title: "New installs by country" },
+			{ metric: "dau", dim: "platform", w: 6, title: "Active players by platform" },
+			{ metric: "new_installs", dim: "country", viz: "bar", w: 6, title: "New players by country" },
 			{ metric: "countries", w: 12 },
 			{ metric: "platforms", w: 12 },
 			{ metric: "versions", w: 12 },

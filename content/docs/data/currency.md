@@ -25,8 +25,8 @@ Send `null` to keep each currency separate. It needs the `manage_team` permissio
 Every purchase is converted at the ECB's rate for its day, or the latest one before it on weekends and holidays. Then these
 are all in that currency:
 
-- revenue, ARPDAU, ARPPU and revenue per install
-- best sellers and spend per paying install
+- revenue, ARPDAU, ARPPU and revenue per player
+- best sellers and spend per paying player
 - the summary and A/B test results
 - alerts and reports
 - the MCP report

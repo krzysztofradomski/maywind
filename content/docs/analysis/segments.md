@@ -1,13 +1,13 @@
 ---
 
 title: Segments and cohorts
-description: Save a set of rules that picks installs, then filter any chart to it or compare up to four segments side by side. Plus how cohorts work.
+description: Save a set of rules that picks players, then filter any chart to it or compare up to four segments side by side. Plus how cohorts work.
 section: Analysis
 order: 3
 ---
 
-A **segment** is a saved set of rules that picks installs: payers on Windows, installs that finished the tutorial this week.
-Narrowing a chart to one filters every metric to those installs. It does not split the chart. A breakdown does that.
+A **segment** is a saved set of rules that picks players: payers on Windows, players who finished the tutorial this week.
+Narrowing a chart to one filters every metric to those players. It does not split the chart. A breakdown does that.
 
 Save segments on the **Segments** page. Pick one in the filter bar, or compare up to four saved segments side by side as
 lines.
@@ -38,16 +38,16 @@ An event is picked by type, and optionally by name (end it with `*` for a prefix
 ## Daily membership
 
 A [config rule](/docs/live-ops/rules/) or an experiment can use a segment as its audience. For each segment that a live rule or
-a running experiment uses, a daily job works out which installs are in it. Only installs that played in the last 30 days can be
+a running experiment uses, a daily job works out which players are in it. Only players who played in the last 30 days can be
 members, and a deleted segment has none. A segment you edit or start using takes effect at the job's next run.
 
 ## Cohorts
 
-A **cohort** is installs grouped by their **first day**: the earliest day an install was seen. Retention and the cohort
+A **cohort** is players grouped by their **first day**: the earliest day a player was seen. Retention and the cohort
 heatmap count from it. A cohort is not a segment: you do not save it, it is made from the first-day dates.
 
-Use the cohort heatmap on the Retention dashboard to compare how each day's new installs came back. To look at one group of
-installs, such as those who joined during a launch week, make a segment with the rule "first seen between two dates".
+Use the cohort heatmap on the Retention dashboard to compare how each day's new players came back. To look at one group of
+players, such as those who joined during a launch week, make a segment with the rule "first seen between two dates".
 
 See [Retention](/docs/analysis/retention/).
 

@@ -689,9 +689,9 @@ async function segments(c: Ctx, dim: (typeof SEGMENTS)[number]): Promise<TableRe
 		kind: "table",
 		columns: [
 			{ key: "segment", title: dim[0].toUpperCase() + dim.slice(1), unit: "text" },
-			{ key: "installs", title: "Active installs", unit: "count" },
+			{ key: "installs", title: "Active players", unit: "count" },
 			{ key: "share", title: "Share", unit: "percent" },
-			{ key: "new_installs", title: "New installs", unit: "count" },
+			{ key: "new_installs", title: "New players", unit: "count" },
 			{ key: "sessions", title: "Sessions", unit: "count" },
 			{ key: "d1", title: "Day 1 retention", unit: "percent" },
 			{ key: "revenue", title: `Revenue (${cur})`, unit: "money" },
@@ -803,7 +803,7 @@ function funnelSteps(c: Ctx, def: FunnelDef) {
 	return { ctes: `, ${ctes.join(",\n  ")}`, joins, values };
 }
 
-/** A custom funnel: per step (and per group, with a breakdown) the installs that reached it, their share of the first
+/** A custom funnel: per step (and per group, with a breakdown) the players who reached it, their share of the first
  *  step's and of the step before's, and the median time from the step before. */
 export async function customFunnel(c: Ctx, medianRows = MEDIAN_ROW_LIMIT): Promise<TableResult> {
 	const def = c.funnel;
@@ -858,7 +858,7 @@ export async function customFunnel(c: Ctx, medianRows = MEDIAN_ROW_LIMIT): Promi
 	const notes = [
 		...(slow
 			? [
-					`Median times are left out for steps reached by ${medianRows.toLocaleString("en-US")} installs or more: sorting that many takes too long.`,
+					`Median times are left out for steps reached by ${medianRows.toLocaleString("en-US")} players or more: sorting that many takes too long.`,
 				]
 			: []),
 		...(all > FUNNEL_GROUPS ? [`Showing the ${FUNNEL_GROUPS} largest of ${all} groups.`] : []),
@@ -868,7 +868,7 @@ export async function customFunnel(c: Ctx, medianRows = MEDIAN_ROW_LIMIT): Promi
 		columns: [
 			...(c.dim ? [{ key: c.dim, title: DIM_LABEL[c.dim], unit: "text" as const }] : []),
 			{ key: "step", title: "Step", unit: "text" },
-			{ key: "installs", title: "Installs", unit: "count" },
+			{ key: "installs", title: "Players", unit: "count" },
 			{ key: "of_first", title: "Converted", unit: "percent" },
 			{ key: "of_previous", title: "From previous step", unit: "percent" },
 			{ key: "median_seconds", title: "Median time from previous step", unit: "seconds" },
@@ -1171,8 +1171,8 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
 		kind: "funnel",
 		columns: [
 			{ key: "stage", title: "Stage", unit: "text" },
-			{ key: "reached", title: "Installs reached", unit: "count" },
-			{ key: "completed", title: "Installs completed", unit: "count" },
+			{ key: "reached", title: "Players reached", unit: "count" },
+			{ key: "completed", title: "Players completed", unit: "count" },
 			{ key: "completion", title: "Completion", unit: "percent" },
 			{ key: "drop", title: "Lost before next stage", unit: "percent" },
 			{ key: "attempts", title: "Attempts", unit: "count" },
@@ -1324,7 +1324,7 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
 			{ key: "item", title: "Source or sink", unit: "text" },
 			{ key: "earned", title: "Earned", unit: "number" },
 			{ key: "spent", title: "Spent", unit: "number" },
-			{ key: "installs", title: "Installs", unit: "count" },
+			{ key: "installs", title: "Players", unit: "count" },
 		],
 		rows: await economyRows(c),
 	}),
@@ -1363,8 +1363,8 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
 		columns: [
 			{ key: "name", title: "Event", unit: "text" },
 			{ key: "count", title: "Count", unit: "count" },
-			{ key: "installs", title: "Installs", unit: "count" },
-			{ key: "per_install", title: "Per install", unit: "number" },
+			{ key: "installs", title: "Players", unit: "count" },
+			{ key: "per_install", title: "Per player", unit: "number" },
 			{ key: "total_value", title: "Value (sum)", unit: "number" },
 			{ key: "avg_value", title: "Value (avg)", unit: "number" },
 		],
@@ -1395,7 +1395,7 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
 			{ key: "message", title: "Message", unit: "text" },
 			{ key: "severity", title: "Severity", unit: "text" },
 			{ key: "count", title: "Count", unit: "count" },
-			{ key: "installs", title: "Installs", unit: "count" },
+			{ key: "installs", title: "Players", unit: "count" },
 			{ key: "versions", title: "Versions", unit: "text" },
 			{ key: "platforms", title: "Platforms", unit: "text" },
 			{ key: "first_seen", title: "First seen", unit: "text" },
@@ -1766,7 +1766,7 @@ export async function insights(c: Ctx, s: Summary): Promise<Insight[]> {
 			tone: change > 0 ? "good" : "bad",
 			dashboard: "engagement",
 			title: `Players are ${change > 0 ? "up" : "down"} ${Math.abs(change)}%`,
-			detail: `${a.active_installs.toLocaleString("en-US")} active installs, against ${b.active_installs.toLocaleString("en-US")} in the period before.`,
+			detail: `${a.active_installs.toLocaleString("en-US")} active players, against ${b.active_installs.toLocaleString("en-US")} in the period before.`,
 		});
 	}
 	if (a.d1 !== null && b.d1 !== null && Math.abs(a.d1 - b.d1) >= 2) {
@@ -1774,7 +1774,7 @@ export async function insights(c: Ctx, s: Summary): Promise<Insight[]> {
 			tone: a.d1 > b.d1 ? "good" : "bad",
 			dashboard: "retention",
 			title: `Day 1 retention ${a.d1 > b.d1 ? "rose" : "fell"} to ${Math.round(a.d1 * 10) / 10}%`,
-			detail: `It was ${Math.round(b.d1 * 10) / 10}% in the period before. This is the share of new installs that come back the next day.`,
+			detail: `It was ${Math.round(b.d1 * 10) / 10}% in the period before. This is the share of new players who come back the next day.`,
 		});
 	}
 	const funnel = await funnelRows({ ...c, dim: null });
@@ -1791,7 +1791,7 @@ export async function insights(c: Ctx, s: Summary): Promise<Insight[]> {
 			tone: "bad",
 			dashboard: "progression",
 			title: `${wall.r.stage} is where players stop`,
-			detail: `${Math.round(wall.lost)}% of the ${wall.r.reached.toLocaleString("en-US")} installs that reached it never got to the next stage. Its win rate is ${Math.round(wall.r.win_rate ?? 0)}%.`,
+			detail: `${Math.round(wall.lost)}% of the ${wall.r.reached.toLocaleString("en-US")} players who reached it never got to the next stage. Its win rate is ${Math.round(wall.r.win_rate ?? 0)}%.`,
 		});
 	}
 	if (a.error_free_sessions !== null && a.error_free_sessions < 98) {
@@ -1812,7 +1812,7 @@ export async function insights(c: Ctx, s: Summary): Promise<Insight[]> {
 			tone: rev > 0 ? "good" : "bad",
 			dashboard: "monetization",
 			title: `Revenue is ${rev > 0 ? "up" : "down"} ${Math.abs(rev)}%`,
-			detail: `${a.revenue.toLocaleString("en-US")} ${s.currency} from ${a.paying_installs.toLocaleString("en-US")} paying installs.`,
+			detail: `${a.revenue.toLocaleString("en-US")} ${s.currency} from ${a.paying_installs.toLocaleString("en-US")} paying players.`,
 		});
 	}
 	const byCurrency = new Map<string, { earned: number; spent: number }>();

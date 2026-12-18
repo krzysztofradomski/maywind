@@ -464,7 +464,7 @@ test("behind Cloudflare Access: no password, members are added without links, an
 
 test("a session that ends while the app is open sends the user back to sign-in", async () => {
 	await open("#/g/demo/overview");
-	await loaded("Daily active installs");
+	await loaded("Daily players");
 	jar = "";
 	await click("7 days");
 	await until(() => $(".login"), "the sign-in form");
@@ -518,7 +518,7 @@ test("a viewer sees no Config, A/B tests, Data, Team or Audit in the navigation"
 	await click("Set password");
 	await until(() => location.hash === "#/" && $(".shell"), "signed in at the games list");
 	location.hash = "#/g/demo/overview";
-	await loaded("Daily active installs");
+	await loaded("Daily players");
 	for (const label of ["Remote config", "A/B tests", "Alerts", "Reports", "Data", "Team", "Audit", "Settings"])
 		assert.equal(control(label, $(".side")), undefined, label);
 	assert.ok(control("Tokens", $(".side")));
@@ -1217,7 +1217,7 @@ test("adding a game opens its setup page with its key; a test event from there i
 	assert.equal(copied, key);
 	await click("Send a test event from here");
 	await until(() => /Sent\. It shows up on the Live page/.test(text()), "the confirmation");
-	await until(() => /Receiving events from 1 installs/.test(text()), "the page to notice the first event");
+	await until(() => /Receiving events from 1 players/.test(text()), "the page to notice the first event");
 });
 
 test("sort the portfolio by revenue", async () => {
@@ -1458,8 +1458,8 @@ test("the overview shows the numbers the API gives, a finding as its headline, a
 	);
 	const kpi = (label: string) => $$(".kpi").find((k) => text($("span", k)) === label);
 	for (const [label, key, unit] of [
-		["Active installs", "active_installs", "count"],
-		["New installs", "new_installs", "count"],
+		["Active players", "active_installs", "count"],
+		["New players", "new_installs", "count"],
 		["Day 1 retention", "d1", "percent"],
 		["Average session", "session_length", "seconds"],
 		["Revenue", "revenue", "money"],
@@ -1467,17 +1467,17 @@ test("the overview shows the numbers the API gives, a finding as its headline, a
 	] as [string, keyof Summary["current"], Parameters<typeof fmt>[1]][]) {
 		assert.equal(text($("b", kpi(label))), fmt(s.current[key], unit, s.currency, true), label);
 	}
-	assert.match(text(kpi("Active installs")), /% vs before/);
+	assert.match(text(kpi("Active players")), /% vs before/);
 	assert.match(text(kpi("Day 1 retention")), /pts vs before/, "rates compare in points");
 
-	const dau = await loaded("Daily active installs");
+	const dau = await loaded("Daily players");
 	const api = await server<SeriesResult>("/api/games/demo/metrics/dau");
 	assert.equal(text($(".big", dau)), `${fmt(api.total, "count")}avg per day`);
-	assert.equal($(".wbody svg", dau)?.getAttribute("aria-label"), "Daily active installs");
+	assert.equal($(".wbody svg", dau)?.getAttribute("aria-label"), "Daily players");
 	assert.equal($(".legend", dau), null, "one series needs no legend");
 	assert.ok($$(".flag text", dau).length >= 1, "release days are flagged");
 
-	const byPlatform = await loaded("New installs by platform");
+	const byPlatform = await loaded("New players by platform");
 	assert.deepEqual(
 		$$(".legend span", byPlatform).map(text).sort(),
 		["android", "ios", "linux", "macos", "other", "windows"],
@@ -1494,14 +1494,14 @@ test("the overview shows the numbers the API gives, a finding as its headline, a
 
 	// A platform keeps its colour on another page.
 	location.hash = "#/g/demo/d/audience";
-	const active = await loaded("Active installs by platform");
+	const active = await loaded("Active players by platform");
 	for (const sp of $$(".legend span", active))
 		assert.equal($("i", sp)?.style.background, colours[text(sp)], `${text(sp)} keeps its colour`);
 });
 
 test("filters refetch for the chosen period and platform, and comparing adds the period before", async () => {
 	await open("#/g/demo/overview");
-	await loaded("Daily active installs");
+	await loaded("Daily players");
 	await click("7 days");
 	const weekAgo = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
 	await until(() => lastRequest("/summary").includes(`from=${weekAgo}`), "a request for the last 7 days");
@@ -1527,7 +1527,7 @@ test("filters refetch for the chosen period and platform, and comparing adds the
 	compare.checked = true;
 	compare.dispatchEvent(new win.Event("change", { bubbles: true }));
 	const dau = await until(() => {
-		const w = widget("Daily active installs");
+		const w = widget("Daily players");
 		return w && $(".big .delta", w) ? w : null;
 	}, "the comparison");
 	assert.match(text($(".big", dau)), /vs before/);
@@ -1545,14 +1545,14 @@ test("filters refetch for the chosen period and platform, and comparing adds the
 
 test("the Hour switch draws hourly charts for ranges of 14 days or less, and only for metrics that can", async () => {
 	await open("#/g/demo/overview");
-	await loaded("Daily active installs");
+	await loaded("Daily players");
 	assert.equal(control("Hour"), undefined, "not offered over 30 days");
 	await click("7 days");
 	await click("Hour");
 	assert.equal(control("Hour")?.getAttribute("aria-pressed"), "true");
 	await until(() => lastRequest("/metrics/dau?")?.includes("grain=hour"), "an hourly request");
 	assert.ok(!lastRequest("/metrics/d1?")?.includes("grain"), "a metric that is only daily stays by day");
-	const w = await loaded("Daily active installs");
+	const w = await loaded("Daily players");
 	await click("Show as a table", w);
 	await until(() => $$("th", w).map(text)[0] === "Hour (UTC)", "hourly rows");
 	// Six whole days and today up to the current hour (the test may cross an hour).
@@ -1572,12 +1572,12 @@ test("the Hour switch draws hourly charts for ranges of 14 days or less, and onl
 
 test("a widget explains itself, turns into a table, and downloads as CSV", async (t) => {
 	await open("#/g/demo/overview");
-	const w = await loaded("Daily active installs");
+	const w = await loaded("Daily players");
 	await click("What is this?", w);
 	assert.equal(text($(".about", w)), METRIC.dau.about);
 	await click("Show as a table", w);
 	await until(() => $("table.data", w), "the table");
-	assert.deepEqual($$("th", w).map(text), ["Day", "Daily active installs"]);
+	assert.deepEqual($$("th", w).map(text), ["Day", "Daily players"]);
 	assert.equal($$("tbody tr", w).length, 30);
 	assert.equal(text($("tbody td", w)), new Date().toISOString().slice(0, 10), "newest day first");
 
@@ -1585,13 +1585,13 @@ test("a widget explains itself, turns into a table, and downloads as CSV", async
 	await click("Download CSV", w);
 	assert.deepEqual(downloads, ["dau.csv"]);
 	const lines = (await blobs[0].text()).split("\n");
-	assert.equal(lines[0], "Day,Daily active installs");
+	assert.equal(lines[0], "Day,Daily players");
 	assert.equal(lines.length, 31);
 });
 
 test("a chart's tooltip lists every series, and the arrow keys move it", async () => {
 	await open("#/g/demo/overview");
-	const w = await loaded("New installs by platform");
+	const w = await loaded("New players by platform");
 	const svg = $(".wbody svg", w);
 	const key = (k: string) => {
 		svg?.dispatchEvent(new win.KeyboardEvent("keydown", { key: k, bubbles: true }));
@@ -1665,10 +1665,10 @@ test("a built-in dashboard is duplicated, edited, saved and deleted", async () =
 	await type("Search metrics, e.g. retention, revenue, level", "zzzz", drawer);
 	assert.match(text(drawer), /No metric matches “zzzz”/);
 	await type("Search metrics, e.g. retention, revenue, level", "paying", drawer);
-	await click("Paying installs", drawer);
-	assert.equal(text($("header h2", drawer)), "Paying installs");
+	await click("Paying players", drawer);
+	assert.equal(text($("header h2", drawer)), "Paying players");
 	await type("Split by", "platform", drawer);
-	await until(() => /Paying installs by platform/.test(text($("section.cell h3", drawer))), "the preview to follow");
+	await until(() => /Paying players by platform/.test(text($("section.cell h3", drawer))), "the preview to follow");
 	await click("Table", drawer);
 	await type("Title (optional)", "Who pays", drawer);
 	await click("Add to dashboard", drawer);
@@ -1784,7 +1784,7 @@ test("a share link opens its dashboard alone and read-only, and says so once it 
 	});
 	const token = made.link.split("#/s/")[1];
 	await open(`#/s/${token}`, { signedIn: false, shows: ".shared" });
-	await loaded("Daily active installs");
+	await loaded("Daily players");
 	assert.match(text($(".shared")), /Shared from Maywind/);
 	assert.match(text($(".shared")), /Paper Kites/, "the game's name");
 	assert.equal(text($(".shared h1")), "For partners");
@@ -1801,7 +1801,7 @@ test("a share link opens its dashboard alone and read-only, and says so once it 
 		assert.equal(control(gone), undefined, `no "${gone}"`);
 	await type("Platform", "ios");
 	await until(() => lastRequest("/metrics/dau").includes("platform=ios"), "the chart for iOS");
-	await loaded("Daily active installs");
+	await loaded("Daily players");
 	// The token goes in a header only: no address the app asked for carries it.
 	assert.ok(requests.length > 0 && requests.every((r) => !r.includes(token)), requests.join(" | "));
 	assert.ok(
@@ -1823,7 +1823,7 @@ test("a dashboard is shared from its menu: the link shows once, is listed, and i
 		body: { name: "To share", layout: [{ metric: "dau", w: 6 }] },
 	});
 	await open("#/g/demo/d/to_share");
-	await loaded("Daily active installs");
+	await loaded("Daily players");
 	await click("Share link…");
 	const panel = await until(() => $(".shares"), "the share links");
 	await until(() => /No links yet/.test(text(panel)), "an empty list");
@@ -2554,7 +2554,7 @@ test("the event inspector refreshes every 5 seconds while the card is open, and 
 
 test("the command palette finds pages, dashboards, metrics and games, and Enter goes there", async () => {
 	await open("#/g/demo/overview");
-	await loaded("Daily active installs");
+	await loaded("Daily players");
 	const press = (key: string, init = {}) => {
 		win.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true, ...init }));
 		return tick();
@@ -2672,7 +2672,7 @@ test("compare two segments on day-1 retention shows two named series", async (t)
 
 	// The picker narrows every chart and the headlines to one segment.
 	location.hash = "#/g/demo/overview";
-	await loaded("Daily active installs");
+	await loaded("Daily players");
 	await type("Segment", "on_windows");
 	await until(() => queryOf(lastRequest("/summary")).get("segment") === "on_windows", "the overview narrowed");
 	await until(() => queryOf(lastRequest("/metrics/dau?")).get("segment") === "on_windows", "the charts narrowed");
@@ -2785,7 +2785,7 @@ test("the Segments page builds a segment rule by rule, counts its installs live,
 	const { installs } = await server<{ installs: number }>(
 		`/api/games/demo/segment-count?seg=${encodeURIComponent(asked)}`,
 	);
-	await until(() => text($(".segcount")).startsWith(`${fmt(installs, "count")} installs`), "the live count");
+	await until(() => text($(".segcount")).startsWith(`${fmt(installs, "count")} players`), "the live count");
 
 	// A rule the Worker can't use says why instead of counting.
 	await type("Field", "no spaces", await rule(6));
@@ -2814,13 +2814,13 @@ test("a widget whose segment was deleted says so and shows all installs", async 
 		await server("/api/games/demo/dashboards/segmented", { method: "DELETE" });
 	});
 	await open("#/g/demo/d/segmented");
-	const w = await loaded("Daily active installs");
+	const w = await loaded("Daily players");
 	await until(() => queryOf(lastRequest("/metrics/dau?")).get("segment") === "short_lived", "the widget's segment");
-	assert.match(text(w), /Only installs in Short-lived/);
+	assert.match(text(w), /Only players in Short-lived/);
 
 	await server("/api/games/demo/segments/short_lived", { method: "DELETE" });
 	await open("#/g/demo/d/segmented");
-	const gone = await loaded("Daily active installs");
+	const gone = await loaded("Daily players");
 	await until(() => /segment deleted/i.test(text(gone)), "the note");
 	assert.equal(queryOf(lastRequest("/metrics/dau?")).get("segment"), null, "it runs unsegmented");
 	const all = await server<SeriesResult>(`/api/games/demo/metrics/dau?${lastRequest("/metrics/dau?").split("?")[1]}`);
@@ -2875,11 +2875,11 @@ test("the Funnels page builds a funnel step by step, saves it, and shows each st
 	const [first, second] = result.rows;
 	assert.ok(Number(first.installs) > 0, "the demo's players finish the tutorial");
 	assert.ok(text(bars[0]).startsWith("1. tutorial:*"), text(bars[0]));
-	assert.ok(text(bars[0]).includes(`${fmt(Number(first.installs), "count")} installs`), text(bars[0]));
+	assert.ok(text(bars[0]).includes(`${fmt(Number(first.installs), "count")} players`), text(bars[0]));
 	assert.ok(!text(bars[0]).includes("previous step"), "the first step has no step before it");
 	const shown = text(bars[1]);
 	for (const part of [
-		`${fmt(Number(second.installs), "count")} installs`,
+		`${fmt(Number(second.installs), "count")} players`,
 		`${fmt(Number(second.of_first), "percent")} converted`,
 		`${fmt(Number(second.of_previous), "percent")} from previous step`,
 		`median ${fmt(second.median_seconds as number | null, "seconds")} from previous step`,
@@ -2905,7 +2905,7 @@ test("the Funnels page builds a funnel step by step, saves it, and shows each st
 	assert.deepEqual($$(".funnelresult th").map(text), [
 		"Platform",
 		"Step",
-		"Installs",
+		"Players",
 		"Converted",
 		"From previous step",
 		"Median time from previous step",
@@ -2945,7 +2945,7 @@ test("on the public demo's address the app opens without signing in and shows ca
 	try {
 		await open("#/", { signedIn: false, shows: ".shell" });
 		await until(() => location.hash === "#/g/demo/overview", "the demo game's overview");
-		const dau = await loaded("Daily active installs");
+		const dau = await loaded("Daily players");
 		assert.match(text($(".note")), /public demo.*made-up data.*Nothing here can be changed/);
 		assert.match(text($(".hero h2")), /\w/, "a headline finding");
 		assert.match(text($(".big", dau)), /^[\d.,K]+avg per day$/);
@@ -2981,7 +2981,7 @@ test("on the public demo's address the app opens without signing in and shows ca
 		await until(() => text($$(".kpi b")[0]) !== month, "a week's figure in place of a month's");
 		await type("Platform", "ios");
 		await until(() => files.includes("/demo-data/7-ios.json"), "iOS answers");
-		await loaded("Daily active installs");
+		await loaded("Daily players");
 		const compare = await until(() => $(".switch input") as PageInput | null, "the compare switch");
 		compare.checked = true;
 		compare.dispatchEvent(new win.Event("change", { bubbles: true }));
@@ -3011,7 +3011,7 @@ test("on the public demo's address the app opens without signing in and shows ca
 		await until(() => location.hash === "#/g/demo/overview", "back at the demo game");
 		location.hash = "#/";
 		await until(() => location.hash === "#/g/demo/overview", "no games list either");
-		await loaded("Daily active installs"); // let the page finish loading before the test moves on and ends
+		await loaded("Daily players"); // let the page finish loading before the test moves on and ends
 		await loaded("Version adoption");
 		await settled();
 
@@ -3041,17 +3041,17 @@ test("on the public demo the segment picker, comparing segments and the Segments
 	try {
 		await open("#/", { signedIn: false, shows: ".shell" });
 		await until(() => location.hash === "#/g/demo/overview", "the demo game's overview");
-		await loaded("Daily active installs");
+		await loaded("Daily players");
 		await type("Platform", "ios");
 		await type("Segment", "payers");
 		await until(() => files.includes("/demo-data/30-segment-payers.json"), "the payers' answers");
 		assert.equal(field("Platform")?.value, "", "the demo has answers for a segment or a platform, one at a time");
-		await loaded("Daily active installs");
+		await loaded("Daily players");
 		await check("Compare segments", true);
 		await check("Payers", true);
 		await check("Beat level 6", true);
 		await until(() => {
-			const w = widget("Daily active installs");
+			const w = widget("Daily players");
 			return w && $$(".legend span", w).length === 2 ? w : null;
 		}, "a series for each segment");
 		await until(() => files.includes("/demo-data/30-segment-beat_level_6.json"), "the other segment's answers");
@@ -3059,7 +3059,7 @@ test("on the public demo the segment picker, comparing segments and the Segments
 
 		await click("Segments", $(".side"));
 		await until(() => text($(".head h1")) === "Segments", "the Segments page");
-		await until(() => /^[\d,]+ installs/.test(text($(".segcount"))), "the canned count");
+		await until(() => /^[\d,]+ players/.test(text($(".segcount"))), "the canned count");
 		assert.equal(control("New segment"), undefined, "nothing can be added");
 		assert.equal(control("Save segment"), undefined, "or saved");
 		assert.ok(field("Segment name")?.disabled, "the rules are shown, not edited");
@@ -3080,11 +3080,11 @@ test("on the public demo the Funnels page answers from canned files", async () =
 	try {
 		await open("#/", { signedIn: false, shows: ".shell" });
 		await until(() => location.hash === "#/g/demo/overview", "the demo game's overview");
-		await loaded("Daily active installs");
+		await loaded("Daily players");
 		await click("Funnels", $(".side"));
 		await until(() => text($(".head h1")) === "Funnels", "the Funnels page");
 		await until(() => $$(".fbars li").length >= 2, "the canned funnel's bars");
-		assert.match(text($(".fbars li")), /installs/);
+		assert.match(text($(".fbars li")), /players/);
 		assert.equal(control("New funnel"), undefined, "nothing can be added");
 		assert.equal(control("Save funnel"), undefined, "or saved");
 		assert.ok(field("Funnel name")?.disabled, "the steps are shown, not edited");
@@ -3139,7 +3139,7 @@ test("TimeChart: axis, gaps, bars, flags and what happens with nothing to draw",
 					x,
 					unit: "count",
 					kind: "bar",
-					label: "Installs",
+					label: "Players",
 					series: [
 						{ key: "web", values: [3, 0, 5] },
 						{ key: "ios", values: [1, 2, 0] },
@@ -3267,12 +3267,12 @@ test("FunnelStream, CohortHeatmap, DataTable, Spark and Delta", async () => {
 	await tick();
 	assert.match(
 		text($(".tip", f)),
-		/a-very-long-stage-name.*Installs reached90.*Completed it40 \(44\.4%\).*Lost before next stage50%/,
+		/a-very-long-stage-name.*Players reached90.*Completed it40 \(44\.4%\).*Lost before next stage50%/,
 	);
 	assert.match(text($("#nofunnel", root)), /No progress events in this period/);
 
 	const c = $("#cohort", root);
-	assert.deepEqual($$("thead th", c).map(text), ["First day", "New installs", "Day 0", "Day 1"]);
+	assert.deepEqual($$("thead th", c).map(text), ["First day", "New players", "Day 0", "Day 1"]);
 	assert.deepEqual(
 		$$("tbody tr", c).map((tr) => [...tr.children].map(text)),
 		[
@@ -3281,7 +3281,7 @@ test("FunnelStream, CohortHeatmap, DataTable, Spark and Delta", async () => {
 			["Dec 2", "10", "100%", ""],
 		],
 	);
-	assert.match(text($("#nocohort", root)), /No new installs in this period yet/);
+	assert.match(text($("#nocohort", root)), /No new players in this period yet/);
 
 	const t = $("#table", root);
 	const firstColumn = () => $$("tbody tr td:first-child", t).map(text);
@@ -3501,11 +3501,11 @@ test("explore a metric, compare two segments, add it to a dashboard, reload the 
 		for (const id of made) await server(`/api/games/demo/dashboards/${id}`, { method: "DELETE" });
 	});
 	await open("#/g/demo/overview");
-	await loaded("Daily active installs");
+	await loaded("Daily players");
 	await click("Explore", $(".side"));
 	await until(() => text($(".head h1")) === "Explore", "the Explore page");
 	assert.equal(text($(".side [aria-current=page]")), "Explore");
-	await drawn("Daily active installs");
+	await drawn("Daily players");
 	await type("Search metrics", "day 1");
 	const listed = $$(".seglist button").map(text);
 	assert.ok(listed.includes("Day 1 retention") && listed.length < 10, listed.join());
@@ -3585,7 +3585,7 @@ test("Explore's address falls back to defaults for what it can't use, and asks f
 		"viz=stream",
 	].join("&");
 	await open(`#/g/demo/explore?${junk}`);
-	await drawn("Daily active installs");
+	await drawn("Daily players");
 	await until(() => queryOf(location.hash).get("seg") === "", "a segment the game doesn't have dropped");
 	const q = queryOf(location.hash);
 	assert.equal(q.get("m"), "dau", "the address says what is shown");
@@ -3638,7 +3638,7 @@ test("an event named like an object's own key (constructor, __proto__) never bre
 		await nothing(`Event count: ${odd}`);
 	}
 	location.hash = "#/g/demo/overview";
-	await loaded("Daily active installs");
+	await loaded("Daily players");
 	await click("New dashboard");
 	const drawer = await until(() => $(".drawer"), "the chart picker");
 	await click("Event count", drawer);
@@ -3681,7 +3681,7 @@ test("a dashboard chart whose funnel or compared segments were deleted says so, 
 	const some = await loaded("Some left");
 	await until(() => /Segments deleted: gone_a, gone_b\. This chart leaves them out\./.test(text(some)), "plural note");
 	const none = await loaded("None left");
-	await until(() => /Segment deleted: gone_c\. This chart shows all installs\./.test(text(none)), "all gone note");
+	await until(() => /Segment deleted: gone_c\. This chart shows all players\./.test(text(none)), "all gone note");
 
 	// The chart picker titles a funnel chart by the funnel's name.
 	await click("Edit");
@@ -3704,9 +3704,9 @@ test("on the public demo Explore offers only the charts it has canned answers fo
 	try {
 		await open("#/", { signedIn: false, shows: ".shell" });
 		await until(() => location.hash === "#/g/demo/overview", "the demo game's overview");
-		await loaded("Daily active installs");
+		await loaded("Daily players");
 		await click("Explore", $(".side"));
-		await drawn("Daily active installs");
+		await drawn("Daily players");
 		const offered = $$(".seglist button").map(text);
 		assert.ok(offered.includes("Custom funnel") && offered.includes("Revenue"), offered.join());
 		assert.ok(!offered.includes("Event field spread"), "the demo game sends no fields");
@@ -3798,7 +3798,7 @@ test("ask a question, see the answer and the steps", async (t) => {
 		modelSays("Players quit most at **level 3**.\n\n- retention: `D1`\n- see [the dashboard](#/g/demo/engagement)"),
 	]);
 	await open("#/g/demo/overview");
-	await loaded("Daily active installs");
+	await loaded("Daily players");
 	await click("Ask the agent", $(".side"));
 	await until(drawer, "the drawer");
 	assert.deepEqual(
@@ -3829,7 +3829,7 @@ test("ask a question, see the answer and the steps", async (t) => {
 test("a long conversation sends only its last turns", async (t) => {
 	const calls = workersAi(t, [modelSays("Still here.")]);
 	await open("#/g/demo/overview");
-	await loaded("Daily active installs");
+	await loaded("Daily players");
 	// More turns than a request may carry, kept from before.
 	const earlier = Array.from({ length: 300 }, (_, i) =>
 		i % 2 ? { role: "assistant", text: `answer ${i}`, steps: [], cards: [] } : { role: "user", text: `question ${i}` },
@@ -3848,7 +3848,7 @@ test("a long conversation sends only its last turns", async (t) => {
 test("the drawer opens with Ctrl+J and from Ask about this, with the question to edit", async (t) => {
 	workersAi(t, [modelSays("Fine.")]);
 	await open("#/g/demo/overview");
-	const w = await loaded("Daily active installs");
+	const w = await loaded("Daily players");
 	assert.equal(drawer(), null);
 	win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "j", ctrlKey: true, bubbles: true }));
 	await until(drawer, "the drawer from the keyboard");
@@ -3858,7 +3858,7 @@ test("the drawer opens with Ctrl+J and from Ask about this, with the question to
 	await until(drawer, "the drawer from the chart");
 	await until(() => field("Your question", drawer())?.value, "the question");
 	const asked = field("Your question", drawer())?.value ?? "";
-	assert.match(asked, /Daily active installs/);
+	assert.match(asked, /Daily players/);
 	assert.match(asked, /\d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}/, "the period");
 	assert.equal(lastRequest("POST /api/games/demo/agent"), "", "nothing is sent until the person sends it");
 	win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
@@ -3979,7 +3979,7 @@ test("an agent that fails shows the reason it was given", async (t) => {
 
 test("without Workers AI the button explains how to enable it", async () => {
 	await open("#/g/demo/overview");
-	await loaded("Daily active installs");
+	await loaded("Daily players");
 	await click("Ask the agent", $(".side"));
 	const panel = await until(() => $("[role=dialog][aria-label='Ask the agent']"), "the panel");
 	assert.match(text(panel), /Workers AI/);

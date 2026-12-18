@@ -312,14 +312,14 @@ export function CohortHeatmap({ data }: { data: Cohorts }) {
 			</td>
 		);
 	};
-	if (!data.cohorts.length) return <div class="empty">No new installs in this period yet.</div>;
+	if (!data.cohorts.length) return <div class="empty">No new players in this period yet.</div>;
 	return (
 		<div class="tablewrap" style={{ margin: 0 }}>
 			<table class="cohort">
 				<thead>
 					<tr>
 						<th>First day</th>
-						<th>New installs</th>
+						<th>New players</th>
 						{data.offsets.map((o) => (
 							<th key={o}>Day {o}</th>
 						))}
@@ -353,7 +353,7 @@ export function CohortHeatmap({ data }: { data: Cohorts }) {
 
 type Row = Record<string, string | number | null>;
 
-// The progression funnel drawn as a stream of players that thins out stage by stage.
+// The progression funnel drawn as a stream of players who thins out stage by stage.
 export function FunnelStream({ rows }: { rows: Row[] }) {
 	const [ref, w] = useSize<HTMLDivElement>();
 	const [hover, setHover] = useState<number | null>(null);
@@ -409,7 +409,7 @@ export function FunnelStream({ rows }: { rows: Row[] }) {
 					height={H}
 					style={{ width: `${width}px` }}
 					role="img"
-					aria-label="Progression funnel: installs reaching each stage"
+					aria-label="Progression funnel: players reaching each stage"
 				>
 					<path d={closed} fill="var(--wind)" opacity=".16" />
 					<path d={topEdge} fill="none" stroke="var(--wind)" stroke-width="2" />
@@ -472,7 +472,7 @@ export function FunnelStream({ rows }: { rows: Row[] }) {
 				>
 					<h4>{String(h.stage)}</h4>
 					<div>
-						<em>Installs reached</em>
+						<em>Players reached</em>
 						<b>{fmt(Number(h.reached), "count")}</b>
 					</div>
 					<div>
@@ -803,7 +803,7 @@ export function ScatterChart({ data, height = 300, label }: { data: Scatter; hei
 						<b>{fmt(at.y, data.y.unit)} per active day</b>
 					</div>
 					<div>
-						<em>Installs</em>
+						<em>Players</em>
 						<b>{fmt(at.n, "count")}</b>
 					</div>
 					<div>
@@ -824,7 +824,7 @@ export function FunnelBars({ rows, dim }: { rows: Row[]; dim: string }) {
 		const k = dim ? String(r[dim]) : "all";
 		groups.set(k, [...(groups.get(k) ?? []), r]);
 	}
-	if (!groups.size) return <div class="empty">No installs did the first step in this period.</div>;
+	if (!groups.size) return <div class="empty">No players did the first step in this period.</div>;
 	return (
 		<>
 			{[...groups].map(([k, steps]) => (
@@ -844,7 +844,7 @@ export function FunnelBars({ rows, dim }: { rows: Row[]; dim: string }) {
 									/>
 								</span>{" "}
 								<span class="fnums">
-									<b>{fmt(r.installs as number, "count")} installs</b>
+									<b>{fmt(r.installs as number, "count")} players</b>
 									{i > 0 && (
 										<>
 											{" "}

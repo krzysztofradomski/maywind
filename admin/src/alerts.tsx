@@ -193,7 +193,7 @@ function AlertForm({
 					<label class="field">
 						<span>Segment</span>
 						<select class="input" value={draft.segment} onChange={(e) => set({ segment: e.currentTarget.value })}>
-							<option value="">Every install</option>
+							<option value="">Every player</option>
 							{segments.map((s) => (
 								<option key={s.id} value={s.id}>
 									{s.name}

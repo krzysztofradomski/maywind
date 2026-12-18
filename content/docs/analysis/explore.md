@@ -28,11 +28,11 @@ colleague who has access to the game.
 
 ## By the hour
 
-Metrics marked hourly can be charted by the hour, in UTC, over up to 14 days. These are active and new installs, sessions,
+Metrics marked hourly can be charted by the hour, in UTC, over up to 14 days. These are active and new players, sessions,
 revenue, purchases, ads shown, currency earned and spent, event count and errors. In the API this is `grain=hour`.
 
 - Today's hours stop at the current hour, so the hours still to come do not count as zeros.
-- An hour's active installs are the different installs that sent something in that hour. Hours do not add up to the day.
+- An hour's active players are the different players who sent something in that hour. Hours do not add up to the day.
 
 ## Breakdown by event field
 

@@ -130,11 +130,11 @@ test("a question runs the tool the model asks for and returns its answer", async
 		false,
 	);
 	for (const t of ai.calls[0].inputs.tools) assert.ok(!("game" in t.function.parameters.properties), t.function.name);
-	// The system prompt: the game, installs aren't people, game text is data, numbers from tools, proposals only.
+	// The system prompt: the game, players are installs, game text is data, numbers from tools, proposals only.
 	const system = ai.calls[0].inputs.messages[0];
 	assert.equal(system.role, "system");
 	assert.match(system.content ?? "", /Game A/);
-	assert.match(system.content ?? "", /Installs are not people/);
+	assert.match(system.content ?? "", /two devices counts as two players/);
 	assert.ok((system.content ?? "").includes(UNTRUSTED));
 	assert.match(system.content ?? "", /#\/g\/A\//);
 	assert.match(system.content ?? "", /propose_config_change/);

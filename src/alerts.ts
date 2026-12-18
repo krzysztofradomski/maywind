@@ -130,7 +130,7 @@ function metricOf(rule: Record<string, unknown>, byHour: boolean): string {
 function segmentOf(rule: Record<string, unknown>): { segment?: string } {
 	if (rule.segment === undefined || rule.segment === null || rule.segment === "") return {};
 	if (typeof rule.segment !== "string" || !NAME.test(rule.segment))
-		throw bad("segment must be a saved segment's id, or left out for every install.");
+		throw bad("segment must be a saved segment's id, or left out for every player.");
 	return { segment: rule.segment };
 }
 
@@ -525,7 +525,7 @@ async function newErrors(env: Env, id: string, now: number): Promise<Found> {
 	return {
 		firing: true,
 		value: fresh.length,
-		sentence: `${plural(fresh.length, "new error")} yesterday: “${cut(g.message)}” (${plural(g.events, "event")}, ${plural(g.installs, "install")})${more}.`,
+		sentence: `${plural(fresh.length, "new error")} yesterday: “${cut(g.message)}” (${plural(g.events, "event")}, ${plural(g.installs, "player")})${more}.`,
 	};
 }
 

@@ -140,7 +140,7 @@ export function FilterBar({ compare = true }: { compare?: boolean }) {
 						setFilters({ segment: e.currentTarget.value, ...(viewer && e.currentTarget.value ? { platform: "" } : {}) })
 					}
 				>
-					<option value="">Segment: all installs</option>
+					<option value="">Segment: all players</option>
 					{segments.map((s) => (
 						<option key={s.id} value={s.id}>
 							{s.name}
@@ -205,8 +205,8 @@ type Summary = {
 };
 
 const KPIS: [key: string, label: string, unit: Unit, to: string, good?: "down"][] = [
-	["active_installs", "Active installs", "count", "engagement"],
-	["new_installs", "New installs", "count", "engagement"],
+	["active_installs", "Active players", "count", "engagement"],
+	["new_installs", "New players", "count", "engagement"],
 	["d1", "Day 1 retention", "percent", "retention"],
 	["d7", "Day 7 retention", "percent", "retention"],
 	["stickiness", "Stickiness", "percent", "engagement"],
@@ -420,7 +420,7 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 					{def.needs === "retention" && spec.start && spec.back && (
 						<>
 							<div class="field">
-								<span>Start event: installs are counted from the first time they do this in the period</span>
+								<span>Start event: players are counted from the first time they do this in the period</span>
 								<div class="row">
 									<EventPick
 										event={spec.start}
@@ -504,7 +504,7 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 					)}
 					{segments.length > 0 && (
 						<label class="field">
-							<span>Only installs in</span>
+							<span>Only players in</span>
 							<select
 								class="select"
 								value={spec.segment ?? ""}
@@ -513,7 +513,7 @@ function AddChart({ onAdd, onClose }: { onAdd: (s: WidgetSpec) => void; onClose:
 									setSpec(e.currentTarget.value ? { ...rest, segment: e.currentTarget.value } : rest);
 								}}
 							>
-								<option value="">The filter bar's segment, or all installs</option>
+								<option value="">The filter bar's segment, or all players</option>
 								{segments.map((s) => (
 									<option key={s.id} value={s.id}>
 										{s.name}

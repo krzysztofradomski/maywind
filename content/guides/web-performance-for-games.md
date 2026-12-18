@@ -33,7 +33,7 @@ It charts each of them over time, by platform and by version. Start with the num
 
 ### Load: is it fast enough?
 
-In Paper Kites, largest contentful paint averaged about 2.8 s for browser installs and 2.7 s for app installs. The metric's
+In Paper Kites, largest contentful paint averaged about 2.8 s for browser players and 2.7 s for app players. The metric's
 definition in Maywind says under 2.5 s is good and over 4 s is poor. So the game sits just above good.
 
 Split by platform and Android stands out, at an average daily 75th percentile of about 3.5 s. Windows, macOS, iOS and Linux are
@@ -64,7 +64,7 @@ That is a release-shaped hole. Version 1.1.0 on iOS ran at 30 frames a second, w
 fixed it. All platforms together, 1.1.0 was 44.1 against 51 to 52 for the versions around it, and the iOS drop is why.
 
 It was not only slow. The Errors page shows the same story. 161 errors of `WebGL: CONTEXT_LOST_WEBGL: loseContext: context lost`,
-from 127 installs, all on iOS, all on 1.1.0, first seen 2026-11-18 and last seen 2026-11-25. The graphics context was being lost.
+from 127 players, all on iOS, all on 1.1.0, first seen 2026-11-18 and last seen 2026-11-25. The graphics context was being lost.
 That is [one error group](/docs/analysis/errors/), resolved in 1.1.1 with the note "the context is recreated after it is lost".
 
 Two charts told the same story from different sides: a performance chart that said "slow", and an error group that said "why".

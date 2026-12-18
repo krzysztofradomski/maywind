@@ -6,17 +6,17 @@ section: Analysis
 order: 5
 ---
 
-**Retention** is the share of new installs that come back.
+**Retention** is the share of new players who come back.
 
 ## How it is counted
 
-Retention is strict. An install counts for day N only if it played exactly N days after its **first day**. The first day is
-the earliest day Maywind saw the install. Days are UTC.
+Retention is strict. A player counts for day N only if they played exactly N days after their **first day**. The first day is
+the earliest day Maywind saw the player. Days are UTC.
 
-So day-1 retention is the share of installs first seen on a day that played again the next day. An install that skips day 1
+So day-1 retention is the share of players first seen on a day that played again the next day. A player who skips day 1
 and returns on day 2 is a day-2 return, not a day-1 one.
 
-It counts installs, not people. What that means depends on where the game runs.
+Maywind knows a player as an install, not as a person. What that means depends on where the game runs.
 
 ## What counts as an install
 
@@ -42,20 +42,20 @@ A few cases sit in between:
 - **Godot web exports** run in a browser, so the browser column applies.
 - **Apple TV** keeps no permanent files for an app. The id is in the cache folder, which the system may empty.
 
-Players who opted out are not counted, and neither is a download that was never opened, so expect fewer installs than a
+Players who opted out are not counted, and neither is a download that was never opened, so expect fewer players than a
 store reports. To count only those who started playing, make a [funnel](/docs/analysis/funnels/) whose first step is a
 `progress` start.
 
 ## The Retention dashboard
 
 - **Day 1, 3, 7 and 30 retention**, as headline figures and as a line over the days they were measured.
-- **The retention curve**: the share still playing on each day after the first, up to day 30, for the period's new installs.
+- **The retention curve**: the share still playing on each day after the first, up to day 30, for the period's new players.
   It can be split by platform or country.
-- **The cohort heatmap**: one row for each day's new installs, one column for each day after, so you can see whether newer
+- **The cohort heatmap**: one row for each day's new players, one column for each day after, so you can see whether newer
   cohorts hold on better than older ones.
 - **Day-1 retention by starting version**, which is how you tell whether a release helped.
 
-The most recent days of a curve have no value yet, because installs have not had time to return. They are left empty, not
+The most recent days of a curve have no value yet, because players have not had time to return. They are left empty, not
 drawn as zero.
 
 ## Retention from any event
@@ -63,8 +63,8 @@ drawn as zero.
 `event_retention` takes a **start event** and a **return event** (`start=` and `back=`). Each is a type with an optional
 name and status. `session_start` is any launch.
 
-Of the installs that did the start event in the period, counted from each one's first time doing it, it shows the share that
-did the return event exactly N days later. A day with fewer than 15 eligible installs is left empty.
+Of the players who did the start event in the period, counted from each one's first time doing it, it shows the share that
+did the return event exactly N days later. A day with fewer than 15 eligible players is left empty.
 
 Examples:
 
@@ -80,8 +80,8 @@ Retention drops fast after day 1 and then flattens. Look at the shape.
 - A low day 1 means the first session did not give a reason to return.
 - A curve that keeps falling and does not flatten means the game is not holding anyone. A curve that flattens means a core
   of players has settled in.
-- Compare by platform and runtime. Browser and installed-app installs often return at different rates.
-- Compare by version. If day-1 retention is higher for installs that started on 1.1.0 than on 1.0.1, the release helped.
+- Compare by platform and runtime. Browser and installed-app players often return at different rates.
+- Compare by version. If day-1 retention is higher for players who started on 1.1.0 than on 1.0.1, the release helped.
 
 In the demo game, over the last 30 days, day-1 retention was 46.5%, day-7 17.0%, against 39.7% and 13.0% in the period
 before. The [retention guide](/guides/reading-a-retention-curve/) reads the curve step by step.

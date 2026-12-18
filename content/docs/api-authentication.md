@@ -22,7 +22,7 @@ A route answers **401** without a token, **403** when the token's role is not en
 
 ## A first call
 
-Read daily active installs. Replace `GAME_ID` with one of your token's games and `mw_…` with the token:
+Read daily players. Replace `GAME_ID` with one of your token's games and `mw_…` with the token:
 
 ```bash
 curl 'https://your-maywind.example/api/games/GAME_ID/metrics/dau?from=2026-12-01&to=2026-12-04' \

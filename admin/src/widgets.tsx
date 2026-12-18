@@ -586,7 +586,7 @@ export function Widget({
 				<p class="muted" style={{ fontSize: "12px", marginTop: "6px" }}>
 					{spec.segments_deleted.length > 1 ? "Segments" : "Segment"} deleted: {spec.segments_deleted.join(", ")}.{" "}
 					{!mine?.length
-						? "This chart shows all installs."
+						? "This chart shows all players."
 						: spec.segments_deleted.length > 1
 							? "This chart leaves them out."
 							: "This chart leaves it out."}
@@ -595,8 +595,8 @@ export function Widget({
 			{spec.segment && (
 				<p class="muted" style={{ fontSize: "12px", marginTop: "6px" }}>
 					{spec.segment_deleted
-						? "Segment deleted: this chart shows all installs."
-						: `Only installs in ${nameOf(spec.segment)}.`}
+						? "Segment deleted: this chart shows all players."
+						: `Only players in ${nameOf(spec.segment)}.`}
 				</p>
 			)}
 		</section>

@@ -120,13 +120,13 @@ test("weekly report renders headline numbers and findings for the past 7 days", 
 	assert.equal(msg.game, id);
 	assert.equal(msg.url, `${ORIGIN}/#/g/${id}/overview`);
 	assert.match(msg.text, new RegExp(`^Monday numbers\\nWeekly · ${from} to ${to}, against the 7 days before\\.`));
-	assert.match(msg.text, /\nDaily active installs: 3 \(\+50%\) ▄▄▄▄▄▄▄\n/);
-	assert.match(msg.text, /\nNew installs: 21 \(\+50%\) /);
-	assert.match(msg.text, /\n- Players are up 50%: 21 active installs, against 14 in the period before\.\n/);
+	assert.match(msg.text, /\nDaily players: 3 \(\+50%\) ▄▄▄▄▄▄▄\n/);
+	assert.match(msg.text, /\nNew players: 21 \(\+50%\) /);
+	assert.match(msg.text, /\n- Players are up 50%: 21 active players, against 14 in the period before\.\n/);
 	assert.match(msg.text, /\nSet up by Ada Admin\. To change or stop this report, open Reports in Maywind: /);
 	const html = msg.html ?? "";
 	assert.match(html, /^<!doctype html>/);
-	assert.match(html, /<td[^>]*>Daily active installs<\/td><td[^>]*>3<\/td><td[^>]*>\+50%<\/td>/);
+	assert.match(html, /<td[^>]*>Daily players<\/td><td[^>]*>3<\/td><td[^>]*>\+50%<\/td>/);
 	assert.match(html, /Players are up 50%/);
 	assert.match(html, new RegExp(`href="${ORIGIN}/#/g/${id}/reports"`));
 	// No experiments or errors in this game: their sections say so.
@@ -178,7 +178,7 @@ test("game text in a report is escaped", async () => {
 	assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
 	assert.match(html, /&lt;img src=x onerror=alert\(2\)&gt;/);
 	// The text stays plain: each channel escapes it for its own markup (src/notify.ts).
-	assert.match(msg.text, /New: “<script>alert\(1\)<\/script>” \(1 event, 1 install\)/);
+	assert.match(msg.text, /New: “<script>alert\(1\)<\/script>” \(1 event, 1 player\)/);
 });
 
 test("a portfolio report skips erased games", async () => {
@@ -192,8 +192,8 @@ test("a portfolio report skips erased games", async () => {
 			ORIGIN,
 		);
 	const before = await render();
-	assert.match(before.text, /\n- Portfolio kept: 2 daily active installs/);
-	assert.match(before.text, /\n- Portfolio gone: 4 daily active installs/);
+	assert.match(before.text, /\n- Portfolio kept: 2 daily players/);
+	assert.match(before.text, /\n- Portfolio gone: 4 daily players/);
 	assert.equal(before.game, null);
 	assert.equal(before.url, `${ORIGIN}/#/`);
 	// A game report of the game goes with it.

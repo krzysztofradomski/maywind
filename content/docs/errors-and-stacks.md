@@ -46,7 +46,7 @@ a `/` or a space. Keep personal data out of error text anyway. Cleaning finds pa
 ## Fingerprints and groups
 
 The Worker computes a **fingerprint** from an error's message and the first line of your own code in its stack. Errors with
-one fingerprint form one **error group**, so one bug counts once however many installs hit it. A group made of errors sent
+one fingerprint form one **error group**, so one bug counts once however many players hit it. A group made of errors sent
 without a stack is keyed by its message.
 
 A minified web bundle groups less well across builds. Its function names change from one build to the next, so the same bug in

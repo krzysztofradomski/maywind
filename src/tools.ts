@@ -95,7 +95,7 @@ export const TOOLS = [
 		name: "list_games",
 		title: "List games",
 		description:
-			"List the games Maywind collects data for, with their ids and active installs in the last 7 days. " +
+			"List the games Maywind collects data for, with their ids and active players in the last 7 days. " +
 			"Use it when you don't know a game's id or exact name, or to check whether a game already exists. " +
 			"NOT for numbers about one game: use get_game_report.",
 		inputSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -106,12 +106,12 @@ export const TOOLS = [
 		title: "How is my game doing?",
 		description:
 			"One report on how a game is doing over the last N days, with the same numbers for the N days before so you can compare: " +
-			"active and new installs, sessions and their length, D1/D7 retention, revenue (in currency: the game's main one, or with converted true every currency in the deployment's reporting currency), error-free sessions; the findings the admin shows " +
+			"active and new players, sessions and their length, D1/D7 retention, revenue (in currency: the game's main one, or with converted true every currency in the deployment's reporting currency), error-free sessions; the findings the admin shows " +
 			"(what changed, which stage players stop at); the level progression funnel; top custom events, top errors and the platform split. " +
 			"Filter by platform, version or country to compare builds, e.g. call it once for version 1.0.0 and once for 1.0.1. " +
 			"Start here for 'how is X doing', 'where do players quit', 'is retention improving', 'did the new version help'. " +
 			"NOT for the full error list (use search_errors) or one number over time or by breakdown (use get_metric). " +
-			"Installs are anonymous random ids, so one person on two devices counts twice.",
+			"Players are counted as installs (anonymous random ids), so one person on two devices counts twice.",
 		inputSchema: {
 			type: "object",
 			required: ["game"],
@@ -125,7 +125,7 @@ export const TOOLS = [
 		title: "What's breaking in my game?",
 		description:
 			"Errors the game reported, grouped by fingerprint (the same bug under different numbers or ids is one group; errors sent without a fingerprint group by message), " +
-			"with counts, affected installs and sessions, versions, platforms, first/last day seen and the status people gave the group (open, resolved or ignored, with a note). " +
+			"with counts, affected players and sessions, versions, platforms, first/last day seen and the status people gave the group (open, resolved or ignored, with a note). " +
 			"A group is regressed when it was resolved and came back in a version it was not resolved in. " +
 			"Pass text to find messages containing it (case-insensitive), status to see only groups with that status, regressed: true for only the regressed ones " +
 			"(listed first anyway), or fingerprint (a group's id from an earlier call) for that one group with its last 5 stacks. " +
@@ -189,7 +189,7 @@ export const TOOLS = [
 				segment: {
 					type: "string",
 					description:
-						"A saved segment's id: count only the installs in it, such as payers or installs that finished the tutorial. " +
+						"A saved segment's id: count only the players in it, such as payers or players who finished the tutorial. " +
 						"Use it when the question is about a group of players the game has saved as a segment (on the admin's Segments page); " +
 						"an id the game has no segment for fails with the segments it has. Two of a segment's rules read differently from what you may expect: " +
 						'"within N days" counts back from the last day of the range asked for, not from today; ' +
@@ -199,8 +199,8 @@ export const TOOLS = [
 				funnel: {
 					type: "string",
 					description:
-						"A saved funnel's id, for metric custom_funnel only, which needs one: how many installs did each of the funnel's steps in order, within its time window. " +
-						"Each install's window starts at its first step 1 event in the period; doing step 1 again later doesn't restart it, so an install that retries step 1 and then converts isn't counted. " +
+						"A saved funnel's id, for metric custom_funnel only, which needs one: how many players did each of the funnel's steps in order, within its time window. " +
+						"Each player's window starts at its first step 1 event in the period; doing step 1 again later doesn't restart it, so a player who retries step 1 and then converts isn't counted. " +
 						"Omit it and custom_funnel fails with the funnels the game has. NOT for the level progression funnel: use metric funnel.",
 				},
 				grain: {
@@ -208,7 +208,7 @@ export const TOOLS = [
 					enum: ["day", "hour"],
 					description:
 						'"hour" for one value per UTC hour, when the question is about time of day or the hours after a launch. ' +
-						"Only for days up to 14 and metrics counted by the hour (active and new installs, sessions, revenue, purchases, custom events, errors, ads, currency). " +
+						"Only for days up to 14 and metrics counted by the hour (active and new players, sessions, revenue, purchases, custom events, errors, ads, currency). " +
 						'Omit it, or "day", for day by day.',
 				},
 				field: {
@@ -218,7 +218,7 @@ export const TOOLS = [
 						"metric field_value_dist needs it, and reads it as a number. NOT for anything else.",
 				},
 				start: matcherArg(
-					'For metric event_retention, which needs it with back: the event installs are counted from, from their first time doing it in the period, like {"type": "design", "name": "tutorial_done"}.',
+					'For metric event_retention, which needs it with back: the event players are counted from, from their first time doing it in the period, like {"type": "design", "name": "tutorial_done"}.',
 				),
 				back: matcherArg(
 					'For metric event_retention, which needs it with start: the event that counts as coming back, like {"type": "session_start"} for any launch. Day N means exactly N days after the start event.',
@@ -256,7 +256,7 @@ export const TOOLS = [
 		title: "What are the game's live settings?",
 		description:
 			"Reads a game's remote config: the key/value settings the game downloads at startup (difficulty numbers, prices, feature switches), " +
-			"its rules (who gets which values, and what share of installs), its version number and the last few published versions, and the game's experiments with each one's audience, traffic and status. " +
+			"its rules (who gets which values, and what share of players), its version number and the last few published versions, and the game's experiments with each one's audience, traffic and status. " +
 			"Use it before changing a setting, to list experiments, or to answer 'what is level 6 speed set to'. " +
 			"NOT for play data (use get_game_report) and it changes nothing (use update_game_config).",
 		inputSchema: { type: "object", required: ["game"], additionalProperties: false, properties: { game: gameArg } },
@@ -448,7 +448,7 @@ function retentionArg(args: Json, metric: string): Ctx["retention"] {
 	if (sent.start === undefined && sent.back === undefined) {
 		if (needs)
 			throw new ToolError(
-				'event_retention needs "start" and "back": the event installs are counted from and the one that counts as coming back, like {"start": {"type": "design", "name": "tutorial_done"}, "back": {"type": "session_start"}}.',
+				'event_retention needs "start" and "back": the event players are counted from and the one that counts as coming back, like {"start": {"type": "design", "name": "tutorial_done"}, "back": {"type": "session_start"}}.',
 			);
 		return null;
 	}

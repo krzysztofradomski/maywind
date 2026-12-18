@@ -88,4 +88,4 @@ Made from `sdk/wire.ts`, the rules the SDKs and the Worker share, as in the [eve
 - Events that arrive for a day after its export ran are not exported.
 - A paging cursor can skip an event if an install's erasure removed the deployment's very newest events between two pages.
 - The status page's checks run inside the Worker, so it cannot report a Worker that is down except as missing heartbeats.
-- A/B results compare each variant with the first and need at least 30 installs per group.
+- A/B results compare each variant with the first and need at least 30 players per group.

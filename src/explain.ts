@@ -260,9 +260,9 @@ function title(primary: Primary, goal: string | null): string {
 		case "payers":
 			return METRIC.paying_installs.title;
 		case "revenue_per_install":
-			return `${METRIC.revenue.title} per install`;
+			return `${METRIC.revenue.title} per player`;
 		case "stages_per_install":
-			return `${METRIC.stage_completes.title} per install`;
+			return `${METRIC.stage_completes.title} per player`;
 	}
 }
 
@@ -363,7 +363,7 @@ export function explain(
 	if (split.mismatch) {
 		const [first, ...rest] = results;
 		const got = and([
-			`${name(first.variant)} got ${whole(first.installs)} installs`,
+			`${name(first.variant)} got ${whole(first.installs)} players`,
 			...rest.map((r) => `${name(r.variant)} ${whole(r.installs)}`),
 		]);
 		return verdict(
@@ -387,9 +387,9 @@ export function explain(
 		const days = most === null ? null : most > 0 ? most + lag : 0;
 		const need =
 			needed !== null
-				? `each variant needs about ${whole(needed)} installs to show a ${pct(plan.mde)} change in ${metric}.`
+				? `each variant needs about ${whole(needed)} players to show a ${pct(plan.mde)} change in ${metric}.`
 				: fewest < MIN_INSTALLS
-					? `each variant needs at least ${MIN_INSTALLS} installs before any verdict.`
+					? `each variant needs at least ${MIN_INSTALLS} players before any verdict.`
 					: `${name(control.variant)} has no ${metric} yet to measure a change from.`;
 		const left = days ? ` About ${whole(days)} more ${days === 1 ? "day" : "days"}.` : "";
 		return collecting(need, left, days);

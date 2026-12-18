@@ -12,8 +12,8 @@ explain how to set it up, how to send events from your game, and how to read wha
 New here? Do the [Quickstart](/docs/quickstart/). You will deploy Maywind, add a game and see its first event in about
 ten minutes.
 
-The words on these pages mean one thing each. An **install** is one copy of a game on one device, and Maywind counts
-installs, not people. The [Glossary](/docs/glossary/) has the rest.
+The words on these pages mean one thing each. A **player** is counted as one copy of a game on one
+device, an **install**, so one person on two devices is two players. The [Glossary](/docs/glossary/) has the rest.
 
 ## Where to find things
 

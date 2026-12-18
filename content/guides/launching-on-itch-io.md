@@ -57,7 +57,7 @@ session has:
 maywind.design("session:store", undefined, { store: "itch" });
 ```
 
-Then narrow charts to installs that did that event, with a [segment](/docs/analysis/segments/), and compare them.
+Then narrow charts to players who did that event, with a [segment](/docs/analysis/segments/), and compare them.
 
 ## 4. Handle opt-out
 
@@ -70,7 +70,7 @@ maywind.optOut(true);
 Maywind stores no IP address and no user agent. See [Privacy and opt-out](/docs/privacy-and-opt-out/).
 
 If a browser blocks storage inside the iframe, the SDK carries on without saving anything. It cannot then remember the install id
-or its queue between visits, so a returning player may be counted as a new install. Check the numbers after launch.
+or its queue between visits, so a returning player may be counted as a new player. Check the numbers after launch.
 
 ## 5. Build and upload
 
@@ -95,7 +95,7 @@ show:
 Look at "Turned away, last 7 days". A refused batch is listed there with the reason. A wrong key or a version string with spaces
 are the usual causes.
 
-Then open the game's **Live** page. You should appear as an install, with the platform as your operating system and the runtime as
+Then open the game's **Live** page. You should appear as a player, with the platform as your operating system and the runtime as
 `browser`.
 
 ## 7. Launch, and watch
@@ -112,7 +112,7 @@ Then work down:
 2. **Performance.** Load time and frame rate by platform. A web game on a phone is the slow case. See
    [Web performance for games](/guides/web-performance-for-games/).
 3. **Progression.** Where players quit. See [Finding where players quit](/guides/finding-where-players-quit/).
-4. **Retention.** Day 1 for browser installs. In Paper Kites, browser installs came back less than installed ones. See
+4. **Retention.** Day 1 for browser players. In Paper Kites, browser players came back less than installed ones. See
    [Reading a retention curve](/guides/reading-a-retention-curve/).
 
 Set up two alerts before launch so you hear about problems without looking: `quiet` for no events for a few hours, and

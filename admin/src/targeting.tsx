@@ -304,7 +304,7 @@ function RuleCard(p: {
 			<AudienceEditor audience={r.audience} segments={p.segments} onChange={(audience) => set({ audience })} />
 			<label class="field">
 				<span>
-					Rollout: <output>{r.rollout}%</output> of the matching installs
+					Rollout: <output>{r.rollout}%</output> of the matching players
 				</span>
 				<input
 					type="range"
@@ -370,7 +370,7 @@ export function RulesEditor(p: {
 			<div>
 				<h2>Rules</h2>
 				<p class="muted">
-					A rule gives other values to an audience, or to a share of installs. They apply in order over the settings
+					A rule gives other values to an audience, or to a share of players. They apply in order over the settings
 					above: when two rules set the same setting, the later one wins.
 				</p>
 			</div>

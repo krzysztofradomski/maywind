@@ -294,7 +294,7 @@ export function GamesPage() {
 // What the Portfolio shows of each game: the catalogue's metric under a short heading, and whether its Total adds up.
 const PORTFOLIO_COLUMNS: { key: string; label: string; unit: Unit; total?: "dau" | "new_installs" | "sessions" }[] = [
 	{ key: "dau", label: "Daily active", unit: "count", total: "dau" },
-	{ key: "new_installs", label: "New installs", unit: "count", total: "new_installs" },
+	{ key: "new_installs", label: "New players", unit: "count", total: "new_installs" },
 	{ key: "d1", label: "Day 1", unit: "percent" },
 	{ key: "d7", label: "Day 7", unit: "percent" },
 	{ key: "sessions", label: "Sessions", unit: "count", total: "sessions" },
@@ -1781,7 +1781,7 @@ function Retention({ gameId, days, saved }: { gameId: string; days: number | nul
 			<p class="muted">
 				{days === null
 					? "Events are kept until you delete the game."
-					: `Events older than ${days} days are deleted daily, at 03:00 UTC. Installs stay counted, so new installs and retention don't change; charts of older days show no events.`}
+					: `Events older than ${days} days are deleted daily, at 03:00 UTC. Players stay counted, so new players and retention don't change; charts of older days show no events.`}
 			</p>
 			{error && (
 				<p class="err" role="alert">
@@ -1835,8 +1835,8 @@ function GameKey({ game, saved }: { game: Game; saved: () => void }) {
 					</div>
 					<p class="muted">
 						Ship a build with the new key, and list the old one in <code>previousKeys</code>, as in the start code on
-						this page. Keep it there in later builds: without it, players of native games count as new installs and
-						their opt-out is forgotten. Turn the old key off once few players are left on older versions.
+						this page. Keep it there in later builds: without it, players of native games count as new players and their
+						opt-out is forgotten. Turn the old key off once few players are left on older versions.
 					</p>
 					<div class="row">
 						<button
@@ -2043,7 +2043,7 @@ export function SetupPage() {
 									) : (
 										<>
 											<Icon name="check" />
-											Receiving events from {fmt(game.meta.installs, "count")} installs
+											Receiving events from {fmt(game.meta.installs, "count")} players
 										</>
 									)}
 								</span>

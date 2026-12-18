@@ -138,10 +138,7 @@ test("anomaly fires on a value 3 sd below the 28-day mean", async () => {
 	const seen = await evaluate(env, id, { kind: "anomaly", metric: "dau", sd: 3 }, Date.now());
 	assert.equal(seen.firing, true);
 	assert.equal(seen.value, 2);
-	assert.match(
-		seen.sentence,
-		/^Daily active installs fell to 2 yesterday, its lowest in 28 days \(usually 9 to 11\)\.$/,
-	);
+	assert.match(seen.sentence, /^Daily players fell to 2 yesterday, its lowest in 28 days \(usually 9 to 11\)\.$/);
 	assert.match(seen.url, new RegExp(`/#/g/${id}/explore\\?m=dau$`));
 	// The day before, 11 was within the usual range of the 28 days before it.
 	const before = await evaluate(env, id, { kind: "anomaly", metric: "dau", sd: 3 }, Date.now() - DAY);
@@ -182,7 +179,7 @@ test("change respects the metric's good direction", async () => {
 	assert.equal(errors.sentence, "Errors fell 20% yesterday, to 8 from 10.");
 	const dau = await evaluate(env, id, { kind: "change", metric: "dau", window: "24h", pct: 10 }, Date.now());
 	assert.equal(dau.firing, true, "fewer players is bad news");
-	assert.equal(dau.sentence, "Daily active installs fell 20% yesterday, to 8 from 10.");
+	assert.equal(dau.sentence, "Daily players fell 20% yesterday, to 8 from 10.");
 	// The other way round, errors rose: that fires.
 	const worse = await playedDaily("Change worse", 2, (n) => (n === 1 ? 12 : 10), true);
 	const rose = await evaluate(env, worse, { kind: "change", metric: "errors", window: "24h", pct: 10 }, Date.now());
@@ -222,10 +219,10 @@ test("threshold compares the last full hour, yesterday or the last 7 days with t
 		now,
 	);
 	assert.deepEqual([yesterday.firing, yesterday.value], [true, 10]);
-	assert.equal(yesterday.sentence, "Daily active installs were 10 yesterday, below 20.");
+	assert.equal(yesterday.sentence, "Daily players were 10 yesterday, below 20.");
 	const week = await evaluate(env, id, { kind: "threshold", metric: "dau", window: "7d", op: "<", value: 1 }, now);
 	assert.equal(week.firing, false);
-	assert.equal(week.sentence, "Daily active installs were 1.4 a day on average over the last 7 days, not below 1.");
+	assert.equal(week.sentence, "Daily players were 1.4 a day on average over the last 7 days, not below 1.");
 });
 
 test("new and regressed errors come from the error groups", async () => {
@@ -241,7 +238,7 @@ test("new and regressed errors come from the error groups", async () => {
 	await append(env.DB, id, [crash("e1", noon(1)), crash("e2", noon(1))]);
 	const fresh = await evaluate(env, id, { kind: "new_error" }, Date.now());
 	assert.deepEqual([fresh.firing, fresh.value], [true, 1]);
-	assert.equal(fresh.sentence, "1 new error yesterday: “TypeError: <b>x</b> is undefined” (2 events, 2 installs).");
+	assert.equal(fresh.sentence, "1 new error yesterday: “TypeError: <b>x</b> is undefined” (2 events, 2 players).");
 	assert.match(fresh.url, new RegExp(`/#/g/${id}/errors$`));
 	// Seen the day before too: no longer new.
 	const old = await newGame("Old errors");

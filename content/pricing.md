@@ -97,7 +97,7 @@ opens on 30 days, so it costs the same.
 
 ## How this was measured
 
-On 2026-12-18, on a throwaway local copy of the demo game, "Paper Kites": 188,162 events from 2,280 installs over 90 days.
+On 2026-12-18, on a throwaway local copy of the demo game, "Paper Kites": 188,162 events from 2,280 players over 90 days.
 About 184 of them played on a typical day, 1,856 in the last 30 days. The Worker's own code ran against a local D1
 database, and the row counts that D1 returns and bills by were added up. The same numbers from Cloudflare's network may
 differ somewhat.

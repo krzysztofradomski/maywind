@@ -12,7 +12,7 @@ The **Errors** page lists **error groups**: errors with the same fingerprint, or
 ## What a group shows
 
 - Its message and severity.
-- How many times it happened, and how many installs hit it.
+- How many times it happened, and how many players hit it.
 - The versions and platforms it was seen in, and when it was first and last seen.
 - The last five stack traces.
 - A note.
@@ -42,7 +42,7 @@ so it shows as regressed.
 
 ## Quality metrics
 
-The Quality dashboard charts error-free sessions, errors by severity, version and platform, installs hitting errors and the
+The Quality dashboard charts error-free sessions, errors by severity, version and platform, players hitting errors and the
 top errors.
 
 ## Being told

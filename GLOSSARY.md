@@ -12,7 +12,11 @@ _Avoid_: tenant, app, title. "Project" means the same thing in storage names onl
 
 **Install**:
 One copy of a game on one device, known only by a random id. One person on two devices is two installs. In a browser, where nothing is installed, it is one browser at one web address.
-_Avoid_: user, player (as a count), device, account
+_Avoid_: user, device, account
+
+**Player**:
+What the admin and the docs call an install when counting who plays: daily players, new players, revenue per player. Maywind can't tell people apart, so one person on two devices counts as two players. Names in the API and in exports say install (`new_installs`, `install`).
+_Avoid_: user, active install (as a label)
 
 **Session**:
 One stretch of play by an install, from launch until the game has been in the background for five minutes.
@@ -70,7 +74,7 @@ _Avoid_: install date, signup date
 ### What is shown
 
 **Metric**:
-One named number about a game with a plain-language definition, such as daily active installs or day-7 retention.
+One named number about a game with a plain-language definition, such as daily players or day-7 retention.
 _Avoid_: KPI, stat, measure
 
 **Breakdown**:
@@ -78,7 +82,7 @@ A way to split a metric into groups: by platform, runtime, version, country, nam
 _Avoid_: dimension, group-by (a segment filters; it doesn't split)
 
 **Segment**:
-A saved set of rules, matching all of them or any of them, that picks installs (payers on Windows, installs that finished the tutorial this week). Narrowing a chart to one filters every metric to those installs; up to four can be compared as lines. It filters; it doesn't split. `SEGMENTS` in `src/catalogue.ts` is an older name for the four breakdowns and filters an install starts with (platform, runtime, version, country), not a segment.
+A saved set of rules, matching all of them or any of them, that picks players (payers on Windows, players who finished the tutorial this week). Narrowing a chart to one filters every metric to those players; up to four can be compared as lines. It filters; it doesn't split. `SEGMENTS` in `src/catalogue.ts` is an older name for the four breakdowns and filters a player starts with (platform, runtime, version, country), not a segment.
 _Avoid_: cohort (that is installs by first day), audience, filter (the platform, runtime, version and country pickers)
 
 **Rule**:
@@ -98,7 +102,7 @@ What the Setup page shows about a game's connection: what has arrived and when, 
 _Avoid_: diagnostics, status page, debug view
 
 **Funnel**:
-How many installs got through a series of steps in order. The stage funnel counts, for installs first seen in the period, how many reached each stage in the game's own stage order. A custom funnel is saved by the game and has 2 to 10 steps and a window; it counts installs that did its first step in the period.
+How many players got through a series of steps in order. The stage funnel counts, for players first seen in the period, how many reached each stage in the game's own stage order. A custom funnel is saved by the game and has 2 to 10 steps and a window; it counts players who did its first step in the period.
 _Avoid_: conversion path, flow
 
 **Funnel step**:
@@ -106,15 +110,15 @@ One event in a custom funnel, picked like a segment's event (type, and optionall
 _Avoid_: stage (a stage is the game's own progression step)
 
 **Window**:
-How long a custom funnel gives an install to finish, from 1 to 720 hours, counted from its first step-1 event in the period. Doing step 1 again later does not restart it.
+How long a custom funnel gives a player to finish, from 1 to 720 hours, counted from its first step-1 event in the period. Doing step 1 again later does not restart it.
 _Avoid_: timeout, session window, period (the chart's date range)
 
 **Distribution**:
-A number drawn as bars, where each bar counts the sessions or installs whose value fell in a range, with the median and 90th percentile marked: how long sessions last, how many attempts a stage takes, how much payers spend.
+A number drawn as bars, where each bar counts the sessions or players whose value fell in a range, with the median and 90th percentile marked: how long sessions last, how many attempts a stage takes, how much payers spend.
 _Avoid_: histogram, spread (a chart's title may say "spread"), average
 
 **Feature matrix**:
-Every custom event as a point: how many of the period's active installs did it (reach) against how often those installs did it per active day (frequency). Top right is core, bottom right tried once.
+Every custom event as a point: how many of the period's active players did it (reach) against how often those players did it per active day (frequency). Top right is core, bottom right tried once.
 _Avoid_: heatmap, scatter plot, adoption chart
 
 **Reporting currency**:
@@ -168,7 +172,7 @@ Named settings a game downloads at launch, published as numbered versions that c
 _Avoid_: feature flags, settings file
 
 **Experiment**:
-A comparison in which installs are split into variants that receive different config values.
+A comparison in which players are split into variants that receive different config values.
 _Avoid_: test, split test (the admin's page title "A/B tests" is the one exception)
 
 **Variant**:
@@ -176,7 +180,7 @@ One group in an experiment and the config values it receives.
 _Avoid_: arm, bucket, cohort
 
 **Config rule**:
-A set of config values laid over the base values for the installs in its audience, up to its rollout. Rules apply in order, so a later one wins a key. Not a segment's Rule, which is one condition.
+A set of config values laid over the base values for the players in its audience, up to its rollout. Rules apply in order, so a later one wins a key. Not a segment's Rule, which is one condition.
 _Avoid_: override, flag
 
 **Audience**:
@@ -184,7 +188,7 @@ Who a config rule or an experiment applies to: platforms, runtimes, versions and
 _Avoid_: targeting, cohort
 
 **Rollout**:
-The whole percent of an audience's installs that get a rule, chosen by a stable hash of the install so the same installs stay in as the percent grows. Also sending an experiment's winning variant to everyone or to a share of players (of the experiment's audience, when it had one).
+The whole percent of an audience's players who get a rule, chosen by a stable hash of the install id so the same players stay in as the percent grows. Also sending an experiment's winning variant to everyone or to a share of players (of the experiment's audience, when it had one).
 _Avoid_: traffic (the share of an audience that is in an experiment)
 
 **Verdict**:

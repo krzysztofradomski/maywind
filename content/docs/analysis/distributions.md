@@ -1,7 +1,7 @@
 ---
 
 title: Distributions and the feature matrix
-description: See a number as bars instead of an average, and see every custom event by how many installs use it and how often.
+description: See a number as bars instead of an average, and see every custom event by how many players use it and how often.
 section: Analysis
 order: 6
 ---
@@ -10,16 +10,16 @@ An average hides a few very long sessions or a few big spenders. These two views
 
 ## Distributions
 
-A **distribution** draws a number as bars. Each bar counts the sessions or installs whose value fell in a range. A line marks
+A **distribution** draws a number as bars. Each bar counts the sessions or players whose value fell in a range. A line marks
 the median, and the tooltip gives the 90th percentile.
 
 Maywind has distributions for:
 
 - session length
-- sessions per install
-- playtime per install
+- sessions per player
+- playtime per player
 - attempts per stage
-- spend per paying install
+- spend per paying player
 - the value of one of your events, or of one of its fields
 
 How they are drawn:
@@ -36,20 +36,20 @@ hour-long ones.
 
 The **feature matrix** shows every custom event as a point.
 
-- **Across: reach.** The share of the period's active installs that did it.
-- **Up: frequency.** How many times per active day, among the installs that did it.
+- **Across: reach.** The share of the period's active players who did it.
+- **Up: frequency.** How many times per active day, among the players who did it.
 
-| Corner       | Means                                |
-| ------------ | ------------------------------------ |
-| Top right    | Core: many installs, often           |
-| Top left     | Niche power use: few installs, often |
-| Bottom right | Tried once: many installs, rarely    |
-| Bottom left  | Rare                                 |
+| Corner       | Means                               |
+| ------------ | ----------------------------------- |
+| Top right    | Core: many players, often           |
+| Top left     | Niche power use: few players, often |
+| Bottom right | Tried once: many players, rarely    |
+| Bottom left  | Rare                                |
 
 It shows the 50 most reached events. To look at a family of events, end a name with `*`.
 
 An event in the bottom right is a feature everyone sees and few return to. An event in the top left may be a feature for
-your most committed installs. Both are worth a look before you decide what to build or cut.
+your most committed players. Both are worth a look before you decide what to build or cut.
 
 The matrix is on the Custom events dashboard. See [Plan your events](/docs/plan-events/) for how to name events so a family
 groups together.

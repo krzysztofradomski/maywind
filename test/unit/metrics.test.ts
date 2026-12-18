@@ -597,7 +597,7 @@ test("median times are left out for steps reached by too many installs, with a n
 	const cut = await customFunnel(c, 3);
 	assert.deepEqual(installs(cut), [3, 3]);
 	assert.equal(cut.rows[1].median_seconds, null);
-	assert.match(cut.note ?? "", /Median times are left out for steps reached by 3 installs or more/);
+	assert.match(cut.note ?? "", /Median times are left out for steps reached by 3 players or more/);
 });
 
 test("the median's row cap counts every group, not only the groups a breakdown shows", async () => {
@@ -621,7 +621,7 @@ test("the median's row cap counts every group, not only the groups a breakdown s
 		shown.rows.every((r) => r.median_seconds === null),
 		"25 installs reached step 2, over the limit of 21",
 	);
-	assert.match(shown.note ?? "", /Median times are left out for steps reached by 21 installs or more/);
+	assert.match(shown.note ?? "", /Median times are left out for steps reached by 21 players or more/);
 	assert.match(shown.note ?? "", /Showing the 20 largest of 25 groups/);
 	const under = await customFunnel(c, 26);
 	assert.equal(under.rows[1].median_seconds, 1, "under the limit, the medians are there");
@@ -2220,4 +2220,19 @@ test("with a reporting currency every revenue figure converts: best sellers, spe
 	const chart = await api<SeriesResult>(`/games/${g.id}/metrics/revenue?from=${FX_DAYS.from}&to=${FX_DAYS.to}`);
 	assert.equal(chart.body.total, 160, "a chart reads the setting itself");
 	assert.equal((await api<Game>(`/games/${g.id}`)).body.meta.reporting, "EUR", "the admin shows money in it");
+});
+
+test("what people read calls an install a player; the ids scripts use keep install", () => {
+	const words = METRICS.flatMap((m) => [m.title, m.about]);
+	assert.deepEqual(
+		words.filter((w) => /\binstalls?\b/i.test(w)),
+		[],
+	);
+	const title = (id: string) => METRICS.find((m) => m.id === id)?.title;
+	assert.deepEqual(["dau", "new_installs", "returning_installs", "paying_installs"].map(title), [
+		"Daily players",
+		"New players",
+		"Returning players",
+		"Paying players",
+	]);
 });

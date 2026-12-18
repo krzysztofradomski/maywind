@@ -274,8 +274,8 @@ async function game(db: D1Database, id: string, r: Report, now: number, origin: 
 		blocks.push({
 			kind: "note",
 			text: segment
-				? `Segment “${segment.name}”: the figures and findings count its installs only.`
-				: "The segment this report narrows to was deleted: the figures and findings count every install.",
+				? `Segment “${segment.name}”: the figures and findings count its players only.`
+				: "The segment this report narrows to was deleted: the figures and findings count every player.",
 		});
 	if (figures && k.summary) blocks.push({ kind: "figures", title: "Headline figures", rows: figures.figures });
 	if (figures && k.findings)
@@ -298,7 +298,7 @@ async function game(db: D1Database, id: string, r: Report, now: number, origin: 
 			title: "Errors",
 			items: [
 				...errors.fresh.slice(0, LIST_MAX).map((g) => ({
-					text: `New: “${cut(g.message)}” (${plural(g.events, "event")}, ${plural(g.installs, "install")})`,
+					text: `New: “${cut(g.message)}” (${plural(g.events, "event")}, ${plural(g.installs, "player")})`,
 					link: at("errors"),
 				})),
 				...errors.back.slice(0, LIST_MAX).map((g) => ({
@@ -415,7 +415,7 @@ function textOf(b: Block): string {
 				b.title,
 				...b.rows.flatMap((g) => {
 					const [dau, ...rest] = g.figures;
-					const line = `- ${g.name}: ${dau.value} daily active installs (${dau.change})${dau.spark ? ` ${dau.spark}` : ""}, ${rest.map((x) => `${x.title} ${x.value}`).join(", ")}`;
+					const line = `- ${g.name}: ${dau.value} daily players (${dau.change})${dau.spark ? ` ${dau.spark}` : ""}, ${rest.map((x) => `${x.title} ${x.value}`).join(", ")}`;
 					return g.finding ? [line, `  ${g.finding}`] : [line];
 				}),
 				...(b.rows.length ? [] : ["No games to show."]),

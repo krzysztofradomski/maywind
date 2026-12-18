@@ -215,13 +215,13 @@ test("explain says how many days are left from new installs per day", () => {
 	assert.deepEqual([v.state, v.action, v.days_left], ["collecting", "wait", 77]);
 	assert.equal(
 		v.sentence,
-		"Still collecting: each variant needs about 2,389 installs to show a 10% change in Day 1 retention. About 77 more days.",
+		"Still collecting: each variant needs about 2,389 players to show a 10% change in Day 1 retention. About 77 more days.",
 	);
 	const none = explain([d1("control", 200, 500), d1("easier", 205, 500)], D1, 0, 50);
 	assert.equal(none.days_left, null);
 	assert.equal(
 		none.sentence,
-		"Still collecting: each variant needs about 2,389 installs to show a 10% change in Day 1 retention.",
+		"Still collecting: each variant needs about 2,389 players to show a 10% change in Day 1 retention.",
 	);
 });
 
@@ -230,12 +230,12 @@ test("a test stopped before its answer was clear says so, and asks for nothing",
 	assert.deepEqual([v.state, v.action, v.days_left], ["collecting", "none", null]);
 	assert.equal(
 		v.sentence,
-		"Stopped before the answer was clear: each variant needs about 2,389 installs to show a 10% change in Day 1 retention.",
+		"Stopped before the answer was clear: each variant needs about 2,389 players to show a 10% change in Day 1 retention.",
 	);
 	const few = explain([d1("control", 0, 20), d1("easier", 20, 20)], D1, 10, 100, null, true);
 	assert.equal(
 		few.sentence,
-		"Stopped before the answer was clear: each variant needs at least 30 installs before any verdict.",
+		"Stopped before the answer was clear: each variant needs at least 30 players before any verdict.",
 	);
 	// Enough installs, but a change of the planned size isn't ruled out.
 	const close = explain([d1("control", 960, 2400), d1("easier", 1010, 2400)], D1, 100, 100, null, true);
@@ -252,7 +252,7 @@ test("a test stopped before its answer was clear says so, and asks for nothing",
 test("explain waits for 30 installs per variant whatever the numbers say", () => {
 	const v = explain([d1("control", 0, 20), d1("easier", 20, 20)], D1, 10, 100);
 	assert.deepEqual([v.state, v.action], ["collecting", "wait"]);
-	assert.match(v.sentence, /at least 30 installs/);
+	assert.match(v.sentence, /at least 30 players/);
 	assertFinite(v);
 });
 
@@ -261,7 +261,7 @@ test("explain calls a broken split before anything else", () => {
 	assert.deepEqual([v.state, v.action, v.variant], ["broken_split", "investigate", null]);
 	assert.equal(
 		v.sentence,
-		"The split is off: “control” got 600 installs and “easier” 400, which the weights don't explain. Check how the game assigns variants before trusting any result.",
+		"The split is off: “control” got 600 players and “easier” 400, which the weights don't explain. Check how the game assigns variants before trusting any result.",
 	);
 });
 
@@ -296,7 +296,7 @@ test("explain compares means for revenue and stages per install, and names a goa
 		100,
 	);
 	assert.deepEqual([v.state, v.variant], ["winner", "pricier"]);
-	assert.match(v.sentence, /^“pricier” raises Revenue per install by 50% \(between \d+% and \d+%\)\. Roll it out\.$/);
+	assert.match(v.sentence, /^“pricier” raises Revenue per player by 50% \(between \d+% and \d+%\)\. Roll it out\.$/);
 	const stages = (variant: string, sum: number) =>
 		result(variant, { installs: 400, completes: sum, completes_sq: sum * 30, error_free: count(100, 100) });
 	const s = explain(
@@ -306,7 +306,7 @@ test("explain compares means for revenue and stages per install, and names a goa
 		100,
 	);
 	assert.equal(s.state, "collecting");
-	assert.match(s.sentence, /Stages completed per install/);
+	assert.match(s.sentence, /Stages completed per player/);
 	const goal = (variant: string, n: number) =>
 		result(variant, { installs: 3000, goal: count(n, 3000), error_free: count(100, 100) });
 	const g = explain([goal("a", 300), goal("b", 450)], { primary: "goal", mde: 0.1, auto: "off" }, 10, 100, "shop:buy");
@@ -370,7 +370,7 @@ test("explain shows a per-install average as a number, not a percentage", () => 
 		100,
 	);
 	assert.deepEqual([v.state, v.variant], ["winner", "pricier"]);
-	assert.equal(v.sentence, "“pricier” raises Revenue per install from 0.00 to 1.50. Roll it out.");
+	assert.equal(v.sentence, "“pricier” raises Revenue per player from 0.00 to 1.50. Roll it out.");
 	const stages = (variant: string, sum: number, sq: number) =>
 		result(variant, { installs: 1000, completes: sum, completes_sq: sq, error_free: count(100, 100) });
 	const s = explain(
@@ -379,5 +379,5 @@ test("explain shows a per-install average as a number, not a percentage", () => 
 		100,
 		100,
 	);
-	assert.equal(s.sentence, "“longer” raises Stages completed per install from 0 to 2.5. Roll it out.");
+	assert.equal(s.sentence, "“longer” raises Stages completed per player from 0 to 2.5. Roll it out.");
 });

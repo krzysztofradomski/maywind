@@ -748,7 +748,7 @@ export function scatterTable(s: Scatter) {
 			{ key: "key", title: "Event", unit: "text" as const },
 			{ key: "reach", title: "Reach", unit: "percent" as const },
 			{ key: "frequency", title: "Per active day", unit: "number" as const },
-			{ key: "installs", title: "Installs", unit: "count" as const },
+			{ key: "installs", title: "Players", unit: "count" as const },
 			{ key: "reading", title: "Reading", unit: "text" as const },
 		],
 		rows: s.points.map(
@@ -761,7 +761,7 @@ export function scatterTable(s: Scatter) {
 			}),
 		),
 		csv: {
-			columns: ["Event", "Reach (%)", "Frequency (per active day)", "Installs", "Reading"],
+			columns: ["Event", "Reach (%)", "Frequency (per active day)", "Players", "Reading"],
 			rows: s.points.map((p) => [p.key, p.x, p.y, p.n, quadrant(p, mid)]),
 		},
 	};

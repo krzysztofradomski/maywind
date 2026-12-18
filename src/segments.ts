@@ -142,7 +142,7 @@ function checkRule(r: unknown): Rule {
 		case "did": {
 			const event = checkMatcher(r.event);
 			if (r.min !== undefined && !isWhole(r.min, 1))
-				fail("min must be a whole number of at least 1 (use did_not for installs that never did it).");
+				fail("min must be a whole number of at least 1 (use did_not for players who never did it).");
 			const least = (r.min as number | undefined) ?? 1;
 			if (r.max !== undefined && !isWhole(r.max, least)) fail(`max must be a whole number of at least min (${least}).`);
 			return {
@@ -325,8 +325,7 @@ export function checkFunnel(def: unknown): FunnelDef {
 		throw new FunnelError(
 			'A funnel is an object like { "steps": [{ "type": "design", "name": "shop:open" }, { "type": "business" }], "window_hours": 24 }.',
 		);
-	if (!Array.isArray(def.steps))
-		throw new FunnelError("steps must be a list of events, in the order installs do them.");
+	if (!Array.isArray(def.steps)) throw new FunnelError("steps must be a list of events, in the order players do them.");
 	if (def.steps.length < MIN_STEPS || def.steps.length > MAX_STEPS)
 		throw new FunnelError(
 			`A funnel has ${MIN_STEPS} to ${MAX_STEPS} steps; this one has ${def.steps.length}. Add or drop steps.`,

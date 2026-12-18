@@ -51,8 +51,8 @@ export type Route = RouteInfo &
 	);
 
 const segmentQuery = {
-	segment: "Narrow to the installs a saved segment matches: its id. An id this game has no segment for answers 404.",
-	seg: 'Narrow to the installs a segment definition matches, sent as JSON of at most 2 KB, like {"match":"all","rules":[...]}. Not with segment.',
+	segment: "Narrow to the players a saved segment matches: its id. An id this game has no segment for answers 404.",
+	seg: 'Narrow to the players a segment definition matches, sent as JSON of at most 2 KB, like {"match":"all","rules":[...]}. Not with segment.',
 };
 const metricQuery = {
 	from: "First day, YYYY-MM-DD; defaults to 29 days before to.",
@@ -823,7 +823,7 @@ export const ROUTES: Route[] = [
 		method: "DELETE",
 		path: "/games/:game/segments/:segment",
 		need: "analyse",
-		summary: "Delete a saved segment. Dashboard widgets that use it show all installs.",
+		summary: "Delete a saved segment. Dashboard widgets that use it show all players.",
 		audit: "segment.delete",
 		handler: (c) => api.deleteSegment(c),
 	},
@@ -843,7 +843,7 @@ export const ROUTES: Route[] = [
 		},
 		need: "analyse",
 		summary:
-			"Save a funnel. Its window runs from each install's first step-1 event in the period; a later repeat of step 1 doesn't restart it.",
+			"Save a funnel. Its window runs from each player's first step-1 event in the period; a later repeat of step 1 doesn't restart it.",
 		audit: "funnel.save",
 		handler: (c) => api.saveFunnel(c),
 	},
@@ -860,7 +860,7 @@ export const ROUTES: Route[] = [
 		path: "/games/:game/segment-count",
 		query: segmentQuery,
 		need: "read",
-		summary: "Count the installs a segment matches among those that played in the last 30 days.",
+		summary: "Count the players a segment matches among those who played in the last 30 days.",
 		handler: (c) => api.segmentCount(c),
 	},
 	{
@@ -871,7 +871,7 @@ export const ROUTES: Route[] = [
 			note: "Optional publication note, truncated to 200 characters.",
 			expected_version: "Optional current version number; refuses publication if it no longer matches.",
 			rules:
-				"Optional list of up to 20 rules ({ id, name, audience, rollout, values }) applied in order over the values, for an audience or a percentage of installs. Left out, the current rules are kept.",
+				"Optional list of up to 20 rules ({ id, name, audience, rollout, values }) applied in order over the values, for an audience or a percentage of players. Left out, the current rules are kept.",
 		},
 		need: "tune",
 		summary: "Publish remote config.",
@@ -899,13 +899,13 @@ export const ROUTES: Route[] = [
 		body: {
 			variant: "The name of the variant to roll out.",
 			percent:
-				'Whole number 1 to 100. At 100 the variant\'s values join the base values; below, a rule "exp:<experiment id>" gives them to that percentage of installs.',
+				'Whole number 1 to 100. At 100 the variant\'s values join the base values; below, a rule "exp:<experiment id>" gives them to that percentage of players.',
 			expected_version:
 				"The config version you read. A different current version is refused (400, naming it) unless the rollout is already in the config, when only the stop is left to do.",
 		},
 		need: "tune",
 		summary:
-			"Roll an experiment's variant out to everyone or a percentage of installs, then stop the experiment. Retrying after a failure publishes no second version.",
+			"Roll an experiment's variant out to everyone or a percentage of players, then stop the experiment. Retrying after a failure publishes no second version.",
 		audit: "experiment.rollout",
 		handler: (c) => api.rolloutGameExperiment(c),
 	},
@@ -925,7 +925,7 @@ export const ROUTES: Route[] = [
 				"day (the default) or hour: buckets of one UTC hour, for ranges of at most 14 days and the metrics the catalogue marks hourly (retention is not). Anything else answers 400 with the reason.",
 			funnel: "For custom_funnel, which needs one: a saved funnel's id. An id this game has no funnel for answers 404.",
 			start:
-				'For event_retention, which needs it with back: the event installs are counted from, as JSON of at most 1 KB, like {"type":"design","name":"tutorial_done"}. Types: session_start, progress, design, business, resource, ad, error; name is exact or a prefix ending in *.',
+				'For event_retention, which needs it with back: the event players are counted from, as JSON of at most 1 KB, like {"type":"design","name":"tutorial_done"}. Types: session_start, progress, design, business, resource, ad, error; name is exact or a prefix ending in *.',
 			back: 'For event_retention, which needs it with start: the event that counts as a return, in the same form, like {"type":"session_start"}. Day N means it happened exactly N days after the install\'s first start event in the period.',
 			field:
 				"The name of an event field, like score (up to 64 letters, digits or . _ : / -). field_value_dist needs it: events where the field is text or missing are left out. dim=field needs it too, and splits by the field's values (numbers and text alike). Ignored otherwise. Name the events with event.",

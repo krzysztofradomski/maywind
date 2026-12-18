@@ -181,7 +181,7 @@ function checkTraffic(traffic: unknown): number {
 	if (traffic === 0)
 		throw new ConfigError("Traffic 0 reaches nobody. Stop the experiment instead, or give it 1 to 100 percent.");
 	if (typeof traffic !== "number" || !Number.isInteger(traffic) || traffic < 1 || traffic > 100)
-		throw new ConfigError("Traffic is a whole number from 1 to 100 (the percentage of installs in the test).");
+		throw new ConfigError("Traffic is a whole number from 1 to 100 (the percentage of players in the test).");
 	return traffic;
 }
 

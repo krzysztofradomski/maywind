@@ -14,7 +14,7 @@ Can't find your question? Ask in [GitHub Discussions]({{fact:contact_questions}}
 ### What is Maywind?
 
 Maywind is game analytics, remote config and A/B tests in one Cloudflare Worker that you run in your own account. It
-tells you how many installs play, whether they come back, where they stop and what breaks.
+tells you how many players play, whether they come back, where they stop and what breaks.
 
 ### Who is it for?
 
@@ -105,13 +105,13 @@ performance and audience. The [metrics reference](/docs/metrics/) lists each one
 
 ### Does it count players?
 
-It counts installs. An install is one copy of a game on one device, known only by a random id. One person on two
-devices is two installs. In a browser, an install is one browser at one web address. See
+It counts installs and calls them players. An install is one copy of a game on one device, known only by a random id.
+One person on two devices counts as two players. In a browser, an install is one browser at one web address. See
 [what counts as an install](/docs/analysis/retention/#what-counts-as-an-install).
 
 ### How is retention counted?
 
-Strictly: an install counts for day N only if it played exactly N days after its first day. Days are UTC.
+Strictly: a player counts for day N only if they played exactly N days after their first day. Days are UTC.
 
 ### Can I build my own dashboards and funnels?
 
@@ -135,7 +135,7 @@ Yes. An editor can make a read-only share link for a custom dashboard. It can ex
 
 ### How does remote config work?
 
-You change a value in the admin and installs get it on their next launch. The game reads values with a fallback, for
+You change a value in the admin and players get it on their next launch. The game reads values with a fallback, for
 example `maywind.config("level6_wind_speed", 1)`.
 
 ### Can I target part of my players?
@@ -145,7 +145,7 @@ A config can have up to 20 rules.
 
 ### How do A/B tests work?
 
-Maywind splits installs into 2 to 6 variants by weight and judges them on a metric you pick. The page says in a sentence
+Maywind splits players into 2 to 6 variants by weight and judges them on a metric you pick. The page says in a sentence
 whether the test has a winner, a loser, no difference or a problem, and what to do next.
 
 ### Can a test act on its own?

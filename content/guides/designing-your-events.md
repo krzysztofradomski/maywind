@@ -48,7 +48,7 @@ The zero in `level-01` is not decoration. The stage funnel lists stages in the o
 sort by name, such as a table or a breakdown, puts `level-10` before `level-2` otherwise.
 
 Use `start`, `complete` and `fail` for every stage, and give a score if there is one. From these three Maywind works out
-attempts, fails, win rate and the share of installs that never got to the next stage. See
+attempts, fails, win rate and the share of players who never got to the next stage. See
 [Finding where players quit](/guides/finding-where-players-quit/).
 
 ## 4. Name custom events as area:action
@@ -77,10 +77,10 @@ maywind.spend("coins", 200, "powerup");
 
 Paper Kites sends a purchase as a `purchase`, not as a custom event. The reason is what you get back:
 
-- Revenue, ARPDAU, ARPPU, paying installs and best sellers all read `purchase`.
+- Revenue, ARPDAU, ARPPU, paying players and best sellers all read `purchase`.
 - The currency is kept, so a [reporting currency](/docs/data/currency/) can convert it later.
 
-In 30 days the demo game earned 525.63 USD from 95 paying installs, from four products: `starter_bundle` (154.69), `coin_pack_large`
+In 30 days the demo game earned 525.63 USD from 95 paying players, from four products: `starter_bundle` (154.69), `coin_pack_large`
 (149.85), `coin_pack_small` (141.29) and `remove_ads` (79.80).
 
 For the economy, the third argument, the **source or sink**, is the point. Paper Kites sends `level_reward` and `purchase` as

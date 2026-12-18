@@ -45,19 +45,19 @@ export const METRICS: MetricDef[] = [
 	{
 		id: "dau",
 		hourly: true,
-		title: "Daily active installs",
+		title: "Daily players",
 		group: "Engagement",
 		unit: "count",
 		kind: "series",
 		dims: SEG,
 		good: "up",
 		about:
-			"Installs that sent at least one event that day (UTC). An install is one copy of the game on one device, identified by a random id. By the hour (UTC) it is the different installs that sent an event in each hour, so the hours don't add up to the day.",
+			"People who played that day: everyone whose game sent at least one event (UTC), new or returning. Maywind knows a player only as one copy of the game on one device, so one person on two devices counts as two. By the hour (UTC) it is the different players who sent an event in each hour, so the hours don't add up to the day.",
 	},
 	{
 		id: "new_installs",
 		hourly: true,
-		title: "New installs",
+		title: "New players",
 		group: "Engagement",
 		unit: "count",
 		kind: "series",
@@ -65,35 +65,35 @@ export const METRICS: MetricDef[] = [
 		good: "up",
 		additive: true,
 		about:
-			"Installs seen for the first time that day. In a browser an install is one browser at one web address, so a returning player whose browser storage was cleared counts as new. By the hour (UTC) it is the hour of the install's first event.",
+			"Players seen for the first time that day. In a browser a player is one browser at one web address, so a returning player whose browser storage was cleared counts as new. By the hour (UTC) it is the hour of the player's first event.",
 	},
 	{
 		id: "returning_installs",
-		title: "Returning installs",
+		title: "Returning players",
 		group: "Engagement",
 		unit: "count",
 		kind: "series",
 		dims: SEG,
 		good: "up",
-		about: "Daily active installs minus the ones that are new that day.",
+		about: "Daily players minus the ones who are new that day.",
 	},
 	{
 		id: "wau",
-		title: "Weekly active installs",
+		title: "Weekly players",
 		group: "Engagement",
 		unit: "count",
 		kind: "series",
 		good: "up",
-		about: "Installs active on that day or the 6 days before it (rolling 7 days).",
+		about: "Players active on that day or the 6 days before it (rolling 7 days).",
 	},
 	{
 		id: "mau",
-		title: "Monthly active installs",
+		title: "Monthly players",
 		group: "Engagement",
 		unit: "count",
 		kind: "series",
 		good: "up",
-		about: "Installs active on that day or the 29 days before it (rolling 30 days).",
+		about: "Players active on that day or the 29 days before it (rolling 30 days).",
 	},
 	{
 		id: "stickiness",
@@ -102,8 +102,7 @@ export const METRICS: MetricDef[] = [
 		unit: "percent",
 		kind: "series",
 		good: "up",
-		about:
-			"Daily active installs divided by monthly active installs. 20% means a typical player shows up 6 days a month.",
+		about: "Daily players divided by monthly players. 20% means a typical player shows up 6 days a month.",
 	},
 	{
 		id: "sessions",
@@ -119,13 +118,13 @@ export const METRICS: MetricDef[] = [
 	},
 	{
 		id: "sessions_per_install",
-		title: "Sessions per active install",
+		title: "Sessions per player",
 		group: "Engagement",
 		unit: "number",
 		kind: "series",
 		dims: SEG,
 		good: "up",
-		about: "Sessions divided by daily active installs: how often players come back within a day.",
+		about: "Sessions divided by daily players: how often players come back within a day.",
 	},
 	{
 		id: "session_length",
@@ -139,13 +138,13 @@ export const METRICS: MetricDef[] = [
 	},
 	{
 		id: "playtime_per_install",
-		title: "Playtime per active install",
+		title: "Playtime per player",
 		group: "Engagement",
 		unit: "seconds",
 		kind: "series",
 		dims: SEG,
 		good: "up",
-		about: "Total session time that day divided by daily active installs.",
+		about: "Total session time that day divided by daily players.",
 	},
 	{
 		id: "session_length_dist",
@@ -158,21 +157,21 @@ export const METRICS: MetricDef[] = [
 	},
 	{
 		id: "sessions_per_install_dist",
-		title: "Sessions per install spread",
+		title: "Sessions per player spread",
 		group: "Engagement",
 		unit: "count",
 		kind: "histogram",
 		about:
-			"How many sessions each install played in the period, as bars: each bar counts the installs with that many. The median is the typical install; the 90th percentile is the keen one.",
+			"How many sessions each player played in the period, as bars: each bar counts the players with that many. The median is the typical player; the 90th percentile is the keen one.",
 	},
 	{
 		id: "playtime_per_install_dist",
-		title: "Playtime per install spread",
+		title: "Playtime per player spread",
 		group: "Engagement",
 		unit: "seconds",
 		kind: "histogram",
 		about:
-			"How much time each install spent playing in the period (the length of its sessions added up), as bars of installs.",
+			"How much time each player spent playing in the period (the length of its sessions added up), as bars of players.",
 	},
 	{
 		id: "events_total",
@@ -195,7 +194,7 @@ export const METRICS: MetricDef[] = [
 		kind: "cohort",
 		good: "up",
 		about:
-			"Each row is the installs first seen on one day. Each cell is the share of them that played again exactly N days later.",
+			"Each row is the players first seen on one day. Each cell is the share of them that played again exactly N days later.",
 	},
 	{
 		id: "retention_curve",
@@ -205,8 +204,7 @@ export const METRICS: MetricDef[] = [
 		kind: "curve",
 		dims: SEG,
 		good: "up",
-		about:
-			"Share of new installs that play again N days after their first day, over all cohorts old enough to measure.",
+		about: "Share of new players who play again N days after their first day, over all cohorts old enough to measure.",
 	},
 	{
 		id: "event_retention",
@@ -218,7 +216,7 @@ export const METRICS: MetricDef[] = [
 		needs: "retention",
 		good: "up",
 		about:
-			"Of the installs that did a start event in this period (counted from each install's first time doing it in the period), the share that did a return event exactly N days later. Day N means the Nth day after that first start event, not any time up to it: an install that returns on day 3 only counts on day 3. A day with fewer than 15 eligible installs is left empty.",
+			"Of the players who did a start event in this period (counted from each player's first time doing it in the period), the share that did a return event exactly N days later. Day N means the Nth day after that first start event, not any time up to it: a player who returns on day 3 only counts on day 3. A day with fewer than 15 eligible players is left empty.",
 	},
 	{
 		id: "d1",
@@ -229,7 +227,7 @@ export const METRICS: MetricDef[] = [
 		dims: SEG,
 		good: "up",
 		about:
-			"Of the installs first seen on a day, the share that played again the next day. Plotted on the first-seen day.",
+			"Of the players first seen on a day, the share that played again the next day. Plotted on the first-seen day.",
 	},
 	{
 		id: "d3",
@@ -239,7 +237,7 @@ export const METRICS: MetricDef[] = [
 		kind: "series",
 		dims: SEG,
 		good: "up",
-		about: "Of the installs first seen on a day, the share that played again exactly 3 days later.",
+		about: "Of the players first seen on a day, the share that played again exactly 3 days later.",
 	},
 	{
 		id: "d7",
@@ -249,7 +247,7 @@ export const METRICS: MetricDef[] = [
 		kind: "series",
 		dims: SEG,
 		good: "up",
-		about: "Of the installs first seen on a day, the share that played again exactly 7 days later.",
+		about: "Of the players first seen on a day, the share that played again exactly 7 days later.",
 	},
 	{
 		id: "d30",
@@ -259,7 +257,7 @@ export const METRICS: MetricDef[] = [
 		kind: "series",
 		dims: SEG,
 		good: "up",
-		about: "Of the installs first seen on a day, the share that played again exactly 30 days later.",
+		about: "Of the players first seen on a day, the share that played again exactly 30 days later.",
 	},
 
 	// --- Progression
@@ -271,7 +269,7 @@ export const METRICS: MetricDef[] = [
 		kind: "funnel",
 		good: "up",
 		about:
-			"Of the installs that started in this period: how many reached each stage, how many completed it, and how often they failed. The drop between stages is where players stop.",
+			"Of the players who started in this period: how many reached each stage, how many completed it, and how often they failed. The drop between stages is where players stop.",
 	},
 	{
 		id: "custom_funnel",
@@ -283,7 +281,7 @@ export const METRICS: MetricDef[] = [
 		needs: "funnel",
 		good: "up",
 		about:
-			"Of the installs that did a funnel's first step in this period, how many went on to do each next step, in order and within the funnel's time window from the first step. The window starts at each install's first time doing step 1 in the period; doing step 1 again later doesn't restart it. Shows the share converted from the first step and from the step before, and the median time between steps.",
+			"Of the players who did a funnel's first step in this period, how many went on to do each next step, in order and within the funnel's time window from the first step. The window starts at each player's first time doing step 1 in the period; doing step 1 again later doesn't restart it. Shows the share converted from the first step and from the step before, and the median time between steps.",
 	},
 	{
 		id: "stage_starts",
@@ -335,7 +333,7 @@ export const METRICS: MetricDef[] = [
 		kind: "histogram",
 		event: "custom",
 		about:
-			"How many times an install started a stage, as bars of installs. Pick one stage or a prefix like level-*; with none, each install and stage counts once. A long tail means some players are stuck.",
+			"How many times a player started a stage, as bars of players. Pick one stage or a prefix like level-*; with none, each player and stage counts once. A long tail means some players are stuck.",
 	},
 
 	// --- Monetization
@@ -367,13 +365,13 @@ export const METRICS: MetricDef[] = [
 	},
 	{
 		id: "paying_installs",
-		title: "Paying installs",
+		title: "Paying players",
 		group: "Monetization",
 		unit: "count",
 		kind: "series",
 		dims: SEG,
 		good: "up",
-		about: "Installs that made at least one purchase that day.",
+		about: "Players who made at least one purchase that day.",
 	},
 	{
 		id: "conversion",
@@ -383,48 +381,48 @@ export const METRICS: MetricDef[] = [
 		kind: "series",
 		dims: SEG,
 		good: "up",
-		about: "Share of daily active installs that made a purchase that day.",
+		about: "Share of daily players who made a purchase that day.",
 	},
 	{
 		id: "arpdau",
-		title: "Revenue per active install (ARPDAU)",
+		title: "Revenue per daily player (ARPDAU)",
 		group: "Monetization",
 		unit: "money",
 		kind: "series",
 		dims: SEG,
 		good: "up",
-		about: "Revenue divided by daily active installs.",
+		about: "Revenue divided by daily players.",
 	},
 	{
 		id: "arppu",
-		title: "Revenue per paying install (ARPPU)",
+		title: "Revenue per paying player (ARPPU)",
 		group: "Monetization",
 		unit: "money",
 		kind: "series",
 		dims: SEG,
 		good: "up",
-		about: "Revenue divided by the installs that paid that day.",
+		about: "Revenue divided by the players who paid that day.",
 	},
 	{
 		id: "spend_per_payer_dist",
-		title: "Spend per paying install spread",
+		title: "Spend per paying player spread",
 		group: "Monetization",
 		unit: "money",
 		kind: "histogram",
 		event: "currency",
 		about:
-			"How much each paying install spent in the period, as bars of installs, in the game's main currency (or the one you pick, or the reporting currency set in Settings). Wide bars on the right are the few big spenders; a typical payer is the median.",
+			"How much each paying player spent in the period, as bars of players, in the game's main currency (or the one you pick, or the reporting currency set in Settings). Wide bars on the right are the few big spenders; a typical payer is the median.",
 	},
 	{
 		id: "ltv_curve",
-		title: "Revenue per install by day (LTV)",
+		title: "Revenue per player by day (LTV)",
 		group: "Monetization",
 		unit: "money",
 		kind: "curve",
 		dims: SEG,
 		good: "up",
 		about:
-			"Cumulative revenue per new install, N days after its first day. Where the curve flattens is roughly what one install is worth.",
+			"Cumulative revenue per new player, N days after their first day. Where the curve flattens is roughly what one player is worth.",
 	},
 	{
 		id: "top_items",
@@ -508,13 +506,13 @@ export const METRICS: MetricDef[] = [
 	},
 	{
 		id: "event_installs",
-		title: "Installs doing the event",
+		title: "Players doing the event",
 		group: "Custom events",
 		unit: "count",
 		kind: "series",
 		dims: ["name", "field", ...SEG],
 		event: "custom",
-		about: "Installs that sent the custom event at least once that day.",
+		about: "Players who sent the custom event at least once that day.",
 	},
 	{
 		id: "event_value",
@@ -566,7 +564,7 @@ export const METRICS: MetricDef[] = [
 		kind: "scatter",
 		event: "custom",
 		about:
-			"Each custom event as a point. Across: reach, the share of the period's active installs that did it. Up: frequency, how many times it happened per active day of the installs that did it (all of their active days, so a feature used in one burst reads lower than one used every day). Top right is core; top left is niche power use; bottom right is tried once; bottom left is rare. The 50 most reached events are shown; pick a prefix ending in * to look at a family.",
+			"Each custom event as a point. Across: reach, the share of the period's active players who did it. Up: frequency, how many times it happened per active day of the players who did it (all of their active days, so a feature used in one burst reads lower than one used every day). Top right is core; top left is niche power use; bottom right is tried once; bottom left is rare. The 50 most reached events are shown; pick a prefix ending in * to look at a family.",
 	},
 	{
 		id: "top_events",
@@ -602,13 +600,13 @@ export const METRICS: MetricDef[] = [
 	},
 	{
 		id: "error_installs",
-		title: "Installs hitting errors",
+		title: "Players hitting errors",
 		group: "Quality",
 		unit: "count",
 		kind: "series",
 		dims: SEG,
 		good: "down",
-		about: "Installs that reported at least one error that day.",
+		about: "Players who reported at least one error that day.",
 	},
 	{
 		id: "top_errors",
@@ -736,7 +734,7 @@ export const METRICS: MetricDef[] = [
 		group: "Audience",
 		unit: "count",
 		kind: "table",
-		about: "Active installs, new installs, sessions, day 1 retention and revenue per platform.",
+		about: "Active players, new players, sessions, day 1 retention and revenue per platform.",
 	},
 	{
 		id: "versions",
@@ -744,7 +742,7 @@ export const METRICS: MetricDef[] = [
 		group: "Audience",
 		unit: "count",
 		kind: "table",
-		about: "The same numbers per game version. Retention is for installs that started on that version.",
+		about: "The same numbers per game version. Retention is for players who started on that version.",
 	},
 	{
 		id: "countries",

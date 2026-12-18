@@ -210,7 +210,7 @@ export function ErrorsPage() {
 								<tr>
 									<th class="text">Error</th>
 									<th>Events</th>
-									<th>Installs</th>
+									<th>Players</th>
 									<th>Sessions</th>
 									<th class="text">First seen</th>
 									<th class="text">Last seen</th>

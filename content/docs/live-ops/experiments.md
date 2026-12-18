@@ -6,7 +6,7 @@ section: Live ops
 order: 3
 ---
 
-An **experiment** splits installs into variants that receive different config values, and says which variant did better. The
+An **experiment** splits players into variants that receive different config values, and says which variant did better. The
 admin's page for it is called **A/B tests**.
 
 ## Plan it
@@ -27,17 +27,17 @@ experiment. A game can run up to {{fact:max_experiments}} at once.
 
 A plan has three parts.
 
-- **The primary metric**: the goal event, day-1 retention, day-7 retention, payers, revenue per install, or stages per install.
+- **The primary metric**: the goal event, day-1 retention, day-7 retention, payers, revenue per player, or stages per player.
   Until a test has a plan of its own, it is judged on its goal, or on day-1 retention if it has none.
 - **The minimum detectable effect** (MDE): the smallest relative change worth finding. 0.1 is 10%.
 - **What the daily review tells you** (`auto`): `off`, `stop` or `rollout`. It never acts on a test itself. See [Automatic actions](/docs/live-ops/automatic-actions/).
 
 From these the page shows the **sample size** each variant needs, and the **days left** at the game's current rate of new
-installs.
+players.
 
 ## Run it
 
-Start the test. Each install is assigned by a stable hash, so it stays in its variant. The SDK picks the same variant and
+Start the test. Each player is assigned by a stable hash, so they stay in their variant. The SDK picks the same variant and
 reports it, and you can read it in the game:
 
 ```ts
@@ -59,21 +59,21 @@ The **verdict** says in a sentence where the test stands and what to do next: wa
 - a broken split
 
 In the demo game, "Is level 6 too hard?" has run for 14 days. Its verdict on 2026-12-08 was "Still collecting: each variant
-needs about 3,235 installs to show a 10% change in `shop:buy`. About 174 more days." It is honest about it: 235 control installs
-and 208 `easier` installs are far from enough.
+needs about 3,235 players to show a 10% change in `shop:buy`. About 174 more days." It is honest about it: 235 control players
+and 208 `easier` players are far from enough.
 
 ### How the numbers are made
 
 - Each variant is compared with the control at 0.05. Rates (retention, payers, goal) use a two-proportion z-test. Revenue and
-  stages per install use Welch's z-test on the mean.
-- A **sample ratio mismatch** check (a chi-square test of the installs each variant got against its weights) flags a broken
+  stages per player use Welch's z-test on the mean.
+- A **sample ratio mismatch** check (a chi-square test of the players each variant got against its weights) flags a broken
   split before any result is trusted.
 - Before the planned sample is in, a variant is called a winner or a loser only at p < 0.001, each on its own.
 - **Guardrails** are day-1 retention and error-free sessions. The winner named is the best significant variant that hurts
   neither. When every significant variant hurts one, that is reported as a guardrail, not a win.
-- A group needs at least 30 installs.
+- A group needs at least 30 players.
 - There is no correction for several variants.
-- Error-free sessions are treated as independent although one install's sessions are not, so that guardrail is a little
+- Error-free sessions are treated as independent although one player's sessions are not, so that guardrail is a little
   overconfident.
 
 ## Roll out a winner
@@ -89,7 +89,7 @@ The new config version and the experiment's stop are written together, and the p
 
 - The list judges the running tests and the 20 most recently stopped. Older stopped tests come with `results` and `verdict`
   null. `get_experiment` still judges any one of them.
-- Results compare each variant with the first. They need at least 30 installs per group.
+- Results compare each variant with the first. They need at least 30 players per group.
 - In revenue results, without a [reporting currency](/docs/data/currency/) only the game's main currency is counted.
 
 The [A/B test guide](/guides/first-ab-test/) walks through a test from plan to rollout.

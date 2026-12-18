@@ -11,17 +11,17 @@ belong to the game.
 
 ## The default dashboards
 
-| Dashboard     | What it answers                                                                                                          |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Engagement    | How many installs play, how often, and for how long: active installs, new installs, sessions, session length, stickiness |
-| Retention     | Whether they come back: day 1, 3, 7 and 30, the retention curve, the cohort heatmap, curves by platform and country      |
-| Progression   | Where they get stuck: the funnel by stage, win rate, fails by stage, attempts                                            |
-| Monetization  | What earns money: revenue, purchases, paying installs, ARPDAU, ARPPU, best sellers, ads shown and ad revenue             |
-| Economy       | Whether currencies balance: earned by source, spent by sink, per currency                                                |
-| Custom events | What is used: counts, installs and value of your own events, the feature matrix                                          |
-| Quality       | How stable the game is: error-free sessions, errors by severity, version and platform, top errors                        |
-| Performance   | How fast it runs: load, response and frame rate by platform and version, boot time and memory                            |
-| Audience      | Who plays: platforms, versions and countries                                                                             |
+| Dashboard     | What it answers                                                                                                       |
+| ------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Engagement    | How many players play, how often, and for how long: active players, new players, sessions, session length, stickiness |
+| Retention     | Whether they come back: day 1, 3, 7 and 30, the retention curve, the cohort heatmap, curves by platform and country   |
+| Progression   | Where they get stuck: the funnel by stage, win rate, fails by stage, attempts                                         |
+| Monetization  | What earns money: revenue, purchases, paying players, ARPDAU, ARPPU, best sellers, ads shown and ad revenue           |
+| Economy       | Whether currencies balance: earned by source, spent by sink, per currency                                             |
+| Custom events | What is used: counts, players and value  of your own events, the feature matrix                                       |
+| Quality       | How stable the game is: error-free sessions, errors by severity, version and platform, top errors                     |
+| Performance   | How fast it runs: load, response and frame rate by platform and version, boot time and memory                         |
+| Audience      | Who plays: platforms, versions and countries                                                                          |
 
 Every chart has a definition one click away: the "i" on the chart.
 

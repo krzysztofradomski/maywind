@@ -41,7 +41,7 @@ function FunnelResult({ gameId, id }: { gameId: string; id: string }) {
 					label="Breakdown"
 					value={dim}
 					options={[
-						["", "All installs"],
+						["", "All players"],
 						...SEGMENTS.map((d): [Breakdown, string] => [d, `By ${DIM_LABEL[d].toLowerCase()}`]),
 					]}
 					off={false}
@@ -116,7 +116,7 @@ export function FunnelsPage() {
 				<div>
 					<h1>Funnels</h1>
 					<p class="sub">
-						A funnel follows installs through events in order, such as finishing the tutorial, opening the shop and
+						A funnel follows players through events in order, such as finishing the tutorial, opening the shop and
 						buying, and shows where they drop out and how long each step takes.
 					</p>
 				</div>
@@ -141,8 +141,8 @@ export function FunnelsPage() {
 				<div class="panel">
 					<h2>No saved funnels yet</h2>
 					<p>
-						Tutorial, then the shop, then a purchase: a funnel counts the installs that got to each step in order,
-						within a time window from the first.
+						Tutorial, then the shop, then a purchase: a funnel counts the players who got to each step in order, within
+						a time window from the first.
 					</p>
 				</div>
 			) : (
@@ -218,7 +218,7 @@ export function FunnelsPage() {
 									set={(v) => change({ def: { ...draft.def, window_hours: Number(v) } })}
 								/>
 								<small class="muted">
-									Each step counts only if it came within this many hours (1 to 720) of the install's first time doing
+									Each step counts only if it came within this many hours (1 to 720) of the player's first time doing
 									step 1 in the period; doing step 1 again later doesn't restart the clock.
 								</small>
 							</div>

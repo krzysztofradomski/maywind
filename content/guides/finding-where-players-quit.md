@@ -1,25 +1,25 @@
 ---
 
 title: Finding where players quit with funnels
-description: Use the stage funnel and a custom funnel on the demo game Paper Kites to find the level where installs stop, and check whether a release fixed it.
+description: Use the stage funnel and a custom funnel on the demo game Paper Kites to find the level where players stop, and check whether a release fixed it.
 section: Resources
 order: 5
 ---
 
-"Players leave" is not a finding. "13% of the installs that reach level 6 never get past it" is. This guide gets from one to the
+"Players leave" is not a finding. "13% of the players who reach level 6 never get past it" is. This guide gets from one to the
 other in **Paper Kites**, using numbers from the last 30 days to 2026-12-08.
 
 ## Start at the Overview
 
 The Overview writes the finding for you:
 
-> **level-06 is where players stop.** 13% of the 970 installs that reached it never got to the next stage. Its win rate is 48%.
+> **level-06 is where players stop.** 13% of the 970 players who reached it never got to the next stage. Its win rate is 48%.
 
 Press it. It opens the Progression dashboard, with the evidence.
 
 ## The stage funnel
 
-The funnel by stage counts, for installs first seen in the period, how many reached each stage.
+The funnel by stage counts, for players first seen in the period, how many reached each stage.
 
 | Stage        | Reached | Completed | Attempts  | Fails   | Win rate  | Lost before the next stage |
 | ------------ | ------- | --------- | --------- | ------- | --------- | -------------------------- |
@@ -32,14 +32,14 @@ The funnel by stage counts, for installs first seen in the period, how many reac
 | level-07     | 846     | 839       | 980       | 141     | 85.6%     | 4.3%                       |
 | level-08     | 810     | 805       | 968       | 163     | 83.2%     | 5.4%                       |
 
-Every stage loses a few. Level 6 loses 100 installs in one step, and takes 1,807 attempts to let 870 through. Players there
+Every stage loses a few. Level 6 loses 100 players in one step, and takes 1,807 attempts to let 870 through. Players there
 fail more often than they win. The stages in the table around it all have a win rate above 83%.
 
 Two numbers to read side by side:
 
 - **Win rate** says how hard the stage is.
 - **Lost before the next stage** says what that costs. A hard stage that players beat on the third try costs nothing. A hard
-  stage that players quit costs installs.
+  stage that players quit costs players.
 
 Level 6 is both. That is the one to fix.
 
@@ -48,12 +48,12 @@ Level 6 is both. That is the one to fix.
 The stage funnel is the game's own order. A **custom funnel** follows steps you pick, in a window you choose. Make one on the
 **Funnels** page: tutorial, level 6 started, level 6 completed, shop opened, within 7 days.
 
-| Step                   | Installs | From the first | From the step before | Median time from the step before |
-| ---------------------- | -------- | -------------- | -------------------- | -------------------------------- |
-| 1. `tutorial:complete` | 686      | 100%           |                      |                                  |
-| 2. level-06 start      | 596      | 86.9%          | 86.9%                | about 18 hours                   |
-| 3. level-06 complete   | 517      | 75.4%          | 86.7%                | 72 seconds                       |
-| 4. `shop:open`         | 305      | 44.5%          | 59.0%                | about 10 minutes                 |
+| Step                   | Players | From the first | From the step before | Median time from the step before |
+| ---------------------- | ------- | -------------- | -------------------- | -------------------------------- |
+| 1. `tutorial:complete` | 686     | 100%           |                      |                                  |
+| 2. level-06 start      | 596     | 86.9%          | 86.9%                | about 18 hours                   |
+| 3. level-06 complete   | 517     | 75.4%          | 86.7%                | 72 seconds                       |
+| 4. `shop:open`         | 305     | 44.5%          | 59.0%                | about 10 minutes                 |
 
 Read it:
 
@@ -64,12 +64,12 @@ Read it:
 - **After a win, 59% open the shop within the window.** A win is when players spend. A hard stage that loses them takes that with
   it.
 
-Remember how a custom funnel counts: the window starts at an install's first step-1 event in the period, each step must come
+Remember how a custom funnel counts: the window starts at a player's first step-1 event in the period, each step must come
 strictly after the one before, and doing step 1 again does not restart it.
 
 ## Is it one version?
 
-Split by version. Win rate across all stages was 75.5% for installs on 1.0.1, 81.1% on 1.1.0 and 81.8% on 1.1.1: the release that
+Split by version. Win rate across all stages was 75.5% for players on 1.0.1, 81.1% on 1.1.0 and 81.8% on 1.1.1: the release that
 made level 6 easier helped. In the demo, level 6 became easier from 1.1.0, with a bump in its win rate, and is still the worst
 stage by far.
 
@@ -92,6 +92,6 @@ lines with a link to this page of the admin.
 
 1. Start with the Overview's finding, or the stage funnel's "Lost before the next stage" column.
 2. Compare win rate with the loss. A hard stage that nobody quits is fine.
-3. Follow the installs with a custom funnel, to the thing you care about.
+3. Follow the players with a custom funnel, to the thing you care about.
 4. Split by version, platform and runtime.
 5. Change one thing, and test it.

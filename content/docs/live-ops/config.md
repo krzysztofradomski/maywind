@@ -38,7 +38,7 @@ The fallback is what the game uses before the first download and when a key is m
 the last known values work offline.
 
 The download is `GET /v1/c?k=<key>&i=<install>&p=<platform>&r=<runtime>&v=<version>`. The SDKs make this call for you. The
-Worker answers with the base values, the values of every [rule](/docs/live-ops/rules/) the install is in, and its
+Worker answers with the base values, the values of every [rule](/docs/live-ops/rules/) the player is in, and their
 experiment variant.
 
 ## Versions

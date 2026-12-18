@@ -21,7 +21,7 @@ account.
 - **Your data stays yours.** Maywind runs in your Cloudflare account. A self-hosted deployment sends nothing about your
   game to us.
 - **Store less.** No IP addresses, no user agents, nothing that identifies a device or a person. An install is a random
-  id, and the product counts installs, not people.
+  id, and a player is only that id.
 - **Say it in plain words.** The overview writes what changed in sentences. Every metric has its definition one click
   away. A test's verdict is a sentence, not a p-value.
 - **Every feature, for everyone.** There are no feature tiers. You pay Cloudflare for what you use.

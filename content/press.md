@@ -30,7 +30,7 @@ screenshots of the admin.
 | SDKs       | TypeScript (web, itch.io, Capacitor, Electron, Tauri), Rust, Swift, Godot, C and C++                                                                |
 | Metrics    | {{fact:metric_count}} on {{fact:dashboard_count}} dashboards                                                                                        |
 | AI         | An agent in the admin on Workers AI, and an MCP server for Claude, Cursor and other clients                                                         |
-| Privacy    | No IP addresses or user agents stored. Installs are random ids, not people                                                                          |
+| Privacy    | No IP addresses or user agents stored. Players are random ids, not people                                                                           |
 | Source     | [{{fact:repository}}]({{fact:repository}})                                                                                                          |
 | Website    | [maywind.app](https://maywind.app)                                                                                                                  |
 | Demo       | [demo.maywind.app](https://demo.maywind.app)                                                                                                        |
@@ -39,7 +39,7 @@ screenshots of the admin.
 
 **In 50 words**
 
-Maywind is source-available game analytics that runs in a studio's own Cloudflare account. It shows how many installs
+Maywind is source-available game analytics that runs in a studio's own Cloudflare account. It shows how many players
 play, whether they return and where they quit, and it adds remote config, A/B tests and an AI agent. It stores no IP
 addresses, and self-hosting is free, with every feature included.
 
@@ -53,7 +53,7 @@ The overview says in plain sentences what changed. Funnels, retention, errors, a
 you want them. Config changes and A/B tests reach players without a new build, and each test ends in a clear verdict. An
 agent answers questions about a game, and an MCP server lets other AI tools do the same.
 
-Maywind counts installs, not people. It stores no IP addresses or user agents. SDKs cover web games, mobile apps, desktop games and native
+Maywind knows players only by a random id per install. It stores no IP addresses or user agents. SDKs cover web games, mobile apps, desktop games and native
 engines. It is source-available under the FSL-1.1-MIT licence and free to self-host, with every feature.
 
 ## Logo
