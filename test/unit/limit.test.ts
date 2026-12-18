@@ -4,7 +4,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { experimental_readRawConfig } from "wrangler";
-import { allowed, CAP, clientAddress, EVENTS, PER_SOURCE, SHARE_REQUESTS, SIGN_IN } from "../../src/limit.ts";
+import {
+	allowed,
+	CAP,
+	clientAddress,
+	EVENTS,
+	PER_SOURCE,
+	SHARE_REQUESTS,
+	SIGN_IN,
+	SIGN_IN_ACCOUNT,
+} from "../../src/limit.ts";
 
 test("a rate limit binding decides when there is one", async () => {
 	const keys: string[] = [];
@@ -56,12 +65,14 @@ test("the fallback limits match the ones wrangler.jsonc gives Cloudflare", () =>
 	const simple = (name: string) => rawConfig.ratelimits?.find((r) => r.name === name)?.simple;
 	assert.deepEqual(simple("LIMITER"), EVENTS);
 	assert.deepEqual(simple("LOGIN_LIMITER"), SIGN_IN);
+	assert.deepEqual(simple("LOGIN_ACCOUNT_LIMITER"), SIGN_IN_ACCOUNT);
 	assert.deepEqual(simple("SHARE_LIMITER"), SHARE_REQUESTS);
 	assert.deepEqual(simple("SOURCE_LIMITER"), PER_SOURCE);
 	// The hosted environment declares its own (bindings aren't inherited), with the same limits.
 	const hosted = (name: string) => rawConfig.env?.hosted?.ratelimits?.find((r) => r.name === name)?.simple;
 	assert.deepEqual(hosted("SHARE_LIMITER"), SHARE_REQUESTS);
 	assert.deepEqual(hosted("SOURCE_LIMITER"), PER_SOURCE);
+	assert.deepEqual(hosted("LOGIN_ACCOUNT_LIMITER"), SIGN_IN_ACCOUNT);
 });
 
 test("the caller's address is Cloudflare's, else the one the nearest proxy added, else one shared key", () => {

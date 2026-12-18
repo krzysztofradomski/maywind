@@ -36,7 +36,9 @@
 		{ "name": "SHARE_LIMITER", "namespace_id": "1003", "simple": { "limit": 300, "period": 60 } },
 		// Per game key and address (an IPv6 /64), counted before LIMITER, so one sender can't use up a game's limit.
 		// Room for 250 players behind one address (a carrier NAT), each sending a batch every 10 seconds.
-		{ "name": "SOURCE_LIMITER", "namespace_id": "1004", "simple": { "limit": 250, "period": 10 } }
+		{ "name": "SOURCE_LIMITER", "namespace_id": "1004", "simple": { "limit": 250, "period": 10 } },
+		// Sign-in tries per member email (a digest), from any address.
+		{ "name": "LOGIN_ACCOUNT_LIMITER", "namespace_id": "1005", "simple": { "limit": 30, "period": 60 } }
 	],
 	// Workers AI, for the admin's agent (the chat that answers questions about a game). Optional at run time: without
 	// it (on celld, or a deployment that removes this) the admin hides the chat and says how to turn it on. It runs on
@@ -116,7 +118,8 @@
 				{ "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 1000, "period": 10 } },
 				{ "name": "LOGIN_LIMITER", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
 				{ "name": "SHARE_LIMITER", "namespace_id": "1003", "simple": { "limit": 300, "period": 60 } },
-				{ "name": "SOURCE_LIMITER", "namespace_id": "1004", "simple": { "limit": 250, "period": 10 } }
+				{ "name": "SOURCE_LIMITER", "namespace_id": "1004", "simple": { "limit": 250, "period": 10 } },
+				{ "name": "LOGIN_ACCOUNT_LIMITER", "namespace_id": "1005", "simple": { "limit": 30, "period": 60 } }
 			],
 			"vars": {
 				"INGEST_URL": "https://in.maywind.app",

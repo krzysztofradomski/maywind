@@ -95,6 +95,7 @@ export async function buildDemoData(out: string) {
 		},
 		LIMITER: unlimited,
 		LOGIN_LIMITER: unlimited,
+		LOGIN_ACCOUNT_LIMITER: unlimited,
 		ADMIN_TOKEN: "build",
 		INGEST_URL: "",
 		DEMO_READ_ONLY: "",

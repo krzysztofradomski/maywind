@@ -12,7 +12,7 @@ import { append, type EventRow } from "../../src/db.ts";
 import type { RawEvent } from "../../src/export.ts";
 import { CURRENCY_SETTING, ECB_90_DAYS, ECB_CURRENCIES, ECB_DAILY, FX_HISTORY, storeRates } from "../../src/fx.ts";
 import { getSetting, putSetting } from "../../src/jobs.ts";
-import { SHARE_REQUESTS } from "../../src/limit.ts";
+import { SHARE_REQUESTS, SIGN_IN_ACCOUNT } from "../../src/limit.ts";
 import {
 	api,
 	batch,
@@ -60,6 +60,32 @@ test("sign-in tries are limited per address", async () => {
 		assert.deepEqual([...new Set(statuses)], [401, 429]);
 		assert.equal(statuses.filter((s) => s === 401).length, 10);
 	}
+});
+
+test(`one email takes ${SIGN_IN_ACCOUNT.limit} wrong passwords a minute from any number of addresses, then 429`, async () => {
+	const left = 60_000 - (Date.now() % 60_000);
+	if (left < 15_000) await new Promise((r) => setTimeout(r, left + 50));
+	const tries = (email: string, from: number, n: number) =>
+		Promise.all(
+			Array.from(
+				{ length: n },
+				async (_, i) =>
+					(
+						await api("/login", {
+							method: "POST",
+							token: null,
+							body: { email, password: "wrong" },
+							headers: { "cf-connecting-ip": `198.18.${from}.${i}` },
+						})
+					).status,
+			),
+		);
+	// Unknown, like a member's: the limit says nothing about who is one.
+	const target = await tries("Target@Example.test", 1, SIGN_IN_ACCOUNT.limit + 3);
+	assert.equal(target.filter((s) => s === 401).length, SIGN_IN_ACCOUNT.limit);
+	assert.equal(target.filter((s) => s === 429).length, 3);
+	assert.equal((await tries(" target@example.test", 2, 1))[0], 429, "the same email, written another way");
+	assert.deepEqual(await tries("other@example.test", 1, 3), [401, 401, 401], "another email from the same addresses");
 });
 
 test("the admin API needs the token; signing in sets a cookie that works", async () => {

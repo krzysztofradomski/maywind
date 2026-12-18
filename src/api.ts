@@ -41,7 +41,7 @@ import { DEMO_ID, DEMO_PARTS, seedDemo, simulateLive } from "./demo.ts";
 import { changeStatus, type ErrorStatus, errorDetail, isStatus, listErrors, readChange, STATUSES } from "./errors.ts";
 import { eventPage, eventQuery, installPage, installQuery, openCursor, sealCursor } from "./export.ts";
 import { HttpError, SIGN_IN_OFF } from "./http.ts";
-import { allowed, clientAddress, SIGN_IN } from "./limit.ts";
+import { allowed, clientAddress, SIGN_IN, SIGN_IN_ACCOUNT } from "./limit.ts";
 import {
 	addDays,
 	type Ctx,
@@ -302,6 +302,10 @@ export async function login(c: PublicCtx): Promise<Response> {
 	let cookie: string;
 	if (typeof email === "string" && typeof password === "string") {
 		if (!env.ADMIN_TOKEN) throw new HttpError(503, SIGN_IN_OFF);
+		// Counted for unknown emails too, so the limit says nothing about who is a member.
+		const account = `account:${await digest(email.trim().toLowerCase())}`;
+		if (!(await allowed(env.LOGIN_ACCOUNT_LIMITER, account, SIGN_IN_ACCOUNT)))
+			throw new HttpError(429, "Too many sign-in tries for this email. Wait a minute and try again.");
 		const signed = await signIn(env, email, password);
 		if (!signed) throw new HttpError(401, "That email or password doesn't match.");
 		cookie = signed.cookie;

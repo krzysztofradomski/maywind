@@ -6,6 +6,7 @@ interface __BaseEnv_Env {
 	DB: D1Database;
 	LIMITER: RateLimit;
 	LOGIN_LIMITER: RateLimit;
+	LOGIN_ACCOUNT_LIMITER: RateLimit;
 	SHARE_LIMITER: RateLimit;
 	SOURCE_LIMITER: RateLimit;
 	AI: Ai;
@@ -29,6 +30,7 @@ declare namespace Cloudflare {
 		DB: D1Database;
 		LIMITER: RateLimit;
 		LOGIN_LIMITER: RateLimit;
+		LOGIN_ACCOUNT_LIMITER: RateLimit;
 		SHARE_LIMITER: RateLimit;
 		SOURCE_LIMITER: RateLimit;
 		AI: Ai;

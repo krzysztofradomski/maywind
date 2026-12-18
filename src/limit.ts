@@ -7,6 +7,9 @@ type Rule = { limit: number; period: number };
 // Must match wrangler.jsonc's ratelimits (a test checks).
 export const EVENTS: Rule = EVENTS_RATE; // per project key, across all players of that game
 export const SIGN_IN: Rule = { limit: 10, period: 60 }; // sign-in tries per address
+// Sign-in tries per member email, from any address: many addresses can't multiply the tries at one account. More
+// generous than SIGN_IN, so a stranger can lock a member out for a minute at most, and the owner keeps the admin token.
+export const SIGN_IN_ACCOUNT: Rule = { limit: 30, period: 60 };
 export const SHARE_REQUESTS: Rule = { limit: 300, period: 60 }; // requests with a share link, per address
 // Event and config requests per game key and address, counted before EVENTS: one sender can't use up a game's limit.
 export const PER_SOURCE: Rule = { limit: 250, period: 10 };
