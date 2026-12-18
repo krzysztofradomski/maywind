@@ -37,7 +37,8 @@ under 90 days old, or for signed releases and fuzzing, which Maywind doesn't hav
 
 ## What Maywind does offer
 
-A plain description of what it does, with no audit behind it: [security](/security/), [GDPR](/trust/gdpr/) and
+An [ASVS self-assessment](/trust/asvs/) against OWASP's Level 1, gaps included, and a plain description of what it does, with
+no audit behind either: [security](/security/), [GDPR](/trust/gdpr/) and
 [COPPA](/trust/coppa/). The source is available, so you can read it.
 
 If a certificate would change your decision, tell us in [GitHub Discussions]({{fact:contact_questions}}).

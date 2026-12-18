@@ -43,8 +43,9 @@ its own on top of that.
 
 - **Sign-in.** Members sign in with a password of at least 12 characters, kept as a PBKDF2 hash with a salt. The session
   is one cookie (`__Host-mw_session`: Secure, HttpOnly, SameSite=Strict, 30 days, locked to the admin's host; plain
-  `mw_session` on a localhost dev server). Sign-in tries are rate limited per address and per
-  email.
+  `mw_session` on a localhost dev server). Sign-in tries are limited to 10 a minute per address and
+  30 per email. Someone who keeps trying one email from several addresses
+  can hold up that member's sign-in while they go on; the admin token still works.
 - **Headers.** Every reply carries HSTS and nosniff. The admin and the landing page cannot be framed by another site,
   and the admin API and MCP replies are never cached and never readable by another origin.
 - **Roles.** Viewer, editor, admin and owner, each with access to all games or a list. A member can only give access they

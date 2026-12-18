@@ -4,6 +4,8 @@ What changed in Maywind, newest first, a day at a time.
 
 ## 19 December 2026
 
+- A self-assessment against OWASP ASVS 5.0 Level 1 is on the trust page: 44 of 70 requirements met, 6 partly, 7 not met
+  and 13 that don't apply, each with the reason
 - On maywind.app the header sits at the top of every page, as on the landing page; it was 48 pixels lower on pages outside
   the docs
 - The trust page lists two automated scores with their dates: A+ from Mozilla's HTTP Observatory for maywind.app, and 6.3 out

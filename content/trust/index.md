@@ -13,4 +13,4 @@ service that handles it.
 
 {{pages}}
 
-The [security page](/security/) says how Maywind is built and checked. No certifications are claimed: see [certifications](/trust/certifications/). The legal pages are [terms](/legal/terms/), [privacy](/legal/privacy/), [cookies](/legal/cookies/) and the [DPA](/legal/dpa/).
+The [security page](/security/) says how Maywind is built and checked. No certifications are claimed: see [certifications](/trust/certifications/) and the [ASVS self-assessment](/trust/asvs/). The legal pages are [terms](/legal/terms/), [privacy](/legal/privacy/), [cookies](/legal/cookies/) and the [DPA](/legal/dpa/).

@@ -1076,3 +1076,16 @@ test("the page's kind, a class on body, gets none of the content box's spacing, 
 	const css = readFileSync("site/site.css", "utf8");
 	for (const kind of ["docs", "page"]) assert.doesNotMatch(css, new RegExp(`(^|,)\\s*\\.${kind}\\s*[,{]`, "m"), kind);
 });
+
+test("the ASVS page lists all 70 Level 1 requirements, and its totals match the list", () => {
+	const page = readFileSync("content/trust/asvs.md", "utf8");
+	const results = [...page.matchAll(/^\| (\d+\.\d+\.\d+) +\|[^|]+\| ([^|]+?) +\|/gm)].map((m) => ({
+		id: m[1],
+		result: m[2],
+	}));
+	assert.equal(new Set(results.map((r) => r.id)).size, 70);
+	for (const result of ["Met", "Partly", "Not met", "Doesn't apply"]) {
+		const total = Number(new RegExp(`^\\| ${result} +\\| (\\d+) +\\|`, "m").exec(page)?.[1]);
+		assert.equal(results.filter((r) => r.result === result).length, total, result);
+	}
+});
