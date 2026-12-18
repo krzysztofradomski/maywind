@@ -1071,3 +1071,8 @@ test("the hero script labels a lane per level and marks the one where players dr
 	);
 	await w.happyDOM.close();
 });
+
+test("the page's kind, a class on body, gets none of the content box's spacing, so the header sits at the top", () => {
+	const css = readFileSync("site/site.css", "utf8");
+	for (const kind of ["docs", "page"]) assert.doesNotMatch(css, new RegExp(`(^|,)\\s*\\.${kind}\\s*[,{]`, "m"), kind);
+});

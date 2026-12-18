@@ -315,7 +315,7 @@ pre {
 }
 
 /* --- Page and docs */
-.page {
+div.page {
 	padding: 48px 0 96px;
 }
 .docs .page {
