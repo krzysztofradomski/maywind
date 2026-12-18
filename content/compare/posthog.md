@@ -81,19 +81,21 @@ a month and 100 million cost $2,618 ([pricing][ph-pricing]). These are the price
 events cost more. Feature flag requests, which remote config uses, are billed on their own: 1 million a month free,
 then $0.0001 each.
 
-**Our assumption, not PostHog's:** 50 events per daily active install per day, over 30 days.
+**Our assumption, not PostHog's:** 19 events for each person who plays on a day, over 30 days, as on
+[Pricing](/pricing/#how-this-was-measured).
 
-| Daily active installs              | PostHog events, per month | Maywind                               |
-| ---------------------------------- | ------------------------- | ------------------------------------- |
-| About 1,000 (1.5 million events)   | About $25                 | Free to self-host; you pay Cloudflare |
-| About 10,000 (15 million events)   | About $496                | Free to self-host; you pay Cloudflare |
-| About 100,000 (150 million events) | About $3,368              | Free to self-host; you pay Cloudflare |
+| People playing a day        | PostHog, per month | Maywind, per month |
+| --------------------------- | ------------------ | ------------------ |
+| 100 (57,000 events a month) | $0                 | $0                 |
+| 2,000 (1.1 million events)  | About $7           | $5                 |
+| 10,000 (5.7 million events) | About $177         | About $50          |
 
-These are our arithmetic from their bands; the same sums give their own two examples. They leave out feature flags,
-session replay, error tracking and identified events.
+PostHog's figures are our arithmetic from their bands; the same sums give their own two examples. They leave out feature
+flags, session replay, error tracking and identified events.
 
-Maywind has no licence fee and no plan. Cloudflare bills your account for the Worker, the database and the storage it
-uses. [Pricing](/pricing/) estimates that bill for games with up to 10,000 people playing a day, from measurements.
+Maywind's column is what Cloudflare bills you, estimated on [Pricing](/pricing/): one look at your charts a day for the
+smallest game, five for the others. Maywind itself has no licence fee and no plan. Both sides' prices were read on
+2026-12-18.
 
 ## Data ownership and privacy
 

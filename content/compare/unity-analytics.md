@@ -70,19 +70,22 @@ Unity prices by monthly active users (MAU): free up to 50,000, then $0.00360 per
 from 150,001 to 500,000, $0.00293 up to 1 million, and $0.00225 up to 5 million. Above that, you ask Unity
 ([MAU pricing][u-mau]). The page doesn't say whether a band's rate applies to every MAU or only to those in that band.
 
-**Our assumption, not Unity's:** MAU = 3 × daily active installs. Unity doesn't publish a conversion.
+**Our assumption, not Unity's:** MAU = 10 × the people playing a day, as in
+[our demo game](/pricing/#how-this-was-measured). Unity doesn't publish a conversion.
 
-| Daily active installs       | Unity Analytics, per month                                                                               | Maywind                               |
-| --------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| About 1,000 (3,000 MAU)     | $0                                                                                                       | Free to self-host; you pay Cloudflare |
-| About 10,000 (30,000 MAU)   | $0                                                                                                       | Free to self-host; you pay Cloudflare |
-| About 100,000 (300,000 MAU) | About $833 if each band is charged at its own rate; about $945 if the whole count is charged at $0.00315 | Free to self-host; you pay Cloudflare |
+| People playing a day | Unity Analytics, per month | Maywind, per month |
+| -------------------- | -------------------------- | ------------------ |
+| 100 (1,000 MAU)      | $0                         | $0                 |
+| 2,000 (20,000 MAU)   | $0                         | $5                 |
+| 10,000 (100,000 MAU) | About $180                 | About $50          |
 
-The 100,000 figures are our arithmetic from their rates: 100,000 × $0.00360 + 150,000 × $0.00315, or 300,000 ×
-$0.00315.
+The $180 is our arithmetic: the 50,000 MAU above the free ones × $0.00360, the lower of the two
+readings above. A game whose players come back more often has
+fewer MAU for the same number playing a day: at 10,000 a day and up to 50,000 MAU, Unity is still $0.
 
-Maywind has no licence fee and no plan. Cloudflare bills your account for the Worker, the database and the storage it
-uses. [Pricing](/pricing/) estimates that bill for games with up to 10,000 people playing a day, from measurements.
+Maywind's column is what Cloudflare bills you, estimated on [Pricing](/pricing/): one look at your charts a day for the
+smallest game, five for the others. Maywind itself has no licence fee and no plan. Both sides' prices were read on
+2026-12-18.
 
 ## Data ownership and privacy
 

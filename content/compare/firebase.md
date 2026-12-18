@@ -77,20 +77,19 @@ limit for them. Remote Config is free up to 100,000 fetches a day per project. O
 2026, each fetch above that costs $0.000006, and above 10 million a day $0.000001 ([pricing][fb-pricing]). BigQuery
 export has its own costs ([export][fb-bq]).
 
-**Our assumption, not Firebase's:** one Remote Config fetch per daily active install per day.
+**Our assumption, not Firebase's:** up to 5 Remote Config fetches a day for each person who plays.
 
-| Daily active installs | Firebase, per month                                     | Maywind                               |
-| --------------------- | ------------------------------------------------------- | ------------------------------------- |
-| About 1,000           | $0 (about 1,000 fetches a day)                          | Free to self-host; you pay Cloudflare |
-| About 10,000          | $0 (about 10,000 fetches a day)                         | Free to self-host; you pay Cloudflare |
-| About 100,000         | $0: about 100,000 fetches a day, right at the free line | Free to self-host; you pay Cloudflare |
+| People playing a day | Firebase, per month               | Maywind, per month |
+| -------------------- | --------------------------------- | ------------------ |
+| 100                  | $0                                | $0                 |
+| 2,000                | $0                                | $5                 |
+| 10,000               | $0 (at most 50,000 fetches a day) | About $50          |
 
-At 100,000 daily active installs, a game that fetches 5 times a day per install would pay about $72 a month by our
-arithmetic: 400,000 extra fetches a day at $0.000006, for 30 days. None of these figures include BigQuery or other
-Google Cloud charges.
+At these sizes Firebase costs less. These figures leave out BigQuery and other Google Cloud charges.
 
-Maywind has no licence fee and no plan. Cloudflare bills your account for the Worker, the database and the storage it
-uses. [Pricing](/pricing/) estimates that bill for games with up to 10,000 people playing a day, from measurements.
+Maywind's column is what Cloudflare bills you, estimated on [Pricing](/pricing/): one look at your charts a day for the
+smallest game, five for the others. Maywind itself has no licence fee and no plan. Both sides' prices were read on
+2026-12-18.
 
 ## Data ownership and privacy
 

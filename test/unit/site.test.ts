@@ -799,6 +799,23 @@ test("the pricing page's examples are indie-sized, and each cost follows from th
 		assert.doesNotMatch(text(h), /10,000 and 100,000 daily installs|10k and 100k daily installs/, path);
 });
 
+test("the comparison pages price the pricing page's games, at the pricing page's costs", () => {
+	const row = (md: string, cost: RegExp) =>
+		new Map([...md.matchAll(cost)].map(([, daily, dollars]) => [daily, dollars] as const));
+	const ours = row(
+		readFileSync("content/pricing.md", "utf8"),
+		/^\| \*\*[^|]+\| ([\d,]+) +\| \*\*(?:about )?\$(\d+)\*\*/gm,
+	);
+	for (const them of ["gameanalytics", "firebase", "unity-analytics", "posthog"]) {
+		const theirs = row(
+			readFileSync(`content/compare/${them}.md`, "utf8"),
+			/^\| ([\d,]+)(?: \([^)]*\))? +\|[^|]+\| (?:About )?\$(\d+)[^|]*\|$/gm,
+		);
+		assert.deepEqual([...theirs.keys()], ["100", "2,000", "10,000"], them);
+		for (const [daily, dollars] of theirs) assert.equal(dollars, ours.get(daily), `${them}: ${daily} a day`);
+	}
+});
+
 test("the press kit zip holds the logos in both themes and the screenshots", () => {
 	const dir = mkdtempSync(join(tmpdir(), "maywind-press-"));
 	const file = join(dir, "kit.zip");

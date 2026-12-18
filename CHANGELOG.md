@@ -25,6 +25,8 @@ What changed in Maywind, newest first, a day at a time.
   provider you name
 - The pricing page has new examples, from a game jam entry to a breakout hit, in place of games with 100,000 people playing
   a day. The costs were measured again, and the page now says how long events fit in one database
+- The comparison pages price games with 100, 2,000 and 10,000 people playing a day, and show Maywind's estimated cost beside
+  the other product's. The other products' prices were read again on 18 December
 
 ## 12 December 2026
 

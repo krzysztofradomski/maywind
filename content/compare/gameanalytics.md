@@ -79,14 +79,18 @@ GameAnalytics doesn't price by daily active installs. Its plans are AnalyticsIQ 
 month), PipelineIQ (from $499 a month, through their sales team), MarketIQ ($499 a month) and MCP Access ($149 a month)
 ([pricing][ga-pricing], [MCP][ga-mcp]). No install or event limit is stated for any plan.
 
-| Daily active installs | GameAnalytics, per month                                        | Maywind                               |
-| --------------------- | --------------------------------------------------------------- | ------------------------------------- |
-| About 1,000           | $0 on Free; $49 for Pro features                                | Free to self-host; you pay Cloudflare |
-| About 10,000          | The same: no cap is published                                   | Free to self-host; you pay Cloudflare |
-| About 100,000         | The same; raw export or a warehouse needs PipelineIQ, from $499 | Free to self-host; you pay Cloudflare |
+| People playing a day | GameAnalytics, per month | Maywind, per month |
+| -------------------- | ------------------------ | ------------------ |
+| 100                  | $0 on Free; $49 on Pro   | $0                 |
+| 2,000                | $0 on Free; $49 on Pro   | $5                 |
+| 10,000               | $0 on Free; $49 on Pro   | About $50          |
 
-Maywind has no licence fee and no plan. Cloudflare bills your account for the Worker, the database and the storage it
-uses. [Pricing](/pricing/) estimates that bill for games with up to 10,000 people playing a day, from measurements.
+Pro is $29 a month when you pay for a year. On GameAnalytics, raw export or a warehouse needs PipelineIQ, from $499 a
+month. In Maywind, [export to your own bucket](/docs/data/exports/) is included, and the bucket is billed by its provider.
+
+Maywind's column is what Cloudflare bills you, estimated on [Pricing](/pricing/): one look at your charts a day for the
+smallest game, five for the others. Maywind itself has no licence fee and no plan. Both sides' prices were read on
+2026-12-18.
 
 ## Data ownership and privacy
 
