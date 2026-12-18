@@ -53,7 +53,7 @@ a minute per location, and switching the page on or off shows elsewhere within a
 ## Incident notes
 
 Members with access to every game add, resolve and delete incident notes under Settings. You can have up to 100. The page shows
-every open one, and the resolved ones of the last 90 days.
+the open ones and those resolved in the last 90 days, at most 50.
 
 ## The hosted address
 

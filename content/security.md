@@ -68,7 +68,7 @@ Every commit to the main branch and every pull request runs:
 
 - `pnpm audit` on what ships, formatting, lint and an unused-code check;
 - the unit and end-to-end tests, with minimum test coverage on the code most requests go through;
-- the SDK tests for Rust, Swift and Godot;
+- the SDK tests for Rust, Swift, Godot and C and C++;
 - **actionlint** and **zizmor** on the workflow files themselves. Every action is pinned to a commit. The test
   workflow can read the code and nothing else. The SDK release workflow reads the code too, except its last job, which
   has `contents: write` to attach the built archives to a GitHub release.

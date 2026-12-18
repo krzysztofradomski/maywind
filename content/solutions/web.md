@@ -1,13 +1,13 @@
 ---
 
 title: Web games and itch.io
-description: Add Maywind to a browser game with one dependency-free TypeScript file, about 6 KB compressed. Errors and load times are captured for you.
+description: Add Maywind to a browser game with one dependency-free TypeScript file, about 7 KB compressed. Errors and load times are captured for you.
 section: Solutions
 order: 1
 ---
 
 For games that run in a browser, on your own site or on itch.io, use the TypeScript SDK. It is one file with no
-dependencies, about 6 KB compressed, and it is the reference the other SDKs follow.
+dependencies, about 7 KB compressed, and it is the reference the other SDKs follow.
 
 ## Add it
 

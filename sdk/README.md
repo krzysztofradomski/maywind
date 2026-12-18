@@ -43,15 +43,15 @@ What every SDK does the same way:
   the device from the install id, so an install keeps its variant without the server knowing who it is.
 - **Platform and runtime** are detected: the OS (`ios`, `android`, `windows`, `macos`, `linux`, `tvos`, `visionos`
   or `other`) and whether the game runs in a `browser` or as an installed `app`. Only those words are sent.
-- **Privacy.** Each install gets a random id tied to no device or person. No IP address, user agent or device id is
-  read or sent. Players can opt out from inside the game; it is remembered and drops what was queued.
+- **Privacy.** Each install gets a random id tied to no device or person. No device id is read, and no IP
+  address, user agent or device id is put in an event (the web SDK reads the user agent only to find the OS). Players can opt out from inside the game; it is remembered and drops what was queued.
 
 **Choose the event address once.** Every shipped build sends to it, so it is permanent. Avoid `analytics`,
 `telemetry` or `track` in the hostname: ad blockers drop requests that contain them.
 
 ## TypeScript
 
-One file with no dependencies, about 6 KB compressed. Download [`maywind.js`](https://github.com/krzysztofradomski/maywind/releases/latest/download/maywind.js) (and
+One file with no dependencies, about 7 KB compressed. Download [`maywind.js`](https://github.com/krzysztofradomski/maywind/releases/latest/download/maywind.js) (and
 [`maywind.d.ts`](https://github.com/krzysztofradomski/maywind/releases/latest/download/maywind.d.ts) for its types) from the newest [SDK release](https://github.com/krzysztofradomski/maywind/releases/latest) on GitHub. Your
 admin's Setup page and `/sdk/maywind.js` on your deployment serve the same file, as of the Maywind you run.
 

@@ -25,7 +25,7 @@ The TypeScript SDK detects a page inside Capacitor's native shell, so it reports
 
 ## Swift
 
-Add the package from this repository with Swift Package Manager. It needs iOS 15, macOS 12, tvOS 15 or visionOS 1, and
+Add the package from the [Maywind repository]({{fact:repository}}) with Swift Package Manager. It needs iOS 15, macOS 12, tvOS 15 or visionOS 1, and
 ships a privacy manifest. Swift hears about the app going to the background by itself.
 
 ```swift
@@ -36,12 +36,13 @@ let speed = Maywind.config("level6_wind_speed", default: 1.0)
 
 ## What is detected for you
 
-The OS and `app` or `browser`. The SDKs send only those words, never a user agent, an IP address or a device id.
+The OS and `app` or `browser`. The SDKs put only those words in their events, never a user agent, an IP address or a device id.
 Players can opt out in your game, and `installId()` lets them ask for erasure.
 
 ## Store privacy forms
 
-Maywind's SDKs read or send no device id, IP address or user agent. Your store listing's privacy answers depend on your
+Maywind's SDKs read no device id, and their events hold no device id, IP address or user agent. In a web view, the TypeScript SDK
+reads the user agent on the device to find the OS. Your store listing's privacy answers depend on your
 whole game, so check them against everything else it does. This page is not legal advice.
 
 ## Keep reading

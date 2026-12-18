@@ -119,7 +119,7 @@ says when a winner is ready. It never acts for you. See [Automatic actions](/doc
 
 ## 7. Roll out a winner
 
-On the Experiments page, send the winning variant to a percent of players.
+On the A/B tests page, send the winning variant to a percent of players.
 
 - At **100%**, its values join the base values. `level6_wind_speed` becomes 0.8 for everyone. No rule is left behind.
 - Below 100%, they become a rule named `exp:level6_difficulty` at that percent, with the test's audience. Start at 10%, watch

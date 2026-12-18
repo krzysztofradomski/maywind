@@ -19,7 +19,7 @@ reach us through the places listed on the [contact page](/contact/).
 1. **The website** at maywind.app, and the documentation on it.
 2. **The software**, which you run yourself. It is covered by its licence, not by these terms.
 3. **A hosted service**, if one is offered. Hosted plans: {{fact:hosted_plans}}. There is no hosted service to buy today,
-   so sections 3 and 4 below describe what is intended and don't bind anyone yet.
+   so the section about it below describes what is intended and doesn't bind anyone yet.
 
 ## The website
 

@@ -19,7 +19,8 @@ A config has base values and, on top, **up to 20 rules**. Each rule has:
 
 ## The audience
 
-The audience is conditions on **platform, runtime, version or country**, matching all or any of them. Or it is a saved
+The audience is up to 10 conditions on **platform, runtime, version or country**, matching all or any of them. Each says the value
+is, or is not, one of a list. A version can also be at least, or below, one you name. Or it is a saved
 [segment](/docs/analysis/segments/). No audience means everyone.
 
 ## The rollout

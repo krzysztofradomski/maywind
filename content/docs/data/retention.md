@@ -48,4 +48,5 @@ has to give it. See [Privacy and opt-out](/docs/privacy-and-opt-out/).
 ## Other housekeeping
 
 The `prune` job also deletes audit entries older than 400 days, health counts older than 90, status-page days older than 91,
-and expired or revoked links, invites and tokens.
+used or expired invites, expired API tokens, and share links 30 days after they expire or are revoked. A revoked API token is
+kept, and refused, until it expires, if it has an expiry.

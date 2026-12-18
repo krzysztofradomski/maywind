@@ -33,13 +33,13 @@ account.
 ## What it is made of
 
 One Worker, one D1 database and one KV store. SDKs for web, Capacitor, Electron, Tauri, Rust, Swift, Godot and C and C++
-that follow one contract. An admin app, a REST API, an MCP server and an agent that runs on your own Workers AI. It is
+that follow one contract. An admin app, a REST API, an MCP server and an agent that runs on your own Workers AI or a provider you name. It is
 written in TypeScript, apart from the SDKs for native platforms.
 
 ## Who makes it
 
-{{fact:maintainer}} makes and maintains Maywind. The code is on [GitHub]({{fact:repository}}), where its history is
-public. Maywind is young. Its history starts in December 2026, and the [changelog](/changelog/) is the record of what has
+{{fact:maintainer}} makes and maintains Maywind. The code and its history are on
+[GitHub]({{fact:repository}}). Maywind is young. Its history starts in December 2026, and the [changelog](/changelog/) is the record of what has
 changed since.
 
 Legal entity: {{fact:legal_entity}}.

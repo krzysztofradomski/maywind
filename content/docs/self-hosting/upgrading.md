@@ -32,8 +32,8 @@ The other way round is safe. The event address, `/v1/e`, and the config address,
 breaking change would come as `/v2/…`. Games you shipped last year keep sending to the Worker you deploy today, and a test
 checks that a deployment from before accounts existed keeps working after the newer migrations.
 
-The TypeScript SDK on the Setup page is the one your deployment serves. The Health card notes when a game sends an older
-TypeScript SDK than that.
+The TypeScript SDK on the Setup page is the one your deployment serves. The Health card notes when a game sends an
+older SDK, of any kind, than your deployment knows.
 
 ## On celld
 

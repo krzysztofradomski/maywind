@@ -24,10 +24,10 @@ formats (JSON, NDJSON, MCP and signed webhooks) rather than through a marketplac
 
 ## AI tools
 
-| Tool                                                           | How                                           |
-| -------------------------------------------------------------- | --------------------------------------------- |
-| Claude, Cursor and any other MCP client that can send a header | The MCP server at `/mcp`, behind an API token |
-| The built-in agent                                             | The chat in the admin, on your own Workers AI |
+| Tool                                                           | How                                                                            |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Claude, Cursor and any other MCP client that can send a header | The MCP server at `/mcp`, behind an API token                                  |
+| The built-in agent                                             | The chat in the admin, on your own Workers AI or an OpenAI-compatible provider |
 
 ChatGPT can't connect directly today: it offers OAuth or no authentication, and the MCP server takes a bearer token. The
 [MCP setup](/docs/ai/mcp/#chatgpt) says more.

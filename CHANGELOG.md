@@ -19,6 +19,10 @@ What changed in Maywind, newest first, a day at a time.
   names themself after the admin token or another member can't pass for them
 - An alert whose rule changes between a 5-minute and a daily check goes to the back of its new queue, so changing it
   can't put it ahead of other games' alerts
+- The website and docs were checked against the code and corrected: the web SDK is about 7 KB compressed (the pages said 4
+  and 6), it reads the browser's user agent on the device to find the OS (and never sends it in an event), segment
+  audiences hold installs that played in the last 30 days, revoked API tokens are kept, and the agent runs on celld with a
+  provider you name
 
 ## 12 December 2026
 

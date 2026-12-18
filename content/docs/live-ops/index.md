@@ -25,7 +25,7 @@ maywind.onConfig(() => applySettings()); // called when fresh values arrive
 - [x] [Remote config](/docs/live-ops/config/): base values, versions and history
 - [x] [Rules and rollouts](/docs/live-ops/rules/): audiences, percents and order
 - [x] [Experiments](/docs/live-ops/experiments/): plan, read, roll out
-- [x] [Automatic actions](/docs/live-ops/automatic-actions/): what the daily review does by itself
+- [x] [Automatic actions](/docs/live-ops/automatic-actions/): what the daily review tells you, and what it leaves to you
 
 ## Who can do what
 

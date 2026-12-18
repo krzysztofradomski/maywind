@@ -171,8 +171,9 @@ It proposes changes as a diff. A person with the right role presses Apply. It ne
 
 ### What does it run on?
 
-Your own Cloudflare Workers AI. The default model is `@cf/google/gemma-4-26b-a4b-it`. It isn't available on the public
-demo, on share links or on celld.
+Your own Cloudflare Workers AI, with `@cf/google/gemma-4-26b-a4b-it` as the default model, or an OpenAI-compatible
+provider you name. On celld, which has no Workers AI, it needs such a provider. It isn't available on the public demo or
+on share links.
 
 ### How much does it cost?
 
@@ -198,7 +199,7 @@ No. There is no Unity or Unreal plugin, and Maywind hasn't been tested with eith
 
 ### How big is the SDK?
 
-The TypeScript SDK is one file with no dependencies, about 6 KB compressed.
+The TypeScript SDK is one file with no dependencies, about 7 KB compressed.
 
 ### Does it work offline?
 

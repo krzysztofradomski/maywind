@@ -1,7 +1,7 @@
 ---
 
 title: Live ops
-description: Change your game without shipping a build. Remote config with rules and rollouts, A/B tests with a verdict, and automatic actions.
+description: Change your game without shipping a build. Remote config with rules and rollouts, A/B tests with a verdict, and a daily review that tells you when one is done.
 section: Product
 order: 2
 ---
@@ -22,7 +22,7 @@ plain verdict, and roll out the winner.
   change worth finding, and the sample size and days left that this needs.
 - **A verdict in a sentence.** Still collecting, a winner, a loser, no difference, a guardrail hurt or a broken split,
   and what to do next. A sample ratio check flags a broken split before any result is trusted.
-- **Roll out the winner.** Send a variant to a percent of installs from the Experiments page. The config version and the
+- **Roll out the winner.** Send a variant to a percent of installs from the A/B tests page. The config version and the
   test's stop are written together.
 - **A daily review.** Set a test to tell you when it can be stopped, or when it has a winner to roll out. The review never
   stops or rolls out a test itself. A hurt guardrail or a broken split is noted in the audit log for a person to look at.

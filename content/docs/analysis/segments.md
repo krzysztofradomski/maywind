@@ -37,8 +37,9 @@ An event is picked by type, and optionally by name (end it with `*` for a prefix
 
 ## Daily membership
 
-A daily job works out which installs are in each segment, so a [config rule](/docs/live-ops/rules/) or an experiment can use a
-segment as its audience. Membership is for installs active that day, and a deleted segment has no members.
+A [config rule](/docs/live-ops/rules/) or an experiment can use a segment as its audience. For each segment that a live rule or
+a running experiment uses, a daily job works out which installs are in it. Only installs that played in the last 30 days can be
+members, and a deleted segment has none. A segment you edit or start using takes effect at the job's next run.
 
 ## Cohorts
 

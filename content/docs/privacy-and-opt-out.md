@@ -21,7 +21,9 @@ can offer players.
 
 ## What is not stored
 
-- No IP addresses and no user agents. The Worker never sees the user agent, because the SDK sends only the platform word.
+- No IP addresses and no user agents. Every web request carries both. Maywind uses the address only to count
+  requests against its rate limits, never reads the user agent, and stores neither. The web SDK reads the browser's user agent on
+  the device to find the OS, and puts only the platform word in what it sends.
 - No advertising id, vendor id or hardware id. The SDKs do not read them.
 - No cookies. The SDK uses local storage for its queue, install id and cached config.
 - No invocation logs or traces. They are off, because they record request metadata.

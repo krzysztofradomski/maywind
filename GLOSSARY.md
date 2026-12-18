@@ -200,7 +200,7 @@ Installs split across variants differently from the weights asked for, by more t
 _Avoid_: SRM, bad split
 
 **Agent**:
-The chat in the admin that answers questions about one game from its numbers, on the deployment's own Workers AI. It reads with the same tools as MCP, never changes anything itself, and proposes changes instead.
+The chat in the admin that answers questions about one game from its numbers, on the deployment's own Workers AI or an OpenAI-compatible provider it names. It reads with the same tools as MCP, never changes anything itself, and proposes changes instead.
 _Avoid_: assistant, bot, copilot
 
 **Proposal**:

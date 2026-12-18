@@ -12,7 +12,7 @@ A game cannot count on a network. The SDKs save events first and send them when 
 
 - Events go into a queue saved on the device: `localStorage` in a browser, files in the app's data folder in a native game.
 - The queue keeps up to {{fact:max_queue}} events and {{fact:max_queue_bytes}} bytes. When it is full, the oldest events go first.
-- Events are sent every 10 seconds, and when the page is hidden or closed. A native game also flushes when it pauses or quits.
+- Events are sent every 10 seconds, and when the page is hidden or closed. A native game also sends when it pauses and, except in Godot, when it quits.
 - A batch holds one session and one version, up to {{fact:max_events}} events and about {{fact:max_batch_bytes}} bytes of JSON.
 
 ## When sending fails
@@ -49,4 +49,4 @@ Two browser tabs of one game share one saved queue, and each overwrites the othe
 but had not yet sent can be lost. Native SDKs write their queue on each flush tick, on pause and on shutdown, and right
 after `error()`, so a crash loses at most one flush interval of ordinary events. Errors are kept.
 
-Godot only saves the queue when the game quits, and sends it at the next launch.
+When a Godot game quits, the SDK saves the queue without sending it, and sends it at the next launch.

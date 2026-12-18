@@ -8,6 +8,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { gzipSync } from "node:zlib";
 import { type HTMLElement as PageElement, Window } from "happy-dom";
 import {
 	buildSite,
@@ -339,6 +340,25 @@ test("a comparison page needs the date it was checked and its sources", () => {
 	const out = render({ ...page, checked: "2026-12-03", sources: ["https://example.com/pricing"] }, layout, nav, facts);
 	assert.match(out, /Checked on 2026-12-03/);
 	assert.match(out, /href="https:\/\/example\.com\/pricing"/);
+});
+
+test("every page that gives the web SDK's size gives the size of the file the build makes", () => {
+	const kb = Math.round(gzipSync(readFileSync("public/sdk/maywind.js")).length / 1000);
+	const claims = [...pages, ["README.md", readFileSync("README.md", "utf8")] as const].flatMap(([path, text]) =>
+		[...text.matchAll(/(\d+)(?:&nbsp;|\s)KB\s(?:compressed|script)/g)].map((m) => `${path}: ${m[1]}`),
+	);
+	assert.ok(claims.length >= 6, "the landing page, the FAQ, the docs and the README give it");
+	assert.deepEqual(
+		claims.filter((c) => !c.endsWith(`: ${kb}`)),
+		[],
+	);
+});
+
+test("the settings page lists every secret the agent and the export read", () => {
+	const page = pages.get("/docs/self-hosting/settings/") ?? "";
+	const secrets = page.slice(page.indexOf('id="secrets"'), page.indexOf('id="variables"'));
+	for (const name of ["ADMIN_TOKEN", "AI_API_KEY", "EXPORT_S3_KEY_ID", "EXPORT_S3_SECRET"])
+		assert.ok(secrets.includes(name), name);
 });
 
 test("no page calls Maywind open source", () => {

@@ -1,7 +1,7 @@
 ---
 
 title: Automatic actions
-description: What the daily experiment review does on its own, what it never does, and how to be told when a test needs a person.
+description: What the daily experiment review tells you, what it never does, and how to be told when a test needs a person.
 section: Live ops
 order: 4
 ---
@@ -13,11 +13,11 @@ job, and it runs once a day from 04:00 UTC, visiting one game per run.
 
 What it tells you depends on what the experiment's plan says in `auto`:
 
-| `auto`    | When the answer is clear                                                                                                                  |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `off`     | Nothing. The verdict is shown and you decide. This is the default.                                                                        |
-| `stop`    | Tells you the test has an answer (a winner, a loser or no difference): stop it from the Experiments page.                                 |
-| `rollout` | Tells you a winner is ready: roll it out from the Experiments page. A loser or no difference is put to you for stopping, as under `stop`. |
+| `auto`    | When the answer is clear                                                                                                                |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `off`     | Nothing. The verdict is shown and you decide. This is the default.                                                                      |
+| `stop`    | Tells you the test has an answer (a winner, a loser or no difference): stop it from the A/B tests page.                                 |
+| `rollout` | Tells you a winner is ready: roll it out from the A/B tests page. A loser or no difference is put to you for stopping, as under `stop`. |
 
 ## What it never does
 

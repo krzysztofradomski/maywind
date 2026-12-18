@@ -1,7 +1,7 @@
 ---
 
 title: Raw events API
-description: Read a game's events and installs a page at a time, in arrival order, with a cursor that never skips or repeats an event in a range.
+description: Read a game's events and installs a page at a time, in arrival order, with a cursor that says where the next page starts.
 section: Data
 order: 1
 ---

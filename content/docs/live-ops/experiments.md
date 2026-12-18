@@ -30,7 +30,7 @@ A plan has three parts.
 - **The primary metric**: the goal event, day-1 retention, day-7 retention, payers, revenue per install, or stages per install.
   Until a test has a plan of its own, it is judged on its goal, or on day-1 retention if it has none.
 - **The minimum detectable effect** (MDE): the smallest relative change worth finding. 0.1 is 10%.
-- **What to do on its own**: `off`, `stop` or `rollout`. See [Automatic actions](/docs/live-ops/automatic-actions/).
+- **What the daily review tells you** (`auto`): `off`, `stop` or `rollout`. It never acts on a test itself. See [Automatic actions](/docs/live-ops/automatic-actions/).
 
 From these the page shows the **sample size** each variant needs, and the **days left** at the game's current rate of new
 installs.
@@ -78,7 +78,7 @@ and 208 `easier` installs are far from enough.
 
 ## Roll out a winner
 
-From the Experiments page, send a variant to a percent of players.
+From the A/B tests page, send a variant to a percent of players.
 
 - At **100%**, its values join the base values.
 - Below that, they become a [rule](/docs/live-ops/rules/) named `exp:<id>` with the test's audience.

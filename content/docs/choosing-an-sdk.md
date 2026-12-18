@@ -26,8 +26,8 @@ Tauri builds.
 ## What every SDK does
 
 - Finds the platform (the OS) and the runtime (`browser` or `app`) by itself, and sends only that one word.
-- Makes a random install id and keeps it. Nothing about the device is read: no advertising id, no vendor id, no hardware
-  id, no user agent.
+- Makes a random install id and keeps it. It reads no advertising id, vendor id or hardware
+  id. The web SDK looks at the browser's user agent to find the OS, and doesn't put it in its events.
 - Starts a session on launch and a new one after the game has been in the background for more than 5 minutes.
 - Queues events on disk, sends them in batches and retries when offline. See [Offline and queues](/docs/offline-and-queues/).
 - Downloads remote config and keeps the last values for offline use, and picks the A/B variant for the install.

@@ -23,11 +23,12 @@ page of the admin.
 
 ## Secrets
 
-| Secret             | What it is                                                                                      |
-| ------------------ | ----------------------------------------------------------------------------------------------- |
-| `ADMIN_TOKEN`      | Required. The break-glass owner. Sessions are signed with it, so changing it signs everyone out |
-| `EXPORT_S3_KEY_ID` | The access key id for an S3-compatible export bucket                                            |
-| `EXPORT_S3_SECRET` | Its secret                                                                                      |
+| Secret             | What it is                                                                                            |
+| ------------------ | ----------------------------------------------------------------------------------------------------- |
+| `ADMIN_TOKEN`      | Required. The break-glass owner. Sessions are signed with it, so changing it signs everyone out       |
+| `AI_API_KEY`       | The key of the provider in `AI_BASE_URL`. Not needed for Workers AI, or for a model that takes no key |
+| `EXPORT_S3_KEY_ID` | The access key id for an S3-compatible export bucket                                                  |
+| `EXPORT_S3_SECRET` | Its secret                                                                                            |
 
 Set one with `pnpm exec wrangler secret put NAME`. API tokens keep working without `ADMIN_TOKEN`. Sessions need it.
 

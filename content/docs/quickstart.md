@@ -37,7 +37,7 @@ You can also load the demo game first, "Paper Kites", to see every screen with d
 ## 4. Put the SDK in your game
 
 Download [`maywind.js`]({{fact:repository}}/releases/latest/download/maywind.js) from the newest [SDK release]({{fact:repository}}/releases/latest) (it has no dependencies and
-is about 6 KB compressed; the game's **Setup** page has it too). Then paste the snippet the **Setup** page shows:
+is about 7 KB compressed; the game's **Setup** page has it too). Then paste the snippet the **Setup** page shows:
 
 ```ts
 import * as maywind from "./maywind.js";
