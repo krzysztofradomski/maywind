@@ -21,3 +21,6 @@ allowBuilds:
 # Versions forced past a known advisory until the packages that pin them move on.
 overrides:
   ws: ^8.23.0 # GHSA-37g9-w4hg-h9qr (memory DoS); miniflare pins 8.21.0
+  # Both only in the coverage tool (c8 > test-exclude), which still asks for the versions with the advisories.
+  test-exclude>glob: ^14.0.6
+  minimatch: ^11.0.8

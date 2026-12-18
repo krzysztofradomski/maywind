@@ -193,4 +193,6 @@ sdk/cpp/build/maywind_smoke           # what test/e2e/native.test.ts runs agains
 `src/lib.rs` is the C ABI (the `maywind-c` crate, a static library over `../rust`). `tests/api.cpp` calls every
 function the contract's API table gives C++; the behaviour itself is tested in the Rust crate.
 `.github/workflows/sdk-release.yml` builds the prebuilt libraries when a `sdk-v*` tag is pushed, or
-adds them to a release that exists: `gh workflow run sdk-release.yml -f tag=sdk-v1.0.0`.
+adds them to a release that exists: `gh workflow run sdk-release.yml -f tag=sdk-v1.0.0`. It signs what it builds; check a
+download with `gh attestation verify <file> --repo krzysztofradomski/maywind`. The files first
+published with `sdk-v1.0.0` are not signed.
