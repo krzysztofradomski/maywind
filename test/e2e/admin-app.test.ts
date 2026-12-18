@@ -1169,7 +1169,10 @@ test("a member who names themself Admin token can't pass for the admin token on 
 	assert.equal(publish.status, 200);
 	await open("#/audit");
 	const row = await until(
-		() => $$(".audit-list article").find((el) => text(el).includes(pretender.email)),
+		() =>
+			$$(".audit-list article").find(
+				(el) => text(el).includes("config.publish") && text(el).includes(`<${pretender.email}>`),
+			),
 		"the member's row, with their email",
 	);
 	assert.ok(text(row).includes(`Admin token <${pretender.email}>`), text(row));
