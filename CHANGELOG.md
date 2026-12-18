@@ -6,7 +6,7 @@ What changed in Maywind, newest first, a day at a time.
 
 - On maywind.app the header sits at the top of every page, as on the landing page; it was 48 pixels lower on pages outside
   the docs
-- The trust page lists two automated scores with their dates: A+ from Mozilla's HTTP Observatory for maywind.app, and 5.9 out
+- The trust page lists two automated scores with their dates: A+ from Mozilla's HTTP Observatory for maywind.app, and 6.3 out
   of 10 from OpenSSF Scorecard for the repository
 - SDK releases made from now on are signed: `gh attestation verify <file> --repo krzysztofradomski/maywind` shows that a
   download was built by this repository's release workflow

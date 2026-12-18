@@ -30,7 +30,7 @@ your own deployment or your game. Each link shows the latest result, which may d
 | Tool                                                                                                 | What it looks at                                  | Result        | Date       |
 | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ------------- | ---------- |
 | [Mozilla HTTP Observatory](https://developer.mozilla.org/en-US/observatory/analyze?host=maywind.app) | The security headers of this website, maywind.app | A+ (120)      | 2026-12-18 |
-| [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/krzysztofradomski/maywind)          | How the GitHub repository is kept                 | 5.9 out of 10 | 2026-12-18 |
+| [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/krzysztofradomski/maywind)          | How the GitHub repository is kept                 | 6.3 out of 10 | 2026-12-18 |
 
 Scorecard gives nothing yet for code review, because one person maintains Maywind, for the repository's age, because it is
 under 90 days old, or for signed releases and fuzzing, which Maywind doesn't have.
