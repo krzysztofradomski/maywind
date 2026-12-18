@@ -52,9 +52,17 @@ export async function checkPassword(
 // cookie. Every other host is HTTPS to the browser, even when celld's TLS proxy hands the Worker http.
 export const isLocal = (url: URL) => /^(localhost|127(\.\d{1,3}){3}|\[::1\])$|\.localhost$/.test(url.hostname);
 // __Host- makes the browser refuse the cookie from a sibling subdomain or over http: nobody can plant a session.
-const cookieName = (url: URL) => (isLocal(url) ? "mw_session" : "__Host-mw_session");
-export const sessionCookie = (url: URL, value: string, maxAge: number) =>
-	`${cookieName(url)}=${value}; Path=/; HttpOnly;${isLocal(url) ? "" : " Secure;"} SameSite=Strict; Max-Age=${maxAge}`;
+const hostName = (url: URL, name: string) => (isLocal(url) ? name : `__Host-${name}`);
+const setCookie = (url: URL, name: string, value: string, maxAge: number) =>
+	`${hostName(url, name)}=${value}; Path=/; HttpOnly;${isLocal(url) ? "" : " Secure;"} SameSite=Strict; Max-Age=${maxAge}`;
+function readCookie(req: Request, name: string): string | undefined {
+	const start = `${hostName(new URL(req.url), name)}=`;
+	return (req.headers.get("cookie") ?? "")
+		.split(/;\s*/)
+		.find((c) => c.startsWith(start))
+		?.slice(start.length);
+}
+export const sessionCookie = (url: URL, value: string, maxAge: number) => setCookie(url, "mw_session", value, maxAge);
 const SESSION_SECONDS = 30 * 86400;
 // Valid fixed storage makes unknown emails pay the same PBKDF2 cost as a wrong password.
 export const DUMMY_SALT = "000102030405060708090a0b0c0d0e0f";
@@ -90,6 +98,23 @@ export async function userSession(
 ): Promise<string> {
 	const value = `u.${userId}.${gen}.${issued}`;
 	return `${value}.${await signature(env.ADMIN_TOKEN, `maywind-user-session-v1:${value}`)}`;
+}
+
+// A browser a member has signed in from keeps a second cookie: a random id, signed for that member's email. It signs
+// nobody in. It only gives the browser its own count of sign-in tries (login in api.ts), so strangers who use up the
+// tries at an email can't hold up its owner there.
+const knownSignature = (env: Env, id: string, email: string) =>
+	signature(env.ADMIN_TOKEN, `maywind-known-browser-v1:${id}:${email.trim().toLowerCase()}`);
+
+export async function knownBrowserCookie(env: Env, url: URL, email: string): Promise<string> {
+	const id = hex(crypto.getRandomValues(new Uint8Array(16)));
+	return setCookie(url, "mw_known", `${id}.${await knownSignature(env, id, email)}`, 365 * 86400);
+}
+
+/** The id of this browser when the member with that email has signed in from it before, else null. */
+export async function knownBrowser(req: Request, env: Env, email: string): Promise<string | null> {
+	const [id, signed] = (readCookie(req, "mw_known") ?? "").split(".");
+	return id && signed && (await same(signed, await knownSignature(env, id, email))) ? id : null;
 }
 
 function fresh(issued: string): boolean {
@@ -224,11 +249,7 @@ export async function authenticate(req: Request, env: Env): Promise<Principal | 
 			return null;
 		}
 	}
-	const name = `${cookieName(new URL(req.url))}=`;
-	const cookie = (req.headers.get("cookie") ?? "")
-		.split(/;\s*/)
-		.find((c) => c.startsWith(name))
-		?.slice(name.length);
+	const cookie = readCookie(req, "mw_session");
 	if (!cookie) return null;
 	if (cookie.startsWith("u.")) {
 		const parts = cookie.split(".");
@@ -366,15 +387,12 @@ async function shareAsks(db: D1Database, project: string, layout: Record<string,
 	});
 }
 
-// Login and invitation acceptance must issue identical session cookies.
-export function sessionResponse(url: URL, cookie: string): Response {
-	return Response.json(
-		{ ok: true },
-		{
-			headers: {
-				"cache-control": "no-store",
-				"set-cookie": sessionCookie(url, cookie, SESSION_SECONDS),
-			},
-		},
-	);
+// Login, invitation acceptance and a password change must issue identical session cookies.
+export function sessionResponse(url: URL, cookie: string, known?: string): Response {
+	const headers = new Headers({
+		"cache-control": "no-store",
+		"set-cookie": sessionCookie(url, cookie, SESSION_SECONDS),
+	});
+	if (known) headers.append("set-cookie", known);
+	return Response.json({ ok: true }, { headers });
 }

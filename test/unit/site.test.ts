@@ -1089,3 +1089,20 @@ test("the ASVS page lists all 70 Level 1 requirements, and its totals match the 
 		assert.equal(results.filter((r) => r.result === result).length, total, result);
 	}
 });
+
+test("pages, scripts, styles and text files name UTF-8 in their header, on the site and the admin", () => {
+	const types: Record<string, string> = {
+		"/": "text/html",
+		"/*/": "text/html",
+		"/*.js": "text/javascript",
+		"/*.css": "text/css",
+		"/*.txt": "text/plain",
+		"/*.md": "text/markdown",
+		"/*.xml": "application/xml",
+	};
+	for (const file of ["site/_headers", "public/_headers"]) {
+		const rules = readFileSync(file, "utf8");
+		for (const [path, type] of Object.entries(types))
+			assert.ok(rules.includes(`\n${path}\n  Content-Type: ${type}; charset=utf-8\n`), `${file} ${path}`);
+	}
+});

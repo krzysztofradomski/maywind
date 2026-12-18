@@ -2,9 +2,22 @@
 import { ACCESS_ONLY, accessOn } from "./access.ts";
 import { body, json } from "./api.ts";
 import { audit } from "./audit.ts";
-import { can, digest, hashPassword, parseGames, type Role, sessionResponse, userSession } from "./auth.ts";
+import {
+	can,
+	checkPassword,
+	DUMMY_HASH,
+	DUMMY_SALT,
+	digest,
+	hashPassword,
+	parseGames,
+	type Role,
+	sessionResponse,
+	userSession,
+} from "./auth.ts";
+import { isCommonPassword } from "./common-passwords.ts";
 import { listProjects, randomHex } from "./db.ts";
 import { HttpError, SIGN_IN_OFF } from "./http.ts";
+import { allowed, SIGN_IN } from "./limit.ts";
 import { sendMail } from "./notify.ts";
 import { contains } from "./roles.ts";
 import type { PublicCtx, RouteCtx } from "./routes.ts";
@@ -16,6 +29,12 @@ function text(value: unknown, field: string): string {
 	if (typeof value !== "string" || !value.trim() || value.length > 200)
 		throw new HttpError(400, `Send ${field} as text, up to 200 characters.`);
 	return value.trim();
+}
+async function newPassword(value: unknown): Promise<string> {
+	if (typeof value !== "string" || value.length < 12) throw new HttpError(400, "Use at least 12 characters.");
+	if (await isCommonPassword(value))
+		throw new HttpError(400, "That password is too common, so it would be guessed early. Choose another.");
+	return value;
 }
 function role(value: unknown): Role {
 	if (value !== "owner" && value !== "admin" && value !== "editor" && value !== "viewer")
@@ -174,7 +193,7 @@ export async function acceptInvite(c: PublicCtx) {
 	// Without ADMIN_TOKEN the link would be used up and the member left signed out.
 	if (!c.env.ADMIN_TOKEN) throw new HttpError(503, SIGN_IN_OFF);
 	const b = await body(c.req);
-	if (typeof b.password !== "string" || b.password.length < 12) throw new HttpError(400, "Use at least 12 characters.");
+	const password = await newPassword(b.password);
 	const name = b.name === undefined ? null : text(b.name, "name");
 	const tokenHash = await digest(c.params.token);
 	const found = await c.env.DB.prepare(
@@ -207,7 +226,7 @@ export async function acceptInvite(c: PublicCtx) {
 			throw expired();
 		}
 	}
-	const { hash, salt, iter } = await hashPassword(b.password);
+	const { hash, salt, iter } = await hashPassword(password);
 	const now = Date.now();
 	// D1 batches are transactions: claim the link and change the password together, including on concurrent use.
 	const [changed] = await c.env.DB.batch([
@@ -250,6 +269,44 @@ export async function acceptInvite(c: PublicCtx) {
 	);
 	// A later access change must invalidate this session, even if it races with signing the cookie.
 	return sessionResponse(c.url, await userSession(c.env, found.user_id, found.gen + 1));
+}
+/** A signed-in member sets a new password by giving their current one. Every other session of theirs ends, and so do
+ *  their unused invite and reset links; this browser gets a new session. */
+export async function changePassword(c: RouteCtx) {
+	if (accessOn(c.env)) throw new HttpError(403, ACCESS_ONLY);
+	if (c.p.kind !== "user") throw new HttpError(403, "Members change their own password while signed in.");
+	const b = await body(c.req);
+	if (typeof b.current_password !== "string") throw new HttpError(400, "Send your current password.");
+	const password = await newPassword(b.password);
+	// A session left open must not become a way to guess the password.
+	if (!(await allowed(c.env.LOGIN_LIMITER, `password:${c.p.id}`, SIGN_IN)))
+		throw new HttpError(429, "Too many tries. Wait a minute and try again.");
+	const current = await c.env.DB.prepare("SELECT id, gen, pw_hash, pw_salt, pw_iter FROM users WHERE id = ?")
+		.bind(c.p.id)
+		.first<{ id: string; gen: number; pw_hash: string | null; pw_salt: string | null; pw_iter: number | null }>();
+	if (
+		!current ||
+		!(await checkPassword(
+			b.current_password,
+			current.pw_hash ?? DUMMY_HASH,
+			current.pw_salt ?? DUMMY_SALT,
+			current.pw_iter,
+		))
+	)
+		throw new HttpError(403, "That isn't your current password.");
+	const { hash, salt, iter } = await hashPassword(password);
+	const [changed] = await c.env.DB.batch([
+		c.env.DB.prepare(
+			"UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iter = ?, gen = gen + 1 WHERE id = ? AND gen = ? AND disabled_at IS NULL",
+		).bind(hash, salt, iter, current.id, current.gen),
+		// Only once this password was the one stored, in the same transaction.
+		c.env.DB.prepare(
+			`UPDATE invites SET used_at = ? WHERE user_id = ? AND used_at IS NULL
+			AND EXISTS (SELECT 1 FROM users WHERE id = ? AND gen = ? AND pw_hash = ?)`,
+		).bind(Date.now(), current.id, current.id, current.gen + 1, hash),
+	]);
+	if (!changed.meta.changes) throw new HttpError(409, "Your account changed meanwhile. Reload and try again.");
+	return sessionResponse(c.url, await userSession(c.env, current.id, current.gen + 1));
 }
 // Resolve a member session or API token to the member whose access it uses.
 async function creator(c: RouteCtx): Promise<string | null> {

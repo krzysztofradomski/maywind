@@ -33,7 +33,7 @@ import { arranged, PRESETS } from "./presets.ts";
 import { ReportsPage } from "./reports.tsx";
 import { SegmentsPage } from "./segments.tsx";
 import { SettingsPage } from "./settings.tsx";
-import { AuditPage, InvitePage, TeamPage, TokensPage } from "./team.tsx";
+import { AuditPage, InvitePage, PasswordPage, TeamPage, TokensPage } from "./team.tsx";
 import { Icon } from "./widgets.tsx";
 
 const Mark = () => (
@@ -154,6 +154,8 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 	const team = !viewer && !!p && can(p, "manage_team");
 	// Settings belong to the whole deployment: members with access to every game (the Worker checks the same).
 	const deployment = !viewer && !!p && canManageDeployment(p);
+	// The admin token has no password to change here, and behind Cloudflare Access nobody has.
+	const ownPassword = !viewer && account?.kind === "user" && !account.access;
 	const tokens = !viewer && !!p && p.kind !== "share";
 	const tune = !viewer && !!p && can(p, "tune", gameId);
 	const analyse = !viewer && !!p && can(p, "analyse", gameId);
@@ -321,6 +323,7 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 			...(askable ? [{ label: "Ask the agent", hint: "Action", run: toggleAgent }] : []),
 			...(tokens ? [{ label: "Tokens", hint: "Page", run: () => go("#/tokens") }] : []),
 			{ label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", hint: "Action", run: toggleTheme },
+			...(ownPassword ? [{ label: "Password", hint: "Page", run: () => go("#/password") }] : []),
 			...(viewer ? [] : [{ label: "Sign out", hint: "Action", run: signOut }]),
 		],
 		[gameId, app.games, dash.data, theme, viewer, team, deployment, tokens, tune, analyse, askable],
@@ -349,11 +352,13 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 			<TokensPage />
 		) : globalPage === "audit" && team ? (
 			<AuditPage />
+		) : globalPage === "password" && ownPassword ? (
+			<PasswordPage />
 		) : globalPage === "settings" && deployment ? (
 			<SettingsPage />
 		) : globalPage === "reports" && deployment ? (
 			<ReportsPage portfolio />
-		) : !gameId && ["team", "tokens", "audit", "settings", "reports"].includes(globalPage) ? (
+		) : !gameId && ["team", "tokens", "audit", "password", "settings", "reports"].includes(globalPage) ? (
 			<div class="panel">
 				<h2>Page not found</h2>
 			</div>
@@ -572,6 +577,12 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 								<b>{account?.name}</b>
 								<span>{account?.role}</span>
 							</div>
+							{ownPassword && (
+								<a class="nav" href="#/password" aria-current={globalPage === "password" ? "page" : undefined}>
+									<Icon name="gear" />
+									Password
+								</a>
+							)}
 							<button type="button" class="nav" onClick={signOut}>
 								<Icon name="out" />
 								Sign out

@@ -2752,3 +2752,22 @@ test("GET /settings/ai shows the limits and today's usage, the deployment's and 
 	const empty = await api<AiView>("/settings/ai");
 	assert.deepEqual(empty.body.mine, { messages: 0, input: 0, output: 0 });
 });
+
+test("signing in, signing out and accepting an invite refuse another origin too", async () => {
+	for (const path of ["/login", "/logout", "/invites/0123"])
+		for (const headers of [
+			{ origin: "https://evil.example" },
+			{ origin: "null" },
+			{ "sec-fetch-site": "same-site" },
+			{ "sec-fetch-site": "cross-site" },
+		] as Record<string, string>[]) {
+			const reply = await api(path, { method: "POST", token: null, body: { token: "s3cret" }, headers });
+			assert.equal(reply.status, 403, `${path} ${JSON.stringify(headers)}`);
+			assert.equal(reply.headers.get("set-cookie"), null);
+		}
+	const own = { origin: "http://x", "sec-fetch-site": "same-origin" };
+	assert.equal(
+		(await api("/login", { method: "POST", token: null, body: { token: "s3cret" }, headers: own })).status,
+		200,
+	);
+});

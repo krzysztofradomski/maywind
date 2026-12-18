@@ -5,6 +5,8 @@ import { ACCESS_LOGOUT, ACCESS_ONLY, accessEmail, accessOn } from "./access.ts";
 import {
 	authenticate,
 	digest,
+	knownBrowser,
+	knownBrowserCookie,
 	same,
 	seesGame,
 	sessionCookie,
@@ -300,21 +302,25 @@ export async function login(c: PublicCtx): Promise<Response> {
 		throw new HttpError(429, "Too many sign-in tries. Wait a minute and try again.");
 	const { token, email, password } = await body(req);
 	let cookie: string;
+	let known: string | undefined;
 	if (typeof email === "string" && typeof password === "string") {
 		if (!env.ADMIN_TOKEN) throw new HttpError(503, SIGN_IN_OFF);
 		// Counted for unknown emails too, so the limit says nothing about who is a member.
-		const account = `account:${await digest(email.trim().toLowerCase())}`;
+		// A browser this member signed in from before has a count of its own, which strangers can't use up.
+		const browser = await knownBrowser(req, env, email);
+		const account = browser ? `browser:${browser}` : `account:${await digest(email.trim().toLowerCase())}`;
 		if (!(await allowed(env.LOGIN_ACCOUNT_LIMITER, account, SIGN_IN_ACCOUNT)))
 			throw new HttpError(429, "Too many sign-in tries for this email. Wait a minute and try again.");
 		const signed = await signIn(env, email, password);
 		if (!signed) throw new HttpError(401, "That email or password doesn't match.");
 		cookie = signed.cookie;
+		known = await knownBrowserCookie(env, url, email);
 	} else {
 		if (typeof token !== "string" || !env.ADMIN_TOKEN || !(await same(token, env.ADMIN_TOKEN)))
 			throw new HttpError(401, "That token doesn't match this deployment's ADMIN_TOKEN.");
 		cookie = await sessionValue(env.ADMIN_TOKEN);
 	}
-	return sessionResponse(url, cookie);
+	return sessionResponse(url, cookie, known);
 }
 
 /** Ends the session on the server too, so a copied cookie stops working: a member's sign-out bumps users.gen, which

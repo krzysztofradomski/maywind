@@ -1026,6 +1026,29 @@ test("signing in with email and password opens the account", async () => {
 	await until(() => /Email member/.test(text($(".account"))), "the signed-in account");
 });
 
+test("a member changes their password; the admin token, which has none, is not offered it", async () => {
+	await open("#/");
+	assert.equal($('a[href="#/password"]'), null);
+	const { link } = await server<{ link: string }>("/api/users", {
+		method: "POST",
+		body: { email: "changes@example.com", name: "Changes", role: "viewer", games: ["demo"] },
+	});
+	await open(new URL(link).hash, { signedIn: false, shows: ".login" });
+	await type("Password", password);
+	await click("Set password");
+	await until(() => $('a[href="#/password"]'), "the Password link");
+	location.hash = "#/password";
+	await until(() => control("Change password"), "the form");
+	await type("Current password", "not my password");
+	await type("New password, 12 characters or more", "a different password");
+	await click("Change password");
+	await until(() => /isn't your current password/.test(text($("[role=alert]"))), "why it was refused");
+	await type("Current password", password);
+	await click("Change password");
+	await until(() => /Password changed/.test(text()), "that it changed");
+	assert.ok($(".shell"), "still signed in");
+});
+
 test("the audit page lists a config publish", async () => {
 	// Invited but never signed in, so nothing in the log is theirs.
 	const quiet = await server<{ id: string }>("/api/users", {

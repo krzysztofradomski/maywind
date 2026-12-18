@@ -44,6 +44,7 @@ test("audit helper redacts secrets, bounds detail, records actors and scopes pag
 	try {
 		await audit(db, admin, "config.publish", "A", null, {
 			password: "secret",
+			current_password: "secret",
 			token: "secret",
 			nested: [{ access_token: "secret", pw_hash: "secret", safe: 1 }],
 			version: 1,

@@ -407,7 +407,7 @@ export const ROUTES: Route[] = [
 		method: "POST",
 		path: "/invites/:token",
 		body: {
-			password: "New password, at least 12 characters.",
+			password: "New password, at least 12 characters and not a common one.",
 			name: "Optional team member name, up to 200 characters.",
 		},
 		need: "public",
@@ -459,6 +459,18 @@ export const ROUTES: Route[] = [
 		handler: (c) => api.signInCheck(c),
 	},
 	{ method: "GET", path: "/me", need: "read", summary: "Read the signed-in account.", handler: (c) => api.me(c) },
+	{
+		method: "POST",
+		path: "/me/password",
+		body: {
+			current_password: "Your current password.",
+			password: "New password, at least 12 characters and not a common one.",
+		},
+		need: "read",
+		summary: "Change your own password. It signs you out on every other device.",
+		audit: "member.password",
+		handler: team.changePassword,
+	},
 	{ method: "GET", path: "/games", need: "read", summary: "List visible games.", handler: (c) => api.games(c) },
 	{
 		method: "POST",
@@ -1125,8 +1137,10 @@ function sharesWhileSignedIn(p: Principal, route: Route): boolean {
 }
 
 // Routes whose handler refuses API tokens itself: an alert or a report is kept for the member who set it up
-// (makerId in src/reports.ts), and a token is made for a member (createToken in src/team.ts).
+// (makerId in src/reports.ts), a token is made for a member (createToken in src/team.ts), and a password is a member's
+// own (changePassword there).
 const SIGNED_IN_HANDLERS = new Set([
+	"POST /me/password",
 	"POST /tokens",
 	"POST /games/:game/alerts",
 	"PUT /games/:game/alerts/:alert",
@@ -1204,6 +1218,16 @@ const CREATIONS = new Set([
 export async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
 	const path = url.pathname.slice(4).replace(/\/$/, "");
 	const route = ROUTES.find((r) => r.method === req.method && match(r.path, path) !== null);
+	// Writes reject a foreign Origin, and any the browser says came from another site, signing in and out included: no
+	// other page may sign someone out, or into an account that isn't theirs. The SameSite=Strict session cookie covers
+	// requests with neither; Cloudflare Access's own cookie may not be as strict.
+	const origin = req.headers.get("origin");
+	const site = req.headers.get("sec-fetch-site");
+	if (
+		req.method !== "GET" &&
+		((origin && URL.parse(origin)?.host !== url.host) || site === "cross-site" || site === "same-site")
+	)
+		throw new HttpError(403, "Cross-origin request refused.");
 	if (route?.need === "public") {
 		return route.handler({ req, env, url, params: match(route.path, path)! });
 	}
@@ -1217,15 +1241,6 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 	if (!p && shared !== null)
 		throw new HttpError(404, "This share link was revoked or has expired, or its dashboard was deleted.");
 	if (!p) throw new HttpError(401, "Sign in, or send an API token as Authorization: Bearer <token>.");
-	// Writes reject a foreign Origin, and any the browser says came from another site. The SameSite=Strict session
-	// cookie covers requests with neither; Cloudflare Access's own cookie may not be as strict.
-	const origin = req.headers.get("origin");
-	const site = req.headers.get("sec-fetch-site");
-	if (
-		req.method !== "GET" &&
-		((origin && URL.parse(origin)?.host !== url.host) || site === "cross-site" || site === "same-site")
-	)
-		throw new HttpError(403, "Cross-origin request refused.");
 	if (!route) throw new HttpError(404, "Not found.");
 	const params = match(route.path, path)!;
 	let game: Project | null = null;

@@ -10,7 +10,7 @@ function clean(value: unknown): unknown {
 				// A channel's target (a Slack, Discord or webhook address) is a credential, like its secret.
 				.filter(
 					([key]) =>
-						key !== "password" &&
+						!key.endsWith("password") &&
 						key !== "token" &&
 						key !== "secret" &&
 						key !== "target" &&

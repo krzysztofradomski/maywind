@@ -608,6 +608,69 @@ export function AuditPage() {
 	);
 }
 
+export function PasswordPage() {
+	const [current, setCurrent] = useState("");
+	const [password, setPassword] = useState("");
+	const [done, setDone] = useState(false);
+	const change = useChange();
+	const field = (label: string, value: string, set: (v: string) => void, fresh: boolean) => (
+		<label class="field">
+			<span>{label}</span>
+			<input
+				class="input"
+				type="password"
+				autocomplete={fresh ? "new-password" : "current-password"}
+				required
+				minLength={fresh ? 12 : undefined}
+				value={value}
+				onInput={(e) => {
+					set(e.currentTarget.value);
+					setDone(false);
+				}}
+			/>
+		</label>
+	);
+	return (
+		<>
+			<div class="head">
+				<div>
+					<h1>Password</h1>
+					<p class="sub">Changing it signs you out on every other device.</p>
+				</div>
+			</div>
+			<form
+				class="panel stack"
+				onSubmit={(e) => {
+					e.preventDefault();
+					void change.run(async () => {
+						await api("/me/password", { method: "POST", body: { current_password: current, password } });
+						setCurrent("");
+						setPassword("");
+						setDone(true);
+					});
+				}}
+			>
+				{field("Current password", current, setCurrent, false)}
+				{field("New password, 12 characters or more", password, setPassword, true)}
+				{change.error && (
+					<p class="err" role="alert">
+						{change.error}
+					</p>
+				)}
+				<p role="status">{done ? "Password changed. You're signed out everywhere else." : ""}</p>
+				<button
+					class="btn primary"
+					type="submit"
+					style={{ alignSelf: "flex-start" }}
+					disabled={change.busy || !current || password.length < 12}
+				>
+					Change password
+				</button>
+			</form>
+		</>
+	);
+}
+
 export function InvitePage({ token, onDone }: { token: string; onDone: () => void }) {
 	const [password, setPassword] = useState("");
 	const change = useChange();

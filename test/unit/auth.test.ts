@@ -557,3 +557,57 @@ describe("the session cookie", () => {
 		);
 	});
 });
+
+describe("a known browser", () => {
+	useWorker();
+	const knownPassword = "known browser password";
+	const knownEmail = "known@example.test";
+	let address = 0;
+	// Each try comes from an address of its own, so only the limit per email counts.
+	const tryIn = (pw: string, cookie = "", as = knownEmail) =>
+		api("/login", {
+			method: "POST",
+			token: null,
+			body: { email: as, password: pw },
+			headers: { "x-forwarded-for": `203.0.113.${++address}`, ...(cookie ? { cookie } : {}) },
+		});
+
+	test("a browser a member signed in from before still signs in while strangers use up the tries at that email", async () => {
+		const { hash, salt } = await hashPassword(knownPassword);
+		await env.DB.prepare(
+			"INSERT INTO users (id, email, name, role, games, pw_hash, pw_salt, created_at) VALUES ('known', ?, 'K', 'viewer', '*', ?, ?, 0)",
+		)
+			.bind(knownEmail, hash, salt)
+			.run();
+		const first = await tryIn(knownPassword);
+		assert.equal(first.status, 200);
+		const set = first.headers.getSetCookie();
+		assert.equal(set.length, 2);
+		assert.match(set[1], /^__Host-mw_known=[0-9a-f]{32}\.[0-9a-f]{64}; Path=\/; HttpOnly; Secure; SameSite=Strict;/);
+		assert.doesNotMatch(set[1], /example/);
+		const known = set[1].split(";")[0];
+		for (let i = 0; i < 29; i++) assert.equal((await tryIn("wrong")).status, 401);
+		assert.equal((await tryIn(knownPassword)).status, 429, "a new browser is held up");
+		assert.equal((await tryIn(knownPassword, known)).status, 200, "the known one isn't");
+		assert.equal(
+			(await tryIn(knownPassword, `${known.slice(0, -1)}z`)).status,
+			429,
+			"a forged cookie counts for nothing",
+		);
+	});
+
+	test("a known browser has a limit of its own, and counts only for the email that signed in there", async () => {
+		const known = (await tryIn(knownPassword, "", knownEmail)).headers.getSetCookie();
+		assert.equal(known.length, 0, "still held up, so no cookie for a refused sign-in");
+		const { hash, salt } = await hashPassword(knownPassword);
+		await env.DB.prepare(
+			"INSERT INTO users (id, email, name, role, games, pw_hash, pw_salt, created_at) VALUES ('known2', 'known2@example.test', 'K', 'viewer', '*', ?, ?, 0)",
+		)
+			.bind(hash, salt)
+			.run();
+		const cookie = (await tryIn(knownPassword, "", "known2@example.test")).headers.getSetCookie()[1].split(";")[0];
+		assert.equal((await tryIn(knownPassword, cookie)).status, 429, "another member's cookie");
+		for (let i = 0; i < 30; i++) assert.equal((await tryIn("wrong", cookie, "known2@example.test")).status, 401);
+		assert.equal((await tryIn(knownPassword, cookie, "known2@example.test")).status, 429);
+	});
+});

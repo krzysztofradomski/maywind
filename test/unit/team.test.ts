@@ -1005,3 +1005,66 @@ test("without mail, invites are not emailed and say so", async () => {
 	assert.equal(created.status, 201);
 	assert.equal(created.body.emailed, false);
 });
+
+test("a member changes their own password with the current one, which signs out their other devices", async () => {
+	const { id, ...me } = await member("viewer");
+	const other = { cookie: `__Host-mw_session=${await userSession(env, id, 1)}` };
+	const change = (body: Record<string, unknown>) =>
+		api<{ error?: string }>("/me/password", { ...me, method: "POST", body });
+	const next = "another long password";
+
+	const wrong = await change({ current_password: "not my password", password: next });
+	assert.equal(wrong.status, 403, "not 401, which would send the app back to sign-in");
+	assert.deepEqual(wrong.body, { error: "That isn't your current password." });
+	assert.equal((await change({ password: next })).status, 400);
+	assert.equal((await change({ current_password: password, password: "short" })).status, 400);
+	assert.equal((await change({ current_password: password, password: "password1234" })).status, 400, "too common");
+	assert.equal((await api("/me", me)).status, 200, "nothing changed yet");
+
+	const reset = await api<Invitation>(`/users/${id}/reset`, { method: "POST" });
+	const changed = await change({ current_password: password, password: next });
+	assert.equal(changed.status, 200);
+	assert.equal((await api("/me", me)).status, 401, "the old session is over");
+	assert.equal((await api("/me", { token: null, headers: other })).status, 401);
+	const cookie = changed.headers.get("set-cookie")!.split(";")[0];
+	assert.equal((await api("/me", { token: null, headers: { cookie } })).status, 200, "this browser stays signed in");
+	assert.equal(
+		(await api(invitePath(reset.body.link), { method: "POST", token: null, body: { password } })).status,
+		410,
+		"an unused reset link stops working",
+	);
+	const logged = await oneRow<{ detail: string }>("SELECT detail FROM audit WHERE action = 'member.password'");
+	assert.doesNotMatch(logged.detail, /password/);
+});
+
+test("only a signed-in member has a password to change, and guesses at the current one are limited", async () => {
+	const body = { current_password: password, password: "another long password" };
+	const admin = await api<{ error: string }>("/me/password", { method: "POST", body });
+	assert.equal(admin.status, 403);
+	assert.match(admin.body.error, /while signed in/);
+	const { id: _, ...me } = await member("viewer");
+	const statuses: number[] = [];
+	for (let i = 0; i < 11; i++)
+		statuses.push(
+			(await api("/me/password", { ...me, method: "POST", body: { ...body, current_password: `guess ${i}` } })).status,
+		);
+	assert.deepEqual(statuses, [...Array<number>(10).fill(403), 429]);
+});
+
+test("an invite refuses a common password, whatever its case, and the link still works", async () => {
+	const created = await api<Invitation>("/users", {
+		method: "POST",
+		body: { email: "common@example.test", name: "Common", role: "viewer", games: ["A"] },
+	});
+	for (const common of ["123456789012", "password1234", "PasswordPassword", "qwertyuiop123"]) {
+		const reply = await api<{ error: string }>(invitePath(created.body.link), {
+			method: "POST",
+			token: null,
+			body: { password: common },
+		});
+		assert.equal(reply.status, 400, common);
+		assert.match(reply.body.error, /common/);
+	}
+	const ok = await api(invitePath(created.body.link), { method: "POST", token: null, body: { password } });
+	assert.equal(ok.status, 200);
+});
