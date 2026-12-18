@@ -2,6 +2,12 @@
 
 What changed in Maywind, newest first, a day at a time.
 
+## 19 December 2026
+
+- The trust page lists two automated scores with their dates: A+ from Mozilla's HTTP Observatory for maywind.app, and 5.9 out
+  of 10 from OpenSSF Scorecard for the repository
+- maywind.app, demo.maywind.app and status.maywind.app send plain http requests to https
+
 ## 18 December 2026
 
 - The admin, reports, alerts and docs say players where they said installs: "Daily active installs" is now "Daily players",
