@@ -81,7 +81,7 @@ export async function listExperiments(db: D1Database, projectId: string): Promis
 // What GET /v1/c resolves for each install (src/targeting.ts): current values and rules plus the running experiments
 // with their audience and traffic. The SDK picks variants itself. KV takes one write a second per key, so each change
 // writes it once, after everything it changes is in D1.
-export async function publishLive(db: D1Database, kv: KVNamespace, projectId: string) {
+async function publishLive(db: D1Database, kv: KVNamespace, projectId: string) {
 	const [config, experiments] = await Promise.all([getConfig(db, projectId), listExperiments(db, projectId)]);
 	const live: LiveDoc = {
 		v: config.version,

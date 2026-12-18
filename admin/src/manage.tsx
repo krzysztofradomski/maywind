@@ -820,8 +820,8 @@ const PRIMARY_TEXT: Record<Plan["primary"], string> = {
 };
 const AUTO_TEXT: Record<Plan["auto"], string> = {
 	off: "Nothing: I decide",
-	stop: "Stop the test",
-	rollout: "Tell me about a winner, or stop",
+	stop: "Tell me when to stop it",
+	rollout: "Tell me about a winner, or when to stop it",
 };
 
 // A comparison with the first group, in words: the relative change with its 95% interval once the difference is clear.
