@@ -2,6 +2,24 @@
 
 What changed in Maywind, newest first, a day at a time.
 
+## 18 December 2026
+
+- Raw events pages (`GET /api/games/<game>/events`) and the Data page's download no longer carry `rid`: it counts the
+  whole deployment's events, so it told one game's members how busy the others are. `next` is now an opaque cursor
+  that only works for the game it came from; `after` takes it or `0`, and a plain number is refused. The daily bucket
+  export still carries `rid`
+- The daily experiment review no longer stops a test on its own. Under `auto` `stop` or `rollout` it tells you when a
+  test has an answer (audited as `experiment.stop_proposed`) and you stop it from the Experiments page, since anyone
+  with a game's public key can send the events a verdict rests on
+- Sign-in tries are limited per email too, 30 a minute from any number of addresses, on top of 10 a minute per address.
+  The new `LOGIN_ACCOUNT_LIMITER` binding is in `wrangler.jsonc`
+- A game's event limit is 5000 requests per 10 seconds (was 1000), 250 of them from one sender, and an IPv6 sender is
+  now counted by its /56 rather than its /64, so a few senders can't use up a game's limit and get its players refused
+- The Audit page shows a member as name and email, and the admin token as "Admin token (deployment)", so a member who
+  names themself after the admin token or another member can't pass for them
+- An alert whose rule changes between a 5-minute and a daily check goes to the back of its new queue, so changing it
+  can't put it ahead of other games' alerts
+
 ## 12 December 2026
 
 - A game's dashboards can be put in order and hidden, built-in ones included, on the new Arrange page in the sidebar.
