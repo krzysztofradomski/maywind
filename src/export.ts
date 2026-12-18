@@ -38,16 +38,18 @@ const MAX_INSTALL_ID = 64; // as ingest takes them (ID in src/validate.ts)
 
 // A window's row: its rid as edge, the range's last rid as last, and the event's columns when it is in the range (all
 // null when it isn't).
-type Row = Omit<RawEvent, "rid" | "fields"> & { edge: number; last: number; rid: number | null; fields: string | null };
+type Row = Omit<RawEvent, "fields"> & { edge: number; last: number; rid: number | null; fields: string | null };
+
+/** An event as stored: with its rid, which only the owner's bucket export carries. The rid counts the whole
+ *  deployment's events, every game's, so the API leaves it out of the pages a game's members read. */
+export type StoredEvent = RawEvent & { rid: number };
 
 /** Where the next page starts: after the rid the last window ended on, up to the range's last rid when paging began. */
 export type Cursor = { after: number; last: number };
 
-// The page's bounds: on the first page the range's first and last rid, read in one statement; after a plain number (a
-// cursor from before cursors carried the range's end) that number and the range's last rid; after a Cursor its own.
+// The page's bounds: on the first page the range's first and last rid, read in one statement; after a Cursor its own.
 const BOUNDS = {
 	first: "SELECT MIN(rid) - 1 AS lo, MAX(rid) AS hi FROM ev WHERE day BETWEEN :from AND :to",
-	plain: "SELECT :after AS lo, MAX(rid) AS hi FROM ev WHERE day BETWEEN :from AND :to",
 	cursor: "SELECT :after AS lo, :last AS hi",
 };
 
@@ -70,21 +72,23 @@ FROM win w LEFT JOIN ev e ON e.rid = w.rid AND +e.day BETWEEN :from AND :to${
 ORDER BY w.rid`;
 
 /** One page of a game's events within [from, to] (UTC days), after the cursor: 0 for the range's first page, the page
- *  before's next, or a plain rid. next is the cursor for the next page, null on the last. */
+ *  before's next. next is the cursor for the next page, null on the last. */
 export async function eventPage(
 	db: D1Database,
 	projectId: string,
-	o: { from: string; to: string; types?: string[]; after: number | Cursor; limit: number },
-): Promise<{ events: RawEvent[]; next: Cursor | null }> {
+	o: { from: string; to: string; types?: string[]; after: 0 | Cursor; limit: number },
+): Promise<{ events: StoredEvent[]; next: Cursor | null }> {
 	const types = o.types?.length ? JSON.stringify(o.types) : null;
-	const { after, last } = typeof o.after === "object" ? o.after : { after: o.after, last: null };
-	const rows = await projectQuery<Row>(
-		db,
-		projectId,
-		pageSql(last !== null ? "cursor" : after <= 0 ? "first" : "plain", types !== null),
-		{ from: o.from, to: o.to, after, last, limit: o.limit, types },
-	);
-	const events: RawEvent[] = [];
+	const { after, last } = o.after === 0 ? { after: 0, last: null } : o.after;
+	const rows = await projectQuery<Row>(db, projectId, pageSql(last === null ? "first" : "cursor", types !== null), {
+		from: o.from,
+		to: o.to,
+		after,
+		last,
+		limit: o.limit,
+		types,
+	});
+	const events: StoredEvent[] = [];
 	for (const { edge: _, last: __, ...r } of rows)
 		if (r.rid !== null) events.push({ ...r, rid: r.rid, fields: parseFields(r.fields) });
 	// A full window may have more after it, unless it reached the range's last rid; a short one reached it.
@@ -95,8 +99,79 @@ export async function eventPage(
 	};
 }
 
-/** A cursor as the API sends it, opaque to callers: "<after>.<last>". */
-export const cursorText = (c: Cursor | null): string | null => (c ? `${c.after}.${c.last}` : null);
+// --- the API's cursor: sealed, so it shows no rid, and bound to its game, so another game's page refuses it
+
+const KEY_SETTING = "raw-events-key";
+const keys = new WeakMap<D1Database, Promise<CryptoKey>>();
+
+// The deployment's key for cursors: made the first time one is needed and kept in settings, so every isolate shares it.
+function cursorKey(db: D1Database): Promise<CryptoKey> {
+	let key = keys.get(db);
+	if (!key) {
+		key = loadKey(db);
+		keys.set(db, key);
+		key.catch(() => keys.delete(db));
+	}
+	return key;
+}
+
+async function loadKey(db: D1Database): Promise<CryptoKey> {
+	const read = () =>
+		db.prepare("SELECT value FROM settings WHERE key = ?").bind(KEY_SETTING).first<{ value: string }>();
+	let row = await read();
+	if (!row) {
+		const fresh = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+		// Two isolates at once: the first insert wins and both read it back.
+		await db
+			.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING")
+			.bind(KEY_SETTING, fresh)
+			.run();
+		row = await read();
+	}
+	if (!row) throw new Error("the raw events key was not saved");
+	return crypto.subtle.importKey("raw", fromBase64Url(row.value), "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+
+const toBase64Url = (bytes: Uint8Array) =>
+	btoa(String.fromCharCode(...bytes))
+		.replaceAll("+", "-")
+		.replaceAll("/", "_")
+		.replace(/=+$/, "");
+const fromBase64Url = (text: string) =>
+	Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (ch) => ch.charCodeAt(0));
+
+/** The cursor as the API sends it: opaque, and sealed to the game it pages. */
+export async function sealCursor(db: D1Database, game: string, c: Cursor | null): Promise<string | null> {
+	if (!c) return null;
+	const iv = crypto.getRandomValues(new Uint8Array(12));
+	const sealed = await crypto.subtle.encrypt(
+		{ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(game) },
+		await cursorKey(db),
+		new TextEncoder().encode(`${c.after}.${c.last}`),
+	);
+	return toBase64Url(new Uint8Array([...iv, ...new Uint8Array(sealed)]));
+}
+
+/** Where a page asked for with after= starts: 0 (the first page) or a cursor this game's page sealed. */
+export async function openCursor(db: D1Database, game: string, text: string): Promise<0 | Cursor> {
+	if (text === "0") return 0;
+	let plain: string;
+	try {
+		if (!/^[\w-]{40,200}$/.test(text)) throw new Error("not a cursor");
+		const bytes = fromBase64Url(text);
+		const opened = await crypto.subtle.decrypt(
+			{ name: "AES-GCM", iv: bytes.slice(0, 12), additionalData: new TextEncoder().encode(game) },
+			await cursorKey(db),
+			bytes.slice(12),
+		);
+		plain = new TextDecoder().decode(opened);
+	} catch {
+		throw new HttpError(400, BAD_CURSOR);
+	}
+	const m = /^(\d+)\.(\d+)$/.exec(plain);
+	if (!m) throw new HttpError(400, BAD_CURSOR);
+	return { after: Number(m[1]), last: Number(m[2]) };
+}
 
 // Fields are stored as the JSON object ingest checked. A row that somehow holds anything else exports none rather
 // than stopping the download.
@@ -150,21 +225,10 @@ export function eventQuery(q: URLSearchParams) {
 	const types = [...new Set((q.get("types") ?? "").split(",").filter(Boolean))];
 	if (!types.every((t) => EVENT_TYPES.includes(t)))
 		throw new HttpError(400, `types must be a comma-separated list of ${EVENT_TYPES.join(", ")}.`);
-	return { from, to, types, after: readCursor(q.get("after") ?? "0"), limit: readLimit(q) };
+	return { from, to, types, after: q.get("after") ?? "0", limit: readLimit(q) };
 }
 
 const BAD_CURSOR = "after must be the previous page's next, or 0 (the default) for the first page.";
-
-// The page before's next ("<after>.<last>", after below last), or a plain rid: 0 is the first page.
-function readCursor(text: string): number | Cursor {
-	const m = /^(\d+)(?:\.(\d+))?$/.exec(text);
-	if (!m) throw new HttpError(400, BAD_CURSOR);
-	const after = Number(m[1]);
-	const last = m[2] === undefined ? null : Number(m[2]);
-	if (!Number.isSafeInteger(after) || (last !== null && (!Number.isSafeInteger(last) || after >= last)))
-		throw new HttpError(400, BAD_CURSOR);
-	return last === null ? after : { after, last };
-}
 
 /** An installs page's query: after (an install id, default the start) and limit. */
 export function installQuery(q: URLSearchParams) {

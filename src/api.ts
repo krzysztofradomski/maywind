@@ -39,7 +39,7 @@ import {
 } from "./db.ts";
 import { DEMO_ID, DEMO_PARTS, seedDemo, simulateLive } from "./demo.ts";
 import { changeStatus, type ErrorStatus, errorDetail, isStatus, listErrors, readChange, STATUSES } from "./errors.ts";
-import { cursorText, eventPage, eventQuery, installPage, installQuery } from "./export.ts";
+import { eventPage, eventQuery, installPage, installQuery, openCursor, sealCursor } from "./export.ts";
 import { HttpError, SIGN_IN_OFF } from "./http.ts";
 import { allowed, clientAddress, SIGN_IN } from "./limit.ts";
 import {
@@ -870,8 +870,13 @@ export async function metric(c: RouteCtx): Promise<Response> {
 // --- raw events out (src/export.ts)
 
 export async function rawEvents(c: RouteCtx): Promise<Response> {
-	const page = await eventPage(c.env.DB, c.params.game, eventQuery(c.url.searchParams));
-	return json({ events: page.events, next: cursorText(page.next) });
+	const q = eventQuery(c.url.searchParams);
+	const { game } = c.params;
+	const page = await eventPage(c.env.DB, game, { ...q, after: await openCursor(c.env.DB, game, q.after) });
+	return json({
+		events: page.events.map(({ rid: _, ...e }) => e),
+		next: await sealCursor(c.env.DB, game, page.next),
+	});
 }
 
 export async function rawInstalls(c: RouteCtx): Promise<Response> {

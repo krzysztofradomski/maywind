@@ -3,7 +3,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { append, type EventRow } from "../../src/db.ts";
-import { type Cursor, eventPage, installPage, type RawEvent, toCsv, toNdjson } from "../../src/export.ts";
+import {
+	type Cursor,
+	eventPage,
+	installPage,
+	type RawEvent,
+	type StoredEvent,
+	toCsv,
+	toNdjson,
+} from "../../src/export.ts";
 import { env, useWorker } from "../worker.ts";
 
 useWorker();
@@ -43,13 +51,13 @@ async function everyPage(
 	o: { from: string; to: string; types?: string[]; limit: number },
 	between: (page: number) => Promise<void> = async () => {},
 ) {
-	const pages: { events: RawEvent[]; next: Cursor | null }[] = [];
-	let after: number | Cursor = 0;
+	const pages: { events: StoredEvent[]; next: Cursor | null }[] = [];
+	let after: 0 | Cursor = 0;
 	for (;;) {
 		const page = await eventPage(env.DB, game, { ...o, after });
 		pages.push(page);
 		if (page.next === null) return pages;
-		assert.ok(page.next.after > (typeof after === "number" ? after : after.after), "the cursor only moves on");
+		assert.ok(page.next.after > (after === 0 ? 0 : after.after), "the cursor only moves on");
 		after = page.next;
 		await between(pages.length);
 	}
@@ -234,7 +242,6 @@ test("installs page by install id within one first-seen day, for the daily expor
 });
 
 const ev = (over: Partial<RawEvent> = {}): RawEvent => ({
-	rid: 7,
 	install: "i1",
 	session: "s1",
 	platform: "ios",
@@ -270,21 +277,21 @@ test("CSV has a header, quotes as RFC 4180 says, and holds fields as a JSON colu
 	const csv = toCsv(
 		[
 			ev({ name: 'say "hi", then\nleave', fields: { score: 10, mode: "hard" }, value: 1.5, country: "FR" }),
-			ev({ rid: 8 }),
+			ev({ install: "i2" }),
 		],
 		true,
 	);
 	const lines = csv.split("\r\n");
 	assert.equal(
 		lines[0],
-		"rid,install,session,platform,runtime,version,country,type,name,status,value,item,currency,fields,detail,ts,day",
+		"install,session,platform,runtime,version,country,type,name,status,value,item,currency,fields,detail,ts,day",
 	);
 	assert.equal(
 		csv,
 		[
 			lines[0],
-			'7,i1,s1,ios,app,2.0,FR,design,"say ""hi"", then\nleave",,1.5,,,"{""score"":10,""mode"":""hard""}",,1764547200000,2025-12-01',
-			"8,i1,s1,ios,app,2.0,,design,tap,,,,,,,1764547200000,2025-12-01",
+			'i1,s1,ios,app,2.0,FR,design,"say ""hi"", then\nleave",,1.5,,,"{""score"":10,""mode"":""hard""}",,1764547200000,2025-12-01',
+			"i2,s1,ios,app,2.0,,design,tap,,,,,,,1764547200000,2025-12-01",
 			"",
 		].join("\r\n"),
 	);
@@ -293,11 +300,11 @@ test("CSV has a header, quotes as RFC 4180 says, and holds fields as a JSON colu
 });
 
 test("NDJSON is one event per line with its fields nested", () => {
-	const text = toNdjson([ev({ fields: { score: 10 } }), ev({ rid: 8, name: "a\nb" })]);
+	const text = toNdjson([ev({ fields: { score: 10 } }), ev({ install: "i2", name: "a\nb" })]);
 	const lines = text.split("\n");
 	assert.equal(lines.length, 3);
 	assert.equal(lines[2], "", "every line ends with a newline");
 	assert.deepEqual(JSON.parse(lines[0]), ev({ fields: { score: 10 } }));
-	assert.deepEqual(JSON.parse(lines[1]), ev({ rid: 8, name: "a\nb" }));
+	assert.deepEqual(JSON.parse(lines[1]), ev({ install: "i2", name: "a\nb" }));
 	assert.equal(toNdjson([]), "");
 });

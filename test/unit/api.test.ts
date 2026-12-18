@@ -2089,8 +2089,11 @@ test("raw events page as JSON over a range of days, and installs by id", async (
 	assert.equal(page.status, 200);
 	// A page reads one of the game's events here, so it holds that one or none (the game's first today is a level).
 	assert.deepEqual(page.body.events, []);
-	// The cursor is opaque: where the window ended, and the range's last event when paging began.
-	assert.match(String(page.body.next), /^\d+\.\d+$/);
+	// The cursor is opaque and sealed to the game: it says nothing of the deployment's event count, and another game's
+	// page refuses it.
+	assert.match(String(page.body.next), /^[\w-]{30,}$/);
+	const elsewhere = await api<Refusal>(`/games/B/events?from=${today}&to=${today}&after=${page.body.next}`);
+	assert.equal(elsewhere.status, 400);
 	let after = page.body.next;
 	const seen: RawEvent[] = [];
 	while (after !== null) {
@@ -2100,6 +2103,10 @@ test("raw events page as JSON over a range of days, and installs by id", async (
 		after = more.body.next;
 	}
 	assert.ok(seen.some((e) => e.install === "raw-install-1" && e.name === "raw-tap"));
+	assert.ok(
+		seen.every((e) => !("rid" in e)),
+		"no event carries the deployment-wide row id",
+	);
 	assert.ok(!seen.some((e) => e.name === "b-secret"), "another game's events never");
 	const installs = await api<InstallPage>("/games/A/installs?limit=10000");
 	assert.equal(installs.status, 200);
@@ -2126,6 +2133,9 @@ test("raw events answer 400 for a missing or bad range, an unknown type, a bad c
 		[`from=${day}&to=${day}&after=5.5`, /after/],
 		[`from=${day}&to=${day}&after=6.5`, /after/],
 		[`from=${day}&to=${day}&after=1.99999999999999999999`, /after/],
+		[`from=${day}&to=${day}&after=7`, /after/],
+		[`from=${day}&to=${day}&after=1.5`, /after/],
+		[`from=${day}&to=${day}&after=${"A".repeat(40)}`, /after/],
 		[`from=${day}&to=${day}&limit=0`, /limit/],
 		[`from=${day}&to=${day}&limit=10001`, /limit/],
 		[`from=${day}&to=${day}&limit=ten`, /limit/],
@@ -2134,11 +2144,9 @@ test("raw events answer 400 for a missing or bad range, an unknown type, a bad c
 		assert.equal(res.status, 400, query);
 		assert.match(res.body.error, error, query);
 	}
-	// 92 days apart is the longest range. A plain number is still a cursor (paging on to the range's last event), and so
-	// is the form next takes.
+	// 92 days apart is the longest range; 0 is the first page, as is leaving after out.
 	assert.equal((await api("/games/A/events?from=2026-01-01&to=2026-04-03")).status, 200);
-	for (const after of ["0", "7", "1.5"])
-		assert.equal((await api(`/games/A/events?from=${day}&to=${day}&after=${after}`)).status, 200, after);
+	assert.equal((await api(`/games/A/events?from=${day}&to=${day}&after=0`)).status, 200);
 	for (const [query, error] of [
 		["limit=0", /limit/],
 		["limit=10001", /limit/],

@@ -848,7 +848,7 @@ test("the Data page downloads a range of events as CSV, page by page, when the b
 	const lines = (await blobs[0].text()).split("\r\n");
 	assert.equal(
 		lines[0],
-		"rid,install,session,platform,runtime,version,country,type,name,status,value,item,currency,fields,detail,ts,day",
+		"install,session,platform,runtime,version,country,type,name,status,value,item,currency,fields,detail,ts,day",
 	);
 	const expected = await eventsOf("demo", day, day);
 	assert.ok(expected.length > 0);
@@ -862,7 +862,7 @@ test("the Data page downloads a range of events as CSV, page by page, when the b
 	assert.ok(asked.length > 1, `${asked.length} pages`);
 	assert.ok(!asked[0].includes("after="), "the first page starts at the range");
 	assert.ok(
-		asked.slice(1).every((r) => /&after=\d+\.\d+$/.test(r)),
+		asked.slice(1).every((r) => /&after=[\w-]{30,}$/.test(r)),
 		"each next page from the last one's next",
 	);
 });

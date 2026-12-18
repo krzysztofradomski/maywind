@@ -2,7 +2,6 @@
 // admin's Data page makes them in the browser, so this module uses nothing a browser lacks.
 
 export type RawEvent = {
-	rid: number;
 	install: string;
 	session: string;
 	platform: string;
@@ -33,7 +32,6 @@ export const MAX_RANGE_DAYS = 92;
 
 /** The columns in their order: a CSV's header, and each event's keys. */
 const COLUMNS = [
-	"rid",
 	"install",
 	"session",
 	"platform",

@@ -238,10 +238,11 @@ test("a raw events page seeks by rid and an installs page by id, without reading
 	const game = (await api<Created>("/games", { method: "POST", body: { name: "Paged" } })).body.id;
 	const day = new Date().toISOString().slice(0, 10);
 	await append(env.DB, game, [event("q1", Date.now()), event("q2", Date.now())]);
+	const opening = await api<{ next: string }>(`/games/${game}/events?from=${day}&to=${day}&limit=1`);
 	const recorded = recording();
 	for (const path of [
 		`/games/${game}/events?from=${day}&to=${day}&limit=1`,
-		`/games/${game}/events?from=${day}&to=${day}&types=progress,error&after=1.2&limit=1`,
+		`/games/${game}/events?from=${day}&to=${day}&types=progress,error&after=${opening.body.next}&limit=1`,
 		`/games/${game}/installs?limit=1`,
 		`/games/${game}/installs?after=q1&limit=1`,
 	]) {

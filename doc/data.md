@@ -21,11 +21,11 @@ Every day at 02:00 UTC, for each selected game, the day before:
 
 ## Event schema
 
-One line per event, in `events/` files and in the raw events API.
+One line per event, in `events/` files and in the raw events API. Only the bucket files carry `rid`: it counts the whole deployment's events, every game's, so the API and the Data page's download leave it out.
 
 | Field      | Type           | Meaning                                                                                                                                             |
 | ---------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rid`      | integer        | The event's row number in Maywind's store; grows in arrival order. Unique within a game.                                                            |
+| `rid`      | integer        | Bucket files only. The event's row number in Maywind's store; grows in arrival order. Unique within a game.                                         |
 | `install`  | string         | The install id (what `installId()` returns in the SDKs).                                                                                            |
 | `session`  | string         | The session id.                                                                                                                                     |
 | `platform` | string         | `ios`, `android`, `windows`, `macos`, `linux`, `tvos`, `visionos` or `other`.                                                                       |
