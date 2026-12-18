@@ -129,7 +129,7 @@ PNG or CSV ([FAQ][u-faq]). Export what you want to keep before you switch.
 
 1. Deploy Maywind ([self-hosting](/docs/self-hosting/)) and add your game.
 2. Ship a build with a Maywind SDK ([which SDK](/docs/sdks/)).
-3. Check the default rate limit: 1000 requests per 10 seconds per game key, set in `wrangler.jsonc`.
+3. Check the default rate limit: 5000 requests per 10 seconds per game key, set in `wrangler.jsonc`.
 
 [u-overview]: https://docs.unity.com/ugs/manual/analytics/manual/overview
 [u-faq]: https://docs.unity.com/en-us/analytics/faq

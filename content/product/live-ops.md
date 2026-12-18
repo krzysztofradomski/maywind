@@ -24,8 +24,8 @@ plain verdict, and roll out the winner.
   and what to do next. A sample ratio check flags a broken split before any result is trusted.
 - **Roll out the winner.** Send a variant to a percent of installs from the Experiments page. The config version and the
   test's stop are written together.
-- **Automatic actions.** Set a test to stop on its own, or to tell you when it has a winner to roll out. A daily review
-  acts only when the answer is clear. A hurt guardrail or a broken split is noted in the audit log for a person to look at.
+- **A daily review.** Set a test to tell you when it can be stopped, or when it has a winner to roll out. The review never
+  stops or rolls out a test itself. A hurt guardrail or a broken split is noted in the audit log for a person to look at.
 - **Versioned publishing.** Publishing needs the version you read, so two editors can't overwrite each other.
 
 ## How it works

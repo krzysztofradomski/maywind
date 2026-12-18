@@ -134,7 +134,7 @@ plan keeps data for 1 year ([pricing][ph-pricing]), so export what you want to k
 
 1. Deploy Maywind ([self-hosting](/docs/self-hosting/)) and add your game.
 2. Ship a build that sends to both for a while, so you can compare the numbers.
-3. Check the default rate limit: 1000 requests per 10 seconds per game key, set in `wrangler.jsonc`.
+3. Check the default rate limit: 5000 requests per 10 seconds per game key, set in `wrangler.jsonc`.
 4. Remove the PostHog SDK when you trust the new numbers.
 
 [ph-pa]: https://posthog.com/docs/product-analytics

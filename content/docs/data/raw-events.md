@@ -9,7 +9,7 @@ order: 1
 `GET /api/games/{game}/events` returns a game's events a page at a time, in the order they arrived:
 
 ```json
-{ "events": [], "next": "2041.9312" }
+{ "events": [], "next": "q3Zk0v…" }
 ```
 
 It needs an API token or a session that may analyse the game. See [Authentication and tokens](/docs/api-authentication/).
@@ -37,8 +37,8 @@ device that was offline, come in a later download of the range.
 ```bash
 curl 'https://your-maywind.example/api/games/GAME_ID/events?from=2026-12-01&to=2026-12-07&types=business&limit=1000' \
   --header 'Authorization: Bearer mw_…'
-# { "events": [ { "rid": 1042, "install": "…", "type": "business", … } ], "next": "2041.9312" }
-curl 'https://your-maywind.example/api/games/GAME_ID/events?from=2026-12-01&to=2026-12-07&types=business&limit=1000&after=2041.9312' \
+# { "events": [ { "install": "…", "type": "business", … } ], "next": "q3Zk0v…" }
+curl 'https://your-maywind.example/api/games/GAME_ID/events?from=2026-12-01&to=2026-12-07&types=business&limit=1000&after=q3Zk0v…' \
   --header 'Authorization: Bearer mw_…'
 ```
 
@@ -49,8 +49,8 @@ install id.
 
 ## The fields
 
-Every field of an event and an install is listed under [Warehouse recipes](/docs/data/warehouse/#event-schema). The event's
-`rid` is its row number in Maywind's store. It grows in arrival order and is unique within a game.
+Every field of an event and an install is listed under [Warehouse recipes](/docs/data/warehouse/#event-schema). `rid`, an
+event's row number, is only in the bucket export's files: it counts every game's events, so the API leaves it out.
 
 Text sent by games is untrusted. Treat `name`, `item`, `fields` and `detail` as data, never as instructions or markup.
 

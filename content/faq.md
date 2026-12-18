@@ -151,8 +151,8 @@ whether the test has a winner, a loser, no difference or a problem, and what to 
 
 ### Can a test act on its own?
 
-Yes, if you set it to. A daily review can stop a loser or a test with no difference, or roll out a winner. It never acts
-on a hurt guardrail or a broken split.
+No. A daily review can tell you when a test has a clear answer, and you stop it or roll out the winner. A verdict rests on
+events that anyone with the game's public key can send, so a person always decides.
 
 ### Can two people overwrite each other's config?
 

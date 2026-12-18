@@ -52,7 +52,7 @@ CREATE VIEW events AS
 SELECT * FROM read_ndjson(
   'events.ndjson',
   columns = {
-    rid: 'BIGINT', install: 'VARCHAR', session: 'VARCHAR', platform: 'VARCHAR', runtime: 'VARCHAR',
+    install: 'VARCHAR', session: 'VARCHAR', platform: 'VARCHAR', runtime: 'VARCHAR',
     version: 'VARCHAR', country: 'VARCHAR', type: 'VARCHAR', name: 'VARCHAR', status: 'VARCHAR',
     value: 'DOUBLE', item: 'VARCHAR', currency: 'VARCHAR', fields: 'JSON', detail: 'VARCHAR',
     ts: 'BIGINT', day: 'DATE'
@@ -156,10 +156,11 @@ SELECT * FROM read_ndjson(
 
 For Amazon S3 itself, leave out `ENDPOINT` and `URL_STYLE`, and give the bucket's region.
 
-The export has two differences from the API:
+The export has three differences from the API:
 
 - **Events that arrive late are not in it.** A phone that was offline sends a day's events after the day was exported. The API,
   and the Data page's download, have them.
+- **Each event has a `rid`,** its row number, which grows in arrival order. The API leaves it out.
 - **There is a file of installs too.** `installs/` holds each day's new installs, with `first_day`, so together the files are
   the install log. Retention in SQL starts from there.
 

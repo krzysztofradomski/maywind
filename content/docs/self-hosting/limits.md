@@ -76,7 +76,7 @@ Made from `sdk/wire.ts`, the rules the SDKs and the Worker share, as in the [eve
 | Custom funnel         | 2 to 10 steps, a window of 1 to 720 hours                                             |
 | A distribution        | At most 200,000 values sorted                                                         |
 | Members' game list    | 200 games                                                                             |
-| Sign-in tries         | 10 a minute per address                                                               |
+| Sign-in tries         | 10 a minute per address, and 30 a minute per email                                    |
 | Share-link requests   | 300 a minute per address                                                              |
 | Jobs on the Free plan | 45 D1 queries and 45 deliveries a tick, 288 games a day for the per-game jobs         |
 

@@ -114,8 +114,8 @@ When the verdict arrives, it says what to do:
 - **A guardrail or a broken split.** Look at it yourself. Nothing acts on these automatically.
 - **Still collecting.** Wait.
 
-You can let the daily review act for you, with the plan's `auto`: `stop` ends clear losers, `rollout` also ships a clear
-winner. See [Automatic actions](/docs/live-ops/automatic-actions/). Start with `off`.
+The daily review can tell you when the answer is clear, with the plan's `auto`: `stop` says when to stop the test, `rollout` also
+says when a winner is ready. It never acts for you. See [Automatic actions](/docs/live-ops/automatic-actions/). Start with `off`.
 
 ## 7. Roll out a winner
 

@@ -134,7 +134,7 @@ If you want your history, link BigQuery export before you switch.
 
 1. Deploy Maywind ([self-hosting](/docs/self-hosting/)) and add your game.
 2. Ship a build that sends to both for a while, so you can compare the numbers.
-3. Check the default rate limit: 1000 requests per 10 seconds per game key, set in `wrangler.jsonc`.
+3. Check the default rate limit: 5000 requests per 10 seconds per game key, set in `wrangler.jsonc`.
 4. Keep Crashlytics if you need native crash reports; Maywind doesn't replace it.
 5. Remove the Firebase Analytics SDK when you trust the new numbers.
 
