@@ -1057,7 +1057,12 @@ async function member(role: string, games: string[] | "*", name = `Member ${++me
 	});
 	await server(`/api/invites/${new URL(made.link).hash.split("/").at(-1)}`, { method: "POST", body: { password } });
 	const res = await handle(
-		new Request("http://x/api/login", { method: "POST", body: JSON.stringify({ email, password }) }),
+		// An address of its own: on a fast machine these tests sign in more than 10 times a minute, the limit per address.
+		new Request("http://x/api/login", {
+			method: "POST",
+			headers: { "x-forwarded-for": `198.51.100.${members}` },
+			body: JSON.stringify({ email, password }),
+		}),
 		env,
 	);
 	return { id: made.id, name, email, link: made.link, cookie: (res.headers.get("set-cookie") ?? "").split(";")[0] };
@@ -1144,6 +1149,10 @@ test("a one-time secret is announced without its value, and focus goes to Copy",
 	assert.ok(live.includes("Token created."), "a polite announcement says what happened");
 	assert.ok(!live.some((t) => t.includes(secret)), "and never reads the value");
 	assert.equal(win.document.activeElement, control("Copy", panel));
+});
+
+test("many members can be signed in within a minute, whatever the sign-in limit per address", async () => {
+	for (let i = 0; i < 12; i++) assert.notEqual((await member("viewer", ["demo"])).cookie, "", `member ${i + 1}`);
 });
 
 test("an invite link that was already used shows the server's message", async () => {

@@ -1,0 +1,22 @@
+# Weekly pull requests for outdated dependencies, one per ecosystem. A release is left alone until it is a week old;
+# security fixes don't wait.
+version: 2
+updates:
+  - package-ecosystem: npm # reads pnpm-lock.yaml
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: chore, include: scope }
+    groups: { npm: { patterns: ["*"] } }
+  - package-ecosystem: cargo
+    directories: [/sdk/rust, /sdk/cpp]
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: chore, include: scope }
+    groups: { cargo: { patterns: ["*"] } }
+  - package-ecosystem: github-actions
+    directories: [/, /.github/actions/*]
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: ci, include: scope }
+    groups: { actions: { patterns: ["*"] } }

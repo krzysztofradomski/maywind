@@ -662,6 +662,9 @@ New behaviour is written test first, and a bug fix comes with a test that failed
 | knip                                           | Files, exports and dependencies nothing uses                                                                                      | `knip.jsonc`                                                 |
 | TypeScript (`pnpm run typecheck`)              | The Worker, the admin app, and the tests and scripts (all in strict mode)                                                         | `tsconfig.json`, `admin/tsconfig.json`, `test/tsconfig.json` |
 | actionlint, zizmor (`pnpm run lint:workflows`) | The pipeline's own files: mistakes and security problems. Runs in the pipeline; locally it needs `brew install actionlint zizmor` | `.github/workflows/test.yml`                                 |
+| CodeQL                                         | Security bugs in the code, on every commit to `main`, every pull request and weekly; findings go to GitHub's Security tab         | `.github/workflows/codeql.yml`                               |
+| OpenSSF Scorecard                              | How the repository itself is kept; the score is [public](https://scorecard.dev/viewer/?uri=github.com/krzysztofradomski/maywind)  | `.github/workflows/scorecard.yml`                            |
+| Dependabot                                     | Weekly pull requests for outdated dependencies                                                                                    | `.github/dependabot.yml`                                     |
 
 A pre-commit hook (`.githooks/pre-commit`) runs `pnpm run lint` and `pnpm run typecheck` before each commit, and a
 commit-msg hook (`.githooks/commit-msg`) refuses a title that is not

@@ -736,7 +736,8 @@ func perf(_ core: Core, _ name: String) -> [Double] {
 
 @Test func memoryIsSampledEvery60SecondsWhileInFront() throws {
 	let core = try open(Fake(), tempDir())
-	let start = core.locked { $0.bootStart }
+	let start = 1000.0  // a whole number: with the clock's own fraction, start + 60 - start can be just under 60
+	core.locked { $0.bootStart = start }
 	core.sampleMemory(at: start + 59) { 100 }
 	#expect(perf(core, "memory_mb").isEmpty, "not yet")
 	core.sampleMemory(at: start + 60) { 100.04 }
