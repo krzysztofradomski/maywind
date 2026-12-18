@@ -21,7 +21,7 @@ function notes(tag: string): string {
 | Rust       | ${v.rust} | \`maywind = { git = "${REPOSITORY}", tag = "${tag}" }\` |
 | Swift      | ${v.swift} | Swift Package Manager, from this repository: see sdk/swift/README.md |
 | Godot      | ${v.godot} | \`maywind-godot.zip\` below: unzip it into the project, then enable the plugin |
-| C and C++  | ${v.cpp} | \`maywind-cpp-<platform>.tar.gz\` below |
+| C and C++  | ${v.cpp} | \`maywind-cpp-<platform>.tar.gz\` below. If there is no archive for your platform, build it from source: see sdk/cpp/README.md |
 
 The newest release's files are always at ${REPOSITORY}/releases/latest/download/maywind.js (and the other names).
 Deploy the Worker of this version before you ship a game built with these SDKs.

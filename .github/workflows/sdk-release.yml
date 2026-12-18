@@ -8,19 +8,31 @@ name: SDK release
 on:
   push:
     tags: ["sdk-v*"]
+  # Builds the C/C++ archives of a release that exists and adds them to it, for the platforms it lacks.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release's tag, such as sdk-v1.0.0
+        required: true
 
 # Building reads the code; only the last job, which uploads, may write.
 permissions:
   contents: read
 
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
   build:
     strategy:
-      fail-fast: true
+      # One platform that can't be built doesn't hold back the others.
+      fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, name: linux-x86_64, targets: x86_64-unknown-linux-gnu }
-          - { os: ubuntu-24.04-arm, name: linux-arm64, targets: aarch64-unknown-linux-gnu }
+          # maywind-dino is our own x86-64 Linux server, with Rust and the arm64 cross compiler installed.
+          # Take it off the repository before the repository is public: a fork's pull request could run code on it.
+          - { os: maywind-dino, name: linux-x86_64, targets: x86_64-unknown-linux-gnu }
+          - { os: maywind-dino, name: linux-arm64, targets: aarch64-unknown-linux-gnu }
           - { os: windows-2025, name: windows-x86_64, targets: x86_64-pc-windows-msvc }
           - { os: windows-2025, name: windows-arm64, targets: aarch64-pc-windows-msvc }
           - { os: macos-15, name: macos-universal, targets: "aarch64-apple-darwin x86_64-apple-darwin" }
@@ -44,6 +56,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          ref: ${{ env.TAG }}
       - name: Rust targets
         run: for t in $TARGETS; do rustup target add "$t"; done
       - name: Build
@@ -88,6 +101,7 @@ jobs:
           if-no-files-found: error
 
   web:
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -102,7 +116,7 @@ jobs:
       - name: Build
         run: |
           node scripts/build.ts
-          node scripts/sdk-release.ts "$GITHUB_REF_NAME"
+          node scripts/sdk-release.ts "$TAG"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web
@@ -111,11 +125,15 @@ jobs:
 
   publish:
     needs: [build, web]
-    runs-on: ubuntu-24.04
+    # Publishes what was built. A new release needs the web job's files; an existing one only gains archives.
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.web.result == 'success') }}
+    runs-on: maywind-dino
     timeout-minutes: 5
     permissions:
       contents: write # to attach the archives to the release
     steps:
+      # The server keeps its folders between runs.
+      - run: rm -rf dist
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
@@ -125,9 +143,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release edit "$GITHUB_REF_NAME" --notes-file dist/notes.md
-          else
-            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file dist/notes.md
+          files=()
+          for f in dist/*; do [ "$f" = dist/notes.md ] || files+=("$f"); done
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "$TAG" --notes-file dist/notes.md
+          elif [ -f dist/notes.md ]; then
+            gh release edit "$TAG" --notes-file dist/notes.md
           fi
-          gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz dist/maywind.js dist/maywind.d.ts dist/maywind-godot.zip --clobber
+          gh release upload "$TAG" "${files[@]}" --clobber

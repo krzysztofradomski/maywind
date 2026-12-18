@@ -33,5 +33,6 @@ test("the notes name each SDK's version and how to get that release of it", () =
 	for (const version of Object.values(SDK_VERSIONS)) assert.ok(notes.includes(`| ${version} |`), version);
 	assert.ok(notes.includes(`tag = "${TAG}"`), "the Rust crate at this tag");
 	assert.match(notes, /maywind-cpp-<platform>\.tar\.gz/);
+	assert.match(notes, /no archive for your platform.*from source/, "a release may lack a platform's archive");
 	assert.match(notes, /releases\/latest\/download\/maywind\.js/, "the address that stays the same across releases");
 });
