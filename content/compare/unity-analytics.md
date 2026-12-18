@@ -82,7 +82,7 @@ The 100,000 figures are our arithmetic from their rates: 100,000 × $0.00360 + 1
 $0.00315.
 
 Maywind has no licence fee and no plan. Cloudflare bills your account for the Worker, the database and the storage it
-uses. [Pricing](/pricing/) estimates that bill at each of these sizes, from measurements.
+uses. [Pricing](/pricing/) estimates that bill for games with up to 10,000 people playing a day, from measurements.
 
 ## Data ownership and privacy
 

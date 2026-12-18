@@ -53,5 +53,5 @@ License is not an OSI-approved licence. Read the [LICENSE]({{fact:repository}}/b
 ## Keep reading
 
 - [Self-hosting docs](/docs/self-hosting/) and the [quickstart](/docs/quickstart/)
-- [Pricing](/pricing/): what Cloudflare charges at 1k, 10k and 100k daily installs
+- [Pricing](/pricing/): what Cloudflare charges, from a game jam entry to a breakout hit
 - [Security](/security/)

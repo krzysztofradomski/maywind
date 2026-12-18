@@ -86,7 +86,7 @@ month), PipelineIQ (from $499 a month, through their sales team), MarketIQ ($499
 | About 100,000         | The same; raw export or a warehouse needs PipelineIQ, from $499 | Free to self-host; you pay Cloudflare |
 
 Maywind has no licence fee and no plan. Cloudflare bills your account for the Worker, the database and the storage it
-uses. [Pricing](/pricing/) estimates that bill at each of these sizes, from measurements.
+uses. [Pricing](/pricing/) estimates that bill for games with up to 10,000 people playing a day, from measurements.
 
 ## Data ownership and privacy
 

@@ -1,7 +1,7 @@
 ---
 
 title: Pricing
-description: Self-hosted Maywind is free with every feature. You pay Cloudflare for what you use, estimated here at 1k, 10k and 100k daily installs from measurements.
+description: Self-hosted Maywind is free with every feature. Cloudflare's bill is $0 for a small game and $5 a month for most indie games, with worked examples.
 section: Product
 order: 7
 ---
@@ -12,124 +12,138 @@ Maywind costs nothing to run yourself. The licence (FSL-1.1-MIT) lets you use, c
 for your own games and studio. There are no feature tiers, no event caps and no seat limits. You pay Cloudflare for the
 Worker, the database and the key store in your own account.
 
+**For most indie games that bill is $0 or $5 a month.**
+
+## What Cloudflare charges
+
+Find the game most like yours:
+
+| Your game                                        | Playing a day | Cost a month  |
+| ------------------------------------------------ | ------------- | ------------- |
+| **A game jam entry** or free web game            | 25            | **$0**        |
+| **A small game** with regular players            | 100           | **$0**        |
+| **A commercial release** that found its audience | 500           | **$5**        |
+| **An indie success**                             | 2,000         | **$5**        |
+| **A breakout hit**                               | 10,000        | **about $50** |
+
+- **Playing a day** means everyone who opens the game on a normal day, not new downloads. Over a month that is about ten
+  times as many different people, as in our demo game: 100 a day is about 1,000 a month.
+- **$0** is Cloudflare's Free plan, with one check-in a day. **$5 and up** is Workers Paid, with five check-ins a day.
+- **A check-in** is you opening the Overview and two dashboards, looking at the last 30 days.
+
+These are estimates, from rows counted on the demo game and Cloudflare's prices. Cloudflare's own bill is the truth.
+
+### When does $0 become $5?
+
+The Free plan is enough for about **130 people playing a day** if you check in once a day. What runs out first is
+looking at charts, not collecting data: every chart reads the events in its period again. If you check in twice a day,
+it is enough for about 65.
+
+Past a daily limit, Cloudflare refuses further queries until the next day. So move to Workers Paid, $5 a month for your
+whole Cloudflare account, before a launch, a sale or a festival.
+
+### When does it cost more than $5?
+
+At about **4,000 people playing a day** with five check-ins a day. From there the bill grows slowly: at 10,000 people a
+day it is about $50, and about $110 if your team checks in ten times a day instead of five.
+
+### What if launch day is huge?
+
+Workers Paid counts by the month, so one big day is fine. 10,000 people playing on one day write about 2 million rows, of
+the 50 million a month that the $5 includes.
+
+### How long can I keep my events?
+
+One database holds up to 500 MB on the Free plan and 10 GB on Workers Paid. An event takes about 350 bytes, so it fills in
+about:
+
+| People playing a day | Cloudflare plan | Time until the database is full |
+| -------------------- | --------------- | ------------------------------- |
+| 100                  | Free            | 2 years                         |
+| 2,000                | Paid            | 2 years                         |
+| 10,000               | Paid            | 5 months                        |
+
+Set how many days each game keeps its events on its [Setup page](/docs/data/retention/) so it never fills. If you want to
+keep everything, [export each day to your own bucket](/docs/data/exports/).
+
 ## Hosted by Maywind
 
 Plans: {{fact:hosted_plans}}. Price: {{fact:hosted_price}}.
 
 There is no hosted offering you can buy today. Self-hosting is the product.
 
-## What Cloudflare charges
+## Work out your own game
 
-These are estimates. They come from rows counted on the demo game, Cloudflare's prices read on 2026-12-09, and
-assumptions that are listed below, so change them to fit your game. Cloudflare's own bill is the truth.
+Cloudflare bills by rows read and written. For each person who plays on a given day:
 
-**Per month, on Workers Paid ($5 a month), for a game with this many daily installs.**
+- The game sends about 19 events, which writes about **210 rows**.
+- One check-in reads about **38,000 rows**: 20,600 for the Overview and 8,600 for each of the two dashboards.
 
-| Daily installs                       | 1,000  | 10,000        | 100,000          |
-| ------------------------------------ | ------ | ------------- | ---------------- |
-| Worker requests                      | 0.33 M | 3.3 M         | 33 M             |
-| D1 rows written                      | 6.3 M  | 63 M          | 630 M            |
-| D1 rows read: events arriving        | 1.4 M  | 14 M          | 143 M            |
-| D1 rows read: you reading charts     | 6.7 B  | 67 B          | 669 B            |
-| KV reads (remote config)             | 48 k   | 480 k         | 4.8 M            |
-| Workers AI, 20 agent questions a day | free   | free          | free             |
-| **Estimated cost**                   | **$5** | **about $60** | **about $1,240** |
+So a game with 100 people playing a day writes 100 × 210 = 21,000 rows a day, and one check-in reads
+100 × 38,000 = 3.8 million. The Free plan allows 100,000 written and 5 million read a day, so both fit.
 
-How the cost is worked out, from [Cloudflare's prices](#cloudflare-prices-used):
+The breakout hit, in a month of 30 days:
 
-- **1,000:** everything is inside what the $5 plan includes.
-- **10,000:** writes are 13 M over the 50 M included ($13). Reads are 42 B over the 25 B included ($42). Total $5 + $13 +
-  $42.
-- **100,000:** requests are 23 M over the 10 M included ($7). Writes are 580 M over ($580). Reads are 644 B over ($644).
-  Total $5 + $7 + $580 + $644.
+|                                    | Used                                            | Included in the $5 | Extra                    |
+| ---------------------------------- | ----------------------------------------------- | ------------------ | ------------------------ |
+| Rows read                          | 10,000 × 38,000 × 5 check-ins × 30 = 57 billion | 25 billion         | $32                      |
+| Rows written                       | 10,000 × 210 × 30 = 63 million                  | 50 million         | $13                      |
+| Storage, keeping 90 days of events | 6 GB                                            | 5 GB               | $1                       |
+| Worker requests                    | 3.3 million                                     | 10 million         | $0                       |
+| **Total**                          |                                                 |                    | **$5 + $46 = about $50** |
 
-What these numbers say. At this scale **D1 writes and reads are the cost**, and the Worker itself is cheap. Reads grow
-with the size of the window a chart covers, because Maywind reads events and doesn't keep pre-added totals. If you read
-charts over 7 days instead of 30, chart reads fall to about a quarter. Shorter retention and fewer chart loads cut them
-too, and the daily bucket export lets you do heavy analysis in your own warehouse instead.
-
-**On the Free plan** Workers allows 100,000 requests, D1 allows 5 M rows read and 100,000 rows written, and KV allows
-100,000 reads and 1,000 writes, each a day. **Reads run out first**, because each chart reads the events in its window
-again:
-
-- A daily install sends about 19 events a day, so a 30-day window holds about 19 × 30 = 570 events for each daily
-  install.
-- The Overview's summary reads about 29 rows for each event in a 30-day window: 29 × 570 ≈ 16,500 rows for each daily
-  install, every time the Overview is opened.
-- 5 M rows a day ÷ 16,500 ≈ 300. So one 30-day Overview load a day uses all of Free's reads at about **300 daily
-  installs**, and the 10 loads a day assumed below at about **30**. With the 50 chart loads as well (about 2 rows for each
-  event, so 50 × 2 × 570 = 57,000 more rows per daily install) it is about **20**.
-
-Writes would run out later, at about 470 daily installs (about 210 rows written per daily install: 100,000 ÷ 210 ≈ 470).
-Reading 7-day charts instead of 30-day ones, and opening them less often, moves the read limit up. Past a limit,
-Cloudflare refuses further queries until the next day.
-
-Not included: Workers CPU time (30 M ms a month are included and each further million costs $0.02; Maywind's use was not
-measured), storage (about 350 bytes per event with its indexes; the first 5 GB are included, then $0.75 per GB a
-month), the bucket you export to, the domain, and Email Service.
+**To pay less,** look at dashboards over 7 days instead of 30. A check-in then reads about a third less. The Overview
+opens on 30 days, so it costs the same.
 
 ## How this was measured
 
-On 2026-12-08, on a throwaway local copy of the demo game ("Paper Kites": 189,282 events, 2,280 installs, 90 days). The
-Worker's own code ran against a local D1 database, and every statement's `meta.rows_read` and `meta.rows_written`, the
-numbers D1 returns and bills by, were added up. The database and its state were deleted afterwards. The same numbers
-from Cloudflare's network may differ somewhat.
+On 2026-12-18, on a throwaway local copy of the demo game, "Paper Kites": 188,162 events from 2,280 installs over 90 days.
+About 184 of them played on a typical day, 1,856 in the last 30 days. The Worker's own code ran against a local D1
+database, and the row counts that D1 returns and bills by were added up. The same numbers from Cloudflare's network may
+differ somewhat.
 
-**Per event.** One batch posted to `/v1/e`, as an SDK sends it:
+**Opening a page:**
 
-| Events in the batch | Rows written | Rows read | Queries |
-| ------------------- | ------------ | --------- | ------- |
-| 1                   | 13           | 4         | 4       |
-| 5                   | 49           | 8         | 4       |
-| 10                  | 94           | 13        | 5       |
-| 25                  | 229          | 28        | 8       |
-| 50                  | 454          | 53        | 13      |
-| 100                 | 904          | 103       | 23      |
+| Period  | Events in it | Rows read: the Overview | An average built-in dashboard |
+| ------- | ------------ | ----------------------- | ----------------------------- |
+| 7 days  | 25,577       | 1.39 M                  | 0.38 M                        |
+| 30 days | 100,267      | 3.79 M                  | 1.58 M                        |
 
-So an accepted batch costs about **4 rows written plus 9 for each event**, and **3 rows read plus 1 for each event**. The
-nine are the event's row and its index entries.
+The Overview is its summary and seven charts. The nine built-in dashboards read between 0.5 M and 4.0 M rows over 30
+days; Engagement reads the most.
 
-**Per chart.** Each of the 73 distinct charts on the Overview and the nine built-in dashboards, loaded once over 7, 30
-and 90 days. A chart reads events, so what it costs depends on how many are in its window:
+**Sending events:** an accepted batch writes about 4 rows plus 9 for each event (the event's row and its index entries),
+and reads about 3 rows plus 1 for each event.
 
-| Window  | Events in it | Rows read per chart: lowest | median  | highest   | The Overview's summary |
-| ------- | ------------ | --------------------------- | ------- | --------- | ---------------------- |
-| 7 days  | 26,140       | 475                         | 52,281  | 251,361   | 1.10 M                 |
-| 30 days | 101,390      | 2,123                       | 202,781 | 730,344   | 2.91 M                 |
-| 90 days | 189,855      | 4,585                       | 379,711 | 1,672,886 | 4.05 M                 |
+**Assumptions, which your game will change:**
 
-The median chart reads about **2 rows for each event in its window**. The highest was Stickiness. The summary runs 27
-queries and reads about 29 rows for each event in a 30-day window. A chart writes nothing.
+- Someone who plays on a given day sends about 19 events in about 1.6 sessions, as in the demo game. This is the biggest
+  thing to change: a game that sends twice the events costs about twice the rows.
+- About 10 batches of events a day for each person, and one config download for each session.
+- The game has had this many players for at least 30 days. A newer game costs less, because its charts have less to read.
 
-**Assumptions in the monthly table.**
-
-- A daily active install sends about 19 events and has about 1.6 sessions, as in the demo game. The demo's installs
-  played 5.5 minutes a session on average. A different game will differ, and this is the biggest thing to change.
-- About 6 event batches and 1 config download for each session, so about 11 requests for each daily install. The SDK
-  sends every 10 seconds while it has something to send, so a session of many events sends more batches, and a
-  small one fewer.
-- The game has had the same number of daily installs for 30 days, so a 30-day chart reads 30 days of events.
-- Your team makes 10 Overview loads and 50 chart loads a day, all over 30 days.
-- Remote config is read from KV once for each session. Config responses are also cached for 60 seconds, so this is a
-  high estimate.
-- The agent: 20 questions a day at about 128 neurons each is about 2,600 neurons, inside Workers AI's free 10,000 a day.
+**Not included:** Workers CPU time (Maywind's use was not measured; 30 million ms a month are included and each further
+million costs $0.02), Maywind's background jobs, the bucket you export to, your domain, and Email Service. The agent's
+first 10,000 Workers AI neurons a day are free, which is about 75 questions.
 
 ## Cloudflare prices used
 
-Read on 2026-12-09 from Cloudflare's pages for [Workers](https://developers.cloudflare.com/workers/platform/pricing/),
-[D1](https://developers.cloudflare.com/d1/platform/pricing/),
+Read on 2026-12-18 from Cloudflare's pages for [Workers](https://developers.cloudflare.com/workers/platform/pricing/),
+[D1](https://developers.cloudflare.com/d1/platform/pricing/) and its
+[limits](https://developers.cloudflare.com/d1/platform/limits/),
 [KV](https://developers.cloudflare.com/kv/platform/pricing/) and
 [Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/):
 
-|                 | Workers Free         | Workers Paid                             |
-| --------------- | -------------------- | ---------------------------------------- |
-| Plan            | $0                   | $5 a month per account                   |
-| Worker requests | 100,000 a day        | 10 M a month, then $0.30 per million     |
-| D1 rows read    | 5 million a day      | 25 B a month, then $0.001 per million    |
-| D1 rows written | 100,000 a day        | 50 M a month, then $1.00 per million     |
-| D1 storage      | 5 GB                 | 5 GB, then $0.75 per GB a month          |
-| KV reads        | 100,000 a day        | 10 M a month, then $0.50 per million     |
-| Workers AI      | 10,000 neurons a day | 10,000 a day free, then $0.011 per 1,000 |
+|                  | Workers Free         | Workers Paid                             |
+| ---------------- | -------------------- | ---------------------------------------- |
+| Plan             | $0                   | $5 a month per account                   |
+| Worker requests  | 100,000 a day        | 10 M a month, then $0.30 per million     |
+| D1 rows read     | 5 million a day      | 25 B a month, then $0.001 per million    |
+| D1 rows written  | 100,000 a day        | 50 M a month, then $1.00 per million     |
+| D1 storage       | 5 GB                 | 5 GB, then $0.75 per GB a month          |
+| KV reads         | 100,000 a day        | 10 M a month, then $0.50 per million     |
+| Workers AI       | 10,000 neurons a day | 10,000 a day free, then $0.011 per 1,000 |
+| D1 database size | 500 MB at most       | 10 GB at most                            |
 
 ## Questions
 
@@ -138,13 +152,9 @@ Read on 2026-12-09 from Cloudflare's pages for [Workers](https://developers.clou
 The software is. The licence has no fee, and the hosted offering doesn't exist yet. Your Cloudflare account has its own
 bill, shown above.
 
-### Can I reach the Free plan's limits?
+### Can I run several games on one bill?
 
-Yes, and reads run out first. Each 30-day Overview load reads about 16,500 rows for each daily install, so Free's 5 M
-reads a day last for one load a day up to about 300 daily installs, or ten loads a day up to about 30. Writes run out
-later, at about 470 daily installs. The [arithmetic is above](#what-cloudflare-charges). Maywind's background jobs are
-built to fit the Free plan's per-request limits, and the [self-hosting docs](/docs/self-hosting/) say where it stops
-fitting.
+Yes. The $5 is for your whole Cloudflare account. Add up the people playing all your games to find your row in the table.
 
 ### Is there a startup programme or discount?
 
@@ -155,12 +165,13 @@ No. Self-hosting is free for every studio, so there is nothing to discount.
 No. The licence forbids offering it as a competing product or hosted service. Using it for your own games, or running it
 for your own studio, is fine. Each release becomes MIT-licensed two years after it is published.
 
-### Why do the numbers go up so fast at 100,000 daily installs?
+### Is Maywind right for a really big game?
 
-Because every event is stored as a row, and every chart reads the rows again. That is simple and exact, and it is cheap
-for indie-sized games. At the top of this table you may prefer to export to your own warehouse and read charts there.
+Probably not on its own. Maywind stores every event as a row and reads the rows again for each chart, which is simple,
+exact and cheap at indie sizes. Far beyond 10,000 people playing a day, one database fills up in weeks. Export the events
+to your own warehouse and read them there.
 
 ### Where can I check your numbers?
 
-The table above gives the method. The per-event costs and the plans of the background jobs are also tested in the
-repository (`test/unit/plans.test.ts`).
+[How this was measured](#how-this-was-measured) gives the method. The repository's tests work out the examples' costs again
+and check how many rows an event writes (`test/unit/site.test.ts`).

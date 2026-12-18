@@ -93,7 +93,7 @@ These are our arithmetic from their bands; the same sums give their own two exam
 session replay, error tracking and identified events.
 
 Maywind has no licence fee and no plan. Cloudflare bills your account for the Worker, the database and the storage it
-uses. [Pricing](/pricing/) estimates that bill at each of these sizes, from measurements.
+uses. [Pricing](/pricing/) estimates that bill for games with up to 10,000 people playing a day, from measurements.
 
 ## Data ownership and privacy
 

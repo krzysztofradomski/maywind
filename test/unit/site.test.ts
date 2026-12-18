@@ -766,9 +766,37 @@ test("the limits page counts the rows an event writes from the events indexes in
 test("the pricing page shows its method and dates, and the hosted price from the facts", () => {
 	const h = pages.get("/pricing/") ?? "";
 	assert.match(h, /How this was measured/);
-	assert.match(h, /2026-12-08/, "the day the rows were counted");
-	assert.match(h, /2026-12-09/, "the day Cloudflare's prices were read");
+	assert.match(h, /2026-12-18/, "the day the rows were counted and Cloudflare's prices were read");
 	assert.ok(h.includes(String(facts.hosted_price)), "the hosted price is the fact");
+});
+
+test("the pricing page's examples are indie-sized, and each cost follows from the page's own figures", () => {
+	const md = readFileSync("content/pricing.md", "utf8");
+	const n = (s: string) => Number(s.replaceAll(",", ""));
+	// | **A game jam entry** or free web game | 25 | **$0** |
+	const rows = [...md.matchAll(/^\| \*\*[^|]+\| ([\d,]+) +\| \*\*(?:about )?\$(\d+)\*\*/gm)];
+	assert.ok(rows.length >= 4, `${rows.length} examples`);
+	const figure = (re: RegExp) => n(re.exec(md)?.[1] ?? "NaN");
+	const read = figure(/One check-in reads about \*\*([\d,]+) rows/);
+	const written = figure(/writes about \*\*([\d,]+) rows/);
+	assert.match(md, /Free plan, with one check-in a day.*Workers Paid, with five check-ins a day/s);
+	for (const [, daily, cost] of rows) {
+		const players = n(daily);
+		assert.ok(players <= 10_000, `${daily} people a day is no indie game`);
+		const reads = players * read * (cost === "0" ? 1 : 5);
+		if (cost === "0") {
+			assert.ok(reads <= 5e6 && players * written <= 1e5, `${daily} a day fits the Free plan`);
+			continue;
+		}
+		const over = (used: number, included: number, price: number) => (Math.max(0, used - included) / 1e6) * price;
+		const bill = 5 + over(reads * 30, 25e9, 0.001) + over(players * written * 30, 50e6, 1);
+		assert.ok(
+			Math.abs(bill - Number(cost)) < 2,
+			`${daily} a day: $${cost} on the page, $${bill.toFixed(2)} worked out`,
+		);
+	}
+	for (const [path, h] of pages)
+		assert.doesNotMatch(text(h), /10,000 and 100,000 daily installs|10k and 100k daily installs/, path);
 });
 
 test("the press kit zip holds the logos in both themes and the screenshots", () => {

@@ -75,15 +75,14 @@ to chosen games. See [members and roles](/docs/members/).
 
 ### What does Maywind cost?
 
-The software is free and has every feature. You pay Cloudflare for what your deployment uses. [Pricing](/pricing/)
-estimates that at 1,000, 10,000 and 100,000 daily installs.
+The software is free and has every feature. You pay Cloudflare for what your deployment uses. For most
+indie games that is $0 or $5 a month. [Pricing](/pricing/) has examples from a game jam entry to a breakout hit.
 
 ### Can I run it on Cloudflare's free plan?
 
-For a small game, yes. D1 reads run out first: each 30-day Overview load reads about 16,500 rows for each daily install,
-so the Free plan's 5 million rows a day last for one load a day up to about 300 daily installs, or ten loads a day up to
-about 30. Writes run out later, at about 470. See [pricing](/pricing/#what-cloudflare-charges) for the arithmetic and
-how the numbers were measured.
+For a small game, yes: up to about 130 people playing a day, if you open the Overview and two dashboards once a day. Past
+that, Workers Paid is $5 a month for your whole Cloudflare account. [Pricing](/pricing/#what-cloudflare-charges) has the
+examples and how the numbers were measured.
 
 ### Is there a startup discount?
 

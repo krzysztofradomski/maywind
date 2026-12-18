@@ -23,6 +23,8 @@ What changed in Maywind, newest first, a day at a time.
   and 6), it reads the browser's user agent on the device to find the OS (and never sends it in an event), segment
   audiences hold installs that played in the last 30 days, revoked API tokens are kept, and the agent runs on celld with a
   provider you name
+- The pricing page has new examples, from a game jam entry to a breakout hit, in place of games with 100,000 people playing
+  a day. The costs were measured again, and the page now says how long events fit in one database
 
 ## 12 December 2026
 
