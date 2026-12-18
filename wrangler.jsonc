@@ -29,12 +29,12 @@
 	"ratelimits": [
 		// Per project key, across all players of that game.
 		// ponytail: one static limit for every project; per-plan limits come with billing.
-		{ "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 1000, "period": 10 } },
+		{ "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 5000, "period": 10 } },
 		// Sign-in tries per address.
 		{ "name": "LOGIN_LIMITER", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
 		// Requests carrying a share link (a public dashboard's reads), per address.
 		{ "name": "SHARE_LIMITER", "namespace_id": "1003", "simple": { "limit": 300, "period": 60 } },
-		// Per game key and address (an IPv6 /64), counted before LIMITER, so one sender can't use up a game's limit.
+		// Per game key and address (an IPv6 /56), counted before LIMITER, so one sender can't use up a game's limit.
 		// Room for 250 players behind one address (a carrier NAT), each sending a batch every 10 seconds.
 		{ "name": "SOURCE_LIMITER", "namespace_id": "1004", "simple": { "limit": 250, "period": 10 } },
 		// Sign-in tries per member email (a digest), from any address.
@@ -115,7 +115,7 @@
 			],
 			"kv_namespaces": [{ "binding": "KEYS", "id": "d750943cb1fe491b921ac71b7869c29e" }],
 			"ratelimits": [
-				{ "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 1000, "period": 10 } },
+				{ "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 5000, "period": 10 } },
 				{ "name": "LOGIN_LIMITER", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
 				{ "name": "SHARE_LIMITER", "namespace_id": "1003", "simple": { "limit": 300, "period": 60 } },
 				{ "name": "SOURCE_LIMITER", "namespace_id": "1004", "simple": { "limit": 250, "period": 10 } },

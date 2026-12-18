@@ -9,8 +9,10 @@ export const NAME_MAX = 64;
 export const MAX_AGE_MS = 30 * 24 * 3600 * 1000;
 /** An event stamped further ahead than this (a fast clock) is refused. */
 export const MAX_SKEW_MS = 3600 * 1000;
-/** The rate limit on a game's key: this many requests per period (seconds). src/limit.ts uses it, and wrangler.jsonc has the same. */
-export const EVENTS_RATE = { limit: 1000, period: 10 };
+/** The rate limit on a game's key: this many requests per period (seconds), a backstop that many senders would have to
+ *  reach together (20 times one sender's share, PER_SOURCE in src/limit.ts). src/limit.ts uses it, and wrangler.jsonc
+ *  has the same (a test checks). */
+export const EVENTS_RATE = { limit: 5000, period: 10 };
 
 /** Every reason the Worker can count a refused batch under on a game's health (a refusal whose key is unknown, "bad key"
  *  and "body must be an object", is nobody's and never counted). The Setup page has a fix for each. */

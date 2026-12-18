@@ -75,6 +75,23 @@ test("the fallback limits match the ones wrangler.jsonc gives Cloudflare", () =>
 	assert.deepEqual(hosted("LOGIN_ACCOUNT_LIMITER"), SIGN_IN_ACCOUNT);
 });
 
+test("a game's key limit is a backstop many senders reach together, not a few at their own share", () => {
+	assert.equal(EVENTS.period, PER_SOURCE.period);
+	assert.ok(
+		EVENTS.limit >= 20 * PER_SOURCE.limit,
+		`${EVENTS.limit} is ${EVENTS.limit / PER_SOURCE.limit} senders' shares`,
+	);
+});
+
+test("for the per-sender event limit an IPv6 caller is counted by its /56, which one home or host is often given", () => {
+	const from = (address: string) =>
+		clientAddress(new Request("http://x/", { headers: { "x-forwarded-for": address } }), false, 56);
+	assert.equal(from("2001:db8:abcd:1200::1"), "2001:db8:abcd:1200::/56");
+	assert.equal(from("2001:db8:abcd:12ff:9::9"), "2001:db8:abcd:1200::/56", "another /64 of the same /56");
+	assert.equal(from("2001:db8:abcd:1300::1"), "2001:db8:abcd:1300::/56");
+	assert.equal(from("198.51.100.4"), "198.51.100.4");
+});
+
 test("the caller's address is Cloudflare's, else the one the nearest proxy added, else one shared key", () => {
 	const req = (headers: Record<string, string>) => new Request("http://x/", { headers });
 	const both = req({ "cf-connecting-ip": "203.0.113.1", "x-forwarded-for": "198.51.100.2" });

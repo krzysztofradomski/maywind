@@ -64,7 +64,7 @@ Made from `sdk/wire.ts`, the rules the SDKs and the Worker share, as in the [eve
 | What                  | Limit                                                                                 |
 | --------------------- | ------------------------------------------------------------------------------------- |
 | Event age             | 30 days                                                                               |
-| Event rate            | 1000 requests per 10 seconds per game key, 250 of them from one address (or IPv6 /64) |
+| Event rate            | 5000 requests per 10 seconds per game key, 250 of them from one address (or IPv6 /56) |
 | Remote config         | 32 KB, up to 20 rules                                                                 |
 | Experiment variants   | 2 to 6 each                                                                           |
 | Alerts                | 50 per game, 5 checked every 5 minutes, up to 3 channels each                         |

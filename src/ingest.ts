@@ -127,7 +127,7 @@ async function project(
 	// Counted only once the key is known to be a game's: made-up keys never reach the limiter's counts. The key is
 	// public, so one sender is held to its own share first and can't use up the game's limit for every player. That
 	// one sender is not noted on the game's health.
-	const source = `${key}|${clientAddress(req, !!env.SOURCE_LIMITER)}`;
+	const source = `${key}|${clientAddress(req, !!env.SOURCE_LIMITER, 56)}`;
 	if (!(await allowed(env.SOURCE_LIMITER, source, PER_SOURCE))) return reply(429, "rate limited");
 	if (!(await allowed(env.LIMITER, key, EVENTS))) {
 		await limited?.(projectId);

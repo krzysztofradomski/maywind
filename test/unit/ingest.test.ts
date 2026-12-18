@@ -192,6 +192,23 @@ test("one address can't use up a game's shared limit: it has a limit of its own,
 	assert.deepEqual(counted, [key]);
 });
 
+test("two /64s of one IPv6 /56 are one sender to the per-sender limit", async () => {
+	const { key } = (await api<Created>("/games", { method: "POST", body: { name: "Prefixes" } })).body;
+	const sources: string[] = [];
+	const watched = {
+		...env,
+		SOURCE_LIMITER: {
+			limit: async ({ key: k }: { key: string }) => {
+				sources.push(k);
+				return { success: true };
+			},
+		},
+	};
+	for (const address of ["2001:db8:abcd:1200::1", "2001:db8:abcd:12ff::1"])
+		await handle(new Request(`http://x/v1/c?k=${key}`, { headers: { "cf-connecting-ip": address } }), watched);
+	assert.deepEqual(sources, [`${key}|2001:db8:abcd:1200::/56`, `${key}|2001:db8:abcd:1200::/56`]);
+});
+
 test("a rate-limited key gets 429 and writes nothing; country is kept only when it is a real code", async () => {
 	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Edges" } })).body;
 	const limited = { ...env, LIMITER: { limit: async () => ({ success: false }) } };

@@ -144,7 +144,7 @@ On the Live page of the demo game, "Send demo players" makes simulated players a
 4. Deploy (builds, applies migrations, deploys): `pnpm run deploy`
 5. Optional: uncomment `routes` in `wrangler.jsonc` to use your own hostnames, for example `in.example.com` for events and `maywind.example.com` for the admin. Both can point at the same Worker.
 
-The rate limit is per game key, 1000 requests per 10 seconds (`ratelimits` in `wrangler.jsonc`).
+The rate limit is per game key, 5000 requests per 10 seconds, 250 of them from one sender (an address, or an IPv6 /56) (`ratelimits` in `wrangler.jsonc`).
 
 The instance at app.maywind.app is deployed from this repository with `pnpm run deploy:hosted`, which uses the `hosted` environment in `wrangler.jsonc` (its own database, key-value store and addresses). If you host your own, ignore it.
 

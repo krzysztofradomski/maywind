@@ -11,7 +11,8 @@ export const SIGN_IN: Rule = { limit: 10, period: 60 }; // sign-in tries per add
 // generous than SIGN_IN, so a stranger can lock a member out for a minute at most, and the owner keeps the admin token.
 export const SIGN_IN_ACCOUNT: Rule = { limit: 30, period: 60 };
 export const SHARE_REQUESTS: Rule = { limit: 300, period: 60 }; // requests with a share link, per address
-// Event and config requests per game key and address, counted before EVENTS: one sender can't use up a game's limit.
+// Event and config requests per game key and sender (an address, or an IPv6 /56), counted before EVENTS: a few
+// senders can't use up a game's limit, which is 20 of these shares (EVENTS_RATE in src/refusals.ts).
 export const PER_SOURCE: Rule = { limit: 250, period: 10 };
 
 // ponytail: a fixed window per isolate, so on N celld nodes a key gets up to N times the limit. Put a limit in the
@@ -52,8 +53,9 @@ export async function allowed(
 }
 
 // An IPv6 caller's /64: one host usually holds a whole /64, so counting its addresses one by one would give it
-// endless fresh tries. An IPv4 address, plain or written as IPv6 (::ffff:198.51.100.4), stays itself.
-function network(address: string): string {
+// endless fresh tries. The per-sender event limit counts a /56, since a home or a host is often given a whole /56 and
+// would otherwise count as 256 senders. An IPv4 address, plain or written as IPv6 (::ffff:198.51.100.4), stays itself.
+function network(address: string, prefix: 56 | 64): string {
 	const ip = address.split("%")[0].toLowerCase(); // drop an interface name (fe80::1%eth0)
 	if (!ip.includes(":")) return ip;
 	const v4 = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)?.[1];
@@ -63,19 +65,18 @@ function network(address: string): string {
 	const groups = ip.includes("::")
 		? [...part(head), ...Array(Math.max(0, 8 - part(head).length - part(tail).length)).fill("0"), ...part(tail)]
 		: part(ip);
-	return `${groups
-		.slice(0, 4)
-		.map((g) => Number.parseInt(g, 16).toString(16))
-		.join(":")}::/64`;
+	const hex = groups.slice(0, 4).map((g) => Number.parseInt(g, 16));
+	if (prefix === 56) hex[3] &= 0xff00;
+	return `${hex.map((g) => g.toString(16)).join(":")}::/${prefix}`;
 }
 
 // The caller, only ever used as a counter key: an address, or for IPv6 its /64. cf-connecting-ip is believed only
 // on Cloudflare (where its rate limit binding exists): anywhere else a client can send its own. Off Cloudflare, the
 // TLS proxy in front of celld appends the address it saw to x-forwarded-for; anything before that came from the
 // client and can be made up.
-export function clientAddress(req: Request, onCloudflare: boolean): string {
+export function clientAddress(req: Request, onCloudflare: boolean, v6Prefix: 56 | 64 = 64): string {
 	const address =
 		(onCloudflare ? req.headers.get("cf-connecting-ip") : null) ??
 		req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
-	return address ? network(address) : "local";
+	return address ? network(address, v6Prefix) : "local";
 }
