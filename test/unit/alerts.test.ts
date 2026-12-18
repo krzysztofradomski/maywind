@@ -895,6 +895,23 @@ test("changing or re-creating an alert never moves it ahead of another game's al
 	assert.equal(bChecked, 4, "B's alert is checked every other run");
 });
 
+test("an alert switched to a new cadence goes to the back of that queue, not to its old place in the other", async (t) => {
+	const game = await scratchGame(t, "Switcher");
+	const daily = { kind: "threshold", metric: "dau", window: "24h", op: "<", value: 1 };
+	const { id } = (
+		await api<{ id: string }>(`/games/${game}/alerts`, { method: "POST", body: { name: "D", rule: daily } })
+	).body;
+	// Checked daily, long ago: in the fast queue that age would put it ahead of every game's fast alerts.
+	await env.DB.prepare("UPDATE alerts SET last_checked = ? WHERE project_id = ? AND id = ?").bind(1, game, id).run();
+	const before = Date.now();
+	await api(`/games/${game}/alerts/${id}`, { method: "PUT", body: { name: "D", rule: { kind: "quiet", hours: 1 } } });
+	assert.ok(((await alertRow(game, id)).last_checked ?? 0) >= before, "a fresh place at the back of the fast queue");
+	// A change that keeps the cadence keeps the place.
+	await env.DB.prepare("UPDATE alerts SET last_checked = ? WHERE project_id = ? AND id = ?").bind(7, game, id).run();
+	await api(`/games/${game}/alerts/${id}`, { method: "PUT", body: { name: "D", rule: { kind: "quiet", hours: 2 } } });
+	assert.equal((await alertRow(game, id)).last_checked, 7);
+});
+
 test("an alert whose channel was deleted is checked and skips the missing channel", async (t) => {
 	const calls = posted(t);
 	const now = Math.floor(Date.now() / (5 * MINUTE)) * 5 * MINUTE;
