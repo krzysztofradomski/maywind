@@ -548,10 +548,13 @@ export function AuditPage() {
 	const [filters, setFilters] = useState("");
 	const members = useApi<{ users: Member[] }>("/users");
 	const tokens = useApi<{ tokens: Token[] }>("/tokens");
+	// A member picks their own name, so it may copy the admin token's or another member's: their email, which is
+	// theirs alone, goes beside it, and the admin token is named from the entry's kind.
+	const memberLabel = (u: Member) => `${u.name} <${u.email}>`;
 	const actorName = (e: Entry) => {
-		if (e.actor === "admin_token") return "Admin token";
+		if (e.actor_kind === "admin_token") return "Admin token (deployment)";
 		const member = members.data?.users.find((u) => u.id === e.actor);
-		if (member) return member.name;
+		if (member) return memberLabel(member);
 		const token = tokens.data?.tokens.find((k) => k.id === e.actor);
 		if (token) return `API token ${token.name}`;
 		return e.actor_kind === "api_token" ? `API token ${e.actor}` : e.actor;
@@ -587,10 +590,10 @@ export function AuditPage() {
 						<span>Actor</span>
 						<select class="input" value={actor} onChange={(e) => setActor(e.currentTarget.value)}>
 							<option value="">Anyone</option>
-							<option value="admin_token">Admin token</option>
+							<option value="admin_token">Admin token (deployment)</option>
 							{members.data?.users.map((u) => (
 								<option key={u.id} value={u.id}>
-									{u.name}
+									{memberLabel(u)}
 								</option>
 							))}
 						</select>

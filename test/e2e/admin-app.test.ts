@@ -1039,7 +1039,7 @@ test("the audit page lists a config publish", async () => {
 		"the published config and its game name",
 	);
 	const row = $$(".audit-list article").find((el) => text(el).includes("config.publish"));
-	assert.match(text(row), /Admin token.*config.publish.*Paper Kites/);
+	assert.match(text(row), /Admin token \(deployment\).*config.publish.*Paper Kites/);
 	$("summary", row)?.click();
 	assert.match(text($("pre", row)), /Audit screen test/);
 	await type("Actor", quiet.id);
@@ -1060,7 +1060,7 @@ async function member(role: string, games: string[] | "*", name = `Member ${++me
 		new Request("http://x/api/login", { method: "POST", body: JSON.stringify({ email, password }) }),
 		env,
 	);
-	return { id: made.id, name, link: made.link, cookie: (res.headers.get("set-cookie") ?? "").split(";")[0] };
+	return { id: made.id, name, email, link: made.link, cookie: (res.headers.get("set-cookie") ?? "").split(";")[0] };
 }
 
 test("the audit page names a member, and the Actor select filters by them", async () => {
@@ -1076,10 +1076,11 @@ test("the audit page names a member, and the Actor select filters by them", asyn
 	assert.equal(publish.status, 200);
 	await open("#/audit");
 	const row = await until(
-		() => $$(".audit-list article").find((el) => /· Config editor · config.publish · Paper Kites/.test(text(el))),
+		() => $$(".audit-list article").find((el) => /· Config editor .* · config.publish · Paper Kites/.test(text(el))),
 		"a row by the member",
 	);
-	assert.match(text(row), /Config editor.*config.publish.*Paper Kites/);
+	// The email beside the name: a member picks their own name, not their email.
+	assert.ok(text(row).includes(`Config editor <${editor.email}>`), text(row));
 	assert.ok(!text(row).includes(editor.id));
 	await type("Actor", editor.id);
 	await click("Filter");
@@ -1153,6 +1154,28 @@ test("an invite link that was already used shows the server's message", async ()
 	await until(() => /This link has expired/.test(text($(".login [role=alert]"))), "the 410 message");
 	assert.ok(control("Back to sign in"));
 	assert.equal(location.hash, new URL(used.link).hash);
+});
+
+test("a member who names themself Admin token can't pass for the admin token on the audit page", async () => {
+	const pretender = await member("editor", ["demo"], "Admin token");
+	const publish = await handle(
+		new Request("http://x/api/games/demo/config", {
+			method: "PUT",
+			headers: { cookie: pretender.cookie },
+			body: JSON.stringify({ values: { speed: 4 }, note: "Pretend" }),
+		}),
+		env,
+	);
+	assert.equal(publish.status, 200);
+	await open("#/audit");
+	const row = await until(
+		() => $$(".audit-list article").find((el) => text(el).includes(pretender.email)),
+		"the member's row, with their email",
+	);
+	assert.ok(text(row).includes(`Admin token <${pretender.email}>`), text(row));
+	const options = $$("option", field("Actor")).map(text);
+	assert.ok(options.includes(`Admin token <${pretender.email}>`), options.join(" | "));
+	assert.ok(options.includes("Admin token (deployment)"), options.join(" | "));
 });
 
 test("Load more fetches the next page of the audit log", async () => {
