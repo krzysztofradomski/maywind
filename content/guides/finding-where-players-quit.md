@@ -13,7 +13,8 @@ other in **Paper Kites**, using numbers from the last 30 days to 2026-12-08.
 
 The Overview writes the finding for you:
 
-> **level-06 is where players stop.** 13% of the 970 players who reached it never got to the next stage. Its win rate is 48%.
+> **Players drop off most at level-06.** 13% of the 970 players who reached it haven't got to the next stage yet. Some may
+> still be playing.
 
 Press it. It opens the Progression dashboard, with the evidence.
 

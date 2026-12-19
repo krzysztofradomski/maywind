@@ -1758,7 +1758,10 @@ export type Insight = { tone: "good" | "bad" | "neutral"; title: string; detail:
 
 export async function insights(c: Ctx, s: Summary): Promise<Insight[]> {
 	const out: Insight[] = [];
-	const { current: a, previous: b } = s;
+	const a = s.current;
+	// Today isn't over, so a fall against the whole day before would say nothing: it is compared with itself.
+	const onlyToday = s.range.from === s.range.to && s.range.to === today();
+	const b = onlyToday ? a : s.previous;
 	const pct = (x: number, y: number) => (y ? Math.round(((x - y) / y) * 100) : null);
 	const change = pct(a.active_installs, b.active_installs);
 	if (change !== null && Math.abs(change) >= 5) {
@@ -1790,11 +1793,13 @@ export async function insights(c: Ctx, s: Summary): Promise<Insight[]> {
 		out.push({
 			tone: "bad",
 			dashboard: "progression",
-			title: `${wall.r.stage} is where players stop`,
-			detail: `${Math.round(wall.lost)}% of the ${wall.r.reached.toLocaleString("en-US")} players who reached it never got to the next stage. Its win rate is ${Math.round(wall.r.win_rate ?? 0)}%.`,
+			title: `Players drop off most at ${wall.r.stage}`,
+			detail: `${Math.round(wall.lost)}% of the ${wall.r.reached.toLocaleString("en-US")} players who reached it haven't got to the next stage yet. Some may still be playing.`,
 		});
 	}
 	if (a.error_free_sessions !== null && a.error_free_sessions < 98) {
+		const { bad } = await sessionDaily({ ...c, dim: null });
+		const hit = [...(bad.get(ALL)?.values() ?? [])].reduce((n, v) => n + v, 0);
 		out.push({
 			tone: "bad",
 			dashboard: "quality",
@@ -1803,7 +1808,7 @@ export async function insights(c: Ctx, s: Summary): Promise<Insight[]> {
 				a.sessions < 20
 					? `${a.errors} error${a.errors === 1 ? " was" : "s were"} reported`
 					: `${Math.round((100 - a.error_free_sessions) * 10) / 10}% of sessions hit an error`,
-			detail: `${a.errors.toLocaleString("en-US")} in ${a.sessions.toLocaleString("en-US")} sessions this period. The quality dashboard lists them by version.`,
+			detail: `${hit.toLocaleString("en-US")} of ${a.sessions.toLocaleString("en-US")} sessions this period. The quality dashboard lists them by version.`,
 		});
 	}
 	const rev = pct(a.revenue, b.revenue);
@@ -1837,8 +1842,10 @@ export async function insights(c: Ctx, s: Summary): Promise<Insight[]> {
 		out.push({
 			tone: "neutral",
 			dashboard: "engagement",
-			title: "Steady as she goes",
-			detail: "No big changes against the period before.",
+			title: onlyToday ? "Nothing stands out yet today" : "Steady as she goes",
+			detail: onlyToday
+				? "Today isn't over, so it isn't compared with the day before."
+				: "No big changes against the period before.",
 		});
 	return out.slice(0, 5);
 }

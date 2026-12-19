@@ -1579,6 +1579,55 @@ test("filters refetch for the chosen period and platform, and comparing adds the
 	);
 });
 
+test("the date boxes show the period in use, and Today asks for today alone", async () => {
+	await open("#/g/demo/overview");
+	await loaded("Daily players");
+	const dates = () => [field("From")?.value, field("To")?.value];
+	const day = (back: number) => new Date(Date.now() - back * 86400000).toISOString().slice(0, 10);
+	assert.deepEqual(dates(), [day(29), day(0)], "the 30 days it opens with");
+	await type("To", day(3));
+	await until(
+		() => lastRequest("/summary").includes(`from=${day(29)}&to=${day(3)}`),
+		"a request that moves one end and keeps the other",
+	);
+	await click("Today");
+	await until(() => lastRequest("/summary").includes(`from=${day(0)}&to=${day(0)}`), "a request for today alone");
+	assert.deepEqual(dates(), [day(0), day(0)]);
+	assert.equal(control("Today")?.getAttribute("aria-pressed"), "true");
+	await until(
+		() => $$(".kpi .delta").length > 0 && $$(".kpi .delta").every((d) => text(d) === "so far today"),
+		"no change against a whole day",
+	);
+	// Leave nothing in flight when the test ends.
+	await until(
+		() => $$(".cell").length > 3 && $$(".cell").every((w) => !$(".empty:empty", w) && $("svg, table, .empty", w)),
+		"every chart drawn",
+	);
+});
+
+test("the Overview says how many active players are returning, and that stickiness reads high in a new game", async (t) => {
+	const game = async (name: string, rows: EventRow[]) => {
+		const made = await server<Created>("/api/games", { method: "POST", body: { name } });
+		t.after(() => server(`/api/games/${made.id}`, { method: "DELETE", body: { confirm: name } }));
+		await append(env.DB, made.id, rows);
+		return made.id;
+	};
+	const on = (install: string, back: number): EventRow => {
+		const ts = now - back * 86_400_000;
+		return { ...sent(install, "session_start", "start"), ts, day: new Date(ts).toISOString().slice(0, 10) };
+	};
+	const young = await game("All new", [on("rn-new-1", 1), on("rn-new-2", 1)]);
+	const older = await game("One back", [on("rn-new-3", 1), on("rn-old", 40), on("rn-old", 1)]);
+	const kpi = (label: string) => $$(".kpi").find((k) => text($("span", k)) === label);
+	const hint = (label: string) => text($(".hint", kpi(label) ?? null));
+	await open(`#/g/${young}/overview`);
+	await until(() => hint("Active players") === "all new this period", "everyone is new");
+	assert.equal(hint("Stickiness"), "reads high: under 30 days of data");
+	location.hash = `#/g/${older}/overview`;
+	await until(() => hint("Active players") === "1 returning", "one returning player");
+	assert.equal(hint("Stickiness"), "", "40 days of data");
+});
+
 test("the Hour switch draws hourly charts for ranges of 14 days or less, and only for metrics that can", async () => {
 	await open("#/g/demo/overview");
 	await loaded("Daily players");

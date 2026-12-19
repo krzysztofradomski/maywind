@@ -2236,3 +2236,70 @@ test("what people read calls an install a player; the ids scripts use keep insta
 		"Paying players",
 	]);
 });
+
+// One event of an install's only session of a day, as stored.
+const stored = (install: string, day: string, type: string, name: string, status: string | null = null): EventRow => ({
+	install_id: install,
+	session_id: `s-${install}-${day}`,
+	platform: "windows",
+	runtime: "browser",
+	version: "1.0.0",
+	type,
+	name,
+	status,
+	value: null,
+	item: null,
+	currency: null,
+	fields: null,
+	detail: null,
+	fp: null,
+	country: null,
+	ts: Date.parse(`${day}T00:00:00Z`),
+	day,
+});
+const findingsOf = async (id: string, from: string, to: string) =>
+	(await api<{ insights: Insight[] }>(`/games/${id}/summary?from=${from}&to=${to}`)).body.insights;
+
+test("the error finding counts the sessions that hit an error, not the errors", async () => {
+	const { id } = await newGame("Error sessions");
+	const day = "2026-11-10";
+	const rows = Array.from({ length: 25 }, (_, i) => stored(`es-${i}`, day, "session_start", "start"));
+	// Two sessions with an error, one of them with three.
+	for (const install of ["es-0", "es-1", "es-1", "es-1"]) rows.push(stored(install, day, "error", "boom", "error"));
+	await append(env.DB, id, rows);
+	const found = (await findingsOf(id, day, day)).find((f) => f.dashboard === "quality");
+	assert.equal(found?.title, "8% of sessions hit an error");
+	assert.match(found?.detail ?? "", /^2 of 25 sessions this period\./);
+});
+
+test("the drop-off finding allows for players still on their way, and leaves the win rate out", async () => {
+	const { id } = await newGame("Drop-off");
+	const day = "2026-11-10";
+	const rows = Array.from({ length: 12 }, (_, i) => stored(`dr-${i}`, day, "progress", "level-1", "complete"));
+	for (const i of [0, 1, 2]) {
+		const next = stored(`dr-${i}`, day, "progress", "level-2", "start");
+		rows.push({ ...next, ts: next.ts + 1000 });
+	}
+	await append(env.DB, id, rows);
+	const found = (await findingsOf(id, day, day)).find((f) => f.dashboard === "progression");
+	assert.deepEqual(
+		[found?.title, found?.detail],
+		[
+			"Players drop off most at level-1",
+			"75% of the 12 players who reached it haven't got to the next stage yet. Some may still be playing.",
+		],
+	);
+});
+
+test("today alone, not over yet, is not called a fall against the whole day before", async () => {
+	const { id } = await newGame("Only today");
+	const day = new Date().toISOString().slice(0, 10);
+	const before = addDays(day, -1);
+	const rows = Array.from({ length: 10 }, (_, i) => stored(`ot-${i}`, before, "session_start", "start"));
+	rows.push(stored("ot-0", day, "session_start", "start"));
+	await append(env.DB, id, rows);
+	assert.deepEqual(
+		(await findingsOf(id, day, day)).map((f) => f.title),
+		["Nothing stands out yet today"],
+	);
+});

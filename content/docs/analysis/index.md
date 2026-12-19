@@ -18,8 +18,9 @@ shows it. In the demo game, "Paper Kites", the findings for the last 30 days rea
 
 - Players are up 78%: 1,856 active players, against 1,044 in the period before.
 - Day 1 retention rose to 46.5%: it was 39.7% in the period before.
-- level-06 is where players stop: 13% of the 970 players who reached it never got to the next stage. Its win rate is 48%.
-- 3% of sessions hit an error: 455 in 8,780 sessions.
+- Players drop off most at level-06: 13% of the 970 players who reached it haven't got to the next stage yet. Some may
+  still be playing.
+- 3% of sessions hit an error: 268 of 8,780 sessions.
 - Revenue is up 128%: 525.63 USD from 95 paying players.
 
 The numbers come from the same metric engine that draws every chart, the API, alerts and the agent. A finding is never a
@@ -27,7 +28,8 @@ second calculation, so it agrees with the chart it links to.
 
 ## Periods and filters
 
-Pick the last 7, 14, 30 or 90 days. The page compares it with the period before. Days are UTC.
+Pick today, the last 7, 14, 30 or 90 days, or your own dates. The page compares the period with the one before, except
+for today alone, which isn't over yet. Days are UTC.
 
 Narrow a page to one platform, runtime, version or country, or to a saved [segment](/docs/analysis/segments/).
 

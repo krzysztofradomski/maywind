@@ -9,6 +9,13 @@ What changed in Maywind, newest first, a day at a time.
 - The docs have a [security checklist](https://maywind.app/docs/self-hosting/security-checklist/) for running Maywind on your
   own domain, with OWASP's guides for each step
 - The website's footer links the certifications page and the sitemap, which now lists every page, the legal drafts included
+- The Overview can show today alone, and its date boxes show the period in use instead of staying empty. Today isn't over, so
+  it is not compared with the day before
+- The Overview says how many of the active players are returning, or that all are new, and that stickiness reads high while a
+  game has under 30 days of data
+- The finding about errors counts the sessions that hit one; it gave the number of errors as if they were sessions. The
+  finding about the stage players drop off at allows for those still playing, and no longer adds the win rate. Reports and the
+  agent's game report use the same sentences
 - Members can change their own password on the new Password page, by giving the current one. It signs them out on their
   other devices. `POST /api/me/password` does the same
 - The 5,000 most common passwords of 12 or more characters are refused when a password is set. Existing passwords keep working

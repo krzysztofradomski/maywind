@@ -5,6 +5,7 @@ import { Spark } from "./charts.tsx";
 import {
 	type App,
 	AppCtx,
+	addDays,
 	ago,
 	api,
 	can,
@@ -39,6 +40,10 @@ import { wind } from "./wind.ts";
 export function FilterBar({ compare = true }: { compare?: boolean }) {
 	const { filters, setFilters, game, viewer, segments } = useApp();
 	const custom = !!(filters.from && filters.to);
+	const shown = range(filters);
+	// An emptied box goes back to the days chosen before.
+	const dates = (from: string, to: string) =>
+		setFilters(from && to ? { from, to } : { from: undefined, to: undefined });
 	// The demo has answers for a platform or a segment, not both at once: picking one clears the other.
 	const pick = (key: "platform" | "runtime" | "version" | "country", value: string) =>
 		setFilters(
@@ -64,14 +69,15 @@ export function FilterBar({ compare = true }: { compare?: boolean }) {
 		<div class="filters">
 			{/* biome-ignore lint/a11y/useSemanticElements: a fieldset brings a border and legend this one-line control does not want */}
 			<div class="seg" role="group" aria-label="Period">
-				{[7, 14, 30, 90].map((d) => (
+				{/* The demo has no answers for a single day. */}
+				{(viewer ? [7, 14, 30, 90] : [1, 7, 14, 30, 90]).map((d) => (
 					<button
 						type="button"
 						key={d}
 						aria-pressed={!custom && filters.days === d}
 						onClick={() => setFilters({ days: d, from: undefined, to: undefined })}
 					>
-						{d} days
+						{d === 1 ? "Today" : `${d} days`}
 					</button>
 				))}
 			</div>
@@ -98,22 +104,17 @@ export function FilterBar({ compare = true }: { compare?: boolean }) {
 						class="input"
 						type="date"
 						aria-label="From"
-						value={filters.from ?? ""}
-						max={filters.to}
-						onChange={(e) =>
-							setFilters({
-								from: e.currentTarget.value || undefined,
-								to: filters.to ?? new Date().toISOString().slice(0, 10),
-							})
-						}
+						value={shown.from}
+						max={shown.to}
+						onChange={(e) => dates(e.currentTarget.value, shown.to)}
 					/>
 					<input
 						class="input"
 						type="date"
 						aria-label="To"
-						value={filters.to ?? ""}
-						min={filters.from}
-						onChange={(e) => setFilters({ to: e.currentTarget.value || undefined })}
+						value={shown.to}
+						min={shown.from}
+						onChange={(e) => dates(shown.from, e.currentTarget.value)}
 					/>
 				</>
 			)}
@@ -234,6 +235,22 @@ export function Overview() {
 		ask?.(`About this finding for ${r.from} to ${r.to}: "${f.title}" (${f.detail}). What is behind it?`);
 	};
 	const empty = data && !data.current.events;
+	const today = new Date().toISOString().slice(0, 10);
+	const { from, to } = range(filters);
+	// Today isn't over, so it isn't held against the whole day before.
+	const onlyToday = from === today && to === today;
+	// What a figure needs said beside it to be read right.
+	const note = (key: string) => {
+		const { active_installs: active, new_installs: fresh } = data?.current ?? {};
+		// A version filter counts a new player under their first version and an active one under any, so the two can't be
+		// subtracted.
+		if (key === "active_installs" && active && fresh != null && fresh <= active && !filters.version)
+			return fresh === active ? "all new this period" : `${fmt(active - fresh, "count")} returning`;
+		// Daily players over 30-day players: while 30 days hold the game's whole life, the share reads high.
+		if (key === "stickiness" && data?.current.stickiness != null && (game.meta.first_day ?? today) > addDays(to, -29))
+			return "reads high: under 30 days of data";
+		return null;
+	};
 
 	return (
 		<>
@@ -296,7 +313,13 @@ export function Overview() {
 					>
 						<span>{label}</span>
 						<b>{data ? fmt(data.current[key], unit, data.currency, true) : "–"}</b>
-						{data && <Delta now={data.current[key]} before={data.previous[key]} good={good ?? "up"} unit={unit} />}
+						{data &&
+							(onlyToday ? (
+								<span class="delta">so far today</span>
+							) : (
+								<Delta now={data.current[key]} before={data.previous[key]} good={good ?? "up"} unit={unit} />
+							))}
+						{note(key) && <span class="hint">{note(key)}</span>}
 					</a>
 				))}
 			</div>
