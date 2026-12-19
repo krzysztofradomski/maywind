@@ -233,7 +233,10 @@ function openBrowser(hash = "#/") {
 				files.push(u.pathname);
 				return new Response(readFileSync(`public${u.pathname}`));
 			}
-			requests.push(`${init.method ?? "GET"} ${u.pathname}${u.search}`);
+			const name = `${init.method ?? "GET"} ${u.pathname}${u.search}`;
+			// A change is noted once it is made: tests wait for it here, then read what it left on the server.
+			const change = name.startsWith("GET ") ? null : name;
+			if (!change) requests.push(name);
 			const headers = new Headers(init.headers);
 			if (jar) headers.set("cookie", jar);
 			if (edge) headers.set("cf-access-jwt-assertion", edge.token);
@@ -241,6 +244,7 @@ function openBrowser(hash = "#/") {
 				new Request(`http://x${u.pathname}${u.search}`, { method: init.method, body: init.body, headers }),
 				edge ? { ...env, ...edge.settings } : env,
 			);
+			if (change) requests.push(change);
 			const cookie = res.headers.get("set-cookie");
 			if (cookie) jar = cookie.split(";")[0];
 			return res;
