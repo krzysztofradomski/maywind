@@ -659,7 +659,26 @@ export function csv(columns: string[], rows: (string | number | null)[][], name:
 // Puts the keyboard in a field as it appears: <input ref={focusNow} />. The autofocus attribute is skipped by
 // browsers when something already has the focus, which is always the case after a click opened the field.
 export const focusNow = (el: HTMLElement | null) => el?.focus();
-export const copy = (text: string) => navigator.clipboard.writeText(text);
+/** Copies text; rejects when the browser allows neither way. The Clipboard API is missing over plain http and refused in
+ *  some embedded browsers, where the older copy of a selected field still works. */
+export async function copy(text: string) {
+	try {
+		await navigator.clipboard.writeText(text);
+	} catch {
+		const had = document.activeElement as HTMLElement | null;
+		const area = Object.assign(document.createElement("textarea"), { value: text, readOnly: true });
+		area.style.cssText = "position:fixed;top:0;opacity:0";
+		document.body.appendChild(area);
+		try {
+			area.select();
+			area.focus({ preventScroll: true });
+			if (!document.execCommand("copy")) throw new Error("The browser refused to copy.");
+		} finally {
+			area.remove();
+			had?.focus({ preventScroll: true });
+		}
+	}
+}
 
 export type Bins = {
 	unit: Unit;

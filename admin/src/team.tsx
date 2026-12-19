@@ -113,7 +113,7 @@ export function Once({
 			</p>
 			<div class="panel stack one-time">
 				<p>{message}</p>
-				<Code text={value} focus />
+				<Code text={value} secret />
 				<button type="button" class="btn" onClick={dismiss}>
 					Dismiss
 				</button>

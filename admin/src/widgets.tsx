@@ -72,34 +72,53 @@ const PATHS: Record<string, string> = {
 	mail: "M3 6h18v12H3zM3 7l9 6 9-6",
 	people: "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-6 9a6 6 0 0 1 12 0m2-9a3 3 0 1 0 0-6m4 15a6 6 0 0 0-4-5.6",
 };
-export function Code({ text, focus = false }: { text: string; focus?: boolean }) {
+/** Text with a Copy button. A `secret` (a value shown once) starts hidden, with a button to show it. */
+export function Code({ text, secret = false }: { text: string; secret?: boolean }) {
 	const [done, setDone] = useState(false);
+	const [failed, setFailed] = useState(false);
+	const [shown, setShown] = useState(!secret);
 	const button = useRef<HTMLButtonElement>(null);
-	// For a value shown once: the next thing a keyboard or screen reader user needs is to copy it.
+	// For a secret: the next thing a keyboard or screen reader user needs is to copy it.
 	useEffect(() => {
-		if (focus) button.current?.focus();
-	}, [focus]);
+		if (secret) button.current?.focus();
+	}, [secret]);
 	return (
-		<div class="codeblock">
-			<code>{text}</code>
-			<button
-				ref={button}
-				type="button"
-				class="btn small"
-				onClick={() => {
-					copy(text).then(
-						() => {
-							setDone(true);
-							setTimeout(() => setDone(false), 1500);
-						},
-						() => {}, // the browser refused the clipboard: the button stays as it was
-					);
-				}}
-			>
-				<Icon name={done ? "check" : "copy"} />
-				{done ? "Copied" : "Copy"}
-			</button>
-		</div>
+		<>
+			<div class={`codeblock ${secret ? "secret" : ""}`}>
+				<code>{shown ? text : "•".repeat(24)}</code>
+				<span class="code-actions">
+					{secret && (
+						<button type="button" class="btn small" onClick={() => setShown(!shown)}>
+							{shown ? "Hide" : "Show"}
+						</button>
+					)}
+					<button
+						ref={button}
+						type="button"
+						class="btn small"
+						onClick={() => {
+							setFailed(false);
+							copy(text).then(
+								() => {
+									setDone(true);
+									setTimeout(() => setDone(false), 1500);
+								},
+								() => setFailed(true),
+							);
+						}}
+					>
+						<Icon name={done ? "check" : "copy"} />
+						{done ? "Copied" : "Copy"}
+					</button>
+				</span>
+			</div>
+			{failed && (
+				<p class="err" role="alert">
+					Couldn't copy: the browser refused. {shown ? "Select the text" : "Press Show, select the text"} and copy it by
+					hand.
+				</p>
+			)}
+		</>
 	);
 }
 

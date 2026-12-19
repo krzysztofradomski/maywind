@@ -2,6 +2,13 @@
 
 What changed in Maywind, newest first, a day at a time.
 
+## 20 December 2026
+
+- Copy buttons in the admin work in browsers that refuse the clipboard and over plain http. The button then says "Copied",
+  also for a dashboard's share link, and a copy that still fails says so
+- New API tokens, invite and reset links, webhook secrets and share links are hidden when made. Copy works without showing
+  them, and **Show** reveals them
+
 ## 19 December 2026
 
 - The website has a [showcase](https://maywind.app/showcase/) of games that use Maywind, with a way to submit yours, and the

@@ -10,7 +10,6 @@ import {
 	api,
 	can,
 	canEditTemplates,
-	copy,
 	type Dashboard,
 	type Filters,
 	fmt,
@@ -32,7 +31,7 @@ import {
 } from "./lib.ts";
 import { type ArrangedDashboard, OVERVIEW, PRESETS, RETENTION_DEFAULT } from "./presets.ts";
 import { EventPick, namesFor } from "./segments.tsx";
-import { Delta, defaultViz, Icon, Sheet, VIZ_OPTIONS, Widget, widgetMissing, widgetTitle } from "./widgets.tsx";
+import { Code, Delta, defaultViz, Icon, Sheet, VIZ_OPTIONS, Widget, widgetMissing, widgetTitle } from "./widgets.tsx";
 import { wind } from "./wind.ts";
 
 /** The period, platform and other filters, and the segment picker. `compare` offers the two compare switches, for
@@ -661,10 +660,7 @@ function SharePanel({ dashboard }: { dashboard: Dashboard }) {
 			{link && (
 				<div class="stack one-time">
 					<p>Copy it now: it won't be shown again.</p>
-					<input class="input" readOnly aria-label="New link" value={link} ref={focusNow} />
-					<button type="button" class="btn" onClick={() => void copy(link)}>
-						Copy
-					</button>
+					<Code key={link} text={link} secret />
 				</div>
 			)}
 			{list.data && !mine.length && <p>No links yet.</p>}

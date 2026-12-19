@@ -337,6 +337,12 @@ const click = async (label: string, root?: Scope) => {
 	(await until(() => control(label, root), `"${label}"`)).click();
 	await tick();
 };
+// A value shown once starts hidden: this shows it and reads it.
+const revealed = async (what: string, root?: Scope) => {
+	await until(() => $(".one-time code", root), what);
+	await click("Show", $(".one-time", root));
+	return $(".one-time code", root)?.textContent ?? "";
+};
 const field = (label: string, root: Scope = win.document) =>
 	($$("input, textarea, select", root) as PageInput[]).find(
 		(i) =>
@@ -497,7 +503,7 @@ test("an owner invites an editor limited to one game, who signs in and sees only
 	await check("All games", false);
 	await check("Paper Kites (demo)", true);
 	await click("Invite member");
-	const link = await until(() => $(".one-time code")?.textContent, "the invite link");
+	const link = await revealed("the invite link");
 	assert.match(text($(".one-time")), /Send this link to Limited editor. It works for 7 days./);
 	jar = "";
 	location.hash = new URL(link).hash;
@@ -544,11 +550,16 @@ test("a token is shown once and listed afterwards by name only", async () => {
 	await open("#/tokens");
 	await type("Name", "Build server");
 	await click("Create token");
-	const secret = await until(() => $(".one-time code")?.textContent, "the token");
-	assert.match(secret, /^mw_/);
+	assert.match(await until(() => $(".one-time code")?.textContent, "the token"), /^•+$/, "hidden at first");
 	assert.match(text($(".one-time")), /Copy it now: it won't be shown again./);
 	await click("Copy", $(".one-time"));
-	assert.equal(copied, secret);
+	const secret = copied;
+	assert.match(secret, /^mw_/, "copied without showing it");
+	await until(() => control("Copied", $(".one-time")), "the button says so");
+	assert.ok(!win.document.body.innerHTML.includes(secret));
+	assert.equal(await revealed("the token"), secret);
+	await click("Hide", $(".one-time"));
+	assert.ok(!win.document.body.innerHTML.includes(secret), "hidden again");
 	location.hash = "#/";
 	await until(() => /Your games/.test(text($(".head"))), "games");
 	location.hash = "#/tokens";
@@ -653,7 +664,7 @@ test("a channel is added with its secret shown once, tested, and deleted", async
 	await type("Kind", "webhook", card());
 	await type("Address", "https://hooks.example.com/maywind", card());
 	await click("Add channel", card());
-	const secret = await until(() => $(".one-time code", card())?.textContent, "the signing secret");
+	const secret = await revealed("the signing secret", card());
 	assert.match(secret, /^[0-9a-f]{64}$/);
 	assert.match(text($(".one-time", card())), /won't be shown again/);
 	await click("Dismiss", card());
@@ -1165,17 +1176,49 @@ test("choosing owner hides the games: an owner has every game", async () => {
 	await until(() => $(".access-games", $("form")), "the picker comes back for a viewer");
 });
 
+test("a refused or missing clipboard falls back to the older copy, and a copy that fails both ways says so", async () => {
+	await open("#/tokens");
+	await type("Name", "No clipboard");
+	await click("Create token");
+	const panel = await until(() => $(".one-time"), "the token");
+	let selected = "";
+	let works = true;
+	Object.defineProperty(win.document, "execCommand", {
+		configurable: true,
+		value: () => {
+			selected = (win.document.activeElement as PageInput | null)?.value ?? "";
+			return works;
+		},
+	});
+	const clipboards = [{ writeText: () => Promise.reject(new Error("Write permission denied.")) }, undefined];
+	for (const clipboard of clipboards) {
+		selected = "";
+		Object.defineProperty(globalThis, "navigator", { configurable: true, writable: true, value: { clipboard } });
+		await click("Copy", panel);
+		await until(() => control("Copied", panel), "the button says it was copied");
+		assert.match(selected, /^mw_/);
+		assert.equal(win.document.activeElement, control("Copied", panel), "focus is back on the button");
+		assert.equal($$("textarea").length, 0, "nothing is left on the page");
+		await until(() => control("Copy", panel), "the button to change back");
+	}
+	works = false;
+	await click("Copy", panel);
+	await until(() => /Couldn't copy/.test(text($("[role=alert]", panel))), "the failure");
+	assert.equal(control("Copied", panel), undefined);
+	assert.match($("code", panel)?.textContent ?? "", /^•+$/, "a failed copy does not show the token");
+});
+
 test("a one-time secret is announced without its value, and focus goes to Copy", async () => {
 	await open("#/tokens");
 	await type("Name", "Announced");
 	await click("Create token");
-	const secret = await until(() => $(".one-time code")?.textContent, "the token");
-	const panel = $(".one-time");
+	const panel = await until(() => $(".one-time"), "the token");
+	assert.equal(win.document.activeElement, control("Copy", panel));
+	const secret = await revealed("the token");
 	assert.equal(panel?.getAttribute("role"), null, "the secret itself is not a live region");
 	const live = $$("[role=status]").map(text);
 	assert.ok(live.includes("Token created."), "a polite announcement says what happened");
 	assert.ok(!live.some((t) => t.includes(secret)), "and never reads the value");
-	assert.equal(win.document.activeElement, control("Copy", panel));
 });
 
 test("many members can be signed in within a minute, whatever the sign-in limit per address", async () => {
@@ -1914,10 +1957,12 @@ test("a dashboard is shared from its menu: the link shows once, is listed, and i
 	await until(() => /No links yet/.test(text(panel)), "an empty list");
 	await type("Expires in days (empty for never)", "7", panel);
 	await click("Create link", panel);
-	const link = await until(() => (field("New link", panel) as PageInput | undefined)?.value, "the new link");
-	assert.match(link, /^http:\/\/x\/#\/s\/mws_[0-9a-f]{64}$/);
+	assert.match(await until(() => $(".one-time code", panel)?.textContent, "the new link"), /^•+$/, "hidden at first");
 	await click("Copy", panel);
-	assert.equal(copied, link);
+	const link = copied;
+	assert.match(link, /^http:\/\/x\/#\/s\/mws_[0-9a-f]{64}$/);
+	await until(() => control("Copied", panel), "the button says so");
+	assert.equal(await revealed("the new link", panel), link);
 	await until(() => $$("li", panel).length === 1, "the link in the list");
 	assert.match(text($("li", panel)), /expires/);
 	const listed = (await server<Shares>("/api/games/demo/shares")).shares.filter((s) => s.dashboard === "to_share");

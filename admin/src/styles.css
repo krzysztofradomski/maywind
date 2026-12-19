@@ -1181,10 +1181,19 @@ table.data tr:hover td {
 	width: 84px;
 	height: 26px;
 }
-.codeblock .btn {
+.code-actions {
 	position: absolute;
 	top: 8px;
 	right: 8px;
+	display: flex;
+	gap: 6px;
+}
+.codeblock.secret {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.codeblock.secret::before {
+	width: 150px;
 }
 .note {
 	padding: 10px 14px;
