@@ -6,6 +6,7 @@ What changed in Maywind, newest first, a day at a time.
 
 - The website has a [showcase](https://maywind.app/showcase/) of games that use Maywind, with a way to submit yours, and the
   [story](https://maywind.app/story/) of why Maywind was made
+- On small screens the website's top bar stays in place when the menu opens; it jumped up by 17 pixels
 - The landing page now opens with "See where players stop. Then fix it.", and its headline shrinks on short windows so the
   buttons stay in view
 - The docs have a [security checklist](https://maywind.app/docs/self-hosting/security-checklist/) for running Maywind on your

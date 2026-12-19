@@ -1127,3 +1127,12 @@ test("the story and the about page link to each other, and the menus lead to the
 	for (const path of ["/story/", "/showcase/"])
 		assert.match(html, new RegExp(`<footer[\\s\\S]*href="${path}"[\\s\\S]*</footer>`), path);
 });
+
+test("opening the folded menu leaves the bar where it is", () => {
+	const css = readFileSync("site/site.css", "utf8");
+	const narrow = css.slice(css.indexOf("@media (max-width: 900px)"));
+	// Centred in a minimum height, the bar's row moves up as soon as the open menu makes the header taller than that.
+	const wrap = /\.site-header \.wrap\s*\{([^}]*)\}/.exec(narrow)?.[1] ?? "";
+	assert.match(wrap, /min-height: 0;/);
+	assert.match(wrap, /padding-block: 17px;/, "17 + a 38px button + 17 is the 72px bar of wide screens");
+});
