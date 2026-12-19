@@ -12,8 +12,8 @@ code and testing the public addresses.
 
 | Result        | Requirements |
 | ------------- | ------------ |
-| Met           | 52           |
-| Partly        | 5            |
+| Met           | 51           |
+| Partly        | 6            |
 | Not met       | 0            |
 | Doesn't apply | 13           |
 | **Total**     | **70**       |
@@ -52,7 +52,7 @@ CC BY-SA 4.0.
 | 3.5.1  | Forged cross-site requests are refused           | Met           | Changes must come from the admin's own address: the Worker checks `Origin` and `Sec-Fetch-Site`, and the session cookie is `SameSite=Strict`                                                |
 | 3.5.2  | Preflight can't be bypassed                      | Doesn't apply | The admin API doesn't rely on preflight; see 3.5.1                                                                                                                                          |
 | 3.5.3  | Changes never happen on `GET`                    | Met           | Every change is a `POST`, `PUT`, `PATCH` or `DELETE`                                                                                                                                        |
-| 4.1.1  | Replies name their type and charset              | Met           | Pages, scripts, styles and text files name UTF-8 in the header. JSON is always UTF-8 and needs no charset                                                                                   |
+| 4.1.1  | Replies name their type and charset              | Partly        | Pages, scripts, styles and text files name UTF-8 in the header. An admin address that doesn't exist opens the admin without it, and the page itself names it                                |
 | 4.4.1  | WebSockets are encrypted                         | Doesn't apply | There are none                                                                                                                                                                              |
 | 5.2.1  | Uploaded files have a size limit                 | Doesn't apply | There are no file uploads                                                                                                                                                                   |
 | 5.2.2  | Uploaded files are checked                       | Doesn't apply | There are no file uploads                                                                                                                                                                   |

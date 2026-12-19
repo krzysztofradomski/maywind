@@ -12,7 +12,7 @@ What changed in Maywind, newest first, a day at a time.
 - Signing in, signing out and accepting an invite now refuse requests from another site, as other changes already did
 - Pages and text files name UTF-8 in their headers, and maywind.app and its subdomains accept only TLS 1.2 and 1.3
 - The security policy gives a deadline for vulnerable dependencies: 7 days for critical and high, 30 for the rest
-- A self-assessment against OWASP ASVS 5.0 Level 1 is on the trust page: 52 of 70 requirements met, 5 partly, 0 not met
+- A self-assessment against OWASP ASVS 5.0 Level 1 is on the trust page: 51 of 70 requirements met, 6 partly, 0 not met
   and 13 that don't apply, each with the reason
 - On maywind.app the header sits at the top of every page, as on the landing page; it was 48 pixels lower on pages outside
   the docs
