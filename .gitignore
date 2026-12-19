@@ -35,5 +35,6 @@ sdk/cpp/target/
 !/site/site.ts
 !/site/site.css
 !/site/shots/
+!/site/games/
 !/site/.assetsignore
 !/site/_headers

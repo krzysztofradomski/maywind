@@ -427,6 +427,18 @@ div.page {
 	border: 1px solid var(--line);
 	border-radius: 12px;
 }
+/* A link written as a button in a page's Markdown. */
+.prose a.btn {
+	margin: 0 6px 8px 0;
+	color: var(--ink);
+}
+.prose a.btn.primary {
+	color: var(--sun-ink);
+}
+/* A callout that opens with a heading is a card: the showcase's "Submit your game". */
+.prose blockquote > h2:first-child {
+	margin-top: 0.2em;
+}
 /* A table is as wide as it needs; on a narrow screen it scrolls sideways inside its frame, never the page. */
 .table {
 	overflow-x: auto;

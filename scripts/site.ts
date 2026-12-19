@@ -189,6 +189,7 @@ export function navigation(pages: Page[]): Nav {
 			label: "Resources",
 			items: [
 				{ label: "Guides", href: "/guides/" },
+				{ label: "Showcase", href: "/showcase/" },
 				{ label: "Compare", href: "/compare/" },
 				{ label: "Changelog", href: "/changelog/" },
 				{ label: "FAQ", href: "/faq/" },
@@ -208,6 +209,7 @@ export function navigation(pages: Page[]): Nav {
 			links: [
 				{ label: "Docs", href: "/docs/" },
 				{ label: "Guides", href: "/guides/" },
+				{ label: "Showcase", href: "/showcase/" },
 				{ label: "FAQ", href: "/faq/" },
 				{ label: "Changelog", href: "/changelog/" },
 			],
@@ -216,6 +218,7 @@ export function navigation(pages: Page[]): Nav {
 			label: "Company",
 			links: [
 				{ label: "About", href: "/about/" },
+				{ label: "Story", href: "/story/" },
 				{ label: "Press", href: "/press/" },
 				{ label: "Contact", href: "/contact/" },
 				{ label: "Sitemap", href: "/sitemap.xml" },
@@ -348,6 +351,13 @@ export function markdown(src: string): string {
 		},
 		renderer: {
 			html: ({ text }) => esc(text),
+			// [Play](https://… "button") is drawn as a button, and "button primary" as the page's main one. Any other link is
+			// marked's own.
+			link({ href, title, tokens }) {
+				if (title !== "button" && title !== "button primary") return false;
+				const cls = title === "button" ? "btn" : "btn primary";
+				return `<a class="${cls}" href="${esc(href)}">${this.parser.parseInline(tokens)}</a>`;
+			},
 			heading({ tokens, depth }) {
 				let own: string | undefined;
 				const last = tokens.at(-1);

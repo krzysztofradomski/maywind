@@ -16,6 +16,8 @@ that answer those questions usually want your players' data on someone else's se
 grows, or a week to learn. Maywind tries to answer the three questions in a few clicks, with your data in your own
 account.
 
+How it started is in [why I built Maywind](/story/).
+
 ## Principles
 
 - **Your data stays yours.** Maywind runs in your Cloudflare account. A self-hosted deployment sends nothing about your

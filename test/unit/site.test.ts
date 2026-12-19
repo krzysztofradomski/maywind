@@ -1104,3 +1104,26 @@ test("pages, scripts, styles and text files name UTF-8 in their header, on the s
 			assert.ok(rules.includes(`\n${path}\n  Content-Type: ${type}; charset=utf-8\n`), `${file} ${path}`);
 	}
 });
+
+test("the showcase shows each game with a picture, a way to play it and what it measures, and takes submissions by email", () => {
+	const page = pages.get("/showcase/") ?? "";
+	const names = ["The Lava Ladle", "The Last Greenhouse", "Starfighters of Leuchars", "Outpost Luna"];
+	const stories = page.split("<h2").slice(1, names.length + 1);
+	for (const [i, name] of names.entries()) {
+		const story = stories[i] ?? "";
+		assert.ok(text(story).includes(name), name);
+		const [, src = "", alt = ""] = story.match(/<img src="([^"]+)" alt="([^"]+)"/) ?? [];
+		assert.ok(existsSync(`site${src}`) && alt.length > 20, `${name}: a described picture`);
+		assert.match(story, /<a class="btn" href="https:/, `${name}: a link to play`);
+		assert.match(text(story), /\bI (also )?(track|see)\b|\bIt sends\b/, `${name}: how the analytics is used`);
+	}
+	assert.match(page, /<a class="btn primary" href="mailto:hello@maywind\.app\?subject=/, "a button to submit a game");
+});
+
+test("the story and the about page link to each other, and the menus lead to the story and the showcase", () => {
+	assert.match(pages.get("/about/") ?? "", /<main[\s\S]*href="\/story\/"[\s\S]*<\/main>/);
+	assert.match(pages.get("/story/") ?? "", /<main[\s\S]*href="\/about\/"[\s\S]*<\/main>/);
+	assert.match(html, /<header[\s\S]*href="\/showcase\/"[\s\S]*<\/header>/);
+	for (const path of ["/story/", "/showcase/"])
+		assert.match(html, new RegExp(`<footer[\\s\\S]*href="${path}"[\\s\\S]*</footer>`), path);
+});
