@@ -6,6 +6,7 @@ What changed in Maywind, newest first, a day at a time.
 
 - The website has a [showcase](https://maywind.app/showcase/) of games that use Maywind, with a way to submit yours, and the
   [story](https://maywind.app/story/) of why Maywind was made
+- The landing page names the SDKs for Godot, Rust, Swift, C and C++ next to the web one, with a link to each
 - On small screens the website's top bar stays in place when the menu opens; it jumped up by 17 pixels
 - The landing page now opens with "See where players stop. Then fix it.", and its headline shrinks on short windows so the
   buttons stay in view

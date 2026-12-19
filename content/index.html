@@ -130,7 +130,7 @@
 		.hero .wrap {
 			position: relative;
 			z-index: 2;
-			padding: 150px 0 72px;
+			padding: clamp(112px, 17svh, 150px) 0 72px;
 		}
 		.hero h1 {
 			font-size: clamp(3.6rem, min(10.5vw, 14svh), 9.2rem);
@@ -139,7 +139,10 @@
 		.hero .lede {
 			margin: 26px 0 30px;
 			font-size: clamp(1.05rem, 1.6vw, 1.25rem);
-			max-width: 50ch;
+			max-width: 62ch;
+		}
+		.hero .lede + .lede {
+			margin-top: -14px;
 		}
 		.cta {
 			display: flex;
@@ -264,9 +267,14 @@
 				<div class="wrap">
 					<h1>See where players stop. Then fix it.</h1>
 					<p class="lede">
-						Maywind is source-available game analytics for indie developers. Put a 7&nbsp;KB script in your game and
-						watch how many people play, whether they come back, and which level they get stuck on. It runs in your own
-						Cloudflare account and stores nothing personal.
+						Maywind is source-available game analytics for indie developers. See how many people play, whether they come
+						back, and which level they get stuck on. It runs in your own Cloudflare account and stores nothing personal.
+					</p>
+					<p class="lede">
+						Works with <a href="/docs/sdks/godot/">Godot</a>, <a href="/docs/sdks/rust/">Rust</a> and Bevy,
+						<a href="/docs/sdks/swift/">Swift</a>, <a href="/docs/sdks/cpp/">C and C++</a>, and web games in
+						<a href="/docs/sdks/ts/">JavaScript and TypeScript</a> (7&nbsp;KB), also inside Electron, Tauri or
+						Capacitor.
 					</p>
 					<div class="cta">
 						<a

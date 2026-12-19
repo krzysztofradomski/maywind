@@ -1136,3 +1136,11 @@ test("opening the folded menu leaves the bar where it is", () => {
 	assert.match(wrap, /min-height: 0;/);
 	assert.match(wrap, /padding-block: 17px;/, "17 + a 38px button + 17 is the 72px bar of wide screens");
 });
+
+test("the landing page's opening names every SDK and links to it, and gives the size to the web one only", () => {
+	const hero = html.slice(html.indexOf('<div class="hero">'), html.indexOf('<section id="see">'));
+	const sdks = [...pages.keys()].filter((p) => /^\/docs\/sdks\/[^/]+\/$/.test(p));
+	assert.ok(sdks.length >= 5, "the docs have a page for each SDK");
+	for (const path of sdks) assert.ok(hero.includes(`href="${path}"`), `${path} is linked from the opening`);
+	assert.match(hero, /JavaScript and TypeScript<\/a>\s*\(7&nbsp;KB\)/);
+});
