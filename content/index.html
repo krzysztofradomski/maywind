@@ -11,7 +11,7 @@
 		<link rel="canonical" href="https://maywind.app/">
 		<meta property="og:type" content="website">
 		<meta property="og:site_name" content="Maywind">
-		<meta property="og:title" content="Maywind: see where players stop">
+		<meta property="og:title" content="Maywind: see where players stop, then fix it">
 		<meta
 			property="og:description"
 			content="Source-available game analytics for indie developers, with remote config and A/B tests. One click to run it in your own Cloudflare account."
@@ -133,7 +133,7 @@
 			padding: 150px 0 72px;
 		}
 		.hero h1 {
-			font-size: clamp(3.6rem, 10.5vw, 9.2rem);
+			font-size: clamp(3.6rem, min(10.5vw, 14svh), 9.2rem);
 			max-width: 9ch;
 		}
 		.hero .lede {
@@ -262,10 +262,10 @@
 				></canvas>
 				<div id="lanes" aria-hidden="true"></div>
 				<div class="wrap">
-					<h1>See where players stop.</h1>
+					<h1>See where players stop. Then fix it.</h1>
 					<p class="lede">
 						Maywind is source-available game analytics for indie developers. Put a 7&nbsp;KB script in your game and
-						watch how many people play, whether they come back, and which level sends them away. It runs in your own
+						watch how many people play, whether they come back, and which level they get stuck on. It runs in your own
 						Cloudflare account and stores nothing personal.
 					</p>
 					<div class="cta">
@@ -310,7 +310,7 @@
 									loading="lazy"
 								>
 							</div>
-							<h3>The level that loses them</h3>
+							<h3>The level to fix first</h3>
 							<p>
 								The funnel is a stream that thins out stage by stage, with the biggest drop marked. Win rates and failed
 								attempts sit one hover away.

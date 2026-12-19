@@ -4,6 +4,8 @@ What changed in Maywind, newest first, a day at a time.
 
 ## 19 December 2026
 
+- The landing page now opens with "See where players stop. Then fix it.", and its headline shrinks on short windows so the
+  buttons stay in view
 - The docs have a [security checklist](https://maywind.app/docs/self-hosting/security-checklist/) for running Maywind on your
   own domain, with OWASP's guides for each step
 - The website's footer links the certifications page and the sitemap, which now lists every page, the legal drafts included
