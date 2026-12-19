@@ -194,7 +194,11 @@ Web and itch.io, Capacitor (iOS and Android), Electron, Tauri, Rust, Swift, Godo
 
 ### Is there a Unity or Unreal SDK?
 
-No. There is no Unity or Unreal plugin, and Maywind hasn't been tested with either engine.
+There is no plugin for either.
+
+- **Unreal** can link the [C++ SDK](/docs/sdks/cpp/), which is a static library with a C++17 header. It hasn't been
+  tested in Unreal yet. If you try it, [say how it went](/contact/).
+- **Unity** isn't supported. It would need a C# wrapper and a dynamic library, and Maywind has neither.
 
 ### How big is the SDK?
 

@@ -1144,3 +1144,13 @@ test("the landing page's opening names every SDK and links to it, and gives the 
 	for (const path of sdks) assert.ok(hero.includes(`href="${path}"`), `${path} is linked from the opening`);
 	assert.match(hero, /JavaScript and TypeScript<\/a>\s*\(7&nbsp;KB\)/);
 });
+
+test("Unreal is never listed without saying that it hasn't been tested, and Unity isn't listed", () => {
+	const hero = html.slice(html.indexOf('<div class="hero">'), html.indexOf('<section id="see">'));
+	assert.match(hero, /Unreal\*/);
+	assert.match(hero, /\* Unreal [^<]*hasn't been tested/);
+	assert.doesNotMatch(hero, /Unity/, "it has no C# binding and no dynamic library to load");
+	const choosing = pages.get("/docs/choosing-an-sdk/") ?? "";
+	assert.match(choosing, /Unreal\*/);
+	assert.match(choosing, /Unreal can link the C\+\+ library[^<]*been\s+tested yet/);
+});

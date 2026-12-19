@@ -18,7 +18,10 @@ and A/B variant pick, checked against it by their tests.
 | Made in Rust (Bevy, macroquad, Fyrox)                                             | [Rust](/docs/sdks/rust/)     | Windows, macOS, Linux, iOS and Android. You tell it when the game pauses, resumes and quits.                              |
 | Native for Apple platforms                                                        | [Swift](/docs/sdks/swift/)   | Swift Package Manager. iOS 15, macOS 12, tvOS 15 and visionOS 1. Hears app lifecycle by itself. Ships a privacy manifest. |
 | Made in Godot 4.2 or newer                                                        | [Godot](/docs/sdks/godot/)   | An addon you copy into the project. Every export target, the web too.                                                     |
-| Made in C or C++ (Unreal, SDL, your own engine)                                   | [C and C++](/docs/sdks/cpp/) | A C header and a C++17 wrapper over the Rust SDK, linked as a static library.                                             |
+| Made in C or C++ (Unreal*, SDL, your own engine)                                  | [C and C++](/docs/sdks/cpp/) | A C header and a C++17 wrapper over the Rust SDK, linked as a static library.                                             |
+
+\* Unreal can link the C++ library, but there is no plugin and it hasn't been tested yet. Unity has no SDK: see
+[the FAQ](/faq/#is-there-a-unity-or-unreal-sdk).
 
 A web game inside an app shell is still the TypeScript SDK. It detects `app` as the runtime for Electron, Capacitor and
 Tauri builds.

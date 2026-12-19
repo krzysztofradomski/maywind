@@ -141,6 +141,9 @@
 			font-size: clamp(1.05rem, 1.6vw, 1.25rem);
 			max-width: 62ch;
 		}
+		.hero small + small {
+			margin-top: 6px;
+		}
 		.hero .lede + .lede {
 			margin-top: -14px;
 		}
@@ -272,7 +275,7 @@
 					</p>
 					<p class="lede">
 						Works with <a href="/docs/sdks/godot/">Godot</a>, <a href="/docs/sdks/rust/">Rust</a> and Bevy,
-						<a href="/docs/sdks/swift/">Swift</a>, <a href="/docs/sdks/cpp/">C and C++</a>, and web games in
+						<a href="/docs/sdks/swift/">Swift</a>, <a href="/docs/sdks/cpp/">C and C++</a>, Unreal*, and web games in
 						<a href="/docs/sdks/ts/">JavaScript and TypeScript</a> (7&nbsp;KB), also inside Electron, Tauri or
 						Capacitor.
 					</p>
@@ -284,6 +287,7 @@
 						>
 						<a class="btn" href="https://demo.maywind.app">Open the live demo</a>
 					</div>
+					<small>* Unreal can use the C++ SDK. There is no plugin, and it hasn't been tested yet.</small>
 					<small>Behind this text: a made-up game where level 6 is too hard. Every streak is a player.</small>
 				</div>
 			</div>
