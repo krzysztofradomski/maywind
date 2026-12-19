@@ -1154,3 +1154,19 @@ test("Unreal is never listed without saying that it hasn't been tested, and Unit
 	assert.match(choosing, /Unreal\*/);
 	assert.match(choosing, /Unreal can link the C\+\+ library[^<]*been\s+tested yet/);
 });
+
+test("each game in the showcase has its technology, platforms and unique events in a table under its picture", () => {
+	const page = pages.get("/showcase/") ?? "";
+	const games = page.split("<h2").filter((part) => part.includes('<img src="/games/'));
+	assert.equal(games.length, 4);
+	for (const game of games) {
+		const heads = [...game.matchAll(/<th>([^<]+)<\/th>/g)].map((m) => m[1]);
+		assert.deepEqual(heads, ["Made with", "Plays on", "Unique events"]);
+		assert.match(game, /<img [^>]+><\/p>\s*<div class="table">/, "right under the picture");
+		assert.match(
+			game,
+			/<td>\d+, such as <code>[\w:-]+( (start|complete|fail))?<\/code><\/td>\s*<\/tr>/,
+			"how many, and one by its literal name",
+		);
+	}
+});

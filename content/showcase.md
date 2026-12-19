@@ -8,9 +8,17 @@ section: Showcase
 These games use Maywind. The first four are mine ({{fact:maintainer}}, I also make Maywind). If you use it in your game,
 [send it to me](#submit-your-game) and I'll add it.
 
+All four use the [TypeScript SDK](/docs/sdks/ts/). Unique events are the different things a game can
+report, so winning mission 1 and winning mission 2 count as two. Maywind adds sessions, errors and loading times by itself,
+and those aren't counted.
+
 ## The Lava Ladle
 
 ![A tavern kitchen with a bubbling cauldron over a fire, helpers for hire, and a salamander chef giving a tip.](/games/lava-ladle.webp)
+
+| Made with                 | Plays on              | Unique events            |
+| ------------------------- | --------------------- | ------------------------ |
+| TypeScript, React, PixiJS | Web browsers, itch.io | 34, such as `helper:buy` |
 
 An idle game about a tavern at the top of a dungeon. You stir a cauldron, hire a newt to stir it for you, and cook
 whatever the regulars drag up from below. There are 54 dishes to discover by putting two ingredients in a skillet. You can
@@ -25,6 +33,10 @@ starting over. I also count how often a guess in the skillet works, and how many
 
 ![A small glass greenhouse seen from above, with potted flowers, a brass robot holding a watering can, a boiler and a lantern.](/games/the-last-greenhouse.webp)
 
+| Made with                       | Plays on                   | Unique events            |
+| ------------------------------- | -------------------------- | ------------------------ |
+| JavaScript, three.js, Capacitor | iPhone, iPad, web browsers | 50, such as `place:rose` |
+
 You repair an old greenhouse. You light the boiler, water forgotten seeds, put down benches and pots, and animals move in
 if they like the place. A brass robot called Pip helps with the watering. Plants don't die, and there are no ads or
 purchases.
@@ -38,8 +50,12 @@ build, and whether they pick the story or the free garden.
 
 ![A cel-shaded starfighter with glowing green engines flying through an asteroid field.](/games/starfighters-of-leuchars.webp)
 
-A cel-shaded space shooter based on Gloryhammer's album _Space 1993: Wrath of Kor-Virliath_. It has thirteen missions, one
-for each track. Most are dogfights and escorts, there is a trench run, and in some you leave the ship and fight on foot. You
+| Made with            | Plays on                                       | Unique events                    |
+| -------------------- | ---------------------------------------------- | -------------------------------- |
+| TypeScript, three.js | Web browsers, on computers, phones and tablets | 42, such as `warhost-1 complete` |
+
+A cel-shaded space shooter based on Gloryhammer's album _Space 1993: Wrath of Kor-Virliath_. Its thirteen missions follow the
+album's tracks. Most are dogfights and escorts, there is a trench run, and in some you leave the ship and fight on foot. You
 can play it on a phone.
 
 For each mission I see how many people start it, win it or lose it, and what killed them. I also see who plays with aim
@@ -52,6 +68,10 @@ This is an unofficial fan game. It is not affiliated with or endorsed by Gloryha
 ## Outpost Luna
 
 ![A small Moon base at night, with lit habitats, a rover, solar panels and a tall dish antenna under the stars.](/games/outpost-luna.webp)
+
+| Made with                   | Plays on     | Unique events                            |
+| --------------------------- | ------------ | ---------------------------------------- |
+| TypeScript, React, three.js | Web browsers | 16, such as `mission-2-solar-storm fail` |
 
 A Moon base simulator for children aged 8 to 13, made for the NASA Space Apps Challenge 2026. You have to keep four
 astronauts alive through a lunar night. Power, air and space are all limited: turn down the air cleaner to save the battery

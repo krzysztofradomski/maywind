@@ -6,6 +6,7 @@ What changed in Maywind, newest first, a day at a time.
 
 - The website has a [showcase](https://maywind.app/showcase/) of games that use Maywind, with a way to submit yours, and the
   [story](https://maywind.app/story/) of why Maywind was made
+- Each game in the showcase lists what it is made with, where it plays and how many different events it can send
 - The landing page names the SDKs for Godot, Rust, Swift, C and C++ next to the web one, with a link to each
 - The website says the same about Unreal and Unity everywhere: Unreal can link the C++ SDK but hasn't been tested, and Unity
   isn't supported
