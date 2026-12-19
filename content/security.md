@@ -41,11 +41,14 @@ its own on top of that.
 
 ## Authentication, roles and the audit log
 
-- **Sign-in.** Members sign in with a password of at least 12 characters, kept as a PBKDF2 hash with a salt. The session
+- **Sign-in.** Members sign in with a password of at least 12 characters, kept as a PBKDF2 hash with a salt. The 5,000 most
+  common ones are refused. Members change their own on the Password page, which ends their other sessions. The session
   is one cookie (`__Host-mw_session`: Secure, HttpOnly, SameSite=Strict, 30 days, locked to the admin's host; plain
   `mw_session` on a localhost dev server). Sign-in tries are limited to 10 a minute per address and
-  30 per email. Someone who keeps trying one email from several addresses
-  can hold up that member's sign-in while they go on; the admin token still works.
+  30 per email. Strangers who keep trying one email can hold up that member's
+  sign-in, but not in a browser the member has signed in from before: a second cookie, `__Host-mw_known`, gives it its
+  own count. The admin token still works too.
+- **Requests from other sites.** A change sent from another address is refused, signing in and out included.
 - **Headers.** Every reply carries HSTS and nosniff. The admin and the landing page cannot be framed by another site,
   and the admin API and MCP replies are never cached and never readable by another origin.
 - **Roles.** Viewer, editor, admin and owner, each with access to all games or a list. A member can only give access they
@@ -62,6 +65,10 @@ its own on top of that.
 Packages are installed with pnpm under these rules: a release isn't used until it is a day old, a version with weaker
 publisher verification than an earlier one is refused, dependencies of dependencies must come from the registry, and
 only two packages may run install scripts. The SDK has no dependencies. A test fails if a JavaScript file is checked in.
+
+A known vulnerability in a dependency is fixed, by an update or by removing the dependency, within **7 days** of a fix
+being available when it is critical or high, and within **30 days** otherwise. Other updates are reviewed at least once a
+month. Dependabot reports both. A self-hosted deployment gets them by [upgrading](/docs/self-hosting/upgrading/).
 
 ## Checks on the code
 

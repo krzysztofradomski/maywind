@@ -8,7 +8,8 @@ type Rule = { limit: number; period: number };
 export const EVENTS: Rule = EVENTS_RATE; // per project key, across all players of that game
 export const SIGN_IN: Rule = { limit: 10, period: 60 }; // sign-in tries per address
 // Sign-in tries per member email, from any address: many addresses can't multiply the tries at one account. More
-// generous than SIGN_IN, so a stranger can lock a member out for a minute at most, and the owner keeps the admin token.
+// generous than SIGN_IN. Strangers who keep trying can hold up a member's sign-in, though not in a browser the member
+// has signed in from before, which has a count of its own (knownBrowser in src/auth.ts); the owner keeps the admin token.
 export const SIGN_IN_ACCOUNT: Rule = { limit: 30, period: 60 };
 export const SHARE_REQUESTS: Rule = { limit: 300, period: 60 }; // requests with a share link, per address
 // Event and config requests per game key and sender (an address, or an IPv6 /56), counted before EVENTS: a few

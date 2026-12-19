@@ -226,8 +226,8 @@ hold. Read [the GDPR page](/trust/gdpr/) and ask a lawyer.
 
 ### Does maywind.app use cookies or analytics?
 
-No. The website sets no cookies, loads no third-party scripts and runs no analytics. A deployed admin sets one essential
-session cookie when a member signs in.
+No. The website sets no cookies, loads no third-party scripts and runs no analytics. A deployed admin sets two essential
+cookies when a member signs in.
 
 ### Can I delete a player's data?
 

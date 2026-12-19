@@ -36,7 +36,7 @@ Hosted plans: {{fact:hosted_plans}}. When a hosted admin exists, it will work li
   under the [data processing agreement](/legal/dpa/). We store no IP addresses and no user agents, and only a two-letter
   country.
 - **The audit log.** Who changed what and when, kept for 400 days. It never holds passwords or tokens.
-- **A session cookie.** See [cookies](/legal/cookies/).
+- **Two sign-in cookies.** See [cookies](/legal/cookies/).
 - **The AI agent.** A question is sent to a model on Cloudflare Workers AI along with the numbers it reads, or to the
   model provider a self-hosted deployment names instead. The server
   keeps counts of use by day, not the conversation.

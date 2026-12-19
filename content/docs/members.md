@@ -27,10 +27,16 @@ deployment with no members works with the admin token alone.
 An invite or reset link is shown once. Copy it and send it to the member.
 
 - An invite lasts 7 days, and a reset link lasts 1 day.
-- The member follows it to set a password of at least 12 characters.
+- The member follows it to set a password of at least 12 characters. Very common passwords are refused.
 - Each link works once. A new link replaces older unused links of the same kind for that member.
 - Any change to a member ends their sessions and their unused links, and the unused links they issued.
 - A link also stops working if the member who issued it can no longer manage that member.
+
+## Changing your password
+
+Open **Password** at the bottom of the sidebar, and give your current password and a new one. You stay signed in there and
+are signed out everywhere else. Any unused reset link stops working. If you don't know your current password, ask someone who
+manages the team for a reset link. There is no Password page with Cloudflare Access or the admin token.
 
 ## The admin token
 

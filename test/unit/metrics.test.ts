@@ -1723,7 +1723,7 @@ const failure = (name: string, ts: number, detail: string | null = "at spawn (ga
 
 test("two messages with one fingerprint are one group", async () => {
 	const g = await newGame("Grouped errors");
-	const t = now - HOUR;
+	const t = now - 3000; // today, also just after midnight: the sparkline's last day is read below
 	await play(g.key, "install-1", [failure("Boss 12 crashed", t), failure("Boss 99 crashed", t + 1000)]);
 	await play(g.key, "install-2", [failure("Boss 7 crashed", t + 2000)]);
 	await play(g.key, "install-2", [failure("Menu failed", t, "at menu (menu.js:3:4)")]);

@@ -15,6 +15,11 @@ real tokens and anything about a real player.
 Fixes land on `main`. There are no older release branches, so a self-hosted deployment gets a fix by updating to the
 latest `main` and deploying again.
 
+## Vulnerable dependencies
+
+Fixed within 7 days of a fix being available when critical or high, and within 30 days otherwise. Other updates are
+reviewed at least once a month.
+
 ## Scope
 
 In scope: the code in this repository (the Worker, the admin app, the SDKs and the build scripts), and maywind.app and its
