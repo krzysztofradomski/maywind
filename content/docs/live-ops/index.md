@@ -1,6 +1,6 @@
 ---
 
-title: Live ops
+title: Live ops overview
 description: Change a number in the admin and players get it on their next launch: remote config, rules and rollouts, experiments, and automatic actions.
 section: Live ops
 order: 0

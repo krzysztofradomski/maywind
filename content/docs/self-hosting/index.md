@@ -1,6 +1,6 @@
 ---
 
-title: Self-hosting
+title: Self-hosting overview
 description: Run Maywind in your own Cloudflare account or on your own machines, and keep an eye on its health.
 section: Self-hosting
 order: 0

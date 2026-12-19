@@ -326,11 +326,6 @@ test("legal pages say Draft until a lawyer has reviewed them", () => {
 	assert.match(render(terms, layout, nav, { ...facts, legal_reviewed: false }), /class="draft"[^>]*>[\s\S]*?Draft/);
 	assert.doesNotMatch(render(terms, layout, nav, { ...facts, legal_reviewed: true }), /class="draft"/);
 	assert.doesNotMatch(render(fake("Docs."), layout, nav, facts), /class="draft"/, "other pages are not drafts");
-	assert.match(
-		render(terms, layout, nav, { ...facts, legal_reviewed: false }),
-		/<meta name="robots" content="noindex">/,
-	);
-	assert.doesNotMatch(render(terms, layout, nav, { ...facts, legal_reviewed: true }), /name="robots"/);
 });
 
 test("a comparison page needs the date it was checked and its sources", () => {
@@ -849,20 +844,21 @@ test("llms.txt links every docs page's .md copy", () => {
 	for (const m of METRICS.slice(0, 5)) assert.ok(full.includes(m.title), "the generated docs are in it");
 });
 
-test("sitemap lists every built page but the drafts, which ask search engines not to index them", () => {
+test("the sitemap lists every built page, and every page may be indexed under a title of its own", () => {
 	const sitemap = readFileSync("site/sitemap.xml", "utf8");
 	const locs = Array.from(sitemap.matchAll(/<loc>([^<]+)<\/loc>/g), (m) => m[1]).sort();
-	const noindex = (h: string) => /<meta name="robots" content="noindex">/.test(h);
-	const drafts = [...pages].filter(([, h]) => /class="draft"/.test(h)).map(([p]) => p);
-	assert.ok(drafts.includes("/legal/terms/"), "the legal pages are drafts until reviewed");
-	for (const [path, h] of pages) assert.equal(noindex(h), drafts.includes(path), `${path}: noindex only on a draft`);
-	assert.deepEqual(
-		locs,
-		[...pages.keys()]
-			.filter((p) => !drafts.includes(p))
-			.map((p) => `https://maywind.app${p}`)
-			.sort(),
-	);
+	assert.deepEqual(locs, [...pages.keys()].map((p) => `https://maywind.app${p}`).sort());
+	const titles = new Map<string, string>();
+	for (const [path, h] of pages) {
+		assert.doesNotMatch(h, /<meta name="robots"/, `${path} may be indexed`);
+		assert.ok(
+			h.includes(`<link rel="canonical" href="https://maywind.app${path}">`),
+			`${path} is its own main address`,
+		);
+		const title = h.match(/<title>(.*?)<\/title>/)?.[1] ?? "";
+		assert.equal(titles.get(title), undefined, `${path} shares its title, ${title}`);
+		titles.set(title, path);
+	}
 	assert.match(readFileSync("site/robots.txt", "utf8"), /^Sitemap: https:\/\/maywind\.app\/sitemap\.xml$/m);
 });
 
