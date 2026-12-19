@@ -15,6 +15,7 @@ Cloudflare only for what you use, and Maywind has no hosted-only parts.
 - [x] [Bindings and settings](/docs/self-hosting/settings/): what the Worker is given, and what you can change
 - [x] [Upgrading](/docs/self-hosting/upgrading/): move to a newer version
 - [x] [celld](/docs/self-hosting/celld/): run it on your own machines
+- [x] [Security checklist](/docs/self-hosting/security-checklist/): what to set on your own domain, most important first
 - [x] [Status page](/docs/self-hosting/status-page/): a public page about the deployment's own health
 - [x] [Limits and costs](/docs/self-hosting/limits/): what it costs, and where it stops
 

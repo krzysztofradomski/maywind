@@ -634,7 +634,9 @@ test("the company, support and trust pages are written, linked from the footer, 
 		"/support/",
 		"/security/",
 		"/trust/subprocessors/",
+		"/trust/certifications/",
 		"/legal/dpa/",
+		"/sitemap.xml",
 	])
 		assert.ok(footer.includes(`href="${href}"`), `the footer links ${href}`);
 	for (const path of ["/pricing/", "/integrations/", "/security/", "/trust/certifications/", "/faq/", "/support/"])

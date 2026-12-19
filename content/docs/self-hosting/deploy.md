@@ -65,6 +65,10 @@ hostname, because ad blockers drop requests that contain them.
 - `GET /api/jobs` shows each background job's last run. They run from a cron trigger every 5 minutes. See
   [Bindings and settings](/docs/self-hosting/settings/).
 
+## Make it secure
+
+Before you invite anyone or ship a game, go through the [security checklist](/docs/self-hosting/security-checklist/).
+
 ## A public demo
 
 Set the `DEMO_HOST` variable to a hostname, and route that hostname to the Worker. Anyone who opens it sees the admin as a

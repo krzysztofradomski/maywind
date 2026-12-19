@@ -4,6 +4,9 @@ What changed in Maywind, newest first, a day at a time.
 
 ## 19 December 2026
 
+- The docs have a [security checklist](https://maywind.app/docs/self-hosting/security-checklist/) for running Maywind on your
+  own domain, with OWASP's guides for each step
+- The website's footer links the certifications page and the sitemap
 - Members can change their own password on the new Password page, by giving the current one. It signs them out on their
   other devices. `POST /api/me/password` does the same
 - The 5,000 most common passwords of 12 or more characters are refused when a password is set. Existing passwords keep working

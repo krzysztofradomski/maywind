@@ -83,6 +83,10 @@ Every commit to the main branch and every pull request runs:
 
 These checks find problems. They don't prove there are none. No independent penetration test has been done.
 
+## Your own deployment
+
+The [security checklist](/docs/self-hosting/security-checklist/) lists what to set on your own domain, with OWASP's guides.
+
 ## Reporting a problem
 
 Report vulnerabilities privately through [a GitHub security advisory]({{fact:contact_security}}). Don't use a public issue.

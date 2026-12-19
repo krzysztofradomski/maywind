@@ -168,7 +168,7 @@ const PRODUCT: Link[] = [
 
 /** The site's map. A page that doesn't exist yet is left out, never shown as "coming soon". */
 export function navigation(pages: Page[]): Nav {
-	const have = new Set(["/", ...pages.map((p) => p.path)]);
+	const have = new Set(["/", "/sitemap.xml", ...pages.map((p) => p.path)]);
 	const exists = (href: string) => !href.startsWith("/") || have.has(href.split("#")[0]);
 	const keep = (links: Link[]) => links.filter((l) => exists(l.href));
 	const header: Menu[] = [
@@ -218,6 +218,7 @@ export function navigation(pages: Page[]): Nav {
 				{ label: "About", href: "/about/" },
 				{ label: "Press", href: "/press/" },
 				{ label: "Contact", href: "/contact/" },
+				{ label: "Sitemap", href: "/sitemap.xml" },
 			],
 		},
 		{
@@ -237,6 +238,7 @@ export function navigation(pages: Page[]): Nav {
 				{ label: "DPA", href: "/legal/dpa/" },
 				{ label: "Sub-processors", href: "/trust/subprocessors/" },
 				{ label: "Trust", href: "/trust/" },
+				{ label: "Certifications", href: "/trust/certifications/" },
 			],
 		},
 	]
