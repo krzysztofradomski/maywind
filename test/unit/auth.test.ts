@@ -563,14 +563,17 @@ describe("a known browser", () => {
 	const knownPassword = "known browser password";
 	const knownEmail = "known@example.test";
 	let address = 0;
-	// Each try comes from an address of its own, so only the limit per email counts.
+	// Each try comes from an address of its own, so only the limit per email counts. The Worker's own counter starts with
+	// the first try; the local binding's minute ends with the clock's, which could fall between two tries.
 	const tryIn = (pw: string, cookie = "", as = knownEmail) =>
-		api("/login", {
-			method: "POST",
-			token: null,
-			body: { email: as, password: pw },
-			headers: { "x-forwarded-for": `203.0.113.${++address}`, ...(cookie ? { cookie } : {}) },
-		});
+		handle(
+			new Request("http://x/api/login", {
+				method: "POST",
+				body: JSON.stringify({ email: as, password: pw }),
+				headers: { "cf-connecting-ip": `203.0.113.${++address}`, ...(cookie ? { cookie } : {}) },
+			}),
+			{ ...env, LOGIN_ACCOUNT_LIMITER: undefined } as unknown as Env, // celld has no such binding
+		);
 
 	test("a browser a member signed in from before still signs in while strangers use up the tries at that email", async () => {
 		const { hash, salt } = await hashPassword(knownPassword);

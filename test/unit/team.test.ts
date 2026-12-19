@@ -1043,11 +1043,14 @@ test("only a signed-in member has a password to change, and guesses at the curre
 	assert.equal(admin.status, 403);
 	assert.match(admin.body.error, /while signed in/);
 	const { id: _, ...me } = await member("viewer");
+	// Without the binding, as on celld: its minute ends with the clock's, which could fall between two guesses.
+	const bindings = { ...env, LOGIN_LIMITER: undefined } as unknown as Env;
 	const statuses: number[] = [];
-	for (let i = 0; i < 11; i++)
-		statuses.push(
-			(await api("/me/password", { ...me, method: "POST", body: { ...body, current_password: `guess ${i}` } })).status,
-		);
+	for (let i = 0; i < 11; i++) {
+		const guess = JSON.stringify({ ...body, current_password: `guess ${i}` });
+		const req = new Request("http://x/api/me/password", { method: "POST", headers: me.headers, body: guess });
+		statuses.push((await handle(req, bindings)).status);
+	}
 	assert.deepEqual(statuses, [...Array<number>(10).fill(403), 429]);
 });
 
