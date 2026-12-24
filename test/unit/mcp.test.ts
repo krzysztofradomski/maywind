@@ -12,8 +12,11 @@ import {
 	batch,
 	call,
 	count,
+	countingStatements,
 	env,
+	handle,
 	mcp,
+	now,
 	post,
 	type Rpc,
 	send,
@@ -440,6 +443,53 @@ test("mcp protocol edges: wrong verb, broken JSON, batches, ping, unknown method
 		.structuredContent.games;
 	assert.ok(games.some((g) => g.id === "A" && g.active_installs_7d >= 1));
 	assert.ok(games.every((g) => typeof g.active_installs_7d === "number"));
+});
+
+test("list_games says when each game last sent an event and which batches were refused, in one query a game", async () => {
+	type Listed = { id: string; last_event_at: string | null; refused_batches_7d: Record<string, number> };
+	const list = async () => (await call<{ games: Listed[] }>("list_games", {})).structuredContent.games;
+	const { game, key } = (await call<NewGame>("set_up_game", { name: "Quiet", idempotency_key: "list-quiet" }))
+		.structuredContent;
+	const quiet = async () => {
+		const found = (await list()).find((g) => g.id === game.id);
+		assert.ok(found);
+		return [found.last_event_at, found.refused_batches_7d];
+	};
+	assert.deepEqual(await quiet(), [null, {}], "nothing sent yet");
+
+	// The newest event arrives first: an offline queue can deliver older ones after it.
+	const sent = async (ev: Record<string, unknown>) => (await post(batch({ key, sdk: "ts/1.0.0" }, ev))).status;
+	assert.equal(await sent({ ts: now - 60_000, n: 2 }), 204);
+	assert.equal(await sent({ ts: now - 3_600_000, n: 1 }), 204);
+	assert.deepEqual(await quiet(), [new Date(now - 60_000).toISOString(), {}], "accepted batches are not refusals");
+
+	assert.equal(await sent({ name: "no spaces allowed" }), 400);
+	assert.equal(await sent({ name: "no spaces allowed" }), 400);
+	assert.equal(await sent({ ts: "noon" }), 400);
+	await env.DB.prepare("INSERT INTO ingest_health (project_id, day, reason, n) VALUES (?, '2020-01-01', 'bad item', 9)")
+		.bind(game.id)
+		.run();
+	assert.deepEqual((await quiet())[1], { "bad name": 2, "bad ts": 1 }, "only the last 7 days");
+
+	// D1 runs at most 50 queries a request on Workers Free, so a second one per game would halve the games it can list.
+	const counted = countingStatements();
+	const res = await handle(
+		new Request("http://x/mcp", {
+			method: "POST",
+			headers: { authorization: "Bearer s3cret" },
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "tools/call",
+				params: { name: "list_games", arguments: {} },
+			}),
+		}),
+		counted.env,
+	);
+	assert.equal(res.status, 200);
+	assert.equal(counted.sql.filter((q) => q.startsWith("WITH ev AS")).length, (await list()).length);
+	const { name } = (await api<{ name: string }>(`/games/${game.id}`)).body;
+	await api(`/games/${game.id}`, { method: "DELETE", body: { confirm: name } });
 });
 
 test("MCP scopes games and refuses viewer writes", async () => {

@@ -33,6 +33,10 @@ descriptions, which also say when not to use each one.
 
 {{tools}}
 
+`list_games` also says whether data is still arriving: when each game's newest event happened (`last_event_at`) and which
+batches were refused in the last 7 days, counted by reason (`refused_batches_7d`). A batch with a key Maywind doesn't know
+belongs to no game, so it is not in that count.
+
 `get_metric` reads any of the {{fact:metric_count}} metrics, by day or hour, with a breakdown and an optional segment.
 `update_game_config` needs the config version you read, so two editors cannot overwrite each other, and `set_up_game` is
 safe to retry with the same `idempotency_key`. The [metrics reference](/docs/metrics/) says which metric id to give `get_metric`.
@@ -137,6 +141,7 @@ Once connected, ask:
 
 - "How is Paper Kites doing this month?"
 - "Where do players quit?"
+- "Are all my games still sending events?"
 - "What is crashing, and is it fixed in the latest version?"
 - "Did the level 6 test work?"
 - "Make level 6 easier." This changes the config, so it needs a token with writes and the editor role or above. The client

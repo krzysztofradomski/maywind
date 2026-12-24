@@ -15,6 +15,8 @@ What changed in Maywind, newest first, a day at a time.
 - A chart or an Overview asked for again within five minutes is answered from Cloudflare's cache, without reading D1, so the
   Free plan goes further. Numbers of a game with 50 players or more can be up to five minutes old; the Live page's never are
 - Each event writes one row less: an index that nothing read is gone. Updating Maywind removes it (migration 0018)
+- The MCP server's `list_games` says when each game last sent an event and which batches were refused in the last 7 days, so an
+  AI client can tell whether data is still arriving
 - The demo's errors are never shown as last seen in the future
 - The docs say how to [leave your own play out of the numbers](https://maywind.app/docs/privacy-and-opt-out/#leave-your-own-play-out-of-the-numbers)
 - The README is an eighth of its length: how to start, the SDKs and where to read more. How the code is laid out and tested moved

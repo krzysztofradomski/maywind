@@ -42,7 +42,7 @@ export async function handleMcp(req: Request, env: Env, self: string, principal:
 					serverInfo: { name: "maywind", title: "Maywind game analytics", version: "0.1.0" },
 					instructions:
 						"Maywind holds anonymous play data for the user's games. Start with get_game_report for any 'how is my game doing' question; " +
-						"use list_games if you don't know the game; search_errors for crashes; get_metric for one number over time (metric event_count with an event name for one custom event); get_game_config and update_game_config to read and tune live settings and rules; get_experiment for 'did the test work'; " +
+						"use list_games if you don't know the game or to see whether events are still arriving; search_errors for crashes; get_metric for one number over time (metric event_count with an event name for one custom event); get_game_config and update_game_config to read and tune live settings and rules; get_experiment for 'did the test work'; " +
 						"set_up_game to add Maywind to a new game. All days are UTC. " +
 						UNTRUSTED,
 				},

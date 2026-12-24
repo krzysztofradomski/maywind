@@ -95,8 +95,10 @@ export const TOOLS = [
 		name: "list_games",
 		title: "List games",
 		description:
-			"List the games Maywind collects data for, with their ids and active players in the last 7 days. " +
-			"Use it when you don't know a game's id or exact name, or to check whether a game already exists. " +
+			"List the games Maywind collects data for, with their ids, active players in the last 7 days, when each last sent an event and which batches were refused. " +
+			"Use it when you don't know a game's id or exact name, to check whether a game already exists, or to see whether events are still arriving. " +
+			"last_event_at is the newest event's time in UTC by the player's clock, null if there is none. " +
+			"refused_batches_7d counts the last 7 days' refused batches by reason, {} if there were none; a batch with a key Maywind doesn't know belongs to no game, so it is not counted. " +
 			"NOT for numbers about one game: use get_game_report.",
 		inputSchema: { type: "object", properties: {}, additionalProperties: false },
 		annotations: read,
@@ -539,13 +541,24 @@ async function run(env: Env, principal: Principal, name: string, args: Json, ori
 				(await listProjects(env.DB))
 					.filter((p) => can(principal, "read", p.id))
 					.map(async (p) => {
-						const [row] = await projectQuery<{ n: number }>(
+						// One statement, as D1 runs at most 50 a request on Workers Free. MAX(ts) is a seek on events_by_ts.
+						const [row] = await projectQuery<{ n: number; last_ts: number | null; refused: string }>(
 							env.DB,
 							p.id,
-							"SELECT COUNT(DISTINCT install_id) AS n FROM ev WHERE day >= :since",
+							`SELECT COUNT(DISTINCT install_id) AS n, (SELECT MAX(ts) FROM ev) AS last_ts,
+               (SELECT json_group_object(reason, n) FROM (SELECT reason, SUM(n) AS n FROM health
+                WHERE day >= :since AND reason != 'ok' AND reason NOT LIKE 'sdk:%' GROUP BY reason)) AS refused
+               FROM ev WHERE day >= :since`,
 							{ since },
 						);
-						return { id: p.id, name: p.name, active_installs_7d: Number(row?.n ?? 0) };
+						const refused: Record<string, number> = JSON.parse(row.refused);
+						return {
+							id: p.id,
+							name: p.name,
+							active_installs_7d: row.n,
+							last_event_at: row.last_ts === null ? null : new Date(row.last_ts).toISOString(),
+							refused_batches_7d: refused,
+						};
 					}),
 			);
 			return { games, note: games.length ? undefined : "No games yet. Create one with set_up_game." };
