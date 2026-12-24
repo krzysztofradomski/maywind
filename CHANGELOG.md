@@ -4,7 +4,7 @@ What changed in Maywind, newest first, a day at a time.
 
 ## 24 December 2026
 
-- **The SDKs need an `endpoint`.** Left out, it used to fall back to in.maywind.app, where your game's key is unknown, so events
+- The SDKs need an `endpoint`. Left out, it used to fall back to in.maywind.app, where your game's key is unknown, so events
   were lost. Now the SDK says so once and sends nothing, and `config` gives its fallbacks. The web SDK also no longer
   crashes when `endpoint` is undefined. In C++ and Swift the argument is required. This is in the SDK's source, and reaches
   games with the next SDK release
@@ -25,7 +25,7 @@ What changed in Maywind, newest first, a day at a time.
 - Copy buttons in the admin work in browsers that refuse the clipboard and over plain http. The button then says "Copied",
   also for a dashboard's share link, and a copy that still fails says so
 - New API tokens, invite and reset links, webhook secrets and share links are hidden when made. Copy works without showing
-  them, and **Show** reveals them
+  them, and Show reveals them
 
 ## 19 December 2026
 
