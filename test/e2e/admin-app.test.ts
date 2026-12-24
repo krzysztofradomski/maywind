@@ -48,6 +48,7 @@ let proxy: Platform,
 	files: string[] = [],
 	copied = "",
 	downloads: string[] = [],
+	inFlight = new Set<Promise<Response>>(), // requests the Worker is still answering
 	n = 0,
 	charts: typeof import("./parts.ts"),
 	preact: typeof import("preact"),
@@ -240,10 +241,12 @@ function openBrowser(hash = "#/") {
 			const headers = new Headers(init.headers);
 			if (jar) headers.set("cookie", jar);
 			if (edge) headers.set("cf-access-jwt-assertion", edge.token);
-			const res = await handle(
+			const answer = handle(
 				new Request(`http://x${u.pathname}${u.search}`, { method: init.method, body: init.body, headers }),
 				edge ? { ...env, ...edge.settings } : env,
 			);
+			inFlight.add(answer);
+			const res = await answer.finally(() => inFlight.delete(answer));
 			if (change) requests.push(change);
 			const cookie = res.headers.get("set-cookie");
 			if (cookie) jar = cookie.split(";")[0];
@@ -263,6 +266,9 @@ afterEach(async () => {
 		const p = preact;
 		act(() => p.render(null, appRoot()));
 	}
+	// A page asks for more than a test waits for. What is still being answered must finish before the next test, and
+	// before the database closes after the last one: a query cut off there fails the whole file.
+	while (inFlight.size) await Promise.allSettled(inFlight);
 	await new Promise((r) => setTimeout(r, 0));
 	await win.happyDOM.close();
 	for (const k of GLOBALS) {

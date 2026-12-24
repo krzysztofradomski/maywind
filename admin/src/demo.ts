@@ -66,11 +66,12 @@ export function demoKey(path: string, today: string): { file: string; key: strin
 	};
 }
 
-// A copy of a canned answer with every date and timestamp moved forward by `days`.
+// A copy of a canned answer with every date and timestamp moved forward by `days`. A time moves by whole days, so one
+// from the evening the files were made would be later than a morning visitor's now: it stops at now.
 function moved(value: unknown, days: number): unknown {
 	if (typeof value === "string") return /^\d{4}-\d{2}-\d{2}$/.test(value) ? iso(Date.parse(value) + days * DAY) : value;
 	// A number this size is a time in milliseconds; nothing else in an answer comes near it.
-	if (typeof value === "number") return value > 1e12 && value < 1e13 ? value + days * DAY : value;
+	if (typeof value === "number") return value > 1e12 && value < 1e13 ? Math.min(value + days * DAY, Date.now()) : value;
 	if (Array.isArray(value)) return value.map((v) => moved(v, days));
 	if (value && typeof value === "object")
 		return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, moved(v, days)]));

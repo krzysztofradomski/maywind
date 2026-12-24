@@ -52,7 +52,8 @@ test("the build makes an answer for every chart on every dashboard, for each per
 			]),
 		].sort(),
 	);
-	const day = today();
+	// The files' own last day, not today: midnight may have passed since the build.
+	const day = index.generated;
 	let answers = 0;
 	const views = [
 		...["", ...PLATFORMS].map((platform) => ({ platform, segment: "" })),
@@ -200,7 +201,9 @@ test("the mock adapter answers like the API, from files only, and keeps the demo
 	assert.equal(moved.days.at(-1), addDays(dau.days.at(-1) ?? "", 10));
 	assert.deepEqual(moved.series, dau.series);
 	const game = await demoApi<{ meta: { first_day: string } }>("/games/demo");
-	assert.equal(game.meta.first_day, addDays((index.game as unknown as typeof game).meta.first_day, 10));
+	const sinceBuild = Math.round((Date.parse(today()) - Date.parse(index.generated)) / 86400000);
+	assert.ok(sinceBuild >= 10);
+	assert.equal(game.meta.first_day, addDays((index.game as unknown as typeof game).meta.first_day, sinceBuild));
 	t.mock.timers.reset();
 
 	// What it cannot answer, it says so; it never falls back to asking the Worker.
@@ -255,6 +258,14 @@ test("the demo answers the Setup page's health request from its canned files, wi
 		h.counts.some((c) => c.reason !== "ok" && c.sample),
 		"a refusal with its sample, for the card to show",
 	);
+});
+
+test("the demo's errors were last seen in the past at any hour, also earlier in the day than the files were made", async (t) => {
+	serveFiles();
+	t.mock.timers.enable({ apis: ["Date"], now: Date.parse(addDays(index.generated, 1)) + 60_000 }); // 00:01 the day after
+	const { groups } = await demoApi<{ groups: StatusGroup[] }>("/games/demo/errors");
+	assert.ok(groups.length > 0);
+	for (const g of groups) assert.ok(g.last_ts <= Date.now(), `${g.message}: ${new Date(g.last_ts).toISOString()}`);
 });
 
 test("the demo answers the Errors page: groups with stacks, a regression first, and the page's filters", async () => {
