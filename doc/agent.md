@@ -3,7 +3,7 @@
 The agent is a chat in the admin that answers questions about one game from its numbers, and proposes config changes
 for a person to apply. It runs on the deployment's own Workers AI, or on an OpenAI-compatible provider you name (see
 [Another provider](#another-provider)), so there is no per-seat cap: the owner sets a daily limit. This page says how it works, what it may do, what it costs, which model it runs on and where it falls short. The
-short version is in the [README](../README.md#ask-your-agent).
+short version is in the [docs](https://maywind.app/docs/ai/agent/).
 
 ## How it works
 

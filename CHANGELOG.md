@@ -17,6 +17,8 @@ What changed in Maywind, newest first, a day at a time.
 - Each event writes one row less: an index that nothing read is gone. Updating Maywind removes it (migration 0018)
 - The demo's errors are never shown as last seen in the future
 - The docs say how to [leave your own play out of the numbers](https://maywind.app/docs/privacy-and-opt-out/#leave-your-own-play-out-of-the-numbers)
+- The README is an eighth of its length: how to start, the SDKs and where to read more. How the code is laid out and tested moved
+  to [doc/development.md](https://github.com/krzysztofradomski/maywind/blob/main/doc/development.md)
 
 ## 20 December 2026
 

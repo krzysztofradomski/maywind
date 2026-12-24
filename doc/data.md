@@ -1,6 +1,6 @@
 # Your data in a warehouse
 
-Maywind writes each game's events and installs to a bucket you own every day, as gzipped NDJSON (one JSON object per line). This guide describes the files and shows how to load them into BigQuery, DuckDB, ClickHouse and Metabase. To turn the export on, see [Data in the README](../README.md#data).
+Maywind writes each game's events and installs to a bucket you own every day, as gzipped NDJSON (one JSON object per line). This guide describes the files and shows how to load them into BigQuery, DuckDB, ClickHouse and Metabase. To turn the export on, see [Exports](https://maywind.app/docs/data/exports/).
 
 ## Files
 
@@ -17,7 +17,7 @@ Every day at 02:00 UTC, for each selected game, the day before:
 - Events are in the order they arrived (`rid`). Installs are in install id order.
 - The installs files hold the installs **first seen** on that day. All of them together are the install log; there is no daily snapshot of every install.
 - Events that reach Maywind after their day was exported (a phone that was offline) are not in the bucket. The Data page's download has them.
-- A day whose export failed is tried again by the next day's run, for up to 7 days; see the known limits in the README.
+- A day whose export failed is tried again by the next day's run, for up to 7 days, and then given up.
 
 ## Event schema
 

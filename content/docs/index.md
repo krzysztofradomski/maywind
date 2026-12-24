@@ -28,4 +28,4 @@ device, an **install**, so one person on two devices is two players. The [Glossa
 - [x] Self-hosting: [Deploy, settings, upgrading, celld, the status page and limits](/docs/self-hosting/)
 - [x] REST API: [REST API reference](/docs/api/) and [Authentication and tokens](/docs/api-authentication/)
 
-The source is on [GitHub]({{fact:repository}}). The README there covers the same ground in one long page.
+The source is on [GitHub]({{fact:repository}}). To change the code, start with [how it is built]({{fact:repository}}/blob/main/doc/development.md).

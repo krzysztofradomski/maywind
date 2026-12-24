@@ -35,7 +35,7 @@ id, so Maywind never needs to know who it is. Results come from the same events 
 
 Each variant is compared with the first at 0.05, using a two-proportion test for rates and Welch's test for revenue and
 stages per player. A group needs at least 30 players. The method and its known simplifications are written out in the
-[README]({{fact:repository}}#experiments).
+[docs](/docs/live-ops/experiments/).
 
 ## Keep reading
 

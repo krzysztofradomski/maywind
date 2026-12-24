@@ -943,8 +943,7 @@ export const REPO_DOCS: RepoDoc[] = [
 		order: 3,
 		swap: [
 			["This guide describes", "This page describes"],
-			["[Data in the README](../README.md#data)", "[Exports](/docs/data/exports/)"],
-			["see the known limits in the README.", "see [Exports](/docs/data/exports/#limits)."],
+			["https://maywind.app/docs/data/exports/", "/docs/data/exports/"],
 		],
 	},
 ];
