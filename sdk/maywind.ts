@@ -132,10 +132,11 @@ const sizeOf = (e: Event) => savedBytes.get(e) ?? savedBytes.set(e, bytes(e)).ge
 
 const randomId = () =>
 	Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
-const save = () => store.set(Q, JSON.stringify(queue));
 // The choice kept for this page too, so it holds where storage refuses to keep it (private mode, or full).
 let off = false;
 const optedOut = () => off || store.get(OFF) === "1";
+// Another tab may have opted out while this one was sending: then the queue is not saved again.
+const save = () => (optedOut() ? store.del(Q) : store.set(Q, JSON.stringify(queue)));
 
 // The id kept for this page too, so it stays the same where storage refuses to keep it (private mode).
 let kept = "";
@@ -407,7 +408,7 @@ export async function flush(): Promise<void> {
 	if (!opts || sending || optedOut()) return;
 	sending = true;
 	try {
-		while (queue.length) {
+		while (queue.length && !optedOut()) {
 			const { n, body, ab } = nextBatch(queue);
 			const done = queue.slice(0, n);
 			inFlight = done;
@@ -498,11 +499,12 @@ export function init(o: Options): void {
 	if (optedOut()) store.del(Q); // opting out before init couldn't: the key wasn't known
 	// ponytail: one saved queue per game, so two open tabs overwrite each other's saved queue (a batch both send is stored once, by session and n). Key it per tab if that shows up.
 	try {
-		queue = JSON.parse(store.get(Q) ?? "[]");
+		// Without its damaged events: one could stop the game, or take the batch it is in down with it.
+		const saved: Event[] = JSON.parse(store.get(Q) ?? "[]");
+		queue = saved.filter((e) => e && !problem(e) && Number.isInteger(e.ts));
 	} catch {
 		/* damaged: start empty */
 	}
-	if (!Array.isArray(queue)) queue = [];
 	try {
 		const cached = store.get(CFG);
 		if (cached) applyRemote(JSON.parse(cached));
@@ -514,6 +516,12 @@ export function init(o: Options): void {
 	if (opts.errors && typeof window !== "undefined") captureErrors();
 	setInterval(flush, opts.flushInterval);
 	addEventListener("pagehide", flushNow);
+	// The browser tells a tab what the game's other tabs store: a choice made in one holds in all of them.
+	addEventListener("storage", (e) => {
+		if (e.key !== OFF) return;
+		if (e.newValue) queue = [];
+		else resume();
+	});
 	document.addEventListener("visibilitychange", onVisibility);
 	void loadConfig().then(flush);
 }
@@ -617,12 +625,16 @@ export function optOut(out = true): void {
 		store.del(Q); // first, so storage that is nearly full has room for the choice
 		store.set(OFF, "1");
 	} else if (optedOut()) {
-		off = false;
 		store.del(OFF);
-		if (!opts) return;
-		startSession();
-		if (configSkipped) void loadConfig().then(flush);
+		resume();
 	}
+}
+
+function resume() {
+	off = false;
+	if (!opts) return;
+	startSession();
+	if (configSkipped) void loadConfig().then(flush);
 }
 
 export function isOptedOut(): boolean {

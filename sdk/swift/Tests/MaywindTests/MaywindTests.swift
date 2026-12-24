@@ -453,6 +453,15 @@ func queuedNs(_ core: Core) -> [Int64] { core.locked { $0.queue.map { $0.e.n! } 
 	#expect(fake.queries(Contract.configPath).isEmpty && fake.posts.isEmpty, "no request at all")
 }
 
+@Test func aDamagedEventInTheSavedQueueDoesNotStopTheGame() throws {
+	let fake = Fake()
+	for damaged in ["[null]", #"[1,"x",[],{}]"#, "{broken"] {
+		let dir = tempDir()
+		Core.write(dir, Contract.queueFile, damaged)
+		#expect(kinds(try open(fake, dir)) == ["session_start"], "\(damaged)")
+	}
+}
+
 @Test func aBuildWithANewKeyTakesOverWhatTheGameSavedUnderItsOldOnes() throws {
 	let base = tempDir()
 	let fm = FileManager.default

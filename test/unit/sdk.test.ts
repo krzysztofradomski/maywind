@@ -37,7 +37,7 @@ after(() => proxy?.dispose());
 
 type Page = {
 	storage: Map<string, string>;
-	on: Record<string, () => void>;
+	on: Record<string, (e?: { key: string; newValue: string | null }) => void>;
 	intervals: (() => void)[];
 	document: { visibilityState: "visible" | "hidden"; addEventListener(type: string, f: () => void): void };
 };
@@ -708,6 +708,78 @@ test("opting out before init drops what an earlier launch saved: opting back in 
 	);
 });
 
+// Two tabs of one game share the storage. `tell` is the browser telling a tab what the other one did to the opt-out.
+async function twoTabs(game: Created) {
+	const one = await start(game),
+		toOne = page.on.storage;
+	const two = await start(game),
+		toTwo = page.on.storage;
+	const tell = (to: Page["on"][string], newValue: "1" | null, key = "mw_off") => to({ key, newValue });
+	return { one, two, tellOne: tell.bind(null, toOne), tellTwo: tell.bind(null, toTwo) };
+}
+const named = async (game: Created) => (await stored(game.id)).flatMap((r) => r.name ?? []);
+
+test("opting out in one tab stops another that is halfway through sending, and drops what it still held", async () => {
+	const game = await newGame();
+	const { one, two, tellOne } = await twoTabs(game);
+	for (let i = 0; i < 250; i++) one.design("before");
+	net.posts = [];
+	let answer = () => {};
+	net.hold = new Promise((r) => {
+		answer = r;
+	});
+	const flushed = one.flush();
+	two.optOut();
+	answer(); // the server is faster than the news from the other tab
+	net.hold = null;
+	await flushed;
+	assert.equal(net.posts.length, 1, "only the batch that was already on its way");
+	assert.equal(savedQueue(), undefined, "and the queue is not saved again");
+
+	tellOne("1");
+	two.optOut(false);
+	tellOne(null);
+	await one.flush();
+	await drain();
+	assert.equal((await named(game)).length, 100);
+});
+
+test("opting out in one tab drops what an idle one still held, also when the player opts back in at once", async () => {
+	const game = await newGame();
+	const { one, two, tellOne } = await twoTabs(game);
+	one.design("before");
+	tellOne("1", "another-key");
+	assert.match(savedQueue() ?? "", /before/, "other keys are not the SDK's business");
+	two.optOut();
+	two.optOut(false);
+	tellOne("1");
+	tellOne(null);
+	one.design("after");
+	await one.flush();
+	assert.deepEqual(await named(game), ["after"]);
+});
+
+test("opting back in from another tab counts for the tab that opted out, which has not deleted what the other saved", async () => {
+	const game = await newGame();
+	const { one, two, tellOne, tellTwo } = await twoTabs(game);
+	one.optOut();
+	tellTwo("1");
+	two.optOut(false);
+	net.mode = "offline";
+	two.design("kept");
+	for (const tick of page.intervals) tick();
+	await drain();
+	assert.match(savedQueue() ?? "", /kept/);
+
+	tellOne(null);
+	assert.equal(one.isOptedOut(), false);
+	net.mode = "online";
+	one.design("again");
+	await one.flush();
+	await two.flush();
+	assert.deepEqual((await named(game)).sort(), ["again", "kept"]);
+});
+
 // --- event numbers
 
 const queuedNs = () => (JSON.parse(savedQueue() ?? "[]") as { n: number }[]).map((e) => e.n);
@@ -765,6 +837,8 @@ test("damaged saved state does not stop the game from starting", async () => {
 		{ [`mw_q:${game.key}`]: "null" },
 		{ [`mw_q:${game.key}`]: '{"a":1}' },
 		{ [`mw_q:${game.key}`]: "{broken" },
+		{ [`mw_q:${game.key}`]: "[null]" },
+		{ [`mw_q:${game.key}`]: '[1,"x",[],{}]' },
 		{ [`mw_cfg:${game.key}`]: "{broken" },
 		{ [`mw_cfg:${game.key}`]: '{"v":1,"values":{},"experiments":[{"id":"e","variants":[]}]}' },
 	] as Record<string, string>[]) {
@@ -778,7 +852,24 @@ test("damaged saved state does not stop the game from starting", async () => {
 		await drain();
 		await sdk.flush();
 	}
-	assert.equal((await stored(game.id)).filter((r) => r.name === "ok").length, 5);
+	assert.equal((await stored(game.id)).filter((r) => r.name === "ok").length, 7);
+});
+
+test("a damaged event in the saved queue does not take the ones beside it down", async () => {
+	const game = await newGame();
+	const saved = (n: number, more: object) => ({ ts: Date.now(), s: "a".repeat(32), v: "1.0.0", n, ...more });
+	const events = [
+		saved(0, { type: "design", name: "good" }),
+		null,
+		saved(1, { type: "design", name: "not a name" }),
+		saved(2, { type: "design", name: "no-time", ts: undefined }),
+		saved(3, { type: "design", name: "half-time", ts: 1.5 }),
+	];
+	browser({ [`mw_q:${game.key}`]: JSON.stringify(events) });
+	const sdk = await start(game);
+	await sdk.flush();
+	assert.deepEqual((await stored(game.id)).map((r) => r.name ?? r.type).sort(), ["good", "session_start"]);
+	assert.deepEqual(warnings, [], "nothing was refused");
 });
 
 test("storage that refuses to work (private mode) still lets events through", async () => {

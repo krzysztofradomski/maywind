@@ -140,9 +140,9 @@ func start(options: Dictionary) -> bool:
 		_install = Crypto.new().generate_random_bytes(16).hex_encode()
 		_write(STORAGE.install, _install)
 	var saved = _parse(_read(STORAGE.queue))
-	if saved is Array:  # a damaged queue is dropped: starting empty beats not starting
+	if saved is Array:  # a damaged event is dropped: it would stop every send, or take its batch down with it
 		for e in saved:
-			if e is Dictionary:
+			if e is Dictionary and problem(e) == "" and typeof(e.get("ts")) in [TYPE_FLOAT, TYPE_INT]:
 				_queue.append(e)
 	_opted_out = _read(STORAGE.optOut) == "1"
 	var cached = _parse(_read(STORAGE.config))

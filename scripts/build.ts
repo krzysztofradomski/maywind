@@ -18,9 +18,10 @@ const sdk = readFileSync("sdk/maywind.ts", "utf8");
 // The import may run over several lines (the formatter wraps it), so match up to its semicolon.
 const wireImport = /^import [^;]* from "\.\/wire\.ts";\n/m;
 if (!wireImport.test(sdk)) throw new Error("build: sdk/maywind.ts must import ./wire.ts in one import statement");
-// A one-line constant named nowhere else is the Worker's alone: it stays out of the SDK, with its comment.
+// A one-line constant named nowhere else (but in comments) is the Worker's alone: it stays out of the SDK, with its comment.
 const wire = readFileSync("sdk/wire.ts", "utf8");
-const named = (name: string) => (sdk + wire).match(new RegExp(`\\b${name}\\b`, "g"))?.length ?? 0;
+const code = (sdk + wire).replace(/^\s*(?:\/\/|\/?\*).*$/gm, "");
+const named = (name: string) => code.match(new RegExp(`\\b${name}\\b`, "g"))?.length ?? 0;
 const shared = wire.replace(/(?:^\/\*\*(?:(?!\*\/)[\s\S])*\*\/\n)?^export const (\w+).*;\n/gm, (all, name: string) =>
 	named(name) > 1 ? all : "",
 );

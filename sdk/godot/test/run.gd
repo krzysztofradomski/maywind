@@ -111,6 +111,8 @@ func _run() -> void:
 	await _opted_out_start()
 	_test("opting out holds when it can't be written down")
 	await _opt_out_unwritable()
+	_test("a damaged event in the saved queue stops neither the game nor the events beside it")
+	await _damaged_queue()
 	_test("a build with a new key takes over what the game saved under its old ones")
 	await _previous_keys()
 	_test("remote config values, variants and signals")
@@ -486,6 +488,30 @@ func _opt_out_unwritable() -> void:
 	await _frames(10)
 	check(sdk.is_opted_out(), "still opted out")
 	check(fake.targets.is_empty(), "no request at all: %s" % [fake.targets])
+	sdk.queue_free()
+	fake.queue_free()
+
+
+func _damaged_queue() -> void:
+	var fake := _fake()
+	var dir := _dir()
+	DirAccess.make_dir_recursive_absolute(dir)
+	var good := {
+		type = "design", name = "good", n = 0, ts = int(Time.get_unix_time_from_system() * 1000), s = "a", v = "1"
+	}
+	var bad := good.duplicate()
+	bad.name = "not a name"
+	var file := FileAccess.open(dir.path_join("mw_q"), FileAccess.WRITE)
+	file.store_string(JSON.stringify([null, 1, {}, {type = "design", name = "no-time"}, bad, good]))
+	file.close()
+	var sdk: Node = SDK.new()
+	root.add_child(sdk)
+	sdk.start({key = "pk_test", version = "1", endpoint = fake.endpoint, dir = dir, flush_interval = 3600})
+	for i in 300:  # a limit, so a send that never ends fails the check below
+		if sdk.config_loaded and not sdk._sending:
+			break
+		await process_frame
+	check(fake.sent == ["design:good", "session_start:"], "the good one and the new session: %s" % [fake.sent])
 	sdk.queue_free()
 	fake.queue_free()
 

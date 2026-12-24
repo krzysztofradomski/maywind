@@ -670,6 +670,17 @@ fn opting_out_holds_when_it_cannot_be_written_down() {
 }
 
 #[test]
+fn a_damaged_event_in_the_saved_queue_does_not_stop_the_game() {
+	let fake = Fake::new();
+	for damaged in ["[null]", r#"[1,"x",[],{}]"#, "{broken"] {
+		let dir = temp_dir();
+		fs::create_dir_all(&dir).unwrap();
+		fs::write(dir.join(QUEUE_FILE), damaged).unwrap();
+		assert_eq!(kinds(&open(&fake, &dir)), ["session_start"], "{damaged}");
+	}
+}
+
+#[test]
 fn a_build_with_a_new_key_takes_over_what_the_game_saved_under_its_old_ones() {
 	let fake = Fake::new();
 	let base = temp_dir();
