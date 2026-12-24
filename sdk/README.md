@@ -129,10 +129,14 @@ maywind.variant("level6_difficulty"); // "control" | "easier" | null when the ex
 
 ```ts
 await maywind.flush(); // send now; what fails stays queued
-maywind.optOut(true); // stop sending and drop the queue, remembered; optOut(false) starts again
+maywind.optOut(true); // no more requests, and the queue is dropped, remembered; optOut(false) starts again
 maywind.isOptedOut();
 maywind.installId(); // this install's id, sent with every batch
 ```
+
+An opted-out install makes no request at all, the config download included: `ready` resolves at once, `config` gives the
+cached values, and `optOut(false)` makes the download the start skipped. `optOut` works before `init`. Where storage is
+blocked or full the choice holds until the page is closed.
 
 To let players ask for their data to be erased, show `installId()` where they can copy it (a settings or privacy
 screen). The game's Setup page in the admin erases an install by that id: its events, first-seen record, A/B groups

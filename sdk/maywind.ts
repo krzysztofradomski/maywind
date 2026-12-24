@@ -15,7 +15,7 @@
 //   maywind.variant("level6_difficulty");                    // "control" | "easier" | null
 //
 //   maywind.playable();                              // the game can be played: sends the time since init, once per session
-//   maywind.optOut(true); // stops sending and clears queued events, remembered across launches
+//   maywind.optOut(true); // no requests from here on, clears queued events, remembered across launches
 //
 // Load time, web vitals and frame rate are measured in the browser and sent by themselves; init({ performance: false }) turns that off.
 // The OS and whether the game runs in a browser or as an installed app (Electron, Capacitor, Tauri) are detected.
@@ -94,7 +94,8 @@ let assigned: Record<string, string> = {};
 const listeners = new Set<() => void>();
 let resolveReady: () => void;
 
-/** Resolves once the first remote config download has finished or failed. Never rejects. */
+/** Resolves once the first remote config download has finished or failed, or at once for a player who opted out. Never
+ *  rejects. */
 export const ready: Promise<void> = new Promise((r) => {
 	resolveReady = r;
 });
@@ -132,7 +133,9 @@ const sizeOf = (e: Event) => savedBytes.get(e) ?? savedBytes.set(e, bytes(e)).ge
 const randomId = () =>
 	Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 const save = () => store.set(Q, JSON.stringify(queue));
-const optedOut = () => store.get(OFF) === "1";
+// The choice kept for this page too, so it holds where storage refuses to keep it (private mode, or full).
+let off = false;
+const optedOut = () => off || store.get(OFF) === "1";
 
 // The id kept for this page too, so it stays the same where storage refuses to keep it (private mode).
 let kept = "";
@@ -235,7 +238,11 @@ function applyRemote(r: Remote) {
 	});
 }
 
+// The request carries the install id, so there is none for a player who opted out: optOut(false) makes it instead.
+let configSkipped = false;
 async function loadConfig() {
+	configSkipped = optedOut();
+	if (configSkipped) return resolveReady();
 	try {
 		const res = await fetch(
 			`${opts!.endpoint}${PATHS.config}?${configQuery({ key: opts!.key, install: installId(), ...where, version: opts!.version })}`,
@@ -488,6 +495,7 @@ export function init(o: Options): void {
 	Q = entry(STORAGE.queue, o);
 	CFG = entry(STORAGE.config, o);
 	AB = entry(STORAGE.ab, o);
+	if (optedOut()) store.del(Q); // opting out before init couldn't: the key wasn't known
 	// ponytail: one saved queue per game, so two open tabs overwrite each other's saved queue (a batch both send is stored once, by session and n). Key it per tab if that shows up.
 	try {
 		queue = JSON.parse(store.get(Q) ?? "[]");
@@ -600,15 +608,20 @@ export function playable(): void {
 	push({ type: "perf", name: PERF_BOOT, value: Math.round((performance.now() - bootStart) * 1000) / 1000 });
 }
 
-/** true: stop sending and drop queued events (remembered). false: resume. */
-export function optOut(off = true): void {
-	if (off) {
-		store.set(OFF, "1");
+/** true: make no more requests and drop queued events (remembered). false: resume. Works before init, which then makes
+ *  no request at all. */
+export function optOut(out = true): void {
+	if (out) {
+		off = true;
 		queue = [];
-		store.del(Q);
+		store.del(Q); // first, so storage that is nearly full has room for the choice
+		store.set(OFF, "1");
 	} else if (optedOut()) {
+		off = false;
 		store.del(OFF);
-		if (opts) startSession();
+		if (!opts) return;
+		startSession();
+		if (configSkipped) void loadConfig().then(flush);
 	}
 }
 

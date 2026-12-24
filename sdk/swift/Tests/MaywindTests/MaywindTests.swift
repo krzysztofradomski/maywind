@@ -411,6 +411,48 @@ func queuedNs(_ core: Core) -> [Int64] { core.locked { $0.queue.map { $0.e.n! } 
 	#expect(kinds(again) == ["session_start"])
 }
 
+@Test func aPlayerWhoOptedOutCausesNoRequestAtStartAndOptingBackInDownloadsTheConfig() async throws {
+	let fake = Fake()
+	let dir = tempDir()
+	try open(fake, dir).optOut(true)
+	Core.write(dir, Contract.configFile, #"{"v":1,"values":{"speed":2},"experiments":[]}"#)
+	let core = try open(fake, dir)
+	core.run(every: 3600)
+	await core.ready()  // without a download
+	core.push(Event("design", name: "ignored"))
+	core.hidden()
+	core.sendNow(within: 5)
+	#expect(fake.queries(Contract.configPath).isEmpty && fake.posts.isEmpty, "no request at all")
+	#expect(core.config("speed", as: Int.self) == 2, "the cached config applies")
+
+	core.optOut(false)
+	core.queue.sync {}
+	#expect(fake.queries(Contract.configPath).count == 1, "the download the start skipped")
+	#expect(core.config("speed", as: Int.self) == nil, "the fresh config: it has no values")
+	#expect(fake.sent == ["session_start:"])
+	core.optOut(true)
+	core.optOut(false)
+	core.queue.sync {}
+	#expect(fake.queries(Contract.configPath).count == 1, "downloaded once a launch")
+}
+
+@Test func optingOutHoldsWhenItCannotBeWrittenDown() throws {
+	let fake = Fake()
+	let dir = tempDir()
+	let core = try open(fake, dir)
+	core.save()
+	// A folder in its place, with something in it: the write fails.
+	try FileManager.default.createDirectory(
+		at: dir.appendingPathComponent(Contract.optOutFile).appendingPathComponent("x"), withIntermediateDirectories: true)
+	core.optOut(true)
+	#expect(Core.read(dir, Contract.optOutFile) == nil)
+	core.push(Event("design", name: "ignored"))
+	core.loadConfig()
+	core.send(wait: 5)
+	#expect(core.locked { $0.optedOut })
+	#expect(fake.queries(Contract.configPath).isEmpty && fake.posts.isEmpty, "no request at all")
+}
+
 @Test func aBuildWithANewKeyTakesOverWhatTheGameSavedUnderItsOldOnes() throws {
 	let base = tempDir()
 	let fm = FileManager.default

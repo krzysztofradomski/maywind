@@ -107,6 +107,10 @@ func _run() -> void:
 	await _beacon_keeps()
 	_test("opting out stops everything and is remembered")
 	await _opt_out()
+	_test("a player who opted out causes no request at start, and opting back in downloads the config")
+	await _opted_out_start()
+	_test("opting out holds when it can't be written down")
+	await _opt_out_unwritable()
 	_test("a build with a new key takes over what the game saved under its old ones")
 	await _previous_keys()
 	_test("remote config values, variants and signals")
@@ -433,8 +437,62 @@ func _opt_out() -> void:
 	check(again.is_opted_out() and _kinds(again).is_empty(), "remembered, and no session")
 	again.opt_out(false)
 	check(_kinds(again) == ["session_start"], "back on")
+	await _settle(again)
 	again.queue_free()
 	fake.queue_free()
+
+
+func _opted_out_start() -> void:
+	var fake := _fake()
+	var dir := _dir()
+	var sdk := await _open(fake, dir)
+	sdk.opt_out(true)
+	sdk._write("mw_cfg", '{"v":1,"values":{"speed":2},"experiments":[]}')
+	sdk.queue_free()
+	fake.targets.clear()
+	var again := await _open(fake, dir)  # returns once the config counts as loaded
+	again.design("ignored")
+	again._hidden()
+	again._beacon()
+	await again.flush()
+	await _frames(10)
+	check(fake.targets.is_empty(), "no request at all: %s" % [fake.targets])
+	check(again.config("speed", 1) == 2, "the cached config applies")
+	again.opt_out(false)
+	for i in 300:  # a limit, so a download that never comes fails the check below
+		if again.config("speed", 1) == 1 and not again._sending:
+			break
+		await process_frame
+	check(again.config("speed", 1) == 1, "the fresh config: it has no values")
+	check(fake.sent.slice(-1) == ["session_start:"], "sending goes on: %s" % [fake.sent])
+	again.opt_out(true)
+	again.opt_out(false)
+	await _frames(10)
+	var downloads: Array = fake.targets.filter(func(t): return t.begins_with("/v1/c"))
+	check(downloads.size() == 1, "downloaded once a launch: %s" % [downloads])
+	again.queue_free()
+	fake.queue_free()
+
+
+func _opt_out_unwritable() -> void:
+	var fake := _fake()
+	var dir := _dir()
+	var sdk := await _open(fake, dir)
+	DirAccess.make_dir_absolute(dir.path_join("mw_off"))  # a folder in its place: the write fails
+	fake.targets.clear()
+	sdk.opt_out(true)
+	sdk.design("ignored")
+	await sdk._load_config_then_flush()
+	await _frames(10)
+	check(sdk.is_opted_out(), "still opted out")
+	check(fake.targets.is_empty(), "no request at all: %s" % [fake.targets])
+	sdk.queue_free()
+	fake.queue_free()
+
+
+func _frames(n: int) -> void:
+	for i in n:
+		await process_frame
 
 
 func _previous_keys() -> void:

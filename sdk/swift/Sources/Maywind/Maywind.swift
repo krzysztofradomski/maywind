@@ -792,6 +792,8 @@ struct State {
 	var sessionStart: Int64 = 0
 	var pausedAt: Int64?
 	var optedOut = false
+	/// The config download was skipped because the player had opted out: it is made when they opt back in.
+	var configSkipped = false
 	var values: [String: JSON] = [:]
 	var assigned: [String: String] = [:]
 	var frames = Frames()
@@ -1099,11 +1101,16 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 		return failed ? nil : reply
 	}
 
+	/// The request carries the install id, so there is none for a player who opted out.
 	func loadConfig() {
+		let skip: Bool = locked { st in
+			st.configSkipped = st.optedOut
+			return st.optedOut
+		}
 		var url = URLComponents(url: endpointURL(endpoint, Contract.configPath), resolvingAgainstBaseURL: false)
 		url?.percentEncodedQuery = Contract.configQuery(
 			key: key, install: install, platform: Contract.platform, runtime: Contract.runtime, version: version)
-		if let u = url?.url, let reply = request(URLRequest(url: u, timeoutInterval: 30)), reply.status == 200,
+		if !skip, let u = url?.url, let reply = request(URLRequest(url: u, timeoutInterval: 30)), reply.status == 200,
 			let remote = try? JSONDecoder().decode(Remote.self, from: reply.data)
 		{
 			Core.write(dir, Contract.configFile, String(decoding: reply.data, as: UTF8.self))
@@ -1212,17 +1219,25 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 	// MARK: opting out and the app's lifecycle
 
 	func optOut(_ off: Bool) {
-		locked { st in
+		let load: Bool = locked { st in
 			if off {
 				st.optedOut = true
 				st.queue = []
-				Core.write(dir, Contract.optOutFile, "1")
+				// First, so a nearly full disk has room for the choice.
 				try? FileManager.default.removeItem(at: dir.appendingPathComponent(Contract.queueFile))
-			} else if st.optedOut {
-				st.optedOut = false
-				try? FileManager.default.removeItem(at: dir.appendingPathComponent(Contract.optOutFile))
-				startSession(&st)
+				Core.write(dir, Contract.optOutFile, "1")
+				return false
 			}
+			guard st.optedOut else { return false }
+			st.optedOut = false
+			try? FileManager.default.removeItem(at: dir.appendingPathComponent(Contract.optOutFile))
+			startSession(&st)
+			return st.configSkipped
+		}
+		guard load else { return }
+		queue.async {
+			self.loadConfig()
+			self.send(wait: 30)
 		}
 	}
 

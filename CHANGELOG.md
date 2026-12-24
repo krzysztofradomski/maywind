@@ -4,6 +4,10 @@ What changed in Maywind, newest first, a day at a time.
 
 ## 24 December 2026
 
+- A player who opted out causes no requests at all. The SDKs still downloaded the config at each start, with the install id in
+  the address; now they use the last one downloaded, and fetch a fresh one when the player opts back in. In the web SDK
+  opting out also holds where the browser blocks storage or has no room left, and calling `optOut` before `init` drops what an
+  earlier launch had saved. This is in the SDKs' source, and reaches games with the next SDK release
 - The SDKs need an `endpoint`. Left out, it used to fall back to in.maywind.app, where your game's key is unknown, so events
   were lost. Now the SDK says so once and sends nothing, and `config` gives its fallbacks. The web SDK also no longer
   crashes when `endpoint` is undefined. In C++ and Swift the argument is required. This is in the SDK's source, and reaches

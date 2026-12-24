@@ -93,6 +93,7 @@ var _session := ""
 var _session_start := 0
 var _paused_at := -1
 var _opted_out := false
+var _config_skipped := false  # the player had opted out at the download: it is made when they opt back in
 var _values := {}
 var _assigned := {}
 var _warned := false
@@ -249,12 +250,14 @@ func opt_out(off: bool = true) -> void:
 	if off:
 		_opted_out = true
 		_queue.clear()
+		DirAccess.remove_absolute(_dir.path_join(STORAGE.queue))  # first, so a nearly full disk has room for the choice
 		_write(STORAGE.optOut, "1")
-		DirAccess.remove_absolute(_dir.path_join(STORAGE.queue))
 	elif _opted_out:
 		_opted_out = false
 		DirAccess.remove_absolute(_dir.path_join(STORAGE.optOut))
 		_start_session()
+		if _config_skipped:
+			_load_config_then_flush()
 
 
 ## Whether the player has opted out.
@@ -865,10 +868,12 @@ func _load_config_then_flush() -> void:
 	await flush()
 
 
+## The request carries the install id, so there is none for a player who opted out.
 func _load_config() -> void:
+	_config_skipped = _opted_out
 	var query := config_query(_key, _install, _platform, _runtime, _version)
 	var url := "%s%s?%s" % [_endpoint, CONFIG_PATH, query]
-	if _config_http.request(url) == OK:
+	if not _opted_out and _config_http.request(url) == OK:
 		var reply: Array = await _config_http.request_completed
 		if reply[0] == HTTPRequest.RESULT_SUCCESS and reply[1] == 200:
 			var text := (reply[3] as PackedByteArray).get_string_from_utf8()

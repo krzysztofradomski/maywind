@@ -35,7 +35,8 @@ maywind.onConfig(() => applySettings()); // fresh values arrived: apply them
 ```
 
 The fallback is what the game uses before the first download and when a key is missing. Config is cached on the device, so
-the last known values work offline.
+the last known values work offline. A player who [opted out](/docs/privacy-and-opt-out/#opt-out) downloads nothing, so their
+game keeps the last known values until they opt back in.
 
 The download is `GET /v1/c?k=<key>&i=<install>&p=<platform>&r=<runtime>&v=<version>`. The SDKs make this call for you. The
 Worker answers with the base values, the values of every [rule](/docs/live-ops/rules/) the player is in, and their

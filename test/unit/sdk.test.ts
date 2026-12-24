@@ -611,6 +611,103 @@ test("opting out drops the queue, sends nothing and is remembered; opting back i
 	);
 });
 
+test("a player who opted out causes no request at the next start: ready resolves and the cached config applies; opting back in downloads it", async () => {
+	const game = await newGame();
+	const cached = JSON.stringify({ v: 1, values: { speed: 2 }, experiments: [] });
+	browser({ mw_off: "1", [`mw_cfg:${game.key}`]: cached });
+	const sdk = await start(game);
+	await sdk.ready;
+	sdk.design("ignored");
+	await sdk.flush();
+	hide();
+	await drain();
+	assert.deepEqual([net.configs, net.posts], [[], []]);
+	assert.equal(sdk.config("speed", 1), 2, "the config from before");
+
+	sdk.optOut(false);
+	await drain();
+	assert.equal(net.configs.length, 1, "the download the start skipped");
+	assert.equal(sdk.config("speed", 1), 1, "the fresh config: this game has none");
+	assert.deepEqual(
+		(await stored(game.id)).map((r) => r.type),
+		["session_start"],
+	);
+	sdk.optOut();
+	sdk.optOut(false);
+	await drain();
+	assert.equal(net.configs.length, 1, "downloaded once a launch");
+});
+
+test("where storage is blocked, opting out still holds for the page, before init and after it", async () => {
+	const no = () => {
+		throw new Error("denied");
+	};
+	Object.assign(globalThis, { localStorage: { getItem: no, setItem: no, removeItem: no } });
+	const game = await newGame();
+	const before = await load();
+	before.optOut();
+	before.init({ key: game.key, version: "1.0.0", endpoint: ENDPOINT });
+	await before.ready;
+	const after = await start(game);
+	const made = () => [net.configs.length, net.posts.length];
+	assert.deepEqual(made(), [1, 1], "only the one that had not opted out yet");
+	after.optOut();
+	for (const sdk of [before, after]) {
+		assert.equal(sdk.isOptedOut(), true);
+		sdk.design("ignored");
+		await sdk.flush();
+	}
+	hide();
+	await drain();
+	assert.deepEqual(made(), [1, 1]);
+
+	before.optOut(false);
+	await drain();
+	assert.equal(before.isOptedOut(), false);
+	assert.deepEqual(made(), [2, 2], "back on");
+});
+
+test("opting out is remembered when the saved queue has filled the storage", async () => {
+	const game = await newGame();
+	net.mode = "offline";
+	const sdk = await start(game);
+	sdk.design("before");
+	const kept = page.storage;
+	const used = () => [...kept].reduce((sum, [k, v]) => sum + k.length + v.length, 0);
+	const quota = used();
+	Object.assign(localStorage, {
+		setItem: (k: string, v: unknown) => {
+			const had = kept.get(k);
+			if (used() - (had === undefined ? 0 : k.length + had.length) + k.length + String(v).length > quota)
+				throw new Error("QuotaExceededError");
+			kept.set(k, String(v));
+		},
+	});
+	sdk.optOut();
+	assert.equal(kept.get("mw_off"), "1");
+	assert.equal(savedQueue(), undefined);
+});
+
+test("opting out before init drops what an earlier launch saved: opting back in does not send it", async () => {
+	const game = await newGame();
+	net.mode = "offline";
+	(await start(game)).design("before");
+	assert.match(savedQueue() ?? "", /before/);
+	net.mode = "online";
+	const sdk = await load();
+	sdk.optOut();
+	sdk.init({ key: game.key, version: "1.2.3", endpoint: ENDPOINT });
+	await drain();
+	assert.equal(savedQueue(), undefined);
+	sdk.optOut(false);
+	await drain();
+	await sdk.flush();
+	assert.deepEqual(
+		(await stored(game.id)).map((r) => r.name ?? r.type),
+		["session_start"],
+	);
+});
+
 // --- event numbers
 
 const queuedNs = () => (JSON.parse(savedQueue() ?? "[]") as { n: number }[]).map((e) => e.n);

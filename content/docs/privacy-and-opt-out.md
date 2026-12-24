@@ -56,7 +56,12 @@ maywind.optOut(false); // starts again
 ```
 
 The other SDKs have the same call: `opt_out(true)` in Rust, C++ and Godot, `Maywind.optOut(true)` in Swift. An opted-out
-install sends nothing, and the automatic error capture respects it.
+install makes no requests: it sends no events, the automatic error capture respects it, and it does not download the
+config. `config` goes on with the last values downloaded, or your fallbacks, until the player opts back in.
+
+A browser that blocks storage can't remember the choice, so there it holds until the page is closed. If your game keeps the
+choice itself, call `optOut(true)` before `init`, and that visit makes no request either. In the other SDKs the call works
+after the start.
 
 ## Leave your own play out of the numbers
 

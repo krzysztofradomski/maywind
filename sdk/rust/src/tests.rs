@@ -611,6 +611,64 @@ fn opting_out_stops_everything_and_is_remembered() {
 	assert!(!dir.join(OPT_OUT_FILE).exists());
 }
 
+/// Waits up to 5 seconds for the sending thread.
+fn eventually(what: &str, done: impl Fn() -> bool) {
+	let start = Instant::now();
+	while !done() {
+		assert!(start.elapsed() < Duration::from_secs(5), "{what}");
+		thread::sleep(Duration::from_millis(5));
+	}
+}
+
+#[test]
+fn a_player_who_opted_out_causes_no_request_at_start_and_opting_back_in_downloads_the_config() {
+	let fake = Fake::new();
+	let dir = temp_dir();
+	open(&fake, &dir).opt_out(true);
+	write_file(
+		&dir.join(CONFIG_FILE),
+		r#"{"v":1,"values":{"speed":2},"experiments":[]}"#,
+	);
+	let core = Arc::new(open(&fake, &dir));
+	let sending = Arc::clone(&core);
+	let thread = thread::spawn(move || sending.run());
+	assert!(core.wait_ready(Duration::from_secs(5)), "ready without a download");
+	core.push(Event::new("design").name("ignored"));
+	core.pause();
+	core.resume();
+	core.flush(REQUEST_WAIT);
+	assert!(lock(&fake.hits).is_empty(), "no request at all");
+	assert_eq!(lock(&core.state).values["speed"], 2, "the cached config applies");
+
+	core.opt_out(false);
+	eventually("the config is downloaded", || lock(&core.state).values.is_empty());
+	eventually("the new session is sent", || !fake.posts().is_empty());
+	assert_eq!(fake.sent(), [("session_start".into(), None)]);
+	core.opt_out(true);
+	core.opt_out(false);
+	eventually("sending goes on", || fake.posts().len() == 2);
+	assert_eq!(fake.queries(CONFIG_PATH).len(), 1, "downloaded once a launch");
+	lock(&core.state).stopped = true;
+	core.wake.notify_all();
+	thread.join().unwrap();
+}
+
+#[test]
+fn opting_out_holds_when_it_cannot_be_written_down() {
+	let fake = Fake::new();
+	let dir = temp_dir();
+	let core = open(&fake, &dir);
+	core.save();
+	fs::create_dir(dir.join(OPT_OUT_FILE)).unwrap(); // a folder in its place: the write fails
+	core.opt_out(true);
+	core.push(Event::new("design").name("ignored"));
+	core.load_config();
+	core.flush(REQUEST_WAIT);
+	core.shutdown();
+	assert!(lock(&core.state).opted_out);
+	assert!(lock(&fake.hits).is_empty(), "no request at all");
+}
+
 #[test]
 fn a_build_with_a_new_key_takes_over_what_the_game_saved_under_its_old_ones() {
 	let fake = Fake::new();

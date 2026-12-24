@@ -18,11 +18,17 @@ const sdk = readFileSync("sdk/maywind.ts", "utf8");
 // The import may run over several lines (the formatter wraps it), so match up to its semicolon.
 const wireImport = /^import [^;]* from "\.\/wire\.ts";\n/m;
 if (!wireImport.test(sdk)) throw new Error("build: sdk/maywind.ts must import ./wire.ts in one import statement");
+// A one-line constant named nowhere else is the Worker's alone: it stays out of the SDK, with its comment.
+const wire = readFileSync("sdk/wire.ts", "utf8");
+const named = (name: string) => (sdk + wire).match(new RegExp(`\\b${name}\\b`, "g"))?.length ?? 0;
+const shared = wire.replace(/(?:^\/\*\*(?:(?!\*\/)[\s\S])*\*\/\n)?^export const (\w+).*;\n/gm, (all, name: string) =>
+	named(name) > 1 ? all : "",
+);
 mkdirSync("sdk/dist", { recursive: true });
 // Its types stay exported (games name Platform); its constants become internals, so they are not public SDK API.
 writeFileSync(
 	"sdk/dist/maywind.ts",
-	sdk.replace(wireImport, () => readFileSync("sdk/wire.ts", "utf8").replace(/^export const /gm, "const ")),
+	sdk.replace(wireImport, () => shared.replace(/^export const /gm, "const ")),
 );
 execFileSync("pnpm", ["exec", "tsc", "-p", "sdk"], { stdio: "inherit" });
 // A small script that is not part of the admin bundle: one TypeScript file in, one JavaScript file out.

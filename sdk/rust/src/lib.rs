@@ -1063,6 +1063,8 @@ struct State {
 	session_start: u64,
 	paused_at: Option<u64>,
 	opted_out: bool,
+	/// The config download was skipped because the player had opted out: it is made when they opt back in.
+	config_skipped: bool,
 	values: Map<String, Value>,
 	assigned: BTreeMap<String, String>,
 	frames: Frames,
@@ -1343,7 +1345,11 @@ impl Core {
 				return;
 			}
 			st.kick = false;
+			let load = st.config_skipped && !st.opted_out;
 			drop(st);
+			if load {
+				self.load_config();
+			}
 			self.flush(REQUEST_WAIT);
 			self.tick_memory(Instant::now(), resident_mb);
 			self.save();
@@ -1453,10 +1459,17 @@ impl Core {
 		*ready
 	}
 
+	/// The request carries the install id, so there is none for a player who opted out.
 	fn load_config(&self) {
+		let skip = {
+			let mut st = lock(&self.state);
+			st.config_skipped = st.opted_out;
+			st.opted_out
+		};
 		let query = config_query(&self.key, &self.install, PLATFORM, RUNTIME, &self.version);
 		let url = format!("{}{CONFIG_PATH}?{query}", self.endpoint);
-		let got = self.agent.get(&url).call().ok().filter(|r| r.status() == 200);
+		let get = || self.agent.get(&url).call().ok().filter(|r| r.status() == 200);
+		let got = if skip { None } else { get() };
 		if let Some(text) = got.and_then(|mut r| r.body_mut().read_to_string().ok()) {
 			if let Ok(remote) = serde_json::from_str::<Remote>(&text) {
 				write_file(&self.dir.join(CONFIG_FILE), &text);
@@ -1573,12 +1586,14 @@ impl Core {
 		if off {
 			st.opted_out = true;
 			st.queue.clear();
+			let _ = fs::remove_file(self.dir.join(QUEUE_FILE)); // first, so a nearly full disk has room for the choice
 			write_file(&self.dir.join(OPT_OUT_FILE), "1");
-			let _ = fs::remove_file(self.dir.join(QUEUE_FILE));
 		} else if st.opted_out {
 			st.opted_out = false;
 			let _ = fs::remove_file(self.dir.join(OPT_OUT_FILE));
 			self.start_session(&mut st);
+			st.kick = true; // the sending thread makes the config download the start skipped
+			self.wake.notify_all();
 		}
 	}
 
