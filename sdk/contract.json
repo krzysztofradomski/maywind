@@ -1,6 +1,5 @@
 {
 	"note": "Written by scripts/contract.ts from sdk/wire.ts. Don't edit it: change sdk/wire.ts and run `pnpm run contract`.",
-	"defaultEndpoint": "https://in.maywind.app",
 	"paths": {
 		"events": "/v1/e",
 		"config": "/v1/c"

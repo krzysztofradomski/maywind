@@ -28,7 +28,6 @@ import {
 	cleanDetail,
 	cleanMessage,
 	configQuery,
-	DEFAULT_ENDPOINT,
 	eventQuery,
 	type Fields,
 	FLUSH_INTERVAL_MS,
@@ -68,7 +67,7 @@ export type Options = {
 	key: string;
 	version: string;
 	previousKeys?: string[]; // the game's earlier keys, newest first: what they saved here moves to this one
-	endpoint?: string; // your deployment; default https://in.maywind.app
+	endpoint: string; // your deployment; without one init warns and nothing is sent
 	flushInterval?: number; // ms, default 10000
 	errors?: boolean; // capture uncaught browser errors and rejections; default true
 	performance?: boolean; // measure web vitals, load time and frame rate; default true
@@ -477,7 +476,13 @@ function entry(name: string, o: Options): string {
 export function init(o: Options): void {
 	if (opts) return;
 	if (!o.key || !o.version || !encodable(o.key)) throw new Error("maywind.init needs key and version");
-	opts = { endpoint: DEFAULT_ENDPOINT, flushInterval: FLUSH_INTERVAL_MS, performance: true, errors: true, ...o };
+	// The type asks for it, but a build variable that isn't set gets here as undefined, and must not stop the game.
+	if (!o.endpoint) {
+		console.warn("maywind: init needs endpoint, your deployment's address. Nothing is sent without it.");
+		resolveReady(); // no config is coming: a game waiting for it goes on with its fallbacks
+		return;
+	}
+	opts = { flushInterval: FLUSH_INTERVAL_MS, performance: true, errors: true, ...o };
 	where = detect();
 	opts.endpoint = opts.endpoint.replace(/\/+$/, "");
 	Q = entry(STORAGE.queue, o);

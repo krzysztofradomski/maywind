@@ -19,14 +19,16 @@ int main() {
 	assert(!maywind::install_id());
 	assert(maywind_install_id(nullptr, 0) == 0);
 
-	assert(!maywind::init("", "1.0.0"));
+	assert(!maywind::init("", "1.0.0", "http://127.0.0.1:9"));
+	assert(!maywind::init("pk_api", "1.0.0", ""));  // no endpoint: nothing starts, nothing is sent
+	assert(maywind_init("pk_api", "1.0.0", nullptr, nullptr) == 4);
 	// A failed assertion leaves the queue behind; each run needs a fresh directory.
 	auto dir = std::filesystem::temp_directory_path() /
 		("maywind-cpp-api-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
 	maywind::add_previous_key("pk_before");
 	// Nothing listens there: everything stays queued.
 	assert(maywind::init("pk_api", "1.0.0", "http://127.0.0.1:9", dir.string()));
-	assert(maywind::init("pk_other", "9.9.9"));  // ignored
+	assert(maywind::init("pk_other", "9.9.9", "http://127.0.0.1:9"));  // ignored
 	assert(maywind::wait_ready(std::chrono::seconds(10)));  // a failed download counts as done
 
 	std::ifstream contract(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "contract.json");

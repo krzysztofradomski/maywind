@@ -36,8 +36,8 @@ maywind::init("pk_...", "1.0.0", "https://your-maywind.example"); // key, versio
 // a fourth argument sets the data folder; required on Android (the app's files directory)
 ```
 
-`init` returns `false` when the key or version is empty or there is no folder to use. It runs once; later calls do
-nothing. An empty endpoint means `https://in.maywind.app`; an empty data folder means the OS's app-data folder
+`init` returns `false`, and nothing is sent, when the key, version or endpoint is empty or there is no folder to use. It
+runs once; later calls do nothing. An empty data folder means the OS's app-data folder
 (`%APPDATA%`, `~/Library/Application Support`, `$XDG_DATA_HOME` or `~/.local/share`, then `maywind/<key>`). Calls
 before `init` do nothing. Every function is safe to call from any thread.
 

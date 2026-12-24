@@ -39,9 +39,10 @@ void maywind_fields_bool(maywind_fields *fields, const char *name, bool value);
 void maywind_fields_free(maywind_fields *fields);
 
 /* Starts the SDK: a session, the remote config download and the sending thread. Runs once; later calls do nothing.
- * endpoint: your Maywind, or NULL for the default. data_dir: where the queue, install id and cached config are kept,
- * or NULL for the OS's app-data folder (required on Android: the app's files directory).
- * Returns 0 when started, 1 when key or version is missing, 2 when data_dir is needed, 3 when it can't be made. */
+ * endpoint: your Maywind, required. data_dir: where the queue, install id and cached config are kept, or NULL for the
+ * OS's app-data folder (required on Android: the app's files directory).
+ * Returns 0 when started, 1 when key or version is missing, 2 when data_dir is needed, 3 when it can't be made and 4
+ * when endpoint is missing. */
 int maywind_init(const char *key, const char *version, const char *endpoint, const char *data_dir);
 
 /* For a build with a new key: names one of the game's earlier keys. Call it before maywind_init, once per key, newest

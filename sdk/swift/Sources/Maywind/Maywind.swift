@@ -95,7 +95,7 @@ public enum Maywind {
 	public static func start(
 		key: String,
 		version: String,
-		endpoint: URL = Contract.defaultEndpoint,
+		endpoint: URL,
 		performance: Bool = true,
 		dataDirectory: URL? = nil,
 		memory: Bool = true,
@@ -277,7 +277,6 @@ public enum Maywind {
 // MARK: - The contract (sdk/wire.ts). The tests check every value here against sdk/contract.json.
 
 public enum Contract {
-	public static let defaultEndpoint = URL(string: "https://in.maywind.app")!
 	static let eventsPath = "/v1/e"
 	static let configPath = "/v1/c"
 	static let runtime = "app"

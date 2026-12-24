@@ -101,9 +101,7 @@ fn give(s: &str, out: *mut c_char, cap: usize) -> usize {
 /// What maywind_init starts with, including what maywind_set_auto_memory and maywind_add_previous_key said before it.
 fn start_options(key: String, version: String, endpoint: Option<String>, data_dir: Option<String>) -> Options {
 	let mut o = Options::new(key, version);
-	if let Some(e) = endpoint.filter(|e| !e.is_empty()) {
-		o.endpoint = e;
-	}
+	o.endpoint = endpoint.unwrap_or_default();
 	o.memory = AUTO_MEMORY.load(Ordering::Relaxed);
 	o.previous_keys = PREVIOUS_KEYS.lock().unwrap_or_else(|e| e.into_inner()).clone();
 	o.data_dir = data_dir.filter(|d| !d.is_empty()).map(PathBuf::from);
@@ -111,7 +109,7 @@ fn start_options(key: String, version: String, endpoint: Option<String>, data_di
 }
 
 /// 0: started (or already running). 1: key or version missing. 2: no data_dir on an OS that needs one (Android).
-/// 3: the data folder could not be made.
+/// 3: the data folder could not be made. 4: endpoint missing.
 #[unsafe(no_mangle)]
 pub extern "C" fn maywind_init(
 	key: *const c_char,
@@ -131,6 +129,7 @@ pub extern "C" fn maywind_init(
 		Err(InitError::MissingKeyOrVersion) => 1,
 		Err(InitError::NoDataDir) => 2,
 		Err(InitError::DataDir(_)) => 3,
+		Err(InitError::MissingEndpoint) => 4,
 	}
 }
 

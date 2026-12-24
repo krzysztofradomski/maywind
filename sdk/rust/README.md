@@ -31,14 +31,15 @@ maywind::init(options)?; // Options is non_exhaustive: set fields on it as above
 | Option           | Default                  | What it is                                                                                                                                                                                                                |
 | ---------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `key`, `version` | required                 | As above                                                                                                                                                                                                                  |
-| `endpoint`       | `https://in.maywind.app` | Your deployment                                                                                                                                                                                                           |
+| `endpoint`       | required                 | Your deployment                                                                                                                                                                                                           |
 | `flush_interval` | 10 seconds               | How often queued events are sent                                                                                                                                                                                          |
 | `data_dir`       | the OS's app-data folder | Where the queue, install id and cached config are kept: `%APPDATA%`, `~/Library/Application Support`, `$XDG_DATA_HOME` or `~/.local/share`, then `maywind/<key>`. **Required on Android**: pass the app's files directory |
 | `previous_keys`  | none                     | For a build with a new key: the game's earlier keys, newest first, so players keep their install id and opt-out. Not used with `data_dir`                                                                                 |
 
-`init` returns `Err(InitError)` when `key` or `version` is empty (`MissingKeyOrVersion`), when there is no folder to
-use (`NoDataDir`, Android without `data_dir`) or when it can't be made (`DataDir`). It runs once; later calls return
-`Ok` and do nothing. Calls before `init` do nothing. Every function is safe to call from any thread.
+`init` returns `Err(InitError)` when `key` or `version` is empty (`MissingKeyOrVersion`), when `endpoint` is empty
+(`MissingEndpoint`), when there is no folder to use (`NoDataDir`, Android without `data_dir`) or when it can't be made
+(`DataDir`); then nothing is sent and the game goes on. It runs once; later calls return `Ok` and do nothing. Calls
+before `init` do nothing. Every function is safe to call from any thread.
 
 ## Events
 

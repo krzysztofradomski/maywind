@@ -47,7 +47,6 @@ fn sdk_ids_agree_with_the_contract() {
 #[test]
 fn the_constants_are_the_contracts() {
 	let c = contract();
-	assert_eq!(c["defaultEndpoint"], DEFAULT_ENDPOINT);
 	assert_eq!(c["paths"]["events"], EVENTS_PATH);
 	assert_eq!(c["paths"]["config"], CONFIG_PATH);
 	assert_eq!(c["maxEvents"], MAX_EVENTS);
@@ -742,6 +741,13 @@ fn pausing_ends_the_session_with_its_frame_rate_and_a_long_break_starts_a_new_on
 }
 
 #[test]
+fn init_needs_an_endpoint() {
+	let none = Options::new("pk_test", "1");
+	assert!(matches!(Core::open(none), Err(InitError::MissingEndpoint)));
+	assert!(InitError::MissingEndpoint.to_string().contains("endpoint"));
+}
+
+#[test]
 fn init_needs_a_key_a_version_and_a_folder() {
 	let bad = Options {
 		key: String::new(),
@@ -834,6 +840,7 @@ fn panic_reporting_skips_a_held_lock_and_failed_storage_without_panicking() {
 	let core = Core::open(Options {
 		key: "pk_panic".into(),
 		version: "1".into(),
+		endpoint: "http://127.0.0.1:9".into(),
 		data_dir: Some(dir.clone()),
 		..Options::default()
 	})
@@ -1033,6 +1040,7 @@ fn resident_memory_is_read_on_linux_and_android_only() {
 fn automatic_memory_sampling_can_be_turned_off() {
 	let fake = Fake::new();
 	let mut o = Options::new("pk_test", "1");
+	o.endpoint = "http://127.0.0.1:9".into();
 	o.data_dir = Some(temp_dir());
 	o.memory = false;
 	let off = Core::open(o).unwrap();

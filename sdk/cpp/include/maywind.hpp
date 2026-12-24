@@ -71,9 +71,9 @@ template <typename F> std::optional<std::string> read(F f) {
 }
 }  // namespace detail
 
-/// Starts the SDK. False when key or version is missing or the data folder can't be made. An empty endpoint or
-/// data_dir means the default.
-inline bool init(const std::string &key, const std::string &version, const std::string &endpoint = "",
+/// Starts the SDK. False when key, version or endpoint is missing or the data folder can't be made. An empty data_dir
+/// means the default.
+inline bool init(const std::string &key, const std::string &version, const std::string &endpoint,
 				 const std::string &data_dir = "") {
 	return maywind_init(key.c_str(), version.c_str(), endpoint.c_str(), data_dir.c_str()) == 0;
 }

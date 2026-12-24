@@ -9,7 +9,10 @@ func run(t) -> void:
 	maywind.design("too_early")
 	t.check(maywind.config("speed", 1.0) == 1.0, "a fallback before start")
 	t.check(maywind.install_id() == "", "no install id before start")
-	t.check(not maywind.start({key = "", version = "1"}), "start needs a key")
+	t.check(not maywind.start({key = "", version = "1", endpoint = "http://127.0.0.1:9"}), "start needs a key")
+	for none in [{}, {endpoint = ""}, {endpoint = null}]:
+		none.merge({key = "pk_api", version = "1"})
+		t.check(not maywind.start(none), "start needs an endpoint")
 	var dir := "user://api-%d" % Time.get_ticks_usec()
 	# Nothing listens there: everything stays queued.
 	var options := {

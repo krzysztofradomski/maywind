@@ -10,7 +10,6 @@ import {
 	cleanDetail,
 	cleanMessage,
 	configQuery,
-	DEFAULT_ENDPOINT,
 	EVENT_TYPES,
 	type Experiment,
 	eventQuery,
@@ -427,7 +426,6 @@ export const PORT_API_TESTS: Partial<Record<"rust" | "swift" | "godot" | "cpp", 
 export function contract() {
 	return {
 		note: "Written by scripts/contract.ts from sdk/wire.ts. Don't edit it: change sdk/wire.ts and run `pnpm run contract`.",
-		defaultEndpoint: DEFAULT_ENDPOINT,
 		paths: PATHS,
 		platforms: [...PLATFORMS],
 		runtimes: [...RUNTIMES],

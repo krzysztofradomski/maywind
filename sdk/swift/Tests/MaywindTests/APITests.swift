@@ -23,9 +23,9 @@ import Testing
 	#expect(Maywind.installId() == nil)
 
 	let dir = FileManager.default.temporaryDirectory.appendingPathComponent("maywind-swift-api-\(UUID().uuidString)")
-	#expect(throws: Maywind.StartError.self) { try Maywind.start(key: "", version: "1") }
 	// Nothing listens there: everything stays queued.
 	let nowhere = URL(string: "http://127.0.0.1:9")!
+	#expect(throws: Maywind.StartError.self) { try Maywind.start(key: "", version: "1", endpoint: nowhere) }
 	try Maywind.start(
 		key: "pk_api", version: "1.0.0", endpoint: nowhere, performance: false, dataDirectory: dir,
 		previousKeys: ["pk_before"])

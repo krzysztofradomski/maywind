@@ -58,6 +58,17 @@ maywind.optOut(false); // starts again
 The other SDKs have the same call: `opt_out(true)` in Rust, C++ and Godot, `Maywind.optOut(true)` in Swift. An opted-out
 install sends nothing, and the automatic error capture respects it.
 
+## Leave your own play out of the numbers
+
+A few developers can outweigh a small game's players. Three ways to keep your own sessions out:
+
+- **Test builds.** Leave `endpoint` empty in them, for example by setting it from a build variable that only the release
+  has. The SDK then sends nothing and says so once, and `config` gives its fallbacks. In Rust `init` returns
+  an error for this, so don't stop the game on it. In Swift, where the endpoint is a `URL`, don't call `start`.
+- **Your own devices, in the released game.** Opt them out once, as above. In a browser you can do it without a new build:
+  open the game, run `localStorage.setItem("mw_off", "1")` in the browser's console, and reload.
+- **What you sent already.** Erase your install, as below. Opt out first, or your next session makes it a new player.
+
 ## Erasure
 
 When a player asks for their data to be erased, ask for their install id. Show it where they can copy it:

@@ -30,7 +30,6 @@ signal config_ready
 signal config_changed
 
 # --- the contract (sdk/wire.ts). The tests check every value here against sdk/contract.json.
-const DEFAULT_ENDPOINT := "https://in.maywind.app"
 const EVENTS_PATH := "/v1/e"
 const CONFIG_PATH := "/v1/c"
 # JavaScript \s includes the byte order mark; PCRE's default \s differs from it.
@@ -108,10 +107,11 @@ var _control_rule := RegEx.create_from_string("[\\x{0000}-\\x{001f}\\x{007f}-\\x
 var _currency_rule := RegEx.create_from_string("^[A-Z]{3}$")
 
 
-## Starts the SDK: a session, the remote config download, and sending every 10 seconds. Runs once. Options: key and
-## version (required), endpoint, performance (default true), memory (sample memory every 60 seconds, default true),
+## Starts the SDK: a session, the remote config download, and sending every 10 seconds. Runs once. Options: key,
+## version and endpoint (required), performance (default true), memory (sample memory every 60 seconds, default true),
 ## dir (default user://maywind/<key>), previous_keys (for a build with a new key: the game's earlier keys, newest first,
-## so players keep their install id and opt-out; not used with dir). Returns false when key or version is missing.
+## so players keep their install id and opt-out; not used with dir). Returns false when key, version or endpoint is
+## missing.
 func start(options: Dictionary) -> bool:
 	if _started:
 		return true
@@ -120,10 +120,14 @@ func start(options: Dictionary) -> bool:
 	if key.is_empty() or version.is_empty():
 		push_error("Maywind.start needs key and version")
 		return false
+	var endpoint = options.get("endpoint")
+	if not endpoint:
+		push_error("Maywind.start needs endpoint, your deployment's address. Nothing is sent without it.")
+		return false
 	_started = true
 	_key = key
 	_version = version
-	_endpoint = String(options.get("endpoint", DEFAULT_ENDPOINT)).rstrip("/")
+	_endpoint = String(endpoint).rstrip("/")
 	_performance = options.get("performance", true)
 	_memory = options.get("memory", true)
 	_dir = options.dir if options.has("dir") else _own_dir(key, options.get("previous_keys", []))

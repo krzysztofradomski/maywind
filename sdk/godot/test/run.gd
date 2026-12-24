@@ -157,7 +157,6 @@ func _kinds(sdk: Node) -> Array:
 
 func _constants() -> void:
 	var c := _contract
-	check(c.defaultEndpoint == SDK.DEFAULT_ENDPOINT, "default endpoint")
 	check(c.paths.events == SDK.EVENTS_PATH and c.paths.config == SDK.CONFIG_PATH, "paths")
 	check(c.maxEvents == SDK.MAX_EVENTS and c.maxQueue == SDK.MAX_QUEUE, "limits")
 	check(c.maxBatchBytes == SDK.MAX_BATCH_BYTES and c.maxQueueBytes == SDK.MAX_QUEUE_BYTES, "byte budgets")

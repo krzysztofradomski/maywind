@@ -46,7 +46,6 @@ mod tests;
 
 // --- the contract (sdk/wire.ts). The tests check every value here against sdk/contract.json.
 
-const DEFAULT_ENDPOINT: &str = "https://in.maywind.app";
 const EVENTS_PATH: &str = "/v1/e";
 const CONFIG_PATH: &str = "/v1/c";
 const RUNTIME: &str = "app";
@@ -188,7 +187,7 @@ pub struct Options {
 	pub key: String,
 	/// The game's version, as players have it: letters, digits and `. _ + -`, up to 32 characters.
 	pub version: String,
-	/// Where your Maywind runs.
+	/// Where your Maywind runs. Required: `init` refuses to start without it.
 	pub endpoint: String,
 	/// How often queued events are sent. Default 10 seconds.
 	pub flush_interval: Duration,
@@ -205,7 +204,7 @@ pub struct Options {
 }
 
 impl Options {
-	/// The two required options; everything else has its default.
+	/// The key and the version. Set `endpoint` too, which is also required; everything else has its default.
 	pub fn new(key: impl Into<String>, version: impl Into<String>) -> Options {
 		Options {
 			key: key.into(),
@@ -220,7 +219,7 @@ impl Default for Options {
 		Self {
 			key: String::new(),
 			version: String::new(),
-			endpoint: DEFAULT_ENDPOINT.into(),
+			endpoint: String::new(),
 			flush_interval: FLUSH_INTERVAL,
 			data_dir: None,
 			previous_keys: Vec::new(),
@@ -234,6 +233,8 @@ impl Default for Options {
 pub enum InitError {
 	/// `key` or `version` is empty.
 	MissingKeyOrVersion,
+	/// `endpoint` is empty: there is nowhere to send to.
+	MissingEndpoint,
 	/// No `data_dir` was given and the OS has no app-data folder this library can find (Android).
 	NoDataDir,
 	/// The data folder could not be made.
@@ -244,6 +245,7 @@ impl fmt::Display for InitError {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
 			Self::MissingKeyOrVersion => write!(f, "maywind::init needs key and version"),
+			Self::MissingEndpoint => write!(f, "maywind::init needs endpoint, your deployment's address"),
 			Self::NoDataDir => write!(
 				f,
 				"maywind::init needs data_dir on this OS (on Android: the app's files directory)"
@@ -1265,6 +1267,9 @@ impl Core {
 	fn open(o: Options) -> Result<Self, InitError> {
 		if o.key.is_empty() || o.version.is_empty() {
 			return Err(InitError::MissingKeyOrVersion);
+		}
+		if o.endpoint.is_empty() {
+			return Err(InitError::MissingEndpoint);
 		}
 		let dir = own_dir(&o, default_dir())?;
 		fs::create_dir_all(&dir).map_err(InitError::DataDir)?;

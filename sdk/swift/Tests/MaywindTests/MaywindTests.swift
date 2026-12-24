@@ -29,7 +29,6 @@ func event(_ json: [String: Any]) -> Event {
 // MARK: - The contract
 
 @Test func theConstantsAreTheContracts() {
-	#expect(contract["defaultEndpoint"] as? String == Contract.defaultEndpoint.absoluteString)
 	let paths = contract["paths"] as! [String: String]
 	#expect(paths["events"] == Contract.eventsPath)
 	#expect(paths["config"] == Contract.configPath)
@@ -510,7 +509,7 @@ func queuedNs(_ core: Core) -> [Int64] { core.locked { $0.queue.map { $0.e.n! } 
 
 @Test func startNeedsAKeyAndAVersion() {
 	#expect(throws: Maywind.StartError.self) {
-		try Core(key: "", version: "1", endpoint: Contract.defaultEndpoint, directory: tempDir())
+		try Core(key: "", version: "1", endpoint: URL(string: "http://127.0.0.1:9")!, directory: tempDir())
 	}
 }
 
@@ -762,7 +761,7 @@ func perf(_ core: Core, _ name: String) -> [Double] {
 
 @Test func automaticMemorySamplingCanBeTurnedOff() throws {
 	let off = try Core(
-		key: "pk_test", version: "1", endpoint: Contract.defaultEndpoint, directory: tempDir(), memory: false)
+		key: "pk_test", version: "1", endpoint: URL(string: "http://127.0.0.1:9")!, directory: tempDir(), memory: false)
 	let start = off.locked { $0.bootStart }
 	off.tickMemory(at: start + 600) { 100 }
 	#expect(perf(off, "memory_mb").isEmpty, "off: nothing is queued")

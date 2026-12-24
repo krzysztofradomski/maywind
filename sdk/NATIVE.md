@@ -29,7 +29,7 @@ flush interval, batch splitting, variant assignment, what is stored under which 
 **How a change reaches every SDK:**
 
 1. Every value lives in `sdk/wire.ts`. The constants now private to `maywind.ts` (`MAX_QUEUE`,
-   `NEW_SESSION_AFTER_MS`, the 10 s flush interval, the default endpoint, the storage names) move there.
+   `NEW_SESSION_AFTER_MS`, the 10 s flush interval, the storage names) move there.
 2. `scripts/contract.ts` writes `sdk/contract.json` from `wire.ts` and the built SDK: every value, plus cases (an
    event and what `problem()` says of it; an install, an experiment and the variant it gets; a queue and the batches
    it becomes) and the API table (each TS export and its Rust, Swift, Godot and C++ names, or `-` with a reason). A TS unit

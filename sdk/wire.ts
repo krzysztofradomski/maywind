@@ -6,8 +6,6 @@
 
 /** Where the SDKs send events and fetch remote config, under the game's endpoint. */
 export const PATHS = { events: "/v1/e", config: "/v1/c" } as const;
-/** The endpoint when a game passes none. */
-export const DEFAULT_ENDPOINT = "https://in.maywind.app";
 
 /** The OS an install runs on, detected by the SDK. `other` for any OS not listed, so its events still count. */
 export const PLATFORMS = ["ios", "android", "windows", "macos", "linux", "tvos", "visionos", "other"] as const;

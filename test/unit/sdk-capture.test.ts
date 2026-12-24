@@ -47,7 +47,7 @@ async function start(options: Partial<Options> = {}, browser = true) {
 	if (browser) Object.assign(globalThis, { window: { addEventListener: listen } });
 	else Reflect.deleteProperty(globalThis, "window");
 	const sdk: typeof import("../../sdk/maywind.ts") = await import(`../../public/sdk/maywind.js?capture=${moduleId++}`);
-	sdk.init({ key: "pk_a", version: "1", performance: false, ...options });
+	sdk.init({ key: "pk_a", version: "1", endpoint: "https://mw.test", performance: false, ...options });
 	await sdk.ready;
 	await sdk.flush();
 	const events = () =>

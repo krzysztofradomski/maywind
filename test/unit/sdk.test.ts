@@ -276,9 +276,9 @@ test("the built SDK sends ts/<SDK_VERSION> on every batch, and the README states
 test("init needs a key and a version, runs once, and detects Capacitor", async () => {
 	const game = await newGame();
 	const sdk = await load();
-	assert.throws(() => sdk.init({ key: "", version: "1" }), /key and version/);
+	assert.throws(() => sdk.init({ key: "", version: "1", endpoint: ENDPOINT }), /key and version/);
 	// A key that cannot go in a URL is as unusable as a missing one, and is refused up front so a send never throws.
-	assert.throws(() => sdk.init({ key: "pk_\uD800", version: "1" }), /key and version/);
+	assert.throws(() => sdk.init({ key: "pk_\uD800", version: "1", endpoint: ENDPOINT }), /key and version/);
 	sdk.design("too-early"); // before init: ignored
 	Object.assign(globalThis, { Capacitor: { isNativePlatform: () => true, getPlatform: () => "ios" } });
 	sdk.init({ key: game.key, version: "1.0.0", endpoint: ENDPOINT });
@@ -290,6 +290,25 @@ test("init needs a key and a version, runs once, and detects Capacitor", async (
 		[["session_start", "ios", "app", "1.0.0"]],
 	);
 	assert.equal(page.intervals.length, 1, "one flush timer");
+});
+
+test("without an endpoint init says so once, sends nothing and never throws, as when a build variable is unset", async () => {
+	for (const endpoint of [undefined, ""]) {
+		browser();
+		warnings.length = 0;
+		const sdk = await load();
+		// What `endpoint: import.meta.env.VITE_MAYWIND_URL` passes when the variable is unset; its type says a string.
+		sdk.init({ key: "pk_a", version: "1.0.0", endpoint: endpoint as string });
+		await sdk.ready; // a game waiting for its config goes on with the fallbacks
+		sdk.design("shop:open");
+		await sdk.flush();
+		await drain();
+		assert.deepEqual(Object.keys(page.on), [], "it listens to nothing on the page");
+		assert.deepEqual([net.posts, net.configs, page.intervals], [[], [], []], `endpoint ${JSON.stringify(endpoint)}`);
+		assert.equal(sdk.config("speed", 1.5), 1.5);
+		assert.equal(warnings.length, 1);
+		assert.match(warnings[0], /endpoint/);
+	}
 });
 
 test("the SDK detects the OS, and whether it runs in a browser or an installed app", async () => {

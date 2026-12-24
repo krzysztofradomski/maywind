@@ -24,19 +24,19 @@ func _ready() -> void:
 	})
 ```
 
-| Option           | Default                  | What it is                                                                                                                           |
-| ---------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `key`, `version` | required                 | As above                                                                                                                             |
-| `endpoint`       | `https://in.maywind.app` | Your deployment                                                                                                                      |
-| `performance`    | `true`                   | Measure frame rate                                                                                                                   |
-| `dir`            | `user://maywind/<key>`   | Where the queue, install id and cached config are kept                                                                               |
-| `previous_keys`  | `[]`                     | For a build with a new key: the game's earlier keys, newest first, so players keep their install id and opt-out. Not used with `dir` |
-| `flush_interval` | `10.0`                   | How often queued events are sent, in seconds                                                                                         |
+| Option           | Default                | What it is                                                                                                                           |
+| ---------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `key`, `version` | required               | As above                                                                                                                             |
+| `endpoint`       | required               | Your deployment                                                                                                                      |
+| `performance`    | `true`                 | Measure frame rate                                                                                                                   |
+| `dir`            | `user://maywind/<key>` | Where the queue, install id and cached config are kept                                                                               |
+| `previous_keys`  | `[]`                   | For a build with a new key: the game's earlier keys, newest first, so players keep their install id and opt-out. Not used with `dir` |
+| `flush_interval` | `10.0`                 | How often queued events are sent, in seconds                                                                                         |
 
 SDK version: **0.1.0** (plugin.cfg's version). Every batch says `godot/0.1.0`, so the admin can tell which build of the
 addon a game runs.
 
-`start` returns `false` (and prints an error) when `key` or `version` is missing. It runs once; later calls return
+`start` returns `false` (and prints an error) when `key`, `version` or `endpoint` is missing. It runs once; later calls return
 `true` and do nothing. Calls before `start` do nothing.
 
 ## Events
