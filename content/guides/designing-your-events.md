@@ -44,7 +44,7 @@ maywind.progress("level-06", "complete", 1977); // the score
 maywind.progress("level-06", "fail", 140);
 ```
 
-The zero in `level-01` is not decoration. The stage funnel lists stages in the order the game reports them, and anything you
+The zero in `level-01` is not decoration. The stage funnel lists stages by how many players reached them, and anything you
 sort by name, such as a table or a breakdown, puts `level-10` before `level-2` otherwise.
 
 Use `start`, `complete` and `fail` for every stage, and give a score if there is one. From these three Maywind works out

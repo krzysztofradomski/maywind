@@ -102,7 +102,7 @@ What the Setup page shows about a game's connection: what has arrived and when, 
 _Avoid_: diagnostics, status page, debug view
 
 **Funnel**:
-How many players got through a series of steps in order. The stage funnel counts, for players first seen in the period, how many reached each stage in the game's own stage order. A custom funnel is saved by the game and has 2 to 10 steps and a window; it counts players who did its first step in the period.
+How many players got through a series of steps in order. The stage funnel counts, for players first seen in the period, how many reached each stage, the most reached first. A custom funnel is saved by the game and has 2 to 10 steps and a window; it counts players who did its first step in the period.
 _Avoid_: conversion path, flow
 
 **Funnel step**:

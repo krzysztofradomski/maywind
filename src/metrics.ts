@@ -5,7 +5,7 @@ import { DIM_LABEL, type Dim, MAX_HOURLY_DAYS, METRIC, SEGMENTS, type Unit } fro
 import type { Experiment } from "./config.ts";
 import { projectQueries, projectQuery, today } from "./db.ts";
 import type { ErrorGroup, ErrorGroupDetail, ErrorStack, ErrorVersion } from "./error-types.ts";
-import { defaultPlan, type ExperimentResults, explain, type Verdict } from "./explain.ts";
+import { compare, defaultPlan, type ExperimentResults, explain, type Verdict } from "./explain.ts";
 import { ERROR_ID, legacyErrorId } from "./fingerprint.ts";
 import {
 	type Converter,
@@ -563,7 +563,9 @@ const minus = (a: Grid, b: Grid): Grid => {
 	return g;
 };
 
-async function retentionTrend(c: Ctx, n: number): Promise<SeriesResult> {
+// The share of each day's new installs that played again n days later, and the counts behind the overall share: of
+// the installs old enough to have had a day n (`of`), how many played on it (`n`).
+async function retained(c: Ctx, n: number): Promise<{ g: Grid; all: { n: number; of: number } }> {
 	const data = await cohorts(c, Math.max(n, 7)); // day 1, 3 and 7 share one read
 	const now = today();
 	const g: Grid = new Map();
@@ -578,9 +580,14 @@ async function retentionTrend(c: Ctx, n: number): Promise<SeriesResult> {
 		N += v;
 		D += Number(s.size);
 	}
+	return { g, all: { n: N, of: D } };
+}
+
+async function retentionTrend(c: Ctx, n: number): Promise<SeriesResult> {
+	const { g, all } = await retained(c, n);
 	return toSeries(c, "percent", g, {
 		total: "overall",
-		overall: D >= MIN_COHORT ? round((N / D) * 100, "percent") : null,
+		overall: all.of >= MIN_COHORT ? round((all.n / all.of) * 100, "percent") : null,
 	});
 }
 
@@ -721,8 +728,9 @@ type FunnelRow = {
 	win_rate: number | null;
 };
 
-// Installs that started in the period, and how far they got. Stages are ordered by when each was first ever seen,
-// which follows the game's own order. ponytail: that first-seen lookup scans all progress rows; cache it per project if slow.
+// Installs that started in the period, and how far they got. Stages are ordered by how many of them got there, and
+// those the same number reached by who got there first: a later stage can't be reached by more players than the one
+// before it, while one old save or tester can see any stage first. Stages off the main path sit among those as popular.
 async function funnelRows(c: Ctx): Promise<FunnelRow[]> {
 	const rows = await q<
 		Record<"reached" | "completed" | "attempts" | "fails" | "completes", number> & {
@@ -731,13 +739,12 @@ async function funnelRows(c: Ctx): Promise<FunnelRow[]> {
 		}
 	>(
 		c,
-		`, seen AS (SELECT name, MIN(ts) AS t FROM ev WHERE type = 'progress' GROUP BY name)
-     SELECT e.name AS stage, COUNT(DISTINCT e.install_id) AS reached,
+		`SELECT e.name AS stage, COUNT(DISTINCT e.install_id) AS reached,
        COUNT(DISTINCT CASE WHEN e.status = 'complete' THEN e.install_id END) AS completed,
        SUM(e.status = 'start') AS attempts, SUM(e.status = 'fail') AS fails, SUM(e.status = 'complete') AS completes,
        AVG(CASE WHEN e.status = 'complete' THEN e.value END) AS avg_value
-     FROM f e JOIN fi i ON i.install_id = e.install_id AND i.first_day BETWEEN :from AND :to JOIN seen s ON s.name = e.name
-     WHERE e.type = 'progress' AND e.day BETWEEN :from AND :to GROUP BY e.name ORDER BY MIN(s.t), e.name LIMIT 60`,
+     FROM f e JOIN fi i ON i.install_id = e.install_id AND i.first_day BETWEEN :from AND :to
+     WHERE e.type = 'progress' AND e.day BETWEEN :from AND :to GROUP BY e.name ORDER BY reached DESC, MIN(e.ts), e.name LIMIT 60`,
 	);
 	return rows.map((r, i) => ({
 		...r,
@@ -1772,7 +1779,22 @@ export async function insights(c: Ctx, s: Summary): Promise<Insight[]> {
 			detail: `${a.active_installs.toLocaleString("en-US")} active players, against ${b.active_installs.toLocaleString("en-US")} in the period before.`,
 		});
 	}
-	if (a.d1 !== null && b.d1 !== null && Math.abs(a.d1 - b.d1) >= 2) {
+	if (a.active_installs > 0 && b.active_installs === 0) {
+		out.push({
+			tone: "good",
+			dashboard: "engagement",
+			title: `${a.active_installs.toLocaleString("en-US")} player${a.active_installs === 1 ? "" : "s"}, up from none`,
+			detail: "Nobody played in the period before.",
+		});
+	}
+	// Two points or more, and more than chance would give with this many players: 3 of 32 against 2 of 97 says nothing.
+	const d1 = (range: Summary["range"]) => retained({ ...c, dim: null, f: { ...c.f, ...range } }, 1);
+	if (
+		a.d1 !== null &&
+		b.d1 !== null &&
+		Math.abs(a.d1 - b.d1) >= 2 &&
+		(compare((await d1(s.previous_range)).all, (await d1(s.range)).all).p ?? 1) < 0.05
+	) {
 		out.push({
 			tone: a.d1 > b.d1 ? "good" : "bad",
 			dashboard: "retention",

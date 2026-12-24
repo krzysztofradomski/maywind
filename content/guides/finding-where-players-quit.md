@@ -46,7 +46,7 @@ Level 6 is both. That is the one to fix.
 
 ## Dig in with a custom funnel
 
-The stage funnel is the game's own order. A **custom funnel** follows steps you pick, in a window you choose. Make one on the
+The stage funnel puts every stage in one line, the most reached first. A **custom funnel** follows steps you pick, in a window you choose. Make one on the
 **Funnels** page: tutorial, level 6 started, level 6 completed, shop opened, within 7 days.
 
 | Step                   | Players | From the first | From the step before | Median time from the step before |

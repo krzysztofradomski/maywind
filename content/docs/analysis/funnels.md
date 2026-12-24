@@ -11,11 +11,15 @@ A **funnel** shows how many players got through a series of steps in order. Mayw
 ## The stage funnel
 
 The stage funnel is on the Progression dashboard. For players first seen in the period, it counts how many reached each
-stage, in the game's own stage order, and shows for each stage:
+stage. The stage most players reached comes first, which in a game played from start to end is the game's own order. Stages
+the same number reached are listed in the order they were first reached. For each stage it shows:
 
 - how many reached it and how many completed it
 - the share that completed, and the share **lost before the next stage**
 - attempts, fails, win rate, and the average score
+
+If your game has optional stages or several paths, they sit among the main ones by how many players got there, so "lost before
+the next stage" can compare two stages that don't follow each other. Make a custom funnel of the path you mean.
 
 Stages come from `progress` events. See [Plan your events](/docs/plan-events/).
 

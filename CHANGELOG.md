@@ -8,6 +8,10 @@ What changed in Maywind, newest first, a day at a time.
   were lost. Now the SDK says so once and sends nothing, and `config` gives its fallbacks. The web SDK also no longer
   crashes when `endpoint` is undefined. In C++ and Swift the argument is required. This is in the SDK's source, and reaches
   games with the next SDK release
+- The stage funnel lists the stage most players reached first. It followed the order in which stages were first ever played,
+  so one early tester could put a late level at the top, and the funnel showed players lost where nobody was
+- The Overview says when a game got its first players, where it said nothing had changed, and no longer reports a change in day 1
+  retention that a handful of players could cause by chance
 - The docs say how to [leave your own play out of the numbers](https://maywind.app/docs/privacy-and-opt-out/#leave-your-own-play-out-of-the-numbers)
 
 ## 20 December 2026

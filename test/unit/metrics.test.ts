@@ -2303,3 +2303,83 @@ test("today alone, not over yet, is not called a fall against the whole day befo
 		["Nothing stands out yet today"],
 	);
 });
+
+test("the stage funnel lists stages by how many players reached them, whoever got to the last one first", async () => {
+	const { id } = await newGame("Funnel order");
+	const day = "2026-11-10";
+	const reach = (install: string, stage: string, minute: number): EventRow => {
+		const row = stored(install, day, "progress", stage, "start");
+		return { ...row, ts: row.ts + minute * 60_000 };
+	};
+	// One tester opens an old save at the boss before anyone else has played; the rest go through in order.
+	const rows = [reach("fo-tester", "3-boss", 0), reach("fo-tester", "1-intro", 1)];
+	for (let i = 0; i < 39; i++) {
+		rows.push(reach(`fo-${i}`, "1-intro", 10));
+		if (i < 16) rows.push(reach(`fo-${i}`, "2-cave", 20));
+		if (i < 8) rows.push(reach(`fo-${i}`, "3-boss", 30));
+	}
+	await append(env.DB, id, rows);
+	const { body } = await api<TableResult>(`/games/${id}/metrics/funnel?from=${day}&to=${day}`);
+	assert.deepEqual(
+		body.rows.map((r) => [r.stage, r.reached, r.drop]),
+		[
+			["1-intro", 40, 60],
+			["2-cave", 16, 43.75],
+			["3-boss", 9, null],
+		],
+	);
+	const found = (await findingsOf(id, day, day)).find((f) => f.dashboard === "progression");
+	assert.match(found?.detail ?? "", /^60% of the 40 players/);
+});
+
+test("stages the same players reached are listed in the order they reached them", async () => {
+	const { id } = await newGame("Funnel ties");
+	const day = "2026-11-10";
+	const rows = ["b-first", "a-second"].flatMap((stage, s) =>
+		Array.from({ length: 3 }, (_, i) => {
+			const row = stored(`ft-${i}`, day, "progress", stage, "start");
+			return { ...row, ts: row.ts + s * 60_000 };
+		}),
+	);
+	await append(env.DB, id, rows);
+	const { body } = await api<TableResult>(`/games/${id}/metrics/funnel?from=${day}&to=${day}`);
+	assert.deepEqual(
+		body.rows.map((r) => r.stage),
+		["b-first", "a-second"],
+	);
+});
+
+test("a game's first players are the news, not a steady period", async () => {
+	const { id } = await newGame("Launch");
+	const day = "2026-11-10";
+	await append(
+		env.DB,
+		id,
+		Array.from({ length: 47 }, (_, i) => stored(`la-${i}`, day, "session_start", "start")),
+	);
+	const [first] = await findingsOf(id, day, day);
+	assert.deepEqual(
+		[first.tone, first.title, first.detail],
+		["good", "47 players, up from none", "Nobody played in the period before."],
+	);
+});
+
+// `players` new installs on a day, the first `back` of which play again the day after.
+const cohort = (prefix: string, day: string, players: number, back: number) =>
+	Array.from({ length: players }, (_, i) => `${prefix}-${i}`).flatMap((install, i) => [
+		stored(install, day, "session_start", "start"),
+		...(i < back ? [stored(install, addDays(day, 1), "session_start", "start")] : []),
+	]);
+
+test("a retention change is a finding only when it is more than chance", async () => {
+	const titles = async (name: string, before: [number, number], after: [number, number]) => {
+		const { id } = await newGame(name);
+		// Two periods of two days each, with every new player on the first day.
+		await append(env.DB, id, [...cohort("rb", "2026-11-08", ...before), ...cohort("ra", "2026-11-10", ...after)]);
+		return (await findingsOf(id, "2026-11-10", "2026-11-11"))
+			.filter((f) => f.dashboard === "retention")
+			.map((f) => f.title);
+	};
+	assert.deepEqual(await titles("Few players", [32, 3], [97, 2]), [], "3 of 32, then 2 of 97: too few to call");
+	assert.deepEqual(await titles("Many players", [320, 30], [970, 20]), ["Day 1 retention fell to 2.1%"]);
+});
