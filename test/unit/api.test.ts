@@ -20,6 +20,7 @@ import {
 	call,
 	count,
 	countingStatements,
+	edgeCache,
 	env,
 	handle,
 	oneRow,
@@ -2770,4 +2771,85 @@ test("signing in, signing out and accepting an invite refuse another origin too"
 		(await api("/login", { method: "POST", token: null, body: { token: "s3cret" }, headers: own })).status,
 		200,
 	);
+});
+
+// --- chart answers kept for a few minutes
+
+// A game with this many players, each with one session today.
+async function gameWith(name: string, players: number) {
+	const { body } = await api<Created>("/games", { method: "POST", body: { name } });
+	await append(
+		env.DB,
+		body.id,
+		Array.from({ length: players }, (_, i) => played(`kept-${i}`)),
+	);
+	return body.id;
+}
+const played = (install: string): EventRow => ({
+	install_id: install,
+	session_id: `s-${install}`,
+	platform: "windows",
+	runtime: "browser",
+	version: "1.0.0",
+	type: "session_start",
+	name: null,
+	status: null,
+	value: null,
+	item: null,
+	currency: null,
+	fields: null,
+	detail: null,
+	fp: null,
+	country: null,
+	ts: Date.parse(`${today}T00:00:00Z`),
+	day: today,
+});
+
+test("a chart asked for again within minutes is answered without reading the game's events", async (t) => {
+	const id = await gameWith("Kept answers", 60);
+	const stored = edgeCache(t);
+	const counted = countingStatements();
+	const ask = async (path: string) => {
+		const before = counted.sql.length;
+		const res = await handle(
+			new Request(`http://x/api/games/${id}${path}`, { headers: { authorization: "Bearer s3cret" } }),
+			counted.env,
+		);
+		assert.equal(res.status, 200, path);
+		assert.equal(res.headers.get("cache-control"), "no-store", "a browser keeps no copy");
+		const events = counted.sql.slice(before).filter((sql) => /\bFROM (f|fi|ev|inst|act)\b/.test(sql)).length;
+		return { body: await res.json<{ total?: number; current?: { active_installs: number } }>(), events };
+	};
+	const range = `from=${today}&to=${today}`;
+	for (const path of [`/summary?${range}`, `/metrics/dau?${range}`]) {
+		const first = await ask(path);
+		assert.ok(first.events > 0, `${path} reads events the first time`);
+		await append(env.DB, id, [played(`late-${path.slice(1, 4)}`)]);
+		const again = await ask(path);
+		assert.deepEqual(again, { body: first.body, events: 0 }, `${path} is kept`);
+	}
+	// Another question is another answer: a filter, and another breakdown.
+	assert.ok((await ask(`/metrics/dau?${range}&platform=ios`)).events > 0);
+	assert.ok((await ask(`/metrics/dau?${range}&dim=platform`)).events > 0);
+	for (const res of stored.values()) assert.equal(res.headers.get("cache-control"), "public, max-age=300");
+	// Who may ask is settled before an answer is looked up.
+	assert.equal((await api(`/games/${id}/metrics/dau?${range}`, { token: null })).status, 401);
+	// The reporting currency is part of the question, so a change of it shows at once.
+	await putSetting(env.DB, CURRENCY_SETTING, "PLN");
+	try {
+		assert.ok((await ask(`/summary?${range}`)).events > 0);
+	} finally {
+		await putSetting(env.DB, CURRENCY_SETTING, null);
+	}
+});
+
+test("a small game's charts are never kept, so its maker sees each event as it arrives", async (t) => {
+	const id = await gameWith("Just starting", 3);
+	const stored = edgeCache(t);
+	const total = async () =>
+		(await api<{ total: number }>(`/games/${id}/metrics/dau?from=${today}&to=${today}`)).body.total;
+	assert.equal(await total(), 3);
+	await append(env.DB, id, [played("newcomer")]);
+	assert.equal(await total(), 4);
+	assert.equal(stored.size, 0);
 });

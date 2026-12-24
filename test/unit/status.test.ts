@@ -2,7 +2,7 @@
 // component from one check every 5 minutes, incident notes, and who may see it.
 
 import assert from "node:assert/strict";
-import { type TestContext, test } from "node:test";
+import { test } from "node:test";
 import { hashPassword } from "../../src/auth.ts";
 import { JOBS, PER_JOB, putSetting, runDue, TICK_BUDGET } from "../../src/jobs.ts";
 import { beat, checkComponents, statusPage } from "../../src/status.ts";
@@ -12,6 +12,7 @@ import {
 	type Created,
 	countingQueries,
 	countingStatements,
+	edgeCache,
 	env,
 	handle,
 	oneRow,
@@ -379,23 +380,6 @@ test("PUT /settings/status_page needs manage_team on every game, and is audited"
 	assert.equal((await send("/status.json")).status, 404);
 	assert.equal((await api<{ status_page: { public: boolean } }>("/settings")).body.status_page.public, false);
 });
-
-// The Cache API as caches.default holds it on Workers: a response per URL. Node has none, so the test puts this one in
-// place (Object.assign) and takes it away again.
-function edgeCache(t: TestContext) {
-	const stored = new Map<string, Response>();
-	const keyOf = (key: RequestInfo | URL) => (key instanceof Request ? key.url : String(key));
-	const cache = {
-		match: async (key: RequestInfo | URL) => stored.get(keyOf(key))?.clone(),
-		put: async (key: RequestInfo | URL, res: Response) => {
-			stored.set(keyOf(key), res.clone());
-		},
-		delete: async (key: RequestInfo | URL) => stored.delete(keyOf(key)),
-	};
-	Object.assign(globalThis, { caches: { default: cache } });
-	t.after(() => Reflect.deleteProperty(globalThis, "caches"));
-	return stored;
-}
 
 test("the public page costs one D1 batch a minute: the edge cache keeps its answer, a 404 too, for 60 s", async (t) => {
 	await reset();

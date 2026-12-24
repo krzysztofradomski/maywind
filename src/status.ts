@@ -173,7 +173,7 @@ const cacheControl = { "cache-control": `public, max-age=${CACHE_SECONDS}` };
 const notFound = () => Response.json({ error: "Not found." }, { status: 404, headers: cacheControl });
 
 /** The edge cache: caches.default on Workers (per location); none in Node, where the unit tests may put one in place. */
-function edgeCache(): Cache | undefined {
+export function edgeCache(): Cache | undefined {
 	// Read off globalThis: the tests' type check sees the browser's CacheStorage, which has no `default`. What Workers
 	// put there is their CacheStorage, whose `default` is a Cache, hence the cast.
 	const storage: unknown = Reflect.get(globalThis, "caches");

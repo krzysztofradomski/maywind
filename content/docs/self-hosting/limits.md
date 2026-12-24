@@ -27,19 +27,26 @@ Prices and free allowances change. Read them on Cloudflare's own pages: [Workers
 ## What a write costs
 
 - Each accepted batch upserts two health rows: one for `ok` and one for its SDK id.
-- Each event writes 9 rows: its own row and 8 index entries. Seven indexes hold every event (`events_by_day`,
-  `events_by_name`, `events_by_session`, `events_in_order`, `events_by_ts`, `events_by_install` and `events_by_type_ts`,
-  which the Health checklist reads), and the unique index `events_once` on install, session and event number, which
+- Each event writes 8 rows: its own row and 7 index entries. Six indexes hold every event (`events_by_day`,
+  `events_by_name`, `events_in_order`, `events_by_ts`, `events_by_install` and `events_by_type_ts`, which the Health
+  checklist reads), and the unique index `events_once` on install, session and event number, which
   stores a resent event once, holds every event the SDKs send, as they number them all.
 - An error adds one more entry (`events_by_fp`, by its fingerprint), and an event with fields one more
   (`events_with_fields`).
 
-That matches what [pricing](/pricing/#how-this-was-measured) measured: an accepted batch writes about 4 rows plus 9 for
+That matches what [pricing](/pricing/#how-this-was-measured) measured: an accepted batch writes about 4 rows plus 8 for
 each event.
 
 D1's free allowance is counted in rows read and rows written a day for the whole deployment, so every chart, check and
 export draws on it. Maywind's own rule is that no statement a 5-minute job, the job runner or the public status page runs may
 read a growing table whole, and a test checks it.
+
+### Charts are kept for five minutes
+
+A chart or an Overview asked for again within five minutes gets the same answer, without reading D1. It is kept in
+Cloudflare's cache at the location that answered, for everyone who may see that game. So the charts of a busy game can be up
+to five minutes behind; the Live page never is. A game with fewer than 50 players is always read fresh, so you see each test
+event as it arrives. Answers for [agent tools](/docs/ai/mcp/), reports and alerts are not kept.
 
 ## Cloudflare limits that matter on the Free plan
 

@@ -42,6 +42,7 @@ import {
 import { DEMO_ID, DEMO_PARTS, seedDemo, simulateLive } from "./demo.ts";
 import { changeStatus, type ErrorStatus, errorDetail, isStatus, listErrors, readChange, STATUSES } from "./errors.ts";
 import { eventPage, eventQuery, installPage, installQuery, openCursor, sealCursor } from "./export.ts";
+import { reportingCurrency } from "./fx.ts";
 import { HttpError, SIGN_IN_OFF } from "./http.ts";
 import { allowed, clientAddress, SIGN_IN, SIGN_IN_ACCOUNT } from "./limit.ts";
 import {
@@ -76,6 +77,7 @@ import {
 	type SegmentDef,
 	SegmentError,
 } from "./segments.ts";
+import { edgeCache } from "./status.ts";
 import { asText, ID } from "./validate.ts";
 
 export const json = (data: unknown, init?: { status?: number; headers?: Record<string, string> }) =>
@@ -528,10 +530,40 @@ export async function deleteGame(c: RouteCtx): Promise<Response> {
 	return json({ ok: true });
 }
 
+// Every chart reads its period's events again, which is most of what D1 bills. So the same question within a few minutes
+// gets the same answer, kept in the edge cache: for every member who may ask it (dispatch has checked that by now), at
+// one Cloudflare location. The key is the whole question as the engine gets it (dates, filters, a segment's and a
+// funnel's own steps, the reporting currency), so changing any of them asks anew.
+// ponytail: only the admin's charts. The agent tools and reports still read each time; wrap theirs if they add up.
+const ANSWER_SECONDS = 300;
+// A game with fewer players than this reads little, and its maker is often watching for the event just sent.
+const KEPT_FROM_PLAYERS = 50;
+
+async function answer(c: RouteCtx, asked: Ctx, what: string, make: (ctx: Ctx) => Promise<unknown>): Promise<Response> {
+	const cache = edgeCache();
+	if (!cache) return json(await make(asked));
+	const ctx: Ctx = { ...asked, reporting: await reportingCurrency(asked.db) };
+	const { db: _db, memo: _memo, ...question } = ctx;
+	const key = `${c.url.origin}/api/answers/${await digest(JSON.stringify([what, question]))}`;
+	const kept = await cache.match(key);
+	if (kept) return json(await kept.json());
+	const data = await make(ctx);
+	const [players] = await projectQuery<{ n: number }>(
+		asked.db,
+		asked.id,
+		`SELECT COUNT(*) AS n FROM (SELECT 1 FROM inst LIMIT ${KEPT_FROM_PLAYERS})`,
+	);
+	if (players.n >= KEPT_FROM_PLAYERS)
+		await cache.put(key, json(data, { headers: { "cache-control": `public, max-age=${ANSWER_SECONDS}` } }));
+	return json(data);
+}
+
 export async function gameSummary(c: RouteCtx): Promise<Response> {
-	const ctx = await metricCtx(c);
-	const s = await summary(ctx);
-	return json({ ...s, insights: await insights(ctx, s) });
+	// memo: the findings read some of what the summary read, so they share it.
+	return answer(c, { ...(await metricCtx(c)), memo: new Map() }, "summary", async (ctx) => {
+		const s = await summary(ctx);
+		return { ...s, insights: await insights(ctx, s) };
+	});
 }
 
 export async function simulate(c: RouteCtx): Promise<Response> {
@@ -863,18 +895,14 @@ function requestGrain(c: RouteCtx): Grain {
 
 export async function metric(c: RouteCtx): Promise<Response> {
 	const ctx = await metricCtx(c);
-	return json(
-		await runMetric(
-			{
-				...ctx,
-				f: { ...ctx.f, grain: requestGrain(c) },
-				funnel: await requestFunnel(c),
-				retention: requestRetention(c),
-				field: requestField(c),
-			},
-			c.params.metric,
-		),
-	);
+	const asked: Ctx = {
+		...ctx,
+		f: { ...ctx.f, grain: requestGrain(c) },
+		funnel: await requestFunnel(c),
+		retention: requestRetention(c),
+		field: requestField(c),
+	};
+	return answer(c, asked, c.params.metric, (run) => runMetric(run, c.params.metric));
 }
 
 // --- raw events out (src/export.ts)

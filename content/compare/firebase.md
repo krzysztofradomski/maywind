@@ -83,7 +83,7 @@ export has its own costs ([export][fb-bq]).
 | -------------------- | --------------------------------- | ------------------ |
 | 100                  | $0                                | $0                 |
 | 2,000                | $0                                | $5                 |
-| 10,000               | $0 (at most 50,000 fetches a day) | About $50          |
+| 10,000               | $0 (at most 50,000 fetches a day) | About $43          |
 
 At these sizes Firebase costs less. These figures leave out BigQuery and other Google Cloud charges.
 

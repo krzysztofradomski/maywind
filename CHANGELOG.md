@@ -12,6 +12,9 @@ What changed in Maywind, newest first, a day at a time.
   so one early tester could put a late level at the top, and the funnel showed players lost where nobody was
 - The Overview says when a game got its first players, where it said nothing had changed, and no longer reports a change in day 1
   retention that a handful of players could cause by chance
+- A chart or an Overview asked for again within five minutes is answered from Cloudflare's cache, without reading D1, so the
+  Free plan goes further. Numbers of a game with 50 players or more can be up to five minutes old; the Live page's never are
+- Each event writes one row less: an index that nothing read is gone. Updating Maywind removes it (migration 0018)
 - The docs say how to [leave your own play out of the numbers](https://maywind.app/docs/privacy-and-opt-out/#leave-your-own-play-out-of-the-numbers)
 
 ## 20 December 2026

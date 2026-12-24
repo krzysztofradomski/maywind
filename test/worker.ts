@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { after, before } from "node:test";
+import { after, before, type TestContext } from "node:test";
 import { getPlatformProxy } from "wrangler";
 import { DEMO_PARTS } from "../src/demo.ts";
 import worker from "../src/index.ts";
@@ -89,6 +89,23 @@ export function countingQueries(): { env: Env; count: () => number } {
 		},
 	});
 	return { env: { ...env, DB }, count: () => queries };
+}
+
+// The Cache API as caches.default holds it on Workers: a response per URL. Node has none, so the test puts this one in
+// place (Object.assign) and takes it away again.
+export function edgeCache(t: TestContext) {
+	const stored = new Map<string, Response>();
+	const keyOf = (key: RequestInfo | URL) => (key instanceof Request ? key.url : String(key));
+	const cache = {
+		match: async (key: RequestInfo | URL) => stored.get(keyOf(key))?.clone(),
+		put: async (key: RequestInfo | URL, res: Response) => {
+			stored.set(keyOf(key), res.clone());
+		},
+		delete: async (key: RequestInfo | URL) => stored.delete(keyOf(key)),
+	};
+	Object.assign(globalThis, { caches: { default: cache } });
+	t.after(() => Reflect.deleteProperty(globalThis, "caches"));
+	return stored;
 }
 
 type Init = { method?: string; body?: unknown; token?: string | null; headers?: Record<string, string> };

@@ -77,7 +77,7 @@ from 150,001 to 500,000, $0.00293 up to 1 million, and $0.00225 up to 5 million.
 | -------------------- | -------------------------- | ------------------ |
 | 100 (1,000 MAU)      | $0                         | $0                 |
 | 2,000 (20,000 MAU)   | $0                         | $5                 |
-| 10,000 (100,000 MAU) | About $180                 | About $50          |
+| 10,000 (100,000 MAU) | About $180                 | About $43          |
 
 The $180 is our arithmetic: the 50,000 MAU above the free ones × $0.00360, the lower of the two
 readings above. A game whose players come back more often has

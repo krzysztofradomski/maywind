@@ -83,7 +83,7 @@ month), PipelineIQ (from $499 a month, through their sales team), MarketIQ ($499
 | -------------------- | ------------------------ | ------------------ |
 | 100                  | $0 on Free; $49 on Pro   | $0                 |
 | 2,000                | $0 on Free; $49 on Pro   | $5                 |
-| 10,000               | $0 on Free; $49 on Pro   | About $50          |
+| 10,000               | $0 on Free; $49 on Pro   | About $43          |
 
 Pro is $29 a month when you pay for a year. On GameAnalytics, raw export or a warehouse needs PipelineIQ, from $499 a
 month. In Maywind, [export to your own bucket](/docs/data/exports/) is included, and the bucket is billed by its provider.

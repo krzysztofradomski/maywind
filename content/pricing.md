@@ -24,7 +24,7 @@ Find the game most like yours:
 | **A small game** with regular players            | 100           | **$0**        |
 | **A commercial release** that found its audience | 500           | **$5**        |
 | **An indie success**                             | 2,000         | **$5**        |
-| **A breakout hit**                               | 10,000        | **about $50** |
+| **A breakout hit**                               | 10,000        | **about $43** |
 
 - **Playing a day** means everyone who opens the game on a normal day, not new downloads. Over a month that is about ten
   times as many different people, as in our demo game: 100 a day is about 1,000 a month.
@@ -44,8 +44,8 @@ whole Cloudflare account, before a launch, a sale or a festival.
 
 ### When does it cost more than $5?
 
-At about **4,000 people playing a day** with five check-ins a day. From there the bill grows slowly: at 10,000 people a
-day it is about $50, and about $110 if your team checks in ten times a day instead of five.
+At about **4,500 people playing a day** with five check-ins a day. From there the bill grows slowly: at 10,000 people a
+day it is about $43, and about $100 if your team checks in ten times a day instead of five.
 
 ### What if launch day is huge?
 
@@ -54,14 +54,14 @@ the 50 million a month that the $5 includes.
 
 ### How long can I keep my events?
 
-One database holds up to 500 MB on the Free plan and 10 GB on Workers Paid. An event takes about 350 bytes, so it fills in
+One database holds up to 500 MB on the Free plan and 10 GB on Workers Paid. An event takes about 300 bytes, so it fills in
 about:
 
 | People playing a day | Cloudflare plan | Time until the database is full |
 | -------------------- | --------------- | ------------------------------- |
 | 100                  | Free            | 2 years                         |
 | 2,000                | Paid            | 2 years                         |
-| 10,000               | Paid            | 5 months                        |
+| 10,000               | Paid            | nearly 6 months                 |
 
 Set how many days each game keeps its events on its [Setup page](/docs/data/retention/) so it never fills. If you want to
 keep everything, [export each day to your own bucket](/docs/data/exports/).
@@ -76,29 +76,32 @@ There is no hosted offering you can buy today. Self-hosting is the product.
 
 Cloudflare bills by rows read and written. For each person who plays on a given day:
 
-- The game sends about 19 events, which writes about **210 rows**.
-- One check-in reads about **38,000 rows**: 20,600 for the Overview and 8,600 for each of the two dashboards.
+- The game sends about 19 events, which writes about **190 rows**.
+- One check-in reads about **37,000 rows**: 20,200 for the Overview and 8,600 for each of the two dashboards.
 
-So a game with 100 people playing a day writes 100 × 210 = 21,000 rows a day, and one check-in reads
-100 × 38,000 = 3.8 million. The Free plan allows 100,000 written and 5 million read a day, so both fit.
+So a game with 100 people playing a day writes 100 × 190 = 19,000 rows a day, and one check-in reads
+100 × 37,000 = 3.7 million. The Free plan allows 100,000 written and 5 million read a day, so both fit.
 
 The breakout hit, in a month of 30 days:
 
 |                                    | Used                                            | Included in the $5 | Extra                    |
 | ---------------------------------- | ----------------------------------------------- | ------------------ | ------------------------ |
-| Rows read                          | 10,000 × 38,000 × 5 check-ins × 30 = 57 billion | 25 billion         | $32                      |
-| Rows written                       | 10,000 × 210 × 30 = 63 million                  | 50 million         | $13                      |
-| Storage, keeping 90 days of events | 6 GB                                            | 5 GB               | $1                       |
+| Rows read                          | 10,000 × 37,000 × 5 check-ins × 30 = 56 billion | 25 billion         | $31                      |
+| Rows written                       | 10,000 × 190 × 30 = 57 million                  | 50 million         | $7                       |
+| Storage, keeping 90 days of events | 5 GB                                            | 5 GB               | $0                       |
 | Worker requests                    | 3.3 million                                     | 10 million         | $0                       |
-| **Total**                          |                                                 |                    | **$5 + $46 = about $50** |
+| **Total**                          |                                                 |                    | **$5 + $38 = about $43** |
 
 **To pay less,** look at dashboards over 7 days instead of 30. A check-in then reads about a third less. The Overview
 opens on 30 days, so it costs the same.
 
+Opening the same page again within five minutes reads nothing, once a game has 50 players: Maywind keeps the
+[answers for five minutes](/docs/self-hosting/limits/#charts-are-kept-for-five-minutes). These figures don't count on it.
+
 ## How this was measured
 
-On 2026-12-18, on a throwaway local copy of the demo game, "Paper Kites": 188,162 events from 2,280 players over 90 days.
-About 184 of them played on a typical day, 1,856 in the last 30 days. The Worker's own code ran against a local D1
+On 2026-12-24, on a throwaway local copy of the demo game, "Paper Kites": 189,742 events from 2,280 players over 90 days.
+About 186 of them played on a typical day, 1,906 in the last 30 days. The Worker's own code ran against a local D1
 database, and the row counts that D1 returns and bills by were added up. The same numbers from Cloudflare's network may
 differ somewhat.
 
@@ -106,13 +109,13 @@ differ somewhat.
 
 | Period  | Events in it | Rows read: the Overview | An average built-in dashboard |
 | ------- | ------------ | ----------------------- | ----------------------------- |
-| 7 days  | 25,577       | 1.39 M                  | 0.38 M                        |
-| 30 days | 100,267      | 3.79 M                  | 1.58 M                        |
+| 7 days  | 23,610       | 1.18 M                  | 0.38 M                        |
+| 30 days | 102,007      | 3.77 M                  | 1.60 M                        |
 
 The Overview is its summary and seven charts. The nine built-in dashboards read between 0.5 M and 4.0 M rows over 30
 days; Engagement reads the most.
 
-**Sending events:** an accepted batch writes about 4 rows plus 9 for each event (the event's row and its index entries),
+**Sending events:** an accepted batch writes about 4 rows plus 8 for each event (the event's row and its index entries),
 and reads about 3 rows plus 1 for each event.
 
 **Assumptions, which your game will change:**
