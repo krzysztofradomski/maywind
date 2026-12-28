@@ -10,6 +10,8 @@ import {
 	DUMMY_HASH,
 	DUMMY_SALT,
 	hashPassword,
+	knownBrowser,
+	knownBrowserCookie,
 	type Principal,
 	parseGames,
 	type Role,
@@ -612,5 +614,16 @@ describe("a known browser", () => {
 		assert.equal((await tryIn(knownPassword, cookie)).status, 429, "another member's cookie");
 		for (let i = 0; i < 30; i++) assert.equal((await tryIn("wrong", cookie, "known2@example.test")).status, 401);
 		assert.equal((await tryIn(knownPassword, cookie, "known2@example.test")).status, 429);
+	});
+
+	test("a cookie made for an email that ends in another member's email doesn't count for that member", async () => {
+		const url = new URL("https://app.example.test/api/login");
+		const made = await knownBrowserCookie(env, url, `x:${knownEmail}`);
+		const [name, id, signed] = made.split(";")[0].split(/[=.]/);
+		const known = (value: string, email: string) =>
+			knownBrowser(new Request(url, { headers: { cookie: `${name}=${value}` } }), env, email);
+		assert.equal(await known(`${id}.${signed}`, `x:${knownEmail}`), id);
+		// The same signed text, with the "x" moved from the email to the id.
+		assert.equal(await known(`${id}:x.${signed}`, knownEmail), null);
 	});
 });

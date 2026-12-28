@@ -114,7 +114,10 @@ export async function knownBrowserCookie(env: Env, url: URL, email: string): Pro
 /** The id of this browser when the member with that email has signed in from it before, else null. */
 export async function knownBrowser(req: Request, env: Env, email: string): Promise<string | null> {
 	const [id, signed] = (readCookie(req, "mw_known") ?? "").split(".");
-	return id && signed && (await same(signed, await knownSignature(env, id, email))) ? id : null;
+	// Only an id of the form made above: the signed text joins it to the email with ":", which an email may hold too, so
+	// "<id>:x" with a@b.c would pass for "<id>" with x:a@b.c, and an inviter could get past the limit at any email.
+	if (!/^[0-9a-f]{32}$/.test(id) || !signed) return null;
+	return (await same(signed, await knownSignature(env, id, email))) ? id : null;
 }
 
 function fresh(issued: string): boolean {
