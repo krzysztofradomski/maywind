@@ -1,4 +1,5 @@
 import { accessEmail, accessOn } from "./access.ts";
+import { hex } from "./bytes.ts";
 import { METRIC } from "./catalogue.ts";
 import { can, contains, type Principal, type Role, type ShareAsk } from "./roles.ts";
 import { listSaved } from "./saved.ts";
@@ -6,9 +7,8 @@ import { listSaved } from "./saved.ts";
 export { type Action, can, type Principal, type Role, seesGame } from "./roles.ts";
 
 const enc = new TextEncoder();
-const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 export const digest = async (value: string): Promise<string> =>
-	hex(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(value))));
+	hex(await crypto.subtle.digest("SHA-256", enc.encode(value)));
 const validSalt = (salt: string) => /^[0-9a-f]{32}$/i.test(salt);
 
 // The cost new passwords are hashed at, and what a row without a stored count was hashed at.
@@ -30,7 +30,7 @@ export async function hashPassword(
 		key,
 		256,
 	);
-	return { hash: hex(new Uint8Array(bits)), salt, iter };
+	return { hash: hex(bits), salt, iter };
 }
 
 export async function checkPassword(
@@ -78,11 +78,12 @@ export async function same(a: string, b: string): Promise<boolean> {
 	return diff === 0;
 }
 
-async function signature(token: string, value: string): Promise<string> {
+/** The hex HMAC-SHA256 of `value`, keyed with the text of `token`. */
+export async function signature(token: string, value: string): Promise<string> {
 	const key = await crypto.subtle.importKey("raw", enc.encode(token), { name: "HMAC", hash: "SHA-256" }, false, [
 		"sign",
 	]);
-	return hex(new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(value))));
+	return hex(await crypto.subtle.sign("HMAC", key, enc.encode(value)));
 }
 
 // Preserve the pre-accounts cookie and HMAC domain so existing browsers stay signed in.

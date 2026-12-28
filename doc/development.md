@@ -73,6 +73,7 @@ Tests are in two folders. `pnpm test` builds, type-checks and runs both; `pnpm r
 | `api.test.ts`, `mcp.test.ts`, `tools.test.ts`   | The admin API and sign-in; the MCP server; the tools it shares with the agent                                                     |
 | `agent.test.ts`                                 | The agent, on a fake Workers AI: tools, proposals, rounds, the daily limits and its D1 queries                                    |
 | `agent-eval.test.ts`                            | The agent eval's scorer: what counts as a number, grounding after rounding, each case's check, neurons per answer                 |
+| `bytes.test.ts`                                 | Bytes as hex and base64url                                                                                                        |
 | `auth.test.ts`                                  | Passwords, sessions and API token authentication, including changes to member access                                              |
 | `roles.test.ts`                                 | The four roles, game limits and contained access                                                                                  |
 | `permissions.test.ts`                           | Every admin route's access rules and token limits                                                                                 |

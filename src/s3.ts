@@ -6,6 +6,8 @@
 // from Worker secrets and never go into an error, a log or a reply. A call follows no redirect (S3 answers a wrong
 // region with one, and following it could reach any host) and gives up after 30 seconds.
 
+import { hex } from "./bytes.ts";
+
 export type S3Target = { endpoint: string; bucket: string; region: string; keyId: string; secret: string };
 
 /** An S3 error reply: its <Code> and <Message>, and the HTTP status. */
@@ -25,7 +27,6 @@ const encoder = new TextEncoder();
 /** Text as UTF-8 bytes over an ArrayBuffer of their own, as WebCrypto and fetch take them. */
 export const utf8 = (text: string) => new Uint8Array(encoder.encode(text));
 
-const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
 const sha256 = async (data: Uint8Array<ArrayBuffer>) => hex(await crypto.subtle.digest("SHA-256", data));
 async function hmac(key: Uint8Array<ArrayBuffer> | ArrayBuffer, text: string): Promise<ArrayBuffer> {
 	const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);

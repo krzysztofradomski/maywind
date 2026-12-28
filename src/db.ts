@@ -12,6 +12,8 @@
 // Values go in by name: write :since in the SQL and pass { since }. The store numbers the slots itself, so no query
 // counts them and two helpers can't claim the same one. A name with no value is an error; a value nobody names is ignored.
 
+import { hex } from "./bytes.ts";
+
 const SCOPE = [
 	"ev AS (SELECT rowid AS rid, * FROM events WHERE project_id = ?1)",
 	"inst AS (SELECT * FROM install_log WHERE project_id = ?1)",
@@ -510,8 +512,7 @@ export async function append(
 	]);
 }
 
-export const randomHex = (bytes: number) =>
-	Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
+export const randomHex = (bytes: number) => hex(crypto.getRandomValues(new Uint8Array(bytes)));
 
 const newKey = () => `pk_${randomHex(18)}`;
 

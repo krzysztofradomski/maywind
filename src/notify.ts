@@ -11,6 +11,7 @@
 // and Discord's markup is escaped. A message's link is built by Maywind from the admin's own origin.
 
 import { CONTROL } from "../sdk/wire.ts";
+import { signature } from "./auth.ts";
 import { HttpError } from "./http.ts";
 import { getSetting } from "./jobs.ts";
 
@@ -295,7 +296,7 @@ async function post(ch: Channel, msg: Message): Promise<Delivery> {
 		const timestamp = String(Math.floor(Date.now() / 1000));
 		headers["x-maywind-event"] = msg.event;
 		headers["x-maywind-timestamp"] = timestamp;
-		headers["x-maywind-signature"] = `sha256=${await sign(ch.secret, `${timestamp}.${body}`)}`;
+		headers["x-maywind-signature"] = `sha256=${await signature(ch.secret, `${timestamp}.${body}`)}`;
 	}
 	let res: Response;
 	try {
@@ -341,19 +342,6 @@ function statusFix(status: number): string {
 	if (status === 429) return "The address is limiting how often it takes messages. Test again later.";
 	if (status >= 500) return "The service behind the address had a problem. Test again later.";
 	return "Check that the address takes a JSON POST.";
-}
-
-// The hex HMAC-SHA256 of `signed` ("<timestamp>.<body>"), keyed with the secret's text.
-async function sign(secret: string, signed: string): Promise<string> {
-	const key = await crypto.subtle.importKey(
-		"raw",
-		new TextEncoder().encode(secret),
-		{ name: "HMAC", hash: "SHA-256" },
-		false,
-		["sign"],
-	);
-	const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signed));
-	return Array.from(new Uint8Array(mac), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 /** The longest target a channel takes, in characters. */

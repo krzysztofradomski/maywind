@@ -4,6 +4,8 @@
 // are no passwords, and no sessions of the Worker's own. API tokens and the admin token, sent as Bearer headers, are
 // for scripts and agents and work as before.
 
+import { fromBase64Url } from "./bytes.ts";
+
 // The team's public keys, per team domain: kept for an hour, and fetched again for a key id not seen yet (Access
 // rotates its keys), though at most once a minute, so made-up key ids can't make every request fetch them.
 const KEEP = 60 * 60 * 1000;
@@ -21,11 +23,9 @@ export const ACCESS_LOGOUT = "/cdn-cgi/access/logout";
 export const ACCESS_ONLY =
 	"This deployment signs in through Cloudflare Access: open Maywind at the address your Access application protects.";
 
-const bytes = (part: string) =>
-	Uint8Array.from(atob(part.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 function decoded(part: string): Record<string, unknown> | null {
 	try {
-		const value: unknown = JSON.parse(new TextDecoder().decode(bytes(part)));
+		const value: unknown = JSON.parse(new TextDecoder().decode(fromBase64Url(part)));
 		return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
 	} catch {
 		return null;
@@ -77,7 +77,7 @@ export async function accessEmail(req: Request, env: Env): Promise<string | null
 		valid = await crypto.subtle.verify(
 			"RSASSA-PKCS1-v1_5",
 			verifier,
-			bytes(signature),
+			fromBase64Url(signature),
 			new TextEncoder().encode(`${head}.${payload}`),
 		);
 	} catch {

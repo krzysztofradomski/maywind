@@ -17,6 +17,7 @@
 // events table.
 
 import { EVENT_TYPES } from "../sdk/wire.ts";
+import { fromBase64Url, toBase64Url } from "./bytes.ts";
 import { projectQuery } from "./db.ts";
 import { MAX_PAGE, MAX_RANGE_DAYS, PAGE, type RawEvent } from "./export-files.ts";
 import { HttpError } from "./http.ts";
@@ -131,14 +132,6 @@ async function loadKey(db: D1Database): Promise<CryptoKey> {
 	if (!row) throw new Error("the raw events key was not saved");
 	return crypto.subtle.importKey("raw", fromBase64Url(row.value), "AES-GCM", false, ["encrypt", "decrypt"]);
 }
-
-const toBase64Url = (bytes: Uint8Array) =>
-	btoa(String.fromCharCode(...bytes))
-		.replaceAll("+", "-")
-		.replaceAll("/", "_")
-		.replace(/=+$/, "");
-const fromBase64Url = (text: string) =>
-	Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (ch) => ch.charCodeAt(0));
 
 /** The cursor as the API sends it: opaque, and sealed to the game it pages. */
 export async function sealCursor(db: D1Database, game: string, c: Cursor | null): Promise<string | null> {

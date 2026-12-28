@@ -1,3 +1,5 @@
+import { hex } from "./bytes.ts";
+
 // Qualified symbols use the type for identity and the trait only for runtime detection.
 function rustIdentity(symbol: string, runtime = false): string {
 	if (symbol === "<unknown>" || symbol === "unknown") return "";
@@ -107,7 +109,7 @@ export async function fingerprint(message: string, detail: string | null): Promi
 
 async function digest(text: string): Promise<string> {
 	const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-	return Array.from(new Uint8Array(hash).slice(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
+	return hex(hash.slice(0, 8));
 }
 
 /** What an error group's id looks like: a fingerprint, or "n_" and 16 hex digits for errors sent before fingerprints. */
