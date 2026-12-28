@@ -291,12 +291,18 @@ function downloadedFiles(t: TestContext) {
 	return blobs;
 }
 
+type OpenOptions = {
+	signedIn?: boolean;
+	shows?: string;
+	as?: string;
+	/** What the tab's sessionStorage holds already, as after a reload. */
+	kept?: Record<string, string>;
+};
+
 // Opens the app at a page. Signed in already unless told otherwise; `shows` is what it should start with.
-async function open(
-	hash = "#/",
-	{ signedIn = true, shows, as }: { signedIn?: boolean; shows?: string; as?: string } = {},
-) {
+async function open(hash = "#/", { signedIn = true, shows, as, kept = {} }: OpenOptions = {}) {
 	openBrowser(hash);
+	for (const [key, value] of Object.entries(kept)) win.sessionStorage.setItem(key, value);
 	preact = await import("preact");
 	if (signedIn) jar = as ?? session;
 	n += 1; // a new address each time, so every test gets a fresh copy of the app
@@ -3960,6 +3966,47 @@ test("ask a question, see the answer and the steps", async (t) => {
 	await click("New chat", drawer());
 	await until(() => $(".chips", drawer()) && !$(".turn", drawer()), "an empty chat");
 	await until(() => win.sessionStorage.getItem("mw_agent:demo") === null, "the history to be forgotten");
+});
+
+// What a tab keeps while the admin token, which the tests sign in with, is asking the agent.
+const CONVERSATION = {
+	mw_member: "admin_token:",
+	"mw_agent:demo": JSON.stringify([{ role: "user", text: "What was the revenue?" }]),
+};
+const conversation = async () => {
+	await click("Ask the agent", $(".side"));
+	return text(await until(drawer, "the drawer"));
+};
+
+test("an agent conversation stays over a reload for the member who had it", async (t) => {
+	workersAi(t, []);
+	await open("#/g/demo/overview", { kept: CONVERSATION });
+	await loaded("Daily players");
+	assert.match(await conversation(), /What was the revenue/);
+});
+
+test("an agent conversation is gone when another member is signed in after a reload", async (t) => {
+	workersAi(t, []);
+	const { cookie } = await member("viewer", ["demo"]);
+	await open("#/g/demo/overview", { as: cookie, kept: CONVERSATION });
+	await loaded("Daily players");
+	assert.doesNotMatch(await conversation(), /What was the revenue/);
+});
+
+test("an agent conversation is gone when the session ends without signing out here", async (t) => {
+	workersAi(t, []);
+	const next = await member("viewer", ["demo"], "Next member");
+	await open("#/g/demo/overview", { kept: CONVERSATION });
+	await loaded("Daily players");
+	jar = "";
+	await click("7 days");
+	await until(() => $(".login"), "the sign-in form");
+	assert.equal(win.sessionStorage.length, 0, "nothing is left behind the sign-in form");
+	await type("Email", next.email);
+	await type("Password", password);
+	await click("Sign in");
+	await until(() => /Next member/.test(text($(".account"))), "the next member's account");
+	assert.doesNotMatch(await conversation(), /What was the revenue/);
 });
 
 test("a long conversation sends only its last turns", async (t) => {

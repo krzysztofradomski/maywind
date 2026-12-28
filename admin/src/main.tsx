@@ -246,8 +246,7 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 	};
 	const signOut = async () => {
 		const out = await api<{ logout?: string }>("/logout", { method: "POST" });
-		// The agent's history per game (agent.tsx) can quote the game's numbers: the next person here doesn't see it.
-		sessionStorage.clear();
+		keepHistoryFor(null);
 		// With Cloudflare Access, Access ends its own session there.
 		if (out.logout) location.assign(out.logout);
 		else location.reload();
@@ -610,6 +609,18 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 	);
 }
 
+// The agent's history per game (agent.tsx) can quote the game's numbers, so this tab keeps it only while the same member
+// is signed in. A session can end without Sign out here, and the member can change in another tab before a reload.
+function keepHistoryFor(member: string | null) {
+	try {
+		if (member && sessionStorage.getItem("mw_member") === member) return;
+		sessionStorage.clear();
+		if (member) sessionStorage.setItem("mw_member", member);
+	} catch {
+		// Storage blocked: no history was kept.
+	}
+}
+
 function Root() {
 	const hash = useHash();
 	const invite = hash.match(/^#\/invite\/([^/]+)$/)?.[1];
@@ -621,6 +632,7 @@ function Root() {
 	const check = () =>
 		api<Me & { viewer?: boolean }>("/me").then(
 			(found) => {
+				keepHistoryFor(`${found.kind}:${found.id ?? ""}`);
 				if (found.viewer) showDemoData();
 				setMe(found);
 				setState(found.viewer ? "viewing" : "in");
@@ -636,7 +648,10 @@ function Root() {
 	};
 	useEffect(() => {
 		void check();
-		const out = () => setState("out");
+		const out = () => {
+			keepHistoryFor(null);
+			setState("out");
+		};
 		addEventListener("mw-signed-out", out);
 		return () => removeEventListener("mw-signed-out", out);
 	}, []);

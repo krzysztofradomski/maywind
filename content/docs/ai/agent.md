@@ -37,7 +37,8 @@ key and rule by rule, with **Apply** and **Dismiss**.
 - A question gets at most 6 model calls. If it needs more, the agent says "I couldn't answer that in 6 rounds of looking things
   up", with the steps it took. Ask about one metric over one period.
 - It reads the last 8 turns of the conversation. The conversation lives in the browser tab's session storage, one per game. A
-  reload keeps it, closing the tab drops it, and **New chat** clears it.
+  reload keeps it, closing the tab drops it, and **New chat** clears it. It is only for the member who had it: when their
+  session ends, or someone else is signed in, it is cleared.
 
 ## Safety
 
