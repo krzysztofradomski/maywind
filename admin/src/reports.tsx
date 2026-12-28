@@ -3,7 +3,7 @@
 // one; Preview shows the email as it would go out now, in a sandboxed frame where nothing in it runs; Send now sends it.
 // The Worker checks everything (src/reports.ts) and says what to change, so the form only shapes what it sends.
 import { useState } from "preact/hooks";
-import { MAX_ALERT_CHANNELS } from "../../src/catalogue.ts";
+import { type ChannelItem, ChannelPicker, SegmentField } from "./alerts.tsx";
 import { api, useApi, useApp } from "./lib.ts";
 import { PRESETS } from "./presets.ts";
 import {
@@ -17,9 +17,8 @@ import {
 	SECTIONS,
 	WEEKDAYS,
 } from "./report-draft.ts";
-import { useChange } from "./team.tsx";
+import { Confirm, useChange } from "./team.tsx";
 
-type ChannelItem = { id: string; name: string; kind: string };
 type Preview = { subject: string; html: string; text: string };
 type Sent = { ok: boolean; deliveries: { id: string; ok: boolean; error?: string }[] };
 
@@ -36,7 +35,7 @@ function ReportForm({
 	portfolio: boolean;
 	save: () => Promise<void>;
 }) {
-	const { segments, dashboards } = useApp();
+	const { dashboards } = useApp();
 	const change = useChange();
 	const set = (d: Partial<Draft>) => setDraft({ ...draft, ...d });
 	const sections = portfolio ? SECTIONS.slice(0, 2) : SECTIONS;
@@ -146,43 +145,10 @@ function ReportForm({
 							))}
 						</select>
 					</label>
-					<label class="field">
-						<span>Segment</span>
-						<select class="input" value={draft.segment} onChange={(e) => set({ segment: e.currentTarget.value })}>
-							<option value="">Every player</option>
-							{segments.map((s) => (
-								<option key={s.id} value={s.id}>
-									{s.name}
-								</option>
-							))}
-						</select>
-					</label>
+					<SegmentField value={draft.segment} onPick={(segment) => set({ segment })} />
 				</div>
 			)}
-			<fieldset class="access-games">
-				<legend>Send to (up to {MAX_ALERT_CHANNELS})</legend>
-				{!channels.length && <p class="muted">No channels yet: Settings adds them.</p>}
-				{channels.map((c) => {
-					const on = draft.channels.includes(c.id);
-					return (
-						<label key={c.id}>
-							<input
-								type="checkbox"
-								checked={on}
-								disabled={!on && draft.channels.length >= MAX_ALERT_CHANNELS}
-								onChange={(e) =>
-									set({
-										channels: e.currentTarget.checked
-											? [...draft.channels, c.id]
-											: draft.channels.filter((id) => id !== c.id),
-									})
-								}
-							/>{" "}
-							{c.name} <span class="muted">{c.kind}</span>
-						</label>
-					);
-				})}
-			</fieldset>
+			<ChannelPicker channels={channels} picked={draft.channels} onPick={(picked) => set({ channels: picked })} />
 			<div class="row">
 				<button class="btn primary" type="submit" disabled={change.busy}>
 					{draft.id ? "Save report" : "Add report"}
@@ -215,7 +181,6 @@ function ReportRow({
 	edit: () => void;
 	reload: () => void;
 }) {
-	const [confirming, setConfirming] = useState(false);
 	const [preview, setPreview] = useState<Preview | null>(null);
 	const [sent, setSent] = useState("");
 	const change = useChange();
@@ -233,63 +198,47 @@ function ReportRow({
 				report.last_sent !== null && <p class="muted">Last sent {new Date(report.last_sent).toLocaleString()}.</p>
 			)}
 			{sent && <p role="status">{sent}</p>}
-			{confirming ? (
-				<div class="row">
-					<span>Delete {report.name}?</span>
-					<button
-						class="btn danger"
-						type="button"
-						disabled={change.busy}
-						onClick={act(async () => {
-							await api(`${path}/${report.id}`, { method: "DELETE" });
-							reload();
-						})}
-					>
-						Confirm delete
-					</button>
-					<button class="btn" type="button" disabled={change.busy} onClick={() => setConfirming(false)}>
-						Cancel
-					</button>
-				</div>
-			) : (
-				<div class="row">
-					<button
-						class="btn"
-						type="button"
-						disabled={change.busy}
-						onClick={act(async () => {
-							setPreview(preview ? null : await api<Preview>(`${path}/${report.id}/preview`));
-						})}
-					>
-						{preview ? "Hide preview" : "Preview"}
-					</button>
-					<button
-						class="btn"
-						type="button"
-						disabled={change.busy}
-						onClick={act(async () => {
-							const r = await api<Sent>(`${path}/${report.id}/send`, { method: "POST" });
-							const failed = r.deliveries.filter((d) => !d.ok);
-							setSent(
-								!r.deliveries.length
-									? "Nothing sent: the report has no channel."
-									: failed.length
-										? `${failed.length} of ${r.deliveries.length} channels failed: ${failed.map((d) => d.error ?? "").join(" ")} Settings shows each channel's fix.`
-										: `Sent to ${r.deliveries.length} channel${r.deliveries.length === 1 ? "" : "s"}.`,
-							);
-							reload();
-						})}
-					>
-						Send now
-					</button>
-					<button class="btn" type="button" onClick={edit}>
-						Edit
-					</button>
-					<button class="btn" type="button" onClick={() => setConfirming(true)}>
-						Delete
-					</button>
-				</div>
-			)}
+			<Confirm
+				name={report.name}
+				change={change}
+				run={async () => {
+					await api(`${path}/${report.id}`, { method: "DELETE" });
+					reload();
+				}}
+			>
+				<button
+					class="btn"
+					type="button"
+					disabled={change.busy}
+					onClick={act(async () => {
+						setPreview(preview ? null : await api<Preview>(`${path}/${report.id}/preview`));
+					})}
+				>
+					{preview ? "Hide preview" : "Preview"}
+				</button>
+				<button
+					class="btn"
+					type="button"
+					disabled={change.busy}
+					onClick={act(async () => {
+						const r = await api<Sent>(`${path}/${report.id}/send`, { method: "POST" });
+						const failed = r.deliveries.filter((d) => !d.ok);
+						setSent(
+							!r.deliveries.length
+								? "Nothing sent: the report has no channel."
+								: failed.length
+									? `${failed.length} of ${r.deliveries.length} channels failed: ${failed.map((d) => d.error ?? "").join(" ")} Settings shows each channel's fix.`
+									: `Sent to ${r.deliveries.length} channel${r.deliveries.length === 1 ? "" : "s"}.`,
+						);
+						reload();
+					})}
+				>
+					Send now
+				</button>
+				<button class="btn" type="button" onClick={edit}>
+					Edit
+				</button>
+			</Confirm>
 			{change.error && (
 				<p class="err" role="alert">
 					{change.error}

@@ -10,6 +10,7 @@ import { DataTable, FunnelBars } from "./charts.tsx";
 import { api, can, principal, query, type SavedFunnel, useApi, useApp } from "./lib.ts";
 import { FilterBar } from "./pages.tsx";
 import { EventPick, namesFor, Pick, slug, Text } from "./segments.tsx";
+import { useChange } from "./team.tsx";
 import { Icon } from "./widgets.tsx";
 
 const MIN_STEPS = 2;
@@ -73,8 +74,7 @@ export function FunnelsPage() {
 	const edit = !viewer && !!me && can(principal(me), "analyse", game?.id);
 	const [draft, setDraft] = useState<Draft | null>(null);
 	const [gone, setGone] = useState<string | null>(null);
-	const [problem, setProblem] = useState("");
-	const [busy, setBusy] = useState(false);
+	const { busy, error: problem, setError: setProblem, run } = useChange();
 	// Shows the first saved funnel until another is picked or a new one started.
 	useEffect(() => {
 		if (draft) return;
@@ -90,17 +90,11 @@ export function FunnelsPage() {
 		let id = draft.id ?? slug(draft.name, "funnel");
 		for (let k = 2; !draft.id && funnels.some((f) => f.id === id); k++)
 			id = `${slug(draft.name, "funnel").slice(0, 36)}_${k}`;
-		setBusy(true);
-		setProblem("");
-		try {
+		await run(async () => {
 			await api(`/games/${game.id}/funnels/${id}`, { method: "PUT", body: { name: draft.name, def: draft.def } });
 			setDraft({ ...draft, id, edited: false });
 			list.reload();
-		} catch (e) {
-			setProblem((e as Error).message);
-		} finally {
-			setBusy(false);
-		}
+		});
 	};
 	const remove = async () => {
 		if (!draft?.id || !confirm(`Delete the funnel “${draft.name}”?`)) return;

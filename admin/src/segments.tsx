@@ -7,6 +7,7 @@ import { useEffect, useState } from "preact/hooks";
 import { STATUS } from "../../sdk/wire.ts";
 import { DEFAULT_LOOKBACK_DAYS, type Matcher, type Rule, type SegmentDef } from "../../src/segments.ts";
 import { api, can, fmt, type Game, principal, type SavedSegment, useApi, useApp } from "./lib.ts";
+import { useChange } from "./team.tsx";
 import { Icon } from "./widgets.tsx";
 
 type Kind = Rule["kind"];
@@ -433,8 +434,7 @@ export function SegmentsPage() {
 	const edit = !viewer && !!me && can(principal(me), "analyse", game?.id);
 	const [draft, setDraft] = useState<Draft | null>(null);
 	const [gone, setGone] = useState<string | null>(null);
-	const [problem, setProblem] = useState("");
-	const [busy, setBusy] = useState(false);
+	const { busy, error: problem, setError: setProblem, run } = useChange();
 	// Shows the first saved segment until another is picked or a new one started.
 	useEffect(() => {
 		if (draft) return;
@@ -449,17 +449,11 @@ export function SegmentsPage() {
 		if (!draft) return;
 		let id = draft.id ?? slug(draft.name);
 		for (let k = 2; !draft.id && segments.some((s) => s.id === id); k++) id = `${slug(draft.name).slice(0, 36)}_${k}`;
-		setBusy(true);
-		setProblem("");
-		try {
+		await run(async () => {
 			await api(`/games/${game.id}/segments/${id}`, { method: "PUT", body: { name: draft.name, def: draft.def } });
 			setDraft({ ...draft, id, edited: false });
 			reloadSegments();
-		} catch (e) {
-			setProblem((e as Error).message);
-		} finally {
-			setBusy(false);
-		}
+		});
 	};
 	const remove = async () => {
 		if (!draft?.id || !confirm(`Delete the segment “${draft.name}”? Charts that use it will show all players.`)) return;

@@ -1,4 +1,5 @@
 // Account screens share the same access vocabulary as the Worker; it enforces every change.
+import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { contains, type Role } from "../../src/roles.ts";
 import { api, can, principal, useApi, useApp } from "./lib.ts";
@@ -137,7 +138,44 @@ export function useChange() {
 			setBusy(false);
 		}
 	};
-	return { error, busy, run };
+	return { error, setError, busy, run };
+}
+
+/** A row's buttons, the last of which deletes (or revokes) what the row shows, after asking. */
+export function Confirm({
+	verb = "Delete",
+	name,
+	change,
+	run,
+	children,
+}: {
+	verb?: "Delete" | "Revoke";
+	name: string;
+	change: ReturnType<typeof useChange>;
+	run: () => Promise<void>;
+	children?: ComponentChildren;
+}) {
+	const [asking, setAsking] = useState(false);
+	return asking ? (
+		<div class="row">
+			<span>
+				{verb} {name}?
+			</span>
+			<button class="btn danger" type="button" disabled={change.busy} onClick={() => change.run(run)}>
+				Confirm {verb.toLowerCase()}
+			</button>
+			<button class="btn" type="button" disabled={change.busy} onClick={() => setAsking(false)}>
+				Cancel
+			</button>
+		</div>
+	) : (
+		<div class="row">
+			{children}
+			<button class="btn" type="button" onClick={() => setAsking(true)}>
+				{verb}
+			</button>
+		</div>
+	);
 }
 
 function MemberRow({ member, reload }: { member: Member; reload: () => void }) {
@@ -330,7 +368,6 @@ export function TeamPage() {
 
 function TokenRow({ token, reload }: { token: Token; reload: () => void }) {
 	const { games } = useApp();
-	const [confirming, setConfirming] = useState(false);
 	const change = useChange();
 	return (
 		<article class="panel stack">
@@ -342,31 +379,16 @@ function TokenRow({ token, reload }: { token: Token; reload: () => void }) {
 			<p>{token.expires_at === null ? "No expiry" : `Expires ${new Date(token.expires_at).toLocaleString()}`}</p>
 			{token.revoked_at !== null ? (
 				<p>Revoked</p>
-			) : confirming ? (
-				<div class="row">
-					<span>Revoke {token.name}?</span>
-					<button
-						class="btn danger"
-						type="button"
-						disabled={change.busy}
-						onClick={() =>
-							change.run(async () => {
-								await api(`/tokens/${token.id}`, { method: "DELETE" });
-								setConfirming(false);
-								reload();
-							})
-						}
-					>
-						Confirm revoke
-					</button>
-					<button class="btn" type="button" disabled={change.busy} onClick={() => setConfirming(false)}>
-						Cancel
-					</button>
-				</div>
 			) : (
-				<button class="btn" type="button" onClick={() => setConfirming(true)}>
-					Revoke
-				</button>
+				<Confirm
+					verb="Revoke"
+					name={token.name}
+					change={change}
+					run={async () => {
+						await api(`/tokens/${token.id}`, { method: "DELETE" });
+						reload();
+					}}
+				/>
 			)}
 			{change.error && (
 				<p class="err" role="alert">

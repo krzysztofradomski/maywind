@@ -5,7 +5,7 @@ import type { TargetedEvent } from "preact";
 import { useState } from "preact/hooks";
 import { type AlertRule, alertable, MAX_ALERT_CHANNELS, METRIC, METRICS } from "../../src/catalogue.ts";
 import { api, useApi, useApp } from "./lib.ts";
-import { useChange } from "./team.tsx";
+import { Confirm, useChange } from "./team.tsx";
 
 type Kind = AlertRule["kind"];
 type Alert = {
@@ -19,7 +19,7 @@ type Alert = {
 	last_checked: number | null;
 	last_sentence: string | null;
 };
-type ChannelItem = { id: string; name: string; kind: string };
+export type ChannelItem = { id: string; name: string; kind: string };
 type Seen = { firing: boolean; value: number | null; sentence: string; url: string };
 
 const KINDS: [Kind, string][] = [
@@ -122,6 +122,56 @@ function described(r: AlertRule): string {
 	}
 }
 
+/** The channels an alert or a report goes to. */
+export function ChannelPicker({
+	channels,
+	picked,
+	onPick,
+}: {
+	channels: ChannelItem[];
+	picked: string[];
+	onPick: (picked: string[]) => void;
+}) {
+	return (
+		<fieldset class="access-games">
+			<legend>Send to (up to {MAX_ALERT_CHANNELS})</legend>
+			{!channels.length && <p class="muted">No channels yet: Settings adds them.</p>}
+			{channels.map((c) => {
+				const on = picked.includes(c.id);
+				return (
+					<label key={c.id}>
+						<input
+							type="checkbox"
+							checked={on}
+							disabled={!on && picked.length >= MAX_ALERT_CHANNELS}
+							onChange={(e) => onPick(e.currentTarget.checked ? [...picked, c.id] : picked.filter((id) => id !== c.id))}
+						/>{" "}
+						{c.name} <span class="muted">{c.kind}</span>
+					</label>
+				);
+			})}
+		</fieldset>
+	);
+}
+
+/** The segment an alert or a report is narrowed to; "" is every player. */
+export function SegmentField({ value, onPick }: { value: string; onPick: (id: string) => void }) {
+	const { segments } = useApp();
+	return (
+		<label class="field">
+			<span>Segment</span>
+			<select class="input" value={value} onChange={(e) => onPick(e.currentTarget.value)}>
+				<option value="">Every player</option>
+				{segments.map((s) => (
+					<option key={s.id} value={s.id}>
+						{s.name}
+					</option>
+				))}
+			</select>
+		</label>
+	);
+}
+
 function AlertForm({
 	draft,
 	setDraft,
@@ -133,7 +183,6 @@ function AlertForm({
 	channels: ChannelItem[];
 	save: () => Promise<void>;
 }) {
-	const { segments } = useApp();
 	const change = useChange();
 	const set = (d: Partial<Draft>) => setDraft({ ...draft, ...d });
 	const metricRule = draft.kind === "threshold" || draft.kind === "change" || draft.kind === "anomaly";
@@ -190,17 +239,7 @@ function AlertForm({
 							))}
 						</select>
 					</label>
-					<label class="field">
-						<span>Segment</span>
-						<select class="input" value={draft.segment} onChange={(e) => set({ segment: e.currentTarget.value })}>
-							<option value="">Every player</option>
-							{segments.map((s) => (
-								<option key={s.id} value={s.id}>
-									{s.name}
-								</option>
-							))}
-						</select>
-					</label>
+					<SegmentField value={draft.segment} onPick={(segment) => set({ segment })} />
 				</div>
 			)}
 			{(draft.kind === "threshold" || draft.kind === "change") && (
@@ -259,30 +298,7 @@ function AlertForm({
 					<input class="input" type="number" {...number("min", "1")} />
 				</label>
 			)}
-			<fieldset class="access-games">
-				<legend>Send to (up to {MAX_ALERT_CHANNELS})</legend>
-				{!channels.length && <p class="muted">No channels yet: Settings adds them.</p>}
-				{channels.map((c) => {
-					const on = draft.channels.includes(c.id);
-					return (
-						<label key={c.id}>
-							<input
-								type="checkbox"
-								checked={on}
-								disabled={!on && draft.channels.length >= MAX_ALERT_CHANNELS}
-								onChange={(e) =>
-									set({
-										channels: e.currentTarget.checked
-											? [...draft.channels, c.id]
-											: draft.channels.filter((id) => id !== c.id),
-									})
-								}
-							/>{" "}
-							{c.name} <span class="muted">{c.kind}</span>
-						</label>
-					);
-				})}
-			</fieldset>
+			<ChannelPicker channels={channels} picked={draft.channels} onPick={(picked) => set({ channels: picked })} />
 			<div class="row">
 				<button class="btn primary" type="submit" disabled={change.busy}>
 					{draft.id ? "Save alert" : "Add alert"}
@@ -315,7 +331,6 @@ function AlertRow({
 	edit: () => void;
 	reload: () => void;
 }) {
-	const [confirming, setConfirming] = useState(false);
 	const [seen, setSeen] = useState<Seen | null>(null);
 	const change = useChange();
 	const muted = alert.muted_until !== null && alert.muted_until > Date.now();
@@ -353,47 +368,31 @@ function AlertRow({
 					</p>
 				)
 			)}
-			{confirming ? (
-				<div class="row">
-					<span>Delete {alert.name}?</span>
-					<button
-						class="btn danger"
-						type="button"
-						disabled={change.busy}
-						onClick={act(async () => {
-							await api(`${path}/${alert.id}`, { method: "DELETE" });
-							reload();
-						})}
-					>
-						Confirm delete
-					</button>
-					<button class="btn" type="button" disabled={change.busy} onClick={() => setConfirming(false)}>
-						Cancel
-					</button>
-				</div>
-			) : (
-				<div class="row">
-					<button
-						class="btn"
-						type="button"
-						disabled={change.busy}
-						onClick={act(async () => {
-							setSeen(await api<Seen>(`${path}/${alert.id}/check`, { method: "POST" }));
-						})}
-					>
-						Check now
-					</button>
-					<button class="btn" type="button" onClick={edit}>
-						Edit
-					</button>
-					<button class="btn" type="button" disabled={change.busy} onClick={mute(muted ? 0 : 24)}>
-						{muted ? "Unmute" : "Mute for 24 h"}
-					</button>
-					<button class="btn" type="button" onClick={() => setConfirming(true)}>
-						Delete
-					</button>
-				</div>
-			)}
+			<Confirm
+				name={alert.name}
+				change={change}
+				run={async () => {
+					await api(`${path}/${alert.id}`, { method: "DELETE" });
+					reload();
+				}}
+			>
+				<button
+					class="btn"
+					type="button"
+					disabled={change.busy}
+					onClick={act(async () => {
+						setSeen(await api<Seen>(`${path}/${alert.id}/check`, { method: "POST" }));
+					})}
+				>
+					Check now
+				</button>
+				<button class="btn" type="button" onClick={edit}>
+					Edit
+				</button>
+				<button class="btn" type="button" disabled={change.busy} onClick={mute(muted ? 0 : 24)}>
+					{muted ? "Unmute" : "Mute for 24 h"}
+				</button>
+			</Confirm>
 			{change.error && (
 				<p class="err" role="alert">
 					{change.error}

@@ -1338,7 +1338,8 @@ table.data tr:hover td {
 	margin-left: auto;
 	color: var(--ink-3);
 }
-.drawer {
+.drawer,
+.agent {
 	position: fixed;
 	z-index: 30;
 	top: 0;
@@ -1351,17 +1352,20 @@ table.data tr:hover td {
 	display: flex;
 	flex-direction: column;
 }
-.drawer header {
+.drawer header,
+.agent header {
 	display: flex;
 	align-items: center;
 	gap: 8px;
 	padding: 16px 18px 10px;
 }
-.drawer header h2 {
+.drawer header h2,
+.agent header h2 {
 	font: 620 19px var(--display);
 	flex: 1;
 }
-.drawer .body {
+.drawer .body,
+.agent .body {
 	overflow-y: auto;
 	padding: 4px 18px 18px;
 	display: grid;
@@ -1720,40 +1724,16 @@ table.data tr[aria-current="true"] td {
 	background: #fff;
 }
 
-/* --- the agent drawer */
+/* --- the agent drawer: .drawer's frame (above), wider and over it */
 .agent {
-	position: fixed;
 	z-index: 35;
-	top: 0;
-	right: 0;
-	bottom: 0;
 	width: min(460px, 100%);
-	background: var(--raised);
-	border-left: 1px solid var(--line-2);
-	box-shadow: -18px 0 50px rgba(8, 17, 30, 0.22);
-	display: flex;
-	flex-direction: column;
 }
 .agent[hidden] {
 	display: none;
 }
-.agent header {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	padding: 16px 18px 10px;
-}
-.agent header h2 {
-	font: 620 19px var(--display);
-	flex: 1;
-}
 .agent .body {
 	flex: 1;
-	overflow-y: auto;
-	padding: 4px 18px 18px;
-	display: grid;
-	gap: 12px;
-	align-content: start;
 }
 .agent .body p {
 	max-width: 62ch;

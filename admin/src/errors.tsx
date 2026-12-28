@@ -7,6 +7,7 @@ import { Spark } from "./charts.tsx";
 import { ago, api, can, fmt, principal, query, useApi, useApp } from "./lib.ts";
 import { FilterBar } from "./pages.tsx";
 import { Pick } from "./segments.tsx";
+import { useChange } from "./team.tsx";
 import { Icon } from "./widgets.tsx";
 
 const MAX_NOTE = 500;
@@ -42,17 +43,14 @@ function GroupDetail({
 	const { data, error, reload } = useApi<Detail>(`/games/${gameId}/errors/${id}?${query(filters)}`);
 	// What was typed, until it is saved; before that the group's stored note shows. (The page keys this by group.)
 	const [typed, setTyped] = useState<string | null>(null);
-	const [problem, setProblem] = useState("");
-	const [busy, setBusy] = useState(false);
+	const { busy, error: problem, run } = useChange();
 	if (error) return <p class="err">{error}</p>;
 	if (!data) return <p class="muted">Loading…</p>;
 	const { group, stacks } = data;
 	const note = typed ?? group.note ?? "";
 	// `again` records the versions seen so far afresh (after a regression); without it, the same status changes only the note.
 	const set = async (status: ErrorStatus, again = false) => {
-		setBusy(true);
-		setProblem("");
-		try {
+		await run(async () => {
 			await api(`/games/${gameId}/errors/${id}`, {
 				method: "PATCH",
 				body: { status, note: note.trim(), ...(again ? { again } : {}) },
@@ -60,11 +58,7 @@ function GroupDetail({
 			setTyped(null);
 			reload();
 			changed();
-		} catch (e) {
-			setProblem((e as Error).message);
-		} finally {
-			setBusy(false);
-		}
+		});
 	};
 	return (
 		<div class="panel errdetail">

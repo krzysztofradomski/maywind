@@ -31,6 +31,7 @@ import {
 } from "./lib.ts";
 import { type ArrangedDashboard, OVERVIEW, PRESETS, RETENTION_DEFAULT } from "./presets.ts";
 import { EventPick, namesFor } from "./segments.tsx";
+import { useChange } from "./team.tsx";
 import { Code, Delta, defaultViz, Icon, Sheet, VIZ_OPTIONS, Widget, widgetMissing, widgetTitle } from "./widgets.tsx";
 import { wind } from "./wind.ts";
 
@@ -968,8 +969,7 @@ export function ArrangePage({ boards }: { boards: ArrangedDashboard[] }) {
 	const draft = edited?.from === saved ? edited.rows : null;
 	const setDraft = (rows: ArrangedDashboard[]) => setEdited({ from: saved, rows });
 	const [over, setOver] = useState("");
-	const [busy, setBusy] = useState(false);
-	const [problem, setProblem] = useState("");
+	const { busy, error: problem, run } = useChange();
 	if (!game) return null;
 	const rows = draft ?? boards;
 	const move = (from: number, to: number) => {
@@ -979,20 +979,14 @@ export function ArrangePage({ boards }: { boards: ArrangedDashboard[] }) {
 		setDraft(next);
 	};
 	const save = async (list: ArrangedDashboard[]) => {
-		setBusy(true);
-		setProblem("");
-		try {
+		await run(async () => {
 			await api(`/games/${game.id}/dashboards`, {
 				method: "PUT",
 				body: { order: list.map((d) => d.id), hidden: list.filter((d) => d.hidden).map((d) => d.id) },
 			});
 			if (!list.length) setEdited(null);
 			reloadDashboards();
-		} catch (e) {
-			setProblem((e as Error).message);
-		} finally {
-			setBusy(false);
-		}
+		});
 	};
 	return (
 		<>

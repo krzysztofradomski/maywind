@@ -4,7 +4,7 @@
 // checks each change.
 import { useEffect, useState } from "preact/hooks";
 import { api, type GameListItem, useApi } from "./lib.ts";
-import { Once, useChange } from "./team.tsx";
+import { Confirm, Once, useChange } from "./team.tsx";
 
 type MailStatus = {
 	binding: boolean;
@@ -230,7 +230,6 @@ function EmailCard({ status }: { status: Status }) {
 }
 
 function ChannelRow({ channel, reload }: { channel: Channel; reload: () => void }) {
-	const [confirming, setConfirming] = useState(false);
 	const [result, setResult] = useState<Delivery | null>(null);
 	const change = useChange();
 	return (
@@ -249,46 +248,28 @@ function ChannelRow({ channel, reload }: { channel: Channel; reload: () => void 
 			) : (
 				channel.last_ok !== null && <p class="muted">Last delivered {new Date(channel.last_ok).toLocaleString()}</p>
 			)}
-			{confirming ? (
-				<div class="row">
-					<span>Delete {channel.name}?</span>
-					<button
-						class="btn danger"
-						type="button"
-						disabled={change.busy}
-						onClick={() =>
-							change.run(async () => {
-								await api(`/channels/${channel.id}`, { method: "DELETE" });
-								reload();
-							})
-						}
-					>
-						Confirm delete
-					</button>
-					<button class="btn" type="button" disabled={change.busy} onClick={() => setConfirming(false)}>
-						Cancel
-					</button>
-				</div>
-			) : (
-				<div class="row">
-					<button
-						class="btn"
-						type="button"
-						disabled={change.busy}
-						onClick={() =>
-							change.run(async () => {
-								setResult(null);
-								setResult(await api<Delivery>(`/channels/${channel.id}/test`, { method: "POST" }));
-							})
-						}
-					>
-						Test
-					</button>
-					<button class="btn" type="button" onClick={() => setConfirming(true)}>
-						Delete
-					</button>
-				</div>
-			)}
+			<Confirm
+				name={channel.name}
+				change={change}
+				run={async () => {
+					await api(`/channels/${channel.id}`, { method: "DELETE" });
+					reload();
+				}}
+			>
+				<button
+					class="btn"
+					type="button"
+					disabled={change.busy}
+					onClick={() =>
+						change.run(async () => {
+							setResult(null);
+							setResult(await api<Delivery>(`/channels/${channel.id}/test`, { method: "POST" }));
+						})
+					}
+				>
+					Test
+				</button>
+			</Confirm>
 			{change.error && (
 				<p class="err" role="alert">
 					{change.error}
@@ -722,7 +703,6 @@ function AiCard() {
 }
 
 function NoteRow({ note, reload }: { note: Note; reload: () => void }) {
-	const [confirming, setConfirming] = useState(false);
 	const change = useChange();
 	return (
 		<article class="stack channel">
@@ -733,48 +713,30 @@ function NoteRow({ note, reload }: { note: Note; reload: () => void }) {
 					: `Resolved ${new Date(note.resolved_at).toLocaleString()}`}
 			</p>
 			<p>{note.body}</p>
-			{confirming ? (
-				<div class="row">
-					<span>Delete {note.title}?</span>
+			<Confirm
+				name={note.title}
+				change={change}
+				run={async () => {
+					await api(`/status/notes/${note.id}`, { method: "DELETE" });
+					reload();
+				}}
+			>
+				{note.resolved_at === null && (
 					<button
-						class="btn danger"
+						class="btn"
 						type="button"
 						disabled={change.busy}
 						onClick={() =>
 							change.run(async () => {
-								await api(`/status/notes/${note.id}`, { method: "DELETE" });
+								await api(`/status/notes/${note.id}/resolve`, { method: "POST" });
 								reload();
 							})
 						}
 					>
-						Confirm delete
+						Resolve
 					</button>
-					<button class="btn" type="button" disabled={change.busy} onClick={() => setConfirming(false)}>
-						Cancel
-					</button>
-				</div>
-			) : (
-				<div class="row">
-					{note.resolved_at === null && (
-						<button
-							class="btn"
-							type="button"
-							disabled={change.busy}
-							onClick={() =>
-								change.run(async () => {
-									await api(`/status/notes/${note.id}/resolve`, { method: "POST" });
-									reload();
-								})
-							}
-						>
-							Resolve
-						</button>
-					)}
-					<button class="btn" type="button" onClick={() => setConfirming(true)}>
-						Delete
-					</button>
-				</div>
-			)}
+				)}
+			</Confirm>
 			{change.error && (
 				<p class="err" role="alert">
 					{change.error}

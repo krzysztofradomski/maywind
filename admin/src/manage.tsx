@@ -47,6 +47,7 @@ import {
 	SEGMENT_NOTE,
 	toDraft,
 } from "./targeting.tsx";
+import { useChange } from "./team.tsx";
 import { Code, Icon } from "./widgets.tsx";
 import { wind } from "./wind.ts";
 
@@ -497,8 +498,7 @@ export function ConfigPage() {
 	const [rows, setRows] = useState<Entry[]>([]);
 	const [rules, setRules] = useState<RuleDraft[]>([]);
 	const [note, setNote] = useState("");
-	const [error, setError] = useState("");
-	const [busy, setBusy] = useState(false);
+	const { busy, error, run } = useChange();
 	useEffect(() => {
 		if (data) {
 			setRows(Object.entries(data.values).map(([k, v]) => toEntry(k, v)));
@@ -529,9 +529,7 @@ export function ConfigPage() {
 	const changes = rows.filter(changed).length + removed.length + (rulesChanged ? 1 : 0);
 	const set = (i: number, patch: Partial<Entry>) => setRows(rows.map((r, k) => (k === i ? { ...r, ...patch } : r)));
 	const publish = async () => {
-		setError("");
-		setBusy(true);
-		try {
+		await run(async () => {
 			const values: Record<string, Value> = {};
 			for (const r of rows) {
 				if (!r.key.trim()) throw new Error("Every setting needs a name.");
@@ -543,10 +541,7 @@ export function ConfigPage() {
 			});
 			setNote("");
 			reload();
-		} catch (err) {
-			setError((err as Error).message);
-		}
-		setBusy(false);
+		});
 	};
 
 	return (
@@ -1794,19 +1789,12 @@ function Retention({ gameId, days, saved }: { gameId: string; days: number | nul
 
 // The game's key, and its rotation: the old key works beside the new one until someone turns it off.
 function GameKey({ game, saved }: { game: Game; saved: () => void }) {
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState("");
+	const { busy, error, run } = useChange();
 	const change = async (method: "POST" | "DELETE", path: string) => {
-		setBusy(true);
-		setError("");
-		try {
+		await run(async () => {
 			await api(`/games/${game.id}${path}`, { method });
-		} catch (err) {
-			setError(err instanceof Error ? err.message : String(err));
-		} finally {
-			setBusy(false);
-			saved(); // after a refusal too: someone else may have changed the key
-		}
+		});
+		saved(); // after a refusal too: someone else may have changed the key
 	};
 	return (
 		<div class="panel stack">
@@ -1869,9 +1857,8 @@ function GameKey({ game, saved }: { game: Game; saved: () => void }) {
 // Erasing one install on request: a player gives the id their game shows (installId() in the SDK).
 function EraseInstall({ gameId }: { gameId: string }) {
 	const [install, setInstall] = useState("");
-	const [busy, setBusy] = useState(false);
 	const [status, setStatus] = useState("");
-	const [error, setError] = useState("");
+	const { busy, error, run } = useChange();
 	const erase = async () => {
 		const id = install.trim();
 		if (
@@ -1880,15 +1867,17 @@ function EraseInstall({ gameId }: { gameId: string }) {
 			)
 		)
 			return;
-		setBusy(true);
-		setStatus("");
-		setError("");
-		try {
+		await run(async () => {
+			setStatus("");
 			let events = 0;
 			// A very heavy install is erased over several requests.
 			for (let more = true; more; ) {
 				const done = await api<{ events: number; more: boolean }>(`/games/${gameId}/installs/${id}/erase`, {
 					method: "POST",
+				}).catch((e: Error) => {
+					throw e.message.startsWith("No such install")
+						? new Error(`No install ${id} in this game: nothing was erased.`)
+						: e;
 				});
 				events += done.events;
 				more = done.more;
@@ -1897,12 +1886,7 @@ function EraseInstall({ gameId }: { gameId: string }) {
 				`Erased install ${id}: ${events.toLocaleString()} ${events === 1 ? "event" : "events"} and its records.`,
 			);
 			setInstall("");
-		} catch (err) {
-			const message = err instanceof Error ? err.message : String(err);
-			setError(message.startsWith("No such install") ? `No install ${id} in this game: nothing was erased.` : message);
-		} finally {
-			setBusy(false);
-		}
+		});
 	};
 	return (
 		<form

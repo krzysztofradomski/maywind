@@ -577,6 +577,7 @@ test("a token is shown once and listed afterwards by name only", async () => {
 	location.hash = "#/tokens";
 	await until(() => /Build server/.test(text($(".token-list"))), "the token by name");
 	assert.ok(!text().includes(secret));
+	assert.ok($(".token-list .row > .btn"), "Revoke sits in a row, or the card's grid stretches it");
 	await click("Revoke", $(".token-list"));
 	await click("Cancel", $(".token-list"));
 	assert.equal(lastRequest("DELETE /api/tokens/"), "");
