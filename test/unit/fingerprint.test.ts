@@ -74,7 +74,12 @@ test("fingerprint scans only 50 lines and 300 characters per line within its CPU
 	const empty = await fingerprint("boom", null);
 	assert.equal(await fingerprint("boom", `${"ignored\n".repeat(50)}at spawn (game.js:1:2)`), empty);
 	assert.equal(await fingerprint("boom", `${" ".repeat(300)}at spawn (game.js:1:2)`), empty);
-	for (const detail of ["@".repeat(MAX_DETAIL), `${"@:1".repeat(1333)}x`]) {
+	// Lines that start like an Apple frame and never get to its "+ 42".
+	const unended = Array(14)
+		.fill(`0 a 0x1${" ".repeat(292)}x`)
+		.join("\n")
+		.slice(0, MAX_DETAIL);
+	for (const detail of ["@".repeat(MAX_DETAIL), `${"@:1".repeat(1333)}x`, unended]) {
 		// The best of three rounds of 20: the work itself, without the pauses of a machine busy with the rest of the suite.
 		let best = Number.POSITIVE_INFINITY;
 		for (let round = 0; round < 3; round++) {

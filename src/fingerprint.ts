@@ -70,9 +70,12 @@ function firstFrame(detail: string | null): string {
 			continue;
 		}
 		rustLocation = false;
-		const apple = /^\d+\s+(\S+)\s+0x[\da-f]+\s+(.+?)\s+\+\s+\d+$/i.exec(line);
-		if (apple) {
-			const frame = identity(apple[2], apple[1]);
+		// "3  Game  0x100abc  Symbol + 42", matched from both ends. As one pattern, its runs of spaces around the symbol
+		// take cubic time on a line with many spaces and no "+": 14 ms for 300 characters.
+		const apple = /^\d+\s+(\S+)\s+0x[\da-f]+\s+/i.exec(line);
+		const end = line.search(/\s\+\s+\d+$/);
+		if (apple && end > apple[0].length) {
+			const frame = identity(line.slice(apple[0].length, end).trimEnd(), apple[1]);
 			if (frame) return frame;
 			continue;
 		}
