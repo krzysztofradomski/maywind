@@ -2452,8 +2452,9 @@ test("the Errors page lists groups as text, resolves one with a note, and lists 
 		.bind(id)
 		.run();
 	await type("Show", "regressed");
-	await until(() => /Regressed/.test(text($("table[aria-label='Error groups'] tbody"))), "the regressed group");
-	assert.equal($$("table[aria-label='Error groups'] tbody tr").length, 1);
+	// The list from before the filter can say "Regressed" too, so wait for the one row the filter leaves.
+	const rows = () => $$("table[aria-label='Error groups'] tbody tr");
+	await until(() => rows().length === 1 && /Regressed/.test(text(rows()[0])), "the regressed group alone");
 	await until(() => /has happened again/.test(text($(".errdetail"))), "the regression said in its detail");
 	assert.match(lastRequest("/errors?"), /regressed=1/);
 });
@@ -4174,4 +4175,6 @@ test("without Workers AI the button explains how to enable it", async () => {
 	assert.match(text(panel), /AI_BASE_URL/, "and how to use another provider");
 	assert.equal(field("Your question", panel), undefined, "no chat");
 	assert.equal(control("Ask about this"), undefined, "no links on the charts either");
+	control("Close", panel)?.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+	await until(() => !drawer(), "it to close on Escape, as with an agent to ask");
 });

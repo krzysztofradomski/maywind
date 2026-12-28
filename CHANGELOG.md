@@ -11,6 +11,7 @@ What changed in Maywind, newest first, a day at a time.
 - The agent's conversation in a browser tab is only shown to the member who had it. When a session ended without Sign out in
   that tab, the next member to sign in there could read it. A conversation open now is forgotten once, at the next reload
 - On the Tokens page, Revoke is the size of the other buttons. It was stretched across the whole card
+- Escape in the agent's panel closes it on deployments without an AI provider too, as it did with one
 
 ## 24 December 2026
 

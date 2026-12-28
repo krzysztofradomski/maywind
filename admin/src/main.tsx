@@ -16,6 +16,7 @@ import {
 	type Boards,
 	can,
 	canManageDeployment,
+	EVERYONE,
 	type Filters,
 	focusNow,
 	type Game,
@@ -135,16 +136,7 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 	const gameApi = useApi<Game>(gameId ? `/games/${gameId}` : null);
 	const dash = useApi<Boards>(gameId ? `/games/${gameId}/dashboards` : null);
 	const segs = useApi<{ segments: SavedSegment[] }>(gameId ? `/games/${gameId}/segments` : null);
-	const [filters, setF] = useState<Filters>({
-		days: 30,
-		platform: "",
-		runtime: "",
-		version: "",
-		country: "",
-		compare: false,
-		segment: "",
-		segments: null,
-	});
+	const [filters, setF] = useState<Filters>(EVERYONE);
 	const [theme, setTheme] = useState(document.documentElement.dataset.theme ?? "light");
 	const [palette, setPalette] = useState(false);
 	const [picking, setPicking] = useState(false);

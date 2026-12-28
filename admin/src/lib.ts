@@ -18,14 +18,6 @@ export { can, canAddGames, canEditTemplates, canManageDeployment };
 
 import { demoApi } from "./demo.ts";
 
-class ApiError extends Error {
-	status: number;
-	constructor(status: number, message: string) {
-		super(message);
-		this.status = status;
-	}
-}
-
 // On the public demo every request for data is answered from canned files (demo.ts), not by the Worker.
 let demo = false;
 export const showDemoData = () => {
@@ -57,7 +49,7 @@ export async function api<T = unknown>(
 	const data = await res.json().catch(() => ({}));
 	if (!res.ok) {
 		if (res.status === 401 && path !== "/login") window.dispatchEvent(new Event("mw-signed-out"));
-		throw new ApiError(res.status, (data as { error?: string }).error ?? `Request failed (${res.status})`);
+		throw new Error((data as { error?: string }).error ?? `Request failed (${res.status})`);
 	}
 	return data as T;
 }
@@ -400,6 +392,18 @@ export type Filters = {
 	segment: string;
 	/** The saved segments compared side by side, up to four; null when not comparing. */
 	segments: string[] | null;
+};
+
+/** The last 30 days of every player. */
+export const EVERYONE: Filters = {
+	days: 30,
+	platform: "",
+	runtime: "",
+	version: "",
+	country: "",
+	compare: false,
+	segment: "",
+	segments: null,
 };
 export { MAX_COMPARED };
 export type SavedSegment = { id: string; name: string; def: SegmentDef; updated_at: number };

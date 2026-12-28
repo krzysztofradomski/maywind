@@ -34,6 +34,19 @@ const topRounded = (x: number, y: number, w: number, h: number, r: number) => {
 	return `M${x},${y + h}V${y + q}Q${x},${y} ${x + q},${y}H${x + w - q}Q${x + w},${y} ${x + w},${y + q}V${y + h}Z`;
 };
 
+/** Where a tooltip for the point at x goes: to its right, or to its left once x is past 60% of the width. */
+const tipAt = (x: number, w: number, top = 8, gap = 12) => ({
+	...(x > w * 0.6 ? { right: `${Math.max(0, w - x + gap)}px` } : { left: `${x + gap}px` }),
+	top: `${top}px`,
+});
+
+/** Left and right read a chart's n points one by one; Escape stops. */
+const arrowKeys = (n: number, set: (to: (at: number | null) => number | null) => void) => (e: KeyboardEvent) => {
+	if (e.key === "ArrowRight") set((at) => Math.min(n - 1, (at ?? -1) + 1));
+	if (e.key === "ArrowLeft") set((at) => Math.max(0, (at ?? n) - 1));
+	if (e.key === "Escape") set(() => null);
+};
+
 function Legend({ items, box }: { items: { key: string; label?: string; color: string }[]; box?: boolean }) {
 	return (
 		<div class="legend">
@@ -128,11 +141,7 @@ export function TimeChart({
 					tabIndex={0}
 					onPointerMove={(e) => pick(e.clientX, e.currentTarget)}
 					onPointerLeave={() => setHover(null)}
-					onKeyDown={(e) => {
-						if (e.key === "ArrowRight") setHover((h) => Math.min(n - 1, (h ?? -1) + 1));
-						if (e.key === "ArrowLeft") setHover((h) => Math.max(0, (h ?? n) - 1));
-						if (e.key === "Escape") setHover(null);
-					}}
+					onKeyDown={arrowKeys(n, setHover)}
 					onBlur={() => setHover(null)}
 				>
 					{ticks.map((t) => (
@@ -233,14 +242,7 @@ export function TimeChart({
 				</svg>
 			)}
 			{hover !== null && w > 0 && (
-				<div
-					class="tip"
-					style={
-						xs(hover) > w * 0.6
-							? { right: `${w - xs(hover) + 12}px`, top: "8px" }
-							: { left: `${xs(hover) + 12}px`, top: "8px" }
-					}
-				>
+				<div class="tip" style={tipAt(xs(hover), w)}>
 					<h4>{titleFn(x[hover])}</h4>
 					{lines.map((s) => (
 						<div key={s.key}>
@@ -462,14 +464,7 @@ export function FunnelStream({ rows }: { rows: Row[] }) {
 				</svg>
 			)}
 			{h && hover !== null && (
-				<div
-					class="tip"
-					style={
-						cx(hover) > w * 0.6
-							? { right: `${Math.max(0, w - cx(hover) + 16)}px`, top: "6px" }
-							: { left: `${cx(hover) + 16}px`, top: "6px" }
-					}
-				>
+				<div class="tip" style={tipAt(cx(hover), w, 6, 16)}>
 					<h4>{String(h.stage)}</h4>
 					<div>
 						<em>Players reached</em>
@@ -587,7 +582,6 @@ export function Histogram({
 	const share = (count: number) => (shown ? `${Math.round((count / shown) * 1000) / 10}%` : "0%");
 	const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(iw / 78))));
 	const medianAt = data.median === null || !n ? null : pad.l + along(data, data.median) * iw;
-	const tipRight = hover !== null && pad.l + (hover + 0.5) * band > w * 0.6;
 	return (
 		<div class="chart" ref={ref}>
 			{w > 0 && (
@@ -602,11 +596,7 @@ export function Histogram({
 						setHover(Math.max(0, Math.min(n - 1, Math.floor((px - pad.l) / band))));
 					}}
 					onPointerLeave={() => setHover(null)}
-					onKeyDown={(e) => {
-						if (e.key === "ArrowRight") setHover((h) => Math.min(n - 1, (h ?? -1) + 1));
-						if (e.key === "ArrowLeft") setHover((h) => Math.max(0, (h ?? n) - 1));
-						if (e.key === "Escape") setHover(null);
-					}}
+					onKeyDown={arrowKeys(n, setHover)}
 					onBlur={() => setHover(null)}
 				>
 					{ticks.map((t) => (
@@ -653,14 +643,7 @@ export function Histogram({
 				</svg>
 			)}
 			{hover !== null && w > 0 && (
-				<div
-					class="tip"
-					style={
-						tipRight
-							? { right: `${w - (pad.l + (hover + 0.5) * band) + 12}px`, top: "8px" }
-							: { left: `${pad.l + (hover + 0.5) * band + 12}px`, top: "8px" }
-					}
-				>
+				<div class="tip" style={tipAt(pad.l + (hover + 0.5) * band, w)}>
 					<h4>
 						{fmt(bins[hover].from, unit, currency)} to {fmt(bins[hover].to, unit, currency)}
 					</h4>
@@ -725,7 +708,6 @@ export function ScatterChart({ data, height = 300, label }: { data: Scatter; hei
 		</text>
 	);
 	const at = hover === null ? null : points[hover];
-	const tipRight = at !== null && xs(at.x) > w * 0.6;
 	return (
 		<div class="chart" ref={ref}>
 			{w > 0 && (
@@ -735,11 +717,7 @@ export function ScatterChart({ data, height = 300, label }: { data: Scatter; hei
 					aria-label={label}
 					// biome-ignore lint/a11y/noNoninteractiveTabindex: focusable so the arrow keys can read the chart point by point
 					tabIndex={0}
-					onKeyDown={(e) => {
-						if (e.key === "ArrowRight") setHover((h) => Math.min(points.length - 1, (h ?? -1) + 1));
-						if (e.key === "ArrowLeft") setHover((h) => Math.max(0, (h ?? points.length) - 1));
-						if (e.key === "Escape") setHover(null);
-					}}
+					onKeyDown={arrowKeys(points.length, setHover)}
 					onBlur={() => setHover(null)}
 				>
 					{ticks.map((t) => (
@@ -785,14 +763,7 @@ export function ScatterChart({ data, height = 300, label }: { data: Scatter; hei
 				</svg>
 			)}
 			{at && w > 0 && (
-				<div
-					class="tip"
-					style={
-						tipRight
-							? { right: `${w - xs(at.x) + 12}px`, top: `${Math.max(4, ys(at.y) - 20)}px` }
-							: { left: `${xs(at.x) + 12}px`, top: `${Math.max(4, ys(at.y) - 20)}px` }
-					}
-				>
+				<div class="tip" style={tipAt(xs(at.x), w, Math.max(4, ys(at.y) - 20))}>
 					<h4>{at.key}</h4>
 					<div>
 						<em>{data.x.label}</em>

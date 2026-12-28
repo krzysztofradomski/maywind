@@ -819,6 +819,21 @@ const AUTO_TEXT: Record<Plan["auto"], string> = {
 	rollout: "Tell me about a winner, or when to stop it",
 };
 
+function AutoField({ value, onPick }: { value: Plan["auto"]; onPick: (auto: Plan["auto"]) => void }) {
+	return (
+		<label class="field">
+			<span>When the answer is clear</span>
+			<select class="select" value={value} onChange={(e) => onPick(e.currentTarget.value as Plan["auto"])}>
+				{(Object.keys(AUTO_TEXT) as Plan["auto"][]).map((k) => (
+					<option key={k} value={k}>
+						{AUTO_TEXT[k]}
+					</option>
+				))}
+			</select>
+		</label>
+	);
+}
+
 // A comparison with the first group, in words: the relative change with its 95% interval once the difference is clear.
 function Delta({ c }: { c: Comparison }) {
 	const clear = c.p != null && c.p < 0.05;
@@ -1079,20 +1094,7 @@ function PlanFields(p: {
 					/>
 				</label>
 			)}
-			<label class="field">
-				<span>When the answer is clear</span>
-				<select
-					class="select"
-					value={form.auto}
-					onChange={(e) => setForm({ ...form, auto: e.currentTarget.value as Plan["auto"] })}
-				>
-					{(Object.keys(AUTO_TEXT) as Plan["auto"][]).map((k) => (
-						<option key={k} value={k}>
-							{AUTO_TEXT[k]}
-						</option>
-					))}
-				</select>
-			</label>
+			<AutoField value={form.auto} onPick={(auto) => setForm({ ...form, auto })} />
 			<h3>Who is in the test</h3>
 			<AudienceEditor
 				audience={form.audience}
@@ -1423,20 +1425,7 @@ export function ExperimentsPage() {
 							</div>
 							<PlanLine x={x} segments={segments} />
 							{!viewer && x.status === "running" && (
-								<label class="field">
-									<span>When the answer is clear</span>
-									<select
-										class="select"
-										value={plan.auto}
-										onChange={(e) => put(bodyOf(x, x.status, { ...plan, auto: e.currentTarget.value as Plan["auto"] }))}
-									>
-										{(Object.keys(AUTO_TEXT) as Plan["auto"][]).map((k) => (
-											<option key={k} value={k}>
-												{AUTO_TEXT[k]}
-											</option>
-										))}
-									</select>
-								</label>
+								<AutoField value={plan.auto} onPick={(auto) => put(bodyOf(x, x.status, { ...plan, auto }))} />
 							)}
 							{x.status !== "draft" && x.verdict && (
 								<VerdictCard

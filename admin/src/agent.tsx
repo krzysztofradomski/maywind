@@ -233,34 +233,24 @@ function Steps({ steps }: { steps: Step[] }) {
 	);
 }
 
-function Disabled({ onClose }: { onClose: () => void }) {
-	return (
-		<>
-			<header>
-				<h2>Ask the agent</h2>
-				<button type="button" class="tool" title="Close" onClick={onClose}>
-					<Icon name="x" />
-				</button>
-			</header>
-			<div class="body">
-				<p>
-					The agent answers questions about this game from its numbers. It runs on Workers AI or an OpenAI-compatible
-					provider, and this deployment has neither.
-				</p>
-				<p>
-					To turn it on, make sure wrangler.jsonc has the <code>"ai"</code> binding,{" "}
-					<code>{'{ "binding": "AI" }'}</code>, and deploy again. Running locally, <code>pnpm run dev -- --ai</code>{" "}
-					connects it to your Cloudflare account.
-				</p>
-				<p>
-					Or set <code>AI_BASE_URL</code> to a provider's OpenAI-compatible API (OpenAI, OpenRouter, your own Ollama),
-					with its key in <code>AI_API_KEY</code> and one of its models in <code>AI_MODEL</code>. celld has no Workers
-					AI, so there this is the way.
-				</p>
-			</div>
-		</>
-	);
-}
+/** What the drawer says where the deployment has no AI to ask. */
+const DISABLED = (
+	<>
+		<p>
+			The agent answers questions about this game from its numbers. It runs on Workers AI or an OpenAI-compatible
+			provider, and this deployment has neither.
+		</p>
+		<p>
+			To turn it on, make sure wrangler.jsonc has the <code>"ai"</code> binding, <code>{'{ "binding": "AI" }'}</code>,
+			and deploy again. Running locally, <code>pnpm run dev -- --ai</code> connects it to your Cloudflare account.
+		</p>
+		<p>
+			Or set <code>AI_BASE_URL</code> to a provider's OpenAI-compatible API (OpenAI, OpenRouter, your own Ollama), with
+			its key in <code>AI_API_KEY</code> and one of its models in <code>AI_MODEL</code>. celld has no Workers AI, so
+			there this is the way.
+		</p>
+	</>
+);
 
 export function AgentDrawer({
 	game,
@@ -291,13 +281,6 @@ export function AgentDrawer({
 		if (open) box.current?.focus();
 	}, [open, prefill.n]);
 	useEffect(() => end.current?.scrollIntoView?.({ block: "end" }), [items, busy]);
-
-	if (!enabled)
-		return (
-			<div class="agent" role="dialog" aria-label="Ask the agent" hidden={!open}>
-				<Disabled onClose={onClose} />
-			</div>
-		);
 
 	const send = async (question: string) => {
 		const q = question.trim();
@@ -360,7 +343,7 @@ export function AgentDrawer({
 		>
 			<header>
 				<h2>Ask the agent</h2>
-				{items.length > 0 && (
+				{enabled && items.length > 0 && (
 					<button type="button" class="btn quiet small" onClick={restart}>
 						New chat
 					</button>
@@ -370,71 +353,79 @@ export function AgentDrawer({
 				</button>
 			</header>
 			<div class="body">
-				{!items.length && (
+				{enabled ? (
 					<>
-						<p class="muted">
-							Ask about this game's numbers. The agent reads them with the same tools as your MCP clients, and can
-							propose a config change, which you apply yourself.
-						</p>
-						<div class="chips">
-							{SUGGESTIONS.map((s) => (
-								<button key={s} type="button" class="chip" onClick={() => send(s)}>
-									{s}
-								</button>
-							))}
-						</div>
+						{!items.length && (
+							<>
+								<p class="muted">
+									Ask about this game's numbers. The agent reads them with the same tools as your MCP clients, and can
+									propose a config change, which you apply yourself.
+								</p>
+								<div class="chips">
+									{SUGGESTIONS.map((s) => (
+										<button key={s} type="button" class="chip" onClick={() => send(s)}>
+											{s}
+										</button>
+									))}
+								</div>
+							</>
+						)}
+						{items.map((it, at) =>
+							it.role === "user" ? (
+								<div key={at} class="turn user">
+									{it.text}
+								</div>
+							) : it.role === "error" ? (
+								<div key={at} class="turn error" role="alert">
+									{it.text}
+								</div>
+							) : (
+								<div key={at} class="turn assistant">
+									{it.steps.length > 0 && <Steps steps={it.steps} />}
+									<Answer game={game} text={it.text} />
+									{it.cards.map((c, i) => (
+										<ProposalCard key={i} game={game} card={c} change={(n) => change(at, n, i)} />
+									))}
+								</div>
+							),
+						)}
+						{busy && (
+							<div class="turn thinking" role="status">
+								Looking at your numbers…
+							</div>
+						)}
+						<div ref={end} />
 					</>
+				) : (
+					DISABLED
 				)}
-				{items.map((it, at) =>
-					it.role === "user" ? (
-						<div key={at} class="turn user">
-							{it.text}
-						</div>
-					) : it.role === "error" ? (
-						<div key={at} class="turn error" role="alert">
-							{it.text}
-						</div>
-					) : (
-						<div key={at} class="turn assistant">
-							{it.steps.length > 0 && <Steps steps={it.steps} />}
-							<Answer game={game} text={it.text} />
-							{it.cards.map((c, i) => (
-								<ProposalCard key={i} game={game} card={c} change={(n) => change(at, n, i)} />
-							))}
-						</div>
-					),
-				)}
-				{busy && (
-					<div class="turn thinking" role="status">
-						Looking at your numbers…
-					</div>
-				)}
-				<div ref={end} />
 			</div>
-			<form
-				onSubmit={(e) => {
-					e.preventDefault();
-					void send(draft);
-				}}
-			>
-				<textarea
-					ref={box}
-					rows={2}
-					aria-label="Your question"
-					placeholder="Ask about this game…"
-					value={draft}
-					onInput={(e) => setDraft(e.currentTarget.value)}
-					onKeyDown={(e) => {
-						if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-							e.preventDefault();
-							void send(draft);
-						}
+			{enabled && (
+				<form
+					onSubmit={(e) => {
+						e.preventDefault();
+						void send(draft);
 					}}
-				/>
-				<button type="submit" class="btn primary" disabled={busy || !draft.trim()}>
-					Send
-				</button>
-			</form>
+				>
+					<textarea
+						ref={box}
+						rows={2}
+						aria-label="Your question"
+						placeholder="Ask about this game…"
+						value={draft}
+						onInput={(e) => setDraft(e.currentTarget.value)}
+						onKeyDown={(e) => {
+							if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+								e.preventDefault();
+								void send(draft);
+							}
+						}}
+					/>
+					<button type="submit" class="btn primary" disabled={busy || !draft.trim()}>
+						Send
+					</button>
+				</form>
+			)}
 		</div>
 	);
 }

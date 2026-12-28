@@ -11,6 +11,7 @@ import {
 	can,
 	canEditTemplates,
 	type Dashboard,
+	EVERYONE,
 	type Filters,
 	fmt,
 	focusNow,
@@ -1094,16 +1095,7 @@ export function SharedView() {
 		meta: { platforms: string[]; money: string[]; reporting?: string | null };
 	}>(id && `/games/${id}`);
 	const boards = useApi<{ dashboards: Dashboard[] }>(id && `/games/${id}/dashboards`);
-	const [filters, setF] = useState<Filters>({
-		days: 30,
-		platform: "",
-		runtime: "",
-		version: "",
-		country: "",
-		compare: false,
-		segment: "",
-		segments: null,
-	});
+	const [filters, setF] = useState<Filters>(EVERYONE);
 	const board = boards.data?.dashboards[0];
 	useEffect(() => {
 		document.title = about.data ? `${about.data.name} · Shared from Maywind` : "Maywind";
@@ -1231,10 +1223,7 @@ export function LivePage() {
 	const [data, setData] = useState<LiveData | null>(null);
 	const [feed, setFeed] = useState<LiveEvent[]>([]);
 	const [busy, setBusy] = useState(false);
-	const funnel = useApi<{ rows: { stage: string }[] }>(
-		game &&
-			`/games/${game.id}/metrics/funnel?${query({ days: 30, platform: "", runtime: "", version: "", country: "", compare: false, segment: "", segments: null })}`,
-	);
+	const funnel = useApi<{ rows: { stage: string }[] }>(game && `/games/${game.id}/metrics/funnel?${query(EVERYONE)}`);
 	const stages = useMemo(() => (funnel.data?.rows.map((r) => r.stage) ?? []).slice(0, 14), [funnel.data]);
 	const lanes = useRef<string[]>([]);
 	lanes.current = stages;
