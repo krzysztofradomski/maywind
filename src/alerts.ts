@@ -268,25 +268,18 @@ const cut = (text: string) => (text.length > QUOTED ? `${text.slice(0, QUOTED - 
 // "Errors were", "Day 1 retention was".
 const verb = (title: string) => (/[^s]s$/.test(title) ? "were" : "was");
 
+// The decimals a unit is shown with, and what follows the number; any other unit gets two and nothing.
+const SHOWN: Partial<Record<Unit, [digits: number, after: string]>> = {
+	count: [1, ""],
+	percent: [1, "%"],
+	seconds: [1, " s"],
+	ms: [0, " ms"],
+	mb: [1, " MB"],
+};
 /** A value as a sentence shows it, in its unit. */
 function show(v: number, unit: Unit): string {
-	const n = (x: number, digits: number) => x.toLocaleString("en-US", { maximumFractionDigits: digits });
-	switch (unit) {
-		case "percent":
-			return `${n(v, 1)}%`;
-		case "money":
-			return n(v, 2);
-		case "seconds":
-			return `${n(v, 1)} s`;
-		case "ms":
-			return `${n(v, 0)} ms`;
-		case "mb":
-			return `${n(v, 1)} MB`;
-		case "count":
-			return n(v, 1);
-		default:
-			return n(v, 2);
-	}
+	const [digits, after] = SHOWN[unit] ?? [2, ""];
+	return v.toLocaleString("en-US", { maximumFractionDigits: digits }) + after;
 }
 
 const filters = (from: string, to: string, grain?: "hour"): Filters => ({

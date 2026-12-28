@@ -13,7 +13,7 @@ import {
 	providerOrigin,
 } from "./agent.ts";
 import { body, json } from "./api.ts";
-import { randomHex } from "./db.ts";
+import { getSetting, putSetting, randomHex } from "./db.ts";
 import { CURRENCY_SETTING, ECB_CURRENCIES, FX_HISTORY, latestRates, refreshRates, reportingCurrency } from "./fx.ts";
 import { HttpError } from "./http.ts";
 import {
@@ -28,7 +28,6 @@ import {
 	readExport,
 	SECRETS_FIX,
 } from "./jobs/export.ts";
-import { getSetting, putSetting } from "./jobs.ts";
 import {
 	BINDING_FIX,
 	CHANNEL_KINDS,

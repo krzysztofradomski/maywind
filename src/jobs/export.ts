@@ -19,16 +19,10 @@
 // ponytail: Workers Free allows 10 ms of CPU per invocation, which gzipping a page of 10,000 events can exceed: a
 // bucket export beyond small games needs Workers Paid. Events that arrive for a day after its export ran stay out.
 
-import { projectQuery } from "../db.ts";
+import { getSetting, projectQuery } from "../db.ts";
 import { eventPage, installPage, toNdjson } from "../export.ts";
 import { MAX_PAGE } from "../export-files.ts";
 import { S3Error, s3Delete, s3Fix, s3Put } from "../s3.ts";
-
-// A setting, read here rather than with src/jobs.ts's getSetting: that module imports this one for its registry.
-async function getSetting(db: D1Database, key: string): Promise<string | null> {
-	const row = await db.prepare("SELECT value FROM settings WHERE key = ?").bind(key).first<{ value: string }>();
-	return row?.value ?? null;
-}
 
 /** The bindings, with what wrangler.jsonc doesn't declare: the R2 binding it ships commented out (so `wrangler types`
  *  leaves it out of Env), and the S3 key's two secrets. Each present only where it was added. */

@@ -5,8 +5,8 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { mock, test } from "node:test";
+import { putSetting } from "../../src/db.ts";
 import { HttpError } from "../../src/http.ts";
-import { putSetting } from "../../src/jobs.ts";
 import {
 	type Channel,
 	checkTarget,

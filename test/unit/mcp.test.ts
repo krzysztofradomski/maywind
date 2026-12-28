@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { can, type Principal, type Role, userSession } from "../../src/auth.ts";
+import { putSetting } from "../../src/db.ts";
 import { CURRENCY_SETTING } from "../../src/fx.ts";
-import { putSetting } from "../../src/jobs.ts";
 import type { Summary } from "../../src/metrics.ts";
 import { canAddGames } from "../../src/roles.ts";
 import {

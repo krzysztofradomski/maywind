@@ -25,8 +25,7 @@ import {
 import type { Principal } from "../../src/auth.ts";
 import { METRICS } from "../../src/catalogue.ts";
 import { getConfig } from "../../src/config.ts";
-import { batchedReads } from "../../src/db.ts";
-import { putSetting } from "../../src/jobs.ts";
+import { batchedReads, putSetting } from "../../src/db.ts";
 import { putSaved } from "../../src/saved.ts";
 import { callTool, UNTRUSTED } from "../../src/tools.ts";
 import { api, batch, countingQueries, env, handle, post, type Refusal, useWorker } from "../worker.ts";

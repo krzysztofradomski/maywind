@@ -29,6 +29,14 @@ test("every non-GET, non-public route has an audit label", () => {
 			assert.ok(route.audit, `${route.method} ${route.path} needs an audit label`);
 });
 
+// dispatch logs that one id as the entry's target.
+test("an audited route's address names at most one thing besides the game and the install", () => {
+	for (const route of ROUTES.filter((r) => r.audit)) {
+		const ids = [...route.path.matchAll(/:(\w+)/g)].map((m) => m[1]).filter((id) => id !== "game" && id !== "install");
+		assert.ok(ids.length <= 1, `${route.method} ${route.path}`);
+	}
+});
+
 test("audit helper redacts secrets, bounds detail, records actors and scopes paginated history", async () => {
 	const sqlite = new DatabaseSync(":memory:");
 	sqlite.exec(readFileSync("migrations/0004_accounts.sql", "utf8"));

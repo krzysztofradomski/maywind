@@ -135,14 +135,9 @@ function pageStatements(db: D1Database, now: number): D1PreparedStatement[] {
  *  is at most 15 minutes old. */
 function pageOf(rows: DayRow[], notes: StatusNote[], now: number): StatusPage {
 	const [since] = daysShown(now);
-	const days = new Map<Component, Map<string, DayRow>>();
-	for (const row of rows) {
-		const own = days.get(row.component) ?? new Map<string, DayRow>();
-		own.set(row.day, row);
-		days.set(row.component, own);
-	}
+	const days = Map.groupBy(rows, (r) => r.component);
 	const components = COMPONENTS.filter((name) => days.has(name)).map((name) => {
-		const own = [...(days.get(name) as Map<string, DayRow>).values()];
+		const own = days.get(name) as DayRow[];
 		const byDay = new Map(own.map((r) => [r.day, r]));
 		const born = Math.min(...own.map((r) => r.first_ts));
 		const list: StatusDay[] = [];

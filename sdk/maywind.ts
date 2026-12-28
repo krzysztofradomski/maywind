@@ -100,28 +100,18 @@ export const ready: Promise<void> = new Promise((r) => {
 	resolveReady = r;
 });
 
+// Storage can be blocked (private mode) or full: then nothing is kept, and reading gives null.
+const attempt = <T>(use: () => T): T | null => {
+	try {
+		return use();
+	} catch {
+		return null;
+	}
+};
 const store = {
-	get: (k: string) => {
-		try {
-			return localStorage.getItem(k);
-		} catch {
-			return null;
-		}
-	},
-	set: (k: string, v: string) => {
-		try {
-			localStorage.setItem(k, v);
-		} catch {
-			/* private mode or full */
-		}
-	},
-	del: (k: string) => {
-		try {
-			localStorage.removeItem(k);
-		} catch {
-			/* ignore */
-		}
-	},
+	get: (k: string) => attempt(() => localStorage.getItem(k)),
+	set: (k: string, v: string) => attempt(() => localStorage.setItem(k, v)),
+	del: (k: string) => attempt(() => localStorage.removeItem(k)),
 };
 
 // Encoded JSON in bytes, as the batch and queue budgets count it.

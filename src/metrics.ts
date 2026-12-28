@@ -461,6 +461,17 @@ function cohortCurve(data: Awaited<ReturnType<typeof cohorts>>, maxN: number, cu
 		.slice(0, 8);
 }
 
+// The share of each group's installs that came back on days 1 to 30, after day 0, when all of them were there.
+const retentionCurve = (data: Awaited<ReturnType<typeof cohorts>>): CurveResult => ({
+	kind: "curve",
+	unit: "percent",
+	x: Array.from({ length: 31 }, (_, i) => i),
+	series: cohortCurve(data, 30, false, 100).map((s) => ({
+		key: s.key,
+		values: [s.installs ? 100 : null, ...s.values],
+	})),
+});
+
 // Retention from any start event to any return event, in the shape cohorts() gives, so cohortCurve folds it.
 // An install's cohort day is the day of its first start event in the period; it returned on day N if it did the return
 // event exactly N days after. Both reads keep to the days that can matter (:rt_lo, :rt_hi: the period's start to its
@@ -1150,24 +1161,10 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
 		});
 		return { kind: "cohort", offsets, cohorts: rows, average };
 	},
-	retention_curve: async (c) => {
-		const curve = cohortCurve(await cohorts(c, 30), 30, false, 100);
-		return {
-			kind: "curve",
-			unit: "percent",
-			x: Array.from({ length: 31 }, (_, i) => i),
-			series: curve.map((s) => ({ key: s.key, values: [s.installs ? 100 : null, ...s.values] })),
-		};
-	},
+	retention_curve: async (c) => retentionCurve(await cohorts(c, 30)),
 	event_retention: async (c) => {
 		const { start, back } = c.retention!; // runMetric refuses a request without both
-		const curve = cohortCurve(await eventCohorts(c, start, back, 30), 30, false, 100);
-		return {
-			kind: "curve",
-			unit: "percent",
-			x: Array.from({ length: 31 }, (_, i) => i),
-			series: curve.map((s) => ({ key: s.key, values: [s.installs ? 100 : null, ...s.values] })),
-		};
+		return retentionCurve(await eventCohorts(c, start, back, 30));
 	},
 	d1: (c) => retentionTrend(c, 1),
 	d3: (c) => retentionTrend(c, 3),
@@ -2108,20 +2105,6 @@ async function experimentMoney(db: D1Database, list: Judged[], now: number): Pro
 	return loadConversion(db, from, until);
 }
 
-/** One row per variant, in the experiment's order (the first is the control), counting each install from the day it
- *  was assigned to the day the test stopped (the day of `now` while it runs). A variant no install was assigned to
- *  still gets its row of zeros. The sums and sums of squares feed the tests on means in src/explain.ts. */
-export async function experimentResults(
-	db: D1Database,
-	id: string,
-	experiment: Judged,
-	now = Date.now(),
-): Promise<ExperimentResults> {
-	const money = await experimentMoney(db, [experiment], now);
-	const read = resultsRead(experiment, now, money);
-	return resultsOf(experiment, read ? await projectQuery<ResultRow>(db, id, read.sql, read.values) : []);
-}
-
 // What a purchase adds to an install's revenue. With a reporting currency, each purchase converted at its currency's
 // factor for its day (convertSql's factors, looked up by day and currency: the events here are sought by install, not
 // by day), a currency without a rate adding nothing. Without one, only the game's main currency: its most frequent
@@ -2134,7 +2117,7 @@ const revenueSql = (money: Converter | null) =>
 		? `SUM(CASE WHEN e.type = 'business' THEN e.value * json_extract(:fx, '$."' || e.day || '".k.' || e.currency) END)`
 		: "SUM(CASE WHEN e.type = 'business' AND e.currency = (SELECT currency FROM main) THEN e.value ELSE 0 END)";
 
-// The read behind experimentResults, or null for a draft.
+// The read of one experiment's results, or null for a draft.
 function resultsRead(
 	experiment: Judged,
 	now: number,
@@ -2181,7 +2164,10 @@ function resultsRead(
 	};
 }
 
-// The rows of one variant each, in the experiment's order, from what resultsRead read.
+// What resultsRead read as one row per variant, in the experiment's order (the first is the control), counting each
+// install from the day it was assigned to the day the test stopped (the day of `now` while it runs). A variant no
+// install was assigned to still gets its row of zeros. The sums and sums of squares feed the tests on means in
+// src/explain.ts.
 function resultsOf(experiment: Judged, rows: ResultRow[]): ExperimentResults {
 	const byArm = new Map(rows.map((r) => [String(r.arm), r]));
 	const num = (v: number | string | null | undefined) => Number(v ?? 0);
@@ -2226,22 +2212,10 @@ export async function newInstallsPerDay(db: D1Database, id: string, now = Date.n
 const verdictOf = (e: Experiment, results: ExperimentResults, perDay: number) =>
 	explain(results, e.plan ?? defaultPlan(e.goal), perDay, e.traffic, e.goal, e.status === "stopped");
 
-/** An experiment's results and the verdict on them, under its saved plan (defaultPlan(goal) until it has one): what the
- *  Experiments page shows. One query, none for a draft. */
-export async function judgeExperiment(
-	db: D1Database,
-	id: string,
-	e: Experiment,
-	newInstallsPerDay: number,
-	now = Date.now(),
-): Promise<{ results: ExperimentResults; verdict: Verdict }> {
-	const results = await experimentResults(db, id, e, now);
-	return { results, verdict: verdictOf(e, results, newInstallsPerDay) };
-}
-
-/** judgeExperiment for several experiments of one game, read in one D1 batch after the read of the conversion their
- *  revenue needs: two queries however many experiments (none for the results when every one is a draft). What the
- *  experiments list shows, the daily review acts on and the experiment alert watches. In the order given. */
+/** The results of experiments of one game and the verdict on each, under its saved plan (defaultPlan(goal) until it has
+ *  one), read in one D1 batch after the read of the conversion their revenue needs: two queries however many
+ *  experiments (none for the results when every one is a draft). What the experiments list shows, the daily review acts
+ *  on and the experiment alert watches. In the order given. */
 export async function judgeExperiments(
 	db: D1Database,
 	id: string,

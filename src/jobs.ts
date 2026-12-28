@@ -13,7 +13,7 @@
 // A job never runs twice at once: job_runs.running_since is a lease, taken in one statement, that expires after
 // 10 minutes. A failed run is recorded with its error and tried again in the job's next period.
 
-import { exportGamesAfter, gamesAfter } from "./db.ts";
+import { exportGamesAfter, gamesAfter, getSetting, putSetting } from "./db.ts";
 import { runAlerts } from "./jobs/alerts.ts";
 import { reviewExperiments } from "./jobs/experiments.ts";
 import {
@@ -322,22 +322,4 @@ export async function listJobs(db: D1Database, now: number) {
 			due: due(job, row?.last_run ?? null, now),
 		};
 	});
-}
-
-/** A deployment-wide setting, or null when unset. */
-export async function getSetting(db: D1Database, key: string): Promise<string | null> {
-	const row = await db.prepare("SELECT value FROM settings WHERE key = ?").bind(key).first<{ value: string }>();
-	return row?.value ?? null;
-}
-
-/** Sets a deployment-wide setting; null removes it. */
-export async function putSetting(db: D1Database, key: string, value: string | null): Promise<void> {
-	await (value === null
-		? db.prepare("DELETE FROM settings WHERE key = ?").bind(key)
-		: db
-				.prepare(
-					"INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-				)
-				.bind(key, value)
-	).run();
 }

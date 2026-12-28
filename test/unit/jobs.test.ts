@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { mock, type TestContext, test } from "node:test";
 import { gunzipSync } from "node:zlib";
 import { MAX_EXPERIMENTS } from "../../sdk/wire.ts";
-import { type Assignment, append, type EventRow, liveConfigKey } from "../../src/db.ts";
+import { type Assignment, append, type EventRow, getSetting, liveConfigKey, putSetting } from "../../src/db.ts";
 import worker from "../../src/index.ts";
 import { reviewExperiments } from "../../src/jobs/experiments.ts";
 import {
@@ -23,13 +23,11 @@ import {
 import { BUDGET as PRUNE_BUDGET } from "../../src/jobs/prune.ts";
 import {
 	due,
-	getSetting,
 	JOBS,
 	type Job,
 	exportJob as makeExportJob,
 	PER_JOB,
 	perGame,
-	putSetting,
 	runDue,
 	TICK_BUDGET,
 	TICK_FETCHES,

@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { hashPassword } from "../../src/auth.ts";
-import { JOBS, PER_JOB, putSetting, runDue, TICK_BUDGET } from "../../src/jobs.ts";
+import { putSetting } from "../../src/db.ts";
+import { JOBS, PER_JOB, runDue, TICK_BUDGET } from "../../src/jobs.ts";
 import { beat, checkComponents, statusPage } from "../../src/status.ts";
 import { COMPONENTS, type Component } from "../../src/status-shape.ts";
 import {

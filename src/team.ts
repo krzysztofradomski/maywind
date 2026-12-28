@@ -89,7 +89,7 @@ async function link(c: RouteCtx, id: string, purpose: "invite" | "reset") {
 		),
 		c.env.DB.prepare(
 			"INSERT INTO invites (token_hash, user_id, purpose, expires_at, issued_by) VALUES (?, ?, ?, ?, ?)",
-		).bind(await digest(token), id, purpose, Date.now() + (purpose === "invite" ? 7 : 1) * DAY, await creator(c)),
+		).bind(await digest(token), id, purpose, Date.now() + (purpose === "invite" ? 7 : 1) * DAY, creator(c)),
 	]);
 	return `${c.url.origin}/#/invite/${token}`;
 }
@@ -139,8 +139,7 @@ export async function updateUser(c: RouteCtx) {
 	const current = await user(c);
 	const next = b.role === undefined ? current.role : role(b.role);
 	const changingAccess = b.role !== undefined || b.games !== undefined;
-	if (changingAccess && (await creator(c)) === current.id)
-		throw new HttpError(403, "You can't change your own access.");
+	if (changingAccess && creator(c) === current.id) throw new HttpError(403, "You can't change your own access.");
 	currentAccess(c, current);
 	// Promoting to owner without a list means every game, which is what an owner has.
 	const kept = b.role !== undefined && next === "owner" ? "*" : current.games;
@@ -308,26 +307,15 @@ export async function changePassword(c: RouteCtx) {
 	if (!changed.meta.changes) throw new HttpError(409, "Your account changed meanwhile. Reload and try again.");
 	return sessionResponse(c.url, await userSession(c.env, current.id, current.gen + 1));
 }
-// Resolve a member session or API token to the member whose access it uses.
-async function creator(c: RouteCtx): Promise<string | null> {
-	if (c.p.kind === "user") return c.p.id;
-	if (c.p.kind === "api_token")
-		return (
-			(
-				await c.env.DB.prepare("SELECT user_id FROM api_tokens WHERE id = ?")
-					.bind(c.p.id)
-					.first<{ user_id: string | null }>()
-			)?.user_id ?? null
-		);
-	return null;
-}
+// The member a session or an API token acts for; null for the admin token.
+const creator = (c: RouteCtx): string | null => (c.p.kind === "user" ? c.p.id : (c.p.owner_id ?? null));
 export async function tokens(c: RouteCtx) {
 	const all = can(c.p, "manage_team");
 	const sql =
 		"SELECT id, name, user_id, role, games, write, created_at, last_used_day, expires_at, revoked_at FROM api_tokens";
 	const query = all
 		? c.env.DB.prepare(`${sql} ORDER BY created_at, id`)
-		: c.env.DB.prepare(`${sql} WHERE user_id = ? ORDER BY created_at, id`).bind(await creator(c));
+		: c.env.DB.prepare(`${sql} WHERE user_id = ? ORDER BY created_at, id`).bind(creator(c));
 	return json({ tokens: visibleAccess(c, (await query.all<StoredAccess & { id: string }>()).results) });
 }
 export async function createToken(c: RouteCtx) {
@@ -359,7 +347,7 @@ export async function createToken(c: RouteCtx) {
 			id,
 			await digest(token),
 			name,
-			await creator(c),
+			creator(c),
 			next,
 			storedGames(scope),
 			b.write ? 1 : 0,
@@ -376,9 +364,9 @@ export async function revokeToken(c: RouteCtx) {
 	if (!found) throw new HttpError(404, "No such token.");
 	// Revoking is a write, though the route's need is "read" so a viewer can revoke their own tokens.
 	if (!c.p.write) throw new HttpError(403, "A read-only token can't revoke tokens.");
-	if (!can(c.p, "manage_team") && (found.user_id === null || found.user_id !== (await creator(c))))
+	if (!can(c.p, "manage_team") && (found.user_id === null || found.user_id !== creator(c)))
 		throw new HttpError(403, "Only the token's owner or a team manager can revoke it.");
-	if (found.user_id === null || found.user_id !== (await creator(c))) {
+	if (found.user_id === null || found.user_id !== creator(c)) {
 		if (c.p.kind !== "admin_token" && c.p.role !== "owner") {
 			if (found.user_id === null) throw new HttpError(403, "You can't change a member with more access than you have.");
 			const owner = await c.env.DB.prepare("SELECT id, role, games, gen, disabled_at FROM users WHERE id = ?")

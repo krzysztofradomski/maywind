@@ -8,10 +8,9 @@ import type { Dashboard } from "../../admin/src/lib.ts";
 import { AI_DAILY_MESSAGES, AI_DAILY_PER_MEMBER, DEFAULT_MODEL } from "../../src/agent.ts";
 import { hashPassword, userSession } from "../../src/auth.ts";
 import type { Experiment } from "../../src/config.ts";
-import { append, type EventRow } from "../../src/db.ts";
+import { append, type EventRow, getSetting, putSetting } from "../../src/db.ts";
 import type { RawEvent } from "../../src/export.ts";
 import { CURRENCY_SETTING, ECB_90_DAYS, ECB_CURRENCIES, ECB_DAILY, FX_HISTORY, storeRates } from "../../src/fx.ts";
-import { getSetting, putSetting } from "../../src/jobs.ts";
 import { SHARE_REQUESTS, SIGN_IN_ACCOUNT } from "../../src/limit.ts";
 import {
 	api,

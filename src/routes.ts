@@ -817,7 +817,7 @@ export const ROUTES: Route[] = [
 		path: "/games/:game/segments",
 		need: "read",
 		summary: "List saved segments.",
-		handler: (c) => api.segments(c),
+		handler: (c) => api.savedList(c, "segment"),
 	},
 	{
 		method: "PUT",
@@ -829,7 +829,7 @@ export const ROUTES: Route[] = [
 		need: "analyse",
 		summary: "Save a segment.",
 		audit: "segment.save",
-		handler: (c) => api.saveSegment(c),
+		handler: (c) => api.savedPut(c, "segment"),
 	},
 	{
 		method: "DELETE",
@@ -837,14 +837,14 @@ export const ROUTES: Route[] = [
 		need: "analyse",
 		summary: "Delete a saved segment. Dashboard widgets that use it show all players.",
 		audit: "segment.delete",
-		handler: (c) => api.deleteSegment(c),
+		handler: (c) => api.savedDelete(c, "segment"),
 	},
 	{
 		method: "GET",
 		path: "/games/:game/funnels",
 		need: "read",
 		summary: "List saved funnels.",
-		handler: (c) => api.funnels(c),
+		handler: (c) => api.savedList(c, "funnel"),
 	},
 	{
 		method: "PUT",
@@ -857,7 +857,7 @@ export const ROUTES: Route[] = [
 		summary:
 			"Save a funnel. Its window runs from each player's first step-1 event in the period; a later repeat of step 1 doesn't restart it.",
 		audit: "funnel.save",
-		handler: (c) => api.saveFunnel(c),
+		handler: (c) => api.savedPut(c, "funnel"),
 	},
 	{
 		method: "DELETE",
@@ -865,7 +865,7 @@ export const ROUTES: Route[] = [
 		need: "analyse",
 		summary: "Delete a saved funnel.",
 		audit: "funnel.delete",
-		handler: (c) => api.deleteFunnel(c),
+		handler: (c) => api.savedDelete(c, "funnel"),
 	},
 	{
 		method: "GET",
@@ -1271,21 +1271,8 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 			if (typeof published.version === "number") detail.version = published.version;
 		}
 		let game = params.game ?? null;
-		let target =
-			params.user ??
-			params.token ??
-			params.dashboard ??
-			params.experiment ??
-			params.segment ??
-			params.funnel ??
-			params.fp ??
-			params.share ??
-			params.template ??
-			params.channel ??
-			params.alert ??
-			params.report ??
-			params.note ??
-			null;
+		// Besides the game and the install, an audited route's address holds at most one id: what was changed.
+		let target = Object.entries(params).find(([name]) => name !== "game" && name !== "install")?.[1] ?? null;
 		// An install id is a person's, as far as the audit log goes: it keeps the hash, which still matches a request
 		// someone can show again, but names no one.
 		if (params.install !== undefined) target = await digest(params.install);

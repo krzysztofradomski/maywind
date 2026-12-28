@@ -11,7 +11,7 @@ type Primary = (typeof PRIMARIES)[number];
  *  may happen on its own once the answer is clear. */
 export type Plan = { primary: Primary; mde: number; auto: "off" | "stop" | "rollout" };
 type Count = { n: number; of: number };
-/** What experimentResults (src/metrics.ts) answers: one row per variant, in the experiment's order, so the first row is
+/** What judgeExperiments (src/metrics.ts) reads: one row per variant, in the experiment's order, so the first row is
  *  the control. Written out here rather than derived from it, so the admin can read these types without the Worker's.
  *  `error_free` counts sessions; the sums and sums of squares are per install, for the tests on means. */
 export type ExperimentResults = {

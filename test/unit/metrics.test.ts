@@ -6,12 +6,12 @@ import { type TestContext, test } from "node:test";
 import type { HealthReport as AdminHealth, Game } from "../../admin/src/lib.ts";
 import { PERF_BOOT, PERF_MEMORY } from "../../sdk/wire.ts";
 import { type Dim, METRICS } from "../../src/catalogue.ts";
-import { append, type EventRow } from "../../src/db.ts";
+import type { Experiment } from "../../src/config.ts";
+import { append, type EventRow, putSetting } from "../../src/db.ts";
 import { DEMO_PARTS } from "../../src/demo.ts";
 import type { ExperimentResults } from "../../src/explain.ts";
 import { ERROR_ID } from "../../src/fingerprint.ts";
 import { CURRENCY_SETTING, parseEcb, storeRates } from "../../src/fx.ts";
-import { putSetting } from "../../src/jobs.ts";
 import {
 	addDays,
 	type Ctx,
@@ -19,7 +19,6 @@ import {
 	customFunnel,
 	errorGroup,
 	errorGroups,
-	experimentResults,
 	FIELD_KEYS_SAMPLE,
 	type Filters,
 	featureMatrix,
@@ -29,6 +28,7 @@ import {
 	type HistogramResult,
 	histogram,
 	type Insight,
+	judgeExperiments,
 	LAST_EVENT_SQL,
 	type live,
 	MEDIAN_ROW_LIMIT,
@@ -46,6 +46,27 @@ import { api, batch, type Created, env, now, post, send, today, useWorker } from
 type Live = Awaited<ReturnType<typeof live>>;
 
 useWorker({ seed: true });
+
+// An experiment's results as the pages, reports and alerts read them, given only what a test is about.
+type Tested = { id: string; goal: string | null; variants: { name: string; weight: number }[] } & Partial<
+	Pick<Experiment, "started_at" | "stopped_at">
+>;
+const experimentResults = async (db: D1Database, id: string, e: Tested, now?: number) => {
+	const experiment: Experiment = {
+		name: e.id,
+		status: "running",
+		audience: null,
+		traffic: 100,
+		plan: null,
+		created_at: 0,
+		started_at: null,
+		stopped_at: null,
+		...e,
+		variants: e.variants.map((v) => ({ ...v, values: {} })),
+	};
+	const [{ results }] = await judgeExperiments(db, id, [experiment], 0, now);
+	return results;
+};
 
 test("metrics for one game never include another game's data", async () => {
 	const a = (await api<TableResult>("/games/A/metrics/top_errors")).body;

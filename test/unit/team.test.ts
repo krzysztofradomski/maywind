@@ -1,9 +1,10 @@
 // Organisation API: invitations, account changes and scoped API tokens.
+
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { hashPassword, type Role, userSession } from "../../src/auth.ts";
+import { putSetting } from "../../src/db.ts";
 import { HttpError } from "../../src/http.ts";
-import { putSetting } from "../../src/jobs.ts";
 import { managesTeamWhileSignedIn } from "../../src/routes.ts";
 import { createToken, updateUser } from "../../src/team.ts";
 import { api, env, handle, oneRow, useWorker } from "../worker.ts";

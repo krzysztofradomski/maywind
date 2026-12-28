@@ -30,6 +30,7 @@ import {
 	eraseProject,
 	listProjects,
 	projectQuery,
+	putSetting,
 	RETENTION_DAYS,
 	randomHex,
 	readArrangement,
@@ -66,7 +67,7 @@ import {
 import { mailStatus } from "./notify.ts";
 import { can, canAddGames, canEditTemplates } from "./roles.ts";
 import { dispatch, type PublicCtx, type RouteCtx } from "./routes.ts";
-import { deleteSaved, getSaved, listSaved, putSaved, SavedError } from "./saved.ts";
+import { deleteSaved, getSaved, listSaved, putSaved, SavedError, type SavedKind } from "./saved.ts";
 import {
 	checkMatcher,
 	checkSegment,
@@ -332,11 +333,7 @@ export async function logout(c: PublicCtx): Promise<Response> {
 	if (p?.kind === "user" && p.id !== null)
 		await c.env.DB.prepare("UPDATE users SET gen = gen + 1 WHERE id = ?").bind(p.id).run();
 	else if (p?.kind === "admin_token" && !c.req.headers.get("authorization"))
-		await c.env.DB.prepare(
-			"INSERT INTO settings (key, value) VALUES ('admin:signed-out', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-		)
-			.bind(String(Date.now()))
-			.run();
+		await putSetting(c.env.DB, "admin:signed-out", String(Date.now()));
 	// With Cloudflare Access the browser ends Access's own session too.
 	return json(accessOn(c.env) ? { ok: true, logout: ACCESS_LOGOUT } : { ok: true }, {
 		headers: { "set-cookie": sessionCookie(c.url, "", 0) },
@@ -725,19 +722,19 @@ export async function deleteTemplate(c: RouteCtx): Promise<Response> {
 	return json({ ok: true });
 }
 
-// --- saved segments
+// --- saved segments and funnels
 
-export async function segments(c: RouteCtx): Promise<Response> {
-	return json({ segments: await listSaved(c.env.DB, "segment", c.params.game) });
+export async function savedList(c: RouteCtx, kind: SavedKind): Promise<Response> {
+	return json({ [`${kind}s`]: await listSaved(c.env.DB, kind, c.params.game) });
 }
 
-export async function saveSegment(c: RouteCtx): Promise<Response> {
+export async function savedPut(c: RouteCtx, kind: SavedKind): Promise<Response> {
 	const b = await body(c.req);
-	return json({ segment: await putSaved(c.env.DB, "segment", c.params.game, c.params.segment, b.name, b.def) });
+	return json({ [kind]: await putSaved(c.env.DB, kind, c.params.game, c.params[kind], b.name, b.def) });
 }
 
-export async function deleteSegment(c: RouteCtx): Promise<Response> {
-	await deleteSaved(c.env.DB, "segment", c.params.game, c.params.segment);
+export async function savedDelete(c: RouteCtx, kind: SavedKind): Promise<Response> {
+	await deleteSaved(c.env.DB, kind, c.params.game, c.params[kind]);
 	return json({ ok: true });
 }
 
@@ -749,22 +746,6 @@ export async function segmentCount(c: RouteCtx): Promise<Response> {
 	const from = addDays(to, -29);
 	const installs = await periodActive({ db: c.env.DB, id: c.params.game, f: { from, to }, segment });
 	return json({ installs, from, to });
-}
-
-// --- saved funnels
-
-export async function funnels(c: RouteCtx): Promise<Response> {
-	return json({ funnels: await listSaved(c.env.DB, "funnel", c.params.game) });
-}
-
-export async function saveFunnel(c: RouteCtx): Promise<Response> {
-	const b = await body(c.req);
-	return json({ funnel: await putSaved(c.env.DB, "funnel", c.params.game, c.params.funnel, b.name, b.def) });
-}
-
-export async function deleteFunnel(c: RouteCtx): Promise<Response> {
-	await deleteSaved(c.env.DB, "funnel", c.params.game, c.params.funnel);
-	return json({ ok: true });
 }
 
 export async function saveDashboard(c: RouteCtx): Promise<Response> {

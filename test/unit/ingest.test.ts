@@ -54,6 +54,23 @@ test("the event endpoint rejects invalid json and oversized bodies without writi
 	assert.equal(await count("A"), before);
 });
 
+test("a character split between two chunks of a streamed body arrives whole", async () => {
+	const bytes = new TextEncoder().encode(
+		JSON.stringify(batch({ install: "install-split" }, { type: "error", status: "error", name: "Kite 🪁 lost" })),
+	);
+	const middle = bytes.indexOf(0xf0) + 2; // inside the kite's four bytes
+	const body = new ReadableStream({
+		start(c) {
+			c.enqueue(bytes.slice(0, middle));
+			c.enqueue(bytes.slice(middle));
+			c.close();
+		},
+	});
+	assert.equal((await send("/v1/e", { method: "POST", body, duplex: "half" } as RequestInit)).status, 204);
+	const row = await oneRow("SELECT name FROM events WHERE install_id = 'install-split'");
+	assert.equal(row.name, "Kite 🪁 lost");
+});
+
 test("a known key writes rows, the install and its A/B assignment under its project", async () => {
 	const before = await count("A");
 	assert.equal((await post(batch({ ab: { speed_test: "fast" } }))).status, 204);

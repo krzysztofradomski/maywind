@@ -7,9 +7,8 @@
 import { can, type Principal } from "./auth.ts";
 import { METRIC } from "./catalogue.ts";
 import { ConfigError, checkValues, getConfig } from "./config.ts";
-import { batchedReads, getProject } from "./db.ts";
+import { batchedReads, getProject, getSetting } from "./db.ts";
 import { HttpError } from "./http.ts";
-import { getSetting } from "./jobs.ts";
 import { today } from "./metrics.ts";
 import type { RouteCtx } from "./routes.ts";
 import { checkRules } from "./targeting.ts";

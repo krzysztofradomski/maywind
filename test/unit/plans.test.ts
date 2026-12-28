@@ -7,9 +7,9 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { mock, test } from "node:test";
-import { append, type EventRow } from "../../src/db.ts";
+import { append, type EventRow, putSetting } from "../../src/db.ts";
 import { CURRENCY_SETTING, FX_HISTORY, storeRates } from "../../src/fx.ts";
-import { JOBS, putSetting, runDue } from "../../src/jobs.ts";
+import { JOBS, runDue } from "../../src/jobs.ts";
 import { runMetric, summary } from "../../src/metrics.ts";
 import { api, type Created, env, handle, useWorker } from "../worker.ts";
 

@@ -317,27 +317,13 @@ function rolledOut(current: Published, e: Experiment, variant: Variant, percent:
 	return { values: current.values, rules: had ? current.rules.map((r) => (r === had ? rule : r)) : [...others, rule] };
 }
 
-/** Gives a variant's values to `percent` of installs and stops its experiment, then writes the live config once. If
- *  that write fails, D1 already has both: the same call again publishes nothing new and writes the live config, and
+/** Gives a variant's values to `percent` of installs and stops its experiment, then writes the live config once. The
+ *  new config version, guarded by expectedVersion, and the stop go in one batch: neither lands without the other. If
+ *  the live write fails, D1 already has both: the same call again publishes nothing new and writes the live config, and
  *  the daily review (healLive) does the same. */
 export async function rolloutVariant(
 	db: D1Database,
 	kv: KVNamespace,
-	projectId: string,
-	experimentId: string,
-	variant: unknown,
-	percent: unknown,
-	expectedVersion: unknown,
-): Promise<{ config: number; experiment: Experiment }> {
-	const done = await commitRollout(db, projectId, experimentId, variant, percent, expectedVersion);
-	await publishLive(db, kv, projectId);
-	return done;
-}
-
-/** A rollout in D1 alone: the new config version, guarded by expectedVersion, and the experiment's stop go in one
- *  batch, so neither lands without the other. The caller writes the live config (publishLive). */
-async function commitRollout(
-	db: D1Database,
 	projectId: string,
 	experimentId: string,
 	variant: unknown,
@@ -383,6 +369,7 @@ async function commitRollout(
 		}
 	} else await stop.run();
 	const stopped = (await listExperiments(db, projectId)).find((e) => e.id === experiment.id);
+	await publishLive(db, kv, projectId);
 	return { config: version, experiment: stopped ?? experiment };
 }
 

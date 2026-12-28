@@ -32,25 +32,19 @@ async function readCapped(req: Request, limit: number): Promise<string | null> {
 	if (Number(req.headers.get("content-length") ?? 0) > limit) return null;
 	if (!req.body) return "";
 	const reader = req.body.getReader();
-	const chunks: Uint8Array[] = [];
+	const decoder = new TextDecoder();
+	let text = "";
 	let size = 0;
 	for (;;) {
 		const { done, value } = await reader.read();
-		if (done) break;
+		if (done) return text + decoder.decode();
 		size += value.byteLength;
 		if (size > limit) {
 			await reader.cancel();
 			return null;
 		}
-		chunks.push(value);
+		text += decoder.decode(value, { stream: true });
 	}
-	const all = new Uint8Array(size);
-	let off = 0;
-	for (const c of chunks) {
-		all.set(c, off);
-		off += c.byteLength;
-	}
-	return new TextDecoder().decode(all);
 }
 
 const CORS = {

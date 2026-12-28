@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { mock, type TestContext, test } from "node:test";
+import { putSetting } from "../../src/db.ts";
 import {
 	CURRENCY_SETTING,
 	converter,
@@ -18,7 +19,7 @@ import {
 	storeRates,
 } from "../../src/fx.ts";
 import { FX_AT, FX_BUDGET } from "../../src/jobs/fx.ts";
-import { due, JOBS, putSetting, runDue } from "../../src/jobs.ts";
+import { due, JOBS, runDue } from "../../src/jobs.ts";
 import { countingQueries, countingStatements, env, useWorker } from "../worker.ts";
 
 useWorker();

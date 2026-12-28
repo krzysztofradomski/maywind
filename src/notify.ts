@@ -12,8 +12,8 @@
 
 import { CONTROL } from "../sdk/wire.ts";
 import { signature } from "./auth.ts";
+import { getSetting } from "./db.ts";
 import { HttpError } from "./http.ts";
-import { getSetting } from "./jobs.ts";
 
 /** The bindings, with the Email Service binding that wrangler.jsonc ships commented out (so `wrangler types` leaves
  *  it out of Env). Present only on a deployment that added it. */

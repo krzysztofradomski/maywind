@@ -8,6 +8,8 @@
 // none of their own), never at 0. Before the first stored rate, the first one is used. A currency the ECB doesn't
 // publish has no rate at all: its purchases are left out, and the result's note names it (src/metrics.ts).
 
+import { getSetting } from "./db.ts";
+
 /** The setting holding the reporting currency, an ISO 4217 code from ECB_CURRENCIES; unset keeps each currency apart. */
 export const CURRENCY_SETTING = "currency";
 /** Set (to the latest day it held) once the ECB's 90-day history is stored: until then the fx job fetches it. */
@@ -130,13 +132,7 @@ export async function refreshRates(db: D1Database, history: boolean, timeoutMs =
 }
 
 /** The reporting currency, or null when revenue stays in each currency. */
-export async function reportingCurrency(db: D1Database): Promise<string | null> {
-	const row = await db
-		.prepare("SELECT value FROM settings WHERE key = ?")
-		.bind(CURRENCY_SETTING)
-		.first<{ value: string }>();
-	return row?.value ?? null;
-}
+export const reportingCurrency = (db: D1Database): Promise<string | null> => getSetting(db, CURRENCY_SETTING);
 
 /** The latest day with stored rates (the dollar's, which the ECB publishes every day it publishes), or null. */
 export async function latestRates(db: D1Database): Promise<string | null> {

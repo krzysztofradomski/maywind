@@ -578,3 +578,21 @@ export async function setUpGame(
 	await keys.put(row.public_key, row.id);
 	return { id: row.id, name: row.name, key: row.public_key, created };
 }
+
+/** A deployment-wide setting, or null when unset. */
+export async function getSetting(db: D1Database, key: string): Promise<string | null> {
+	const row = await db.prepare("SELECT value FROM settings WHERE key = ?").bind(key).first<{ value: string }>();
+	return row?.value ?? null;
+}
+
+/** Sets a deployment-wide setting; null removes it. */
+export async function putSetting(db: D1Database, key: string, value: string | null): Promise<void> {
+	await (value === null
+		? db.prepare("DELETE FROM settings WHERE key = ?").bind(key)
+		: db
+				.prepare(
+					"INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+				)
+				.bind(key, value)
+	).run();
+}

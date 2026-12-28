@@ -17,7 +17,7 @@ import {
 	type Ctx,
 	type Grain,
 	insights,
-	judgeExperiment,
+	judgeExperiments,
 	MetricError,
 	meta,
 	moneyIn,
@@ -817,7 +817,8 @@ async function run(env: Env, principal: Principal, name: string, args: Json, ori
 				throw new ToolError(
 					`No experiment "${id}" in ${game.name}. Call get_game_config to see the experiments it has.`,
 				);
-			const { results, verdict } = await judgeExperiment(env.DB, game.id, e, await newInstallsPerDay(env.DB, game.id));
+			const perDay = await newInstallsPerDay(env.DB, game.id);
+			const [{ results, verdict }] = await judgeExperiments(env.DB, game.id, [e], perDay);
 			return {
 				game,
 				experiment: {

@@ -291,15 +291,9 @@ const byOrder = (a: Page, b: Page) =>
 	(a.order ?? 100) - (b.order ?? 100) || a.title.localeCompare(b.title) || a.path.localeCompare(b.path);
 
 function sidebar(nav: Nav, current: string): string {
-	const docs = nav.pages.filter((p) => p.path.startsWith("/docs/"));
-	const rank = (s: string) => (DOCS_SECTIONS.includes(s) ? DOCS_SECTIONS.indexOf(s) : DOCS_SECTIONS.length);
-	const sections = [...new Set(docs.map((p) => p.section))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
-	const groups = sections.map((s) => {
-		const links = docs
-			.filter((p) => p.section === s)
-			.sort(byOrder)
-			.map((p) => `<li>${link({ label: p.title, href: p.path }, current)}</li>`);
-		return `<p class="group">${esc(s || "Docs")}</p><ul>${links.join("")}</ul>`;
+	const groups = [...Map.groupBy(docsOrder(nav.pages), (p) => p.section)].map(([section, pages]) => {
+		const links = pages.map((p) => `<li>${link({ label: p.title, href: p.path }, current)}</li>`);
+		return `<p class="group">${esc(section || "Docs")}</p><ul>${links.join("")}</ul>`;
 	});
 	return `<aside class="docs-side">
 <form class="docs-search" role="search" hidden><label class="sr" for="docs-q">Search the docs</label><input id="docs-q" type="search" placeholder="Search the docs" autocomplete="off"><ol class="results"></ol></form>
@@ -1156,13 +1150,7 @@ export function zip(files: { name: string; data: Uint8Array }[]): Buffer {
 		const entry = Buffer.alloc(46);
 		entry.writeUInt32LE(0x02014b50, 0);
 		entry.writeUInt16LE(20, 4);
-		entry.writeUInt16LE(20, 6);
-		entry.writeUInt16LE(0x0800, 8);
-		entry.writeUInt16LE(DATE, 14);
-		entry.writeUInt32LE(crc, 16);
-		entry.writeUInt32LE(size, 20);
-		entry.writeUInt32LE(size, 24);
-		entry.writeUInt16LE(name.length, 28);
+		local.copy(entry, 6, 4, 28); // from the version needed to the name's length, both headers hold the same
 		entry.writeUInt32LE(offset, 42);
 		central.push(entry, name);
 		offset += 30 + name.length + size;

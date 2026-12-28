@@ -13,8 +13,8 @@ import {
 	MAX_FAST_ALERTS,
 	transition,
 } from "../../src/alerts.ts";
-import { type Assignment, append, type EventRow } from "../../src/db.ts";
-import { putSetting, runDue } from "../../src/jobs.ts";
+import { type Assignment, append, type EventRow, putSetting } from "../../src/db.ts";
+import { runDue } from "../../src/jobs.ts";
 import { api, type Created, countingQueries, env, oneRow, type Refusal, useWorker } from "../worker.ts";
 
 useWorker();
