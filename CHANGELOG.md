@@ -2,6 +2,15 @@
 
 What changed in Maywind, newest first, a day at a time.
 
+## 28 December 2026
+
+- A made-up crash report can no longer keep the Worker busy. Anyone with a game's public key could send errors that took about
+  0.2 seconds each to group; now they take as long as any other. Existing error groups stay the same
+- The limit of 30 sign-in tries a minute per email holds for everyone. A member who may invite others could get past it at
+  another member's email. Browsers that members have signed in from before keep their own count
+- The agent's conversation in a browser tab is only shown to the member who had it. When a session ended without Sign out in
+  that tab, the next member to sign in there could read it. A conversation open now is forgotten once, at the next reload
+
 ## 24 December 2026
 
 - A player who opted out causes no requests at all. The SDKs still downloaded the config at each start, with the install id in
