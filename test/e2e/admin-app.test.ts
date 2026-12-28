@@ -610,11 +610,12 @@ test("configure From, send a test, see it worked", async (t) => {
 	const email = () => $$("section.panel").find((s) => text($("h2", s)) === "Email");
 	await until(() => /no Email Service binding/.test(text(email())), "the missing binding");
 	assert.match(text(email()), /"send_email": \[\{ "name": "EMAIL" \}\]/);
-	assert.ok(
-		$$("section.panel").some(
-			(s) => text($("h2", s)) === "AI" && /Workers AI is not connected/.test(text(s)) && control("Save limits", s),
-		),
-		"AI",
+	await until(
+		() =>
+			$$("section.panel").some(
+				(s) => text($("h2", s)) === "AI" && /Workers AI is not connected/.test(text(s)) && control("Save limits", s),
+			),
+		"the AI card",
 	);
 	// The Data card sets up the daily export: off until a bucket is chosen, R2 offered only with its binding.
 	const data = () => $$("section.panel").find((s) => text($("h2", s)) === "Data");
