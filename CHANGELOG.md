@@ -2,6 +2,9 @@
 
 What changed in Maywind, newest first, a day at a time.
 
+<!-- https://maywind.app/changelog/ is built from this file and isn't deployed with the app: after changing the file, push it
+     and run `pnpm run deploy:site`. -->
+
 ## 30 December 2026
 
 - The Overview no longer asks you to set up the SDK when a game that already has players had none in the chosen period, today
