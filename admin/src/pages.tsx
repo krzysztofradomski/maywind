@@ -235,11 +235,25 @@ export function Overview() {
 		const r = range(filters);
 		ask?.(`About this finding for ${r.from} to ${r.to}: "${f.title}" (${f.detail}). What is behind it?`);
 	};
-	const empty = data && !data.current.events;
 	const today = new Date().toISOString().slice(0, 10);
 	const { from, to } = range(filters);
 	// Today isn't over, so it isn't held against the whole day before.
 	const onlyToday = from === today && to === today;
+	const empty = data && !data.current.events;
+	// Only a game nobody has ever played needs setting up; any other just had a quiet period.
+	const unset = empty && !game.meta.installs;
+	const lead = unset
+		? {
+				title: "Waiting for the first player",
+				detail: "No events have arrived yet. Set up the SDK to see your players here.",
+			}
+		: (first ??
+			(empty
+				? {
+						title: onlyToday ? "No players yet today" : "No players in this period",
+						detail: "No events match the chosen period and filters. Widen the period to see earlier players.",
+					}
+				: { title: game.name, detail: "" }));
 	// What a figure needs said beside it to be read right.
 	const note = (key: string) => {
 		const { active_installs: active, new_installs: fresh } = data?.current ?? {};
@@ -266,18 +280,14 @@ export function Overview() {
 						{playing ? <i class="pulse" /> : null}
 						{playing ? `${playing} playing now` : "Nobody playing right now"}
 					</a>
-					<h2>{empty ? "Waiting for the first player" : (first?.title ?? game.name)}</h2>
-					<p>
-						{empty
-							? "No events have arrived for this period. Set up the SDK, or widen the period."
-							: (first?.detail ?? "")}
-					</p>
-					{ask && first && !empty && (
+					<h2>{lead.title}</h2>
+					<p>{lead.detail}</p>
+					{ask && first && !unset && (
 						<button type="button" class="ask" onClick={askAbout(first)}>
 							Ask about this
 						</button>
 					)}
-					{empty && (
+					{unset && (
 						<a class="btn primary" style={{ alignSelf: "flex-start" }} href={`#/g/${game.id}/setup`}>
 							Set up the SDK
 						</a>

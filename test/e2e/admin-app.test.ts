@@ -1685,6 +1685,33 @@ test("the Overview says how many active players are returning, and that stickine
 	assert.equal(hint("Stickiness"), "", "40 days of data");
 });
 
+test("the Overview of a game that has had players never asks to set up the SDK, however quiet the period", async (t) => {
+	const { id } = await server<Created>("/api/games", { method: "POST", body: { name: "Quiet Today" } });
+	t.after(() => server(`/api/games/${id}`, { method: "DELETE", body: { confirm: "Quiet Today" } }));
+	const day = (back: number) => new Date(now - back * 86_400_000).toISOString().slice(0, 10);
+	await append(env.DB, id, [
+		{ ...sent("quiet-install", "session_start", "start"), ts: now - 10 * 86_400_000, day: day(10) },
+	]);
+	const title = () => text($(".hero h2"));
+	await open(`#/g/${id}/overview`);
+	await until(() => title() === "1 player, up from none", "the last 30 days");
+
+	await click("Today");
+	await until(() => title() === "No players yet today", "a quiet today");
+	assert.equal(control("Set up the SDK", $(".hero")), undefined);
+
+	// The week before had a player, so the fall is the news.
+	await click("7 days");
+	await until(() => title() === "Players are down 100%", "the fall against the period before");
+	assert.equal(control("Set up the SDK", $(".hero")), undefined);
+
+	await type("From", day(25));
+	await type("To", day(20));
+	await until(() => title() === "No players in this period", "a quiet period with a quiet one before it");
+	assert.equal(control("Set up the SDK", $(".hero")), undefined);
+	await settled();
+});
+
 test("the Hour switch draws hourly charts for ranges of 14 days or less, and only for metrics that can", async () => {
 	await open("#/g/demo/overview");
 	await loaded("Daily players");

@@ -2,6 +2,11 @@
 
 What changed in Maywind, newest first, a day at a time.
 
+## 30 December 2026
+
+- The Overview no longer asks you to set up the SDK when a game that already has players had none in the chosen period, today
+  for example. It says there were no players, or how far they fell against the period before
+
 ## 28 December 2026
 
 - A made-up crash report can no longer keep the Worker busy. Anyone with a game's public key could send errors that took about
