@@ -1,11 +1,14 @@
 # Runs on every commit to main and on every pull request: formatting and lint, build, type checks, every test
-# (unit and end to end), the coverage minimums, and a check of this file itself.
+# (unit and end to end), the coverage minimums, and a check of this file itself. On main the other SDKs are built and
+# tested only when the TypeScript SDK, the contract or one of them changed (the `changes` job); pull requests and runs
+# started by hand build them all.
 name: Test
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 # The workflow can read the code and nothing else.
 permissions:
@@ -16,7 +19,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Whether the SDK jobs have anything to test. Compared with the last commit on main that passed, not with the push
+  # before: a push cancels the run in progress, and an SDK change in a run that was cancelled or failed is still
+  # untested. Without such a commit the diff fails, and everything runs.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read # to find the last run that passed
+      contents: read
+    outputs:
+      sdk: ${{ steps.sdk.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: sdk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          changed=true
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            base=$(gh run list --workflow test.yml --branch main --event push --status success --limit 1 \
+              --json headSha --jq '.[0].headSha')
+            if git diff --quiet "$base" HEAD -- sdk Package.swift ':!*.md'; then
+              changed=false
+            fi
+            echo "SDKs changed since ${base:-the start}: $changed"
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: changes
     runs-on: ubuntu-24.04
     # The suite takes about 14 minutes, so 15 cut it off mid-run.
     timeout-minutes: 25
@@ -55,18 +90,21 @@ jobs:
           .celld/bin/celld --version
       # The other SDKs' smoke programs run in the end-to-end tests (test/e2e/native.test.ts): cargo, swift and cmake
       # come with the runner image; Godot is installed here.
-      - uses: ./.github/actions/godot # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the newer $/ form
+      - if: needs.changes.outputs.sdk == 'true'
+        uses: ./.github/actions/godot # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the newer $/ form
       - name: Build, type checks, unit and end-to-end tests, coverage minimums
         run: pnpm run coverage
         env:
           # On pull requests the celld test must run, not skip; on pushes to main it skips.
           MAYWIND_REQUIRE_CELLD: ${{ github.event_name == 'pull_request' }}
-          # Every SDK's end-to-end test must run, not skip.
-          MAYWIND_REQUIRE_NATIVE: "true"
+          # "true": every SDK's end-to-end test must run, not skip. "false": none is built.
+          MAYWIND_REQUIRE_NATIVE: ${{ needs.changes.outputs.sdk }}
 
   # The Rust SDK, and the C ABI over it that the C++ SDK links: formatting, lint, tests, and 75% of lines and functions
   # covered (stable Rust can't measure branches).
   rust:
+    needs: changes
+    if: needs.changes.outputs.sdk == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -90,6 +128,8 @@ jobs:
   # The Swift SDK on Linux (the UIKit and AppKit parts are compiled out): tests, and 75% of lines and functions of
   # Maywind.swift covered. The Apple platforms are built in the `apple` job.
   swift:
+    needs: changes
+    if: needs.changes.outputs.sdk == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -105,6 +145,8 @@ jobs:
   # The Godot SDK: formatting, lint and its tests in a headless Godot. GDScript has no coverage tool, so its coverage
   # isn't measured.
   godot:
+    needs: changes
+    if: needs.changes.outputs.sdk == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -128,6 +170,8 @@ jobs:
 
   # The C++ SDK: the C ABI built by cargo through CMake, the binding tests, and the C header compiled as C.
   cpp:
+    needs: changes
+    if: needs.changes.outputs.sdk == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -143,6 +187,8 @@ jobs:
   # The Swift SDK on Apple's platforms: the tests on macOS, and builds for iOS, tvOS and visionOS. Like every SDK's
   # job, it runs on pull requests too, so nothing merges with a package untested.
   apple:
+    needs: changes
+    if: needs.changes.outputs.sdk == 'true'
     runs-on: macos-15
     timeout-minutes: 30
     steps:

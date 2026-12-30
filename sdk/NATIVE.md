@@ -333,7 +333,7 @@ Same rules as the rest of the repo: written test first, unit and e2e apart, hot 
 - **E2E:** `test/e2e/native.test.ts` serves the Worker on a local port (in Node, on local D1 and KV, as the unit
   tests run it), runs each port's smoke program against it (`cargo run --example smoke`, `swift run MaywindSmoke`,
   a headless Godot script, a CMake-built binary), and reads the events back from the database. A port whose
-  toolchain is missing is skipped by name, except when `MAYWIND_REQUIRE_NATIVE` is set, as in CI.
+  toolchain is missing is skipped by name, except when `MAYWIND_REQUIRE_NATIVE` is "true", as in CI when an SDK changed.
 - **Coverage, as built:** the thresholds sit in the CI jobs rather than in `hot-paths.c8.json` (c8 reads only
   JavaScript): `cargo llvm-cov --fail-under-lines 75 --fail-under-functions 75`, and a `jq` check of the report
   `swift test --enable-code-coverage` writes. Neither toolchain measures branches on stable. At the time of
@@ -344,8 +344,9 @@ Same rules as the rest of the repo: written test first, unit and e2e apart, hot 
   `URLSession` runs there; the UIKit and AppKit parts are compiled out), `godot` (Godot pinned by version and
   SHA-256, gdformat, gdlint, tests) and `cpp` (cargo through CMake, `ctest`), all on ubuntu, and the main job runs
   every smoke program. One `apple` job runs the tests on macOS and builds for iOS, tvOS and visionOS. Every job runs
-  on pull requests as well as on pushes to `main`, so no package merges untested (first planned for pushes only,
-  since macOS runners are slower to get and, on private repositories, bill at ten times the Linux rate).
+  on pull requests, so no package merges untested. On pushes to `main` they run only when the TS SDK, the contract or
+  a port changed since the last commit that passed: an admin fix has nothing to tell them, and macOS runners are slow
+  to get.
   `sdk-release.yml` builds the C/C++ static libraries on `sdk-v*` tags.
 - The existing check that fails on a checked-in `.js` file stays as it is: none of these are JavaScript.
 

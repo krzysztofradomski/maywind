@@ -1,7 +1,8 @@
 // End to end for the SDKs that aren't TypeScript: each one's smoke program, built with its own toolchain, lives a
 // game's whole life against the Worker over HTTP (the Worker runs in Node on local D1 and KV, as in the unit tests),
 // and what it sent is read back from the database. A port whose toolchain isn't installed is skipped, by name, unless
-// MAYWIND_REQUIRE_NATIVE is "true", as in the pipeline, which installs them all.
+// MAYWIND_REQUIRE_NATIVE is "true", as in the pipeline when an SDK or the contract changed. "false", as in the pipeline
+// when neither did, skips them all.
 
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
@@ -38,6 +39,7 @@ before(async () => {
 });
 after(() => server?.close());
 
+const REQUIRE = process.env.MAYWIND_REQUIRE_NATIVE;
 const run = promisify(execFile);
 const installed = (tool: string) => spawnSync(tool, ["--version"], { stdio: "ignore" }).status === 0;
 // The OS this test runs on, as the SDKs name it.
@@ -107,7 +109,10 @@ type Row = { type: string; name: string | null; platform: string; runtime: strin
 
 for (const port of PORTS) {
 	test(`the ${port.name} SDK's events reach the Worker, with where it ran`, {
-		skip: !installed(port.tool) && process.env.MAYWIND_REQUIRE_NATIVE !== "true" && `${port.tool} is not installed`,
+		skip:
+			REQUIRE === "false"
+				? "no SDK changed"
+				: !installed(port.tool) && REQUIRE !== "true" && `${port.tool} is not installed`,
 		timeout: 15 * 60_000,
 	}, async () => {
 		const game = (await api<Created>("/games", { method: "POST", body: { name: `${port.name} smoke` } })).body;
