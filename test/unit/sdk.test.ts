@@ -311,6 +311,55 @@ test("without an endpoint init says so once, sends nothing and never throws, as 
 	}
 });
 
+test("a browser run by a program sends nothing and downloads nothing, unless the game asks for it", async () => {
+	const chrome = (name: string) => `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) ${name}`;
+	const automated: Record<string, unknown>[] = [
+		{ webdriver: true },
+		{ userAgent: chrome("HeadlessChrome/131.0.0.0 Safari/537.36") },
+		{ userAgent: "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)" },
+		{ userAgent: "Mozilla/5.0 (compatible; YandexBot/3.0)" },
+		{ userAgent: "Mozilla/5.0 (compatible; Baiduspider/2.0)" },
+		{ userAgent: "CCBot/2.0 (https://commoncrawl.org/faq/)" },
+	];
+	const game = await newGame();
+	const open = async (nav: Record<string, unknown>, over: Partial<Options> = {}) => {
+		browser();
+		net.posts = [];
+		net.configs = [];
+		warnings.length = 0;
+		Object.assign(navigator, { userAgent: undefined, webdriver: undefined }, nav);
+		const sdk = await start(game, over);
+		sdk.design("shop:open");
+		await sdk.ready; // a game waiting for its config goes on with the fallbacks
+		await sdk.flush();
+		await drain();
+		return sdk;
+	};
+	for (const nav of automated) {
+		const sdk = await open(nav);
+		assert.deepEqual([net.posts, net.configs, page.intervals], [[], [], []], JSON.stringify(nav));
+		assert.equal(sdk.config("speed", 1.5), 1.5);
+		assert.equal(warnings.length, 1);
+		assert.match(warnings[0], /automated: true/, "a developer testing by script is told how to send");
+		// A game that applies the player's saved consent at each start must not switch it on.
+		sdk.optOut(false);
+		await drain();
+		assert.deepEqual(net.posts, []);
+	}
+	const sent = () => net.posts.flatMap((p) => p.body.events.map((e) => e.type));
+	await open({ webdriver: true }, { automated: true });
+	assert.deepEqual(sent(), ["session_start", "design"], "a game's own browser tests can send");
+	assert.deepEqual(warnings, []);
+	// Players: webdriver is false in every browser a person uses, and Cubot makes phones.
+	for (const nav of [
+		{ webdriver: false, userAgent: chrome("Chrome/131.0.0.0 Safari/537.36") },
+		{ userAgent: "Mozilla/5.0 (Linux; Android 13; CUBOT P80) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36" },
+	]) {
+		await open(nav);
+		assert.deepEqual(sent(), ["session_start", "design"], JSON.stringify(nav));
+	}
+});
+
 test("the SDK detects the OS, and whether it runs in a browser or an installed app", async () => {
 	const WIN =
 		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";

@@ -16,6 +16,11 @@ export const RUNTIMES = ["browser", "app"] as const;
 export type Runtime = (typeof RUNTIMES)[number];
 export const isRuntime = (r: unknown): r is Runtime => (RUNTIMES as readonly unknown[]).includes(r);
 
+/** What a program's browser says it is: a crawler, or a browser with no window. With `navigator.webdriver`, which a
+ *  browser driven by a script sets, this is how the web SDKs tell it from a player's, and they make no request from it.
+ *  Cubot makes phones. */
+export const AUTOMATED = /(?:^|[^u])bot|crawl|spider|headless/i;
+
 /** How many events an SDK keeps while it can't send; the oldest go first. */
 export const MAX_QUEUE = 500;
 /** How often an SDK sends what it has queued, in milliseconds. */

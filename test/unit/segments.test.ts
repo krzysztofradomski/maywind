@@ -79,6 +79,9 @@ test("checkSegment refuses unknown kinds, more than 10 rules and bad names", () 
 		[{ match: "all", rules: [{ kind: "spent", op: ">", amount: 1 }] }, /">=" or "<"/],
 		[{ match: "all", rules: [{ kind: "spent", op: ">=", amount: Number.NaN }] }, /amount/],
 		[{ match: "all", rules: [{ kind: "spent", op: ">=", amount: 1, currency: "usd" }] }, /ISO 4217/],
+		[{ match: "all", rules: [{ kind: "played", op: ">", seconds: 10 }] }, /">=" or "<"/],
+		[{ match: "all", rules: [{ kind: "played", op: ">=", seconds: 0 }] }, /seconds/],
+		[{ match: "all", rules: [{ kind: "played", op: ">=", seconds: "10" }] }, /seconds/],
 		[{ match: "all", rules: [{ kind: "field", event: { type: "design" }, field: 'a"b', op: "=", value: 1 }] }, /field/],
 		[{ match: "all", rules: [{ kind: "field", event: { type: "design" }, field: "a", op: "~", value: 1 }] }, /op/],
 		[
@@ -96,6 +99,7 @@ test("checkSegment refuses unknown kinds, more than 10 rules and bad names", () 
 			{ kind: "did", event: { type: "progress", name: "level-*", status: "complete" }, min: 2, max: 5, within_days: 7 },
 			{ kind: "did_not", event: { type: "error", name: "Boss crashed: 50% of the time" } },
 			{ kind: "spent", op: "<", amount: 5, currency: "EUR" },
+			{ kind: "played", op: ">=", seconds: 10 },
 			{ kind: "field", event: { type: "design", name: "shop:open" }, field: "tab", op: "!=", value: "gems" },
 		],
 	};
@@ -310,7 +314,7 @@ test(`a rule without within_days looks back ${DEFAULT_LOOKBACK_DAYS} days before
 	}
 });
 
-test("spent and counted did rules read their event type's index, not every event the game sent", async () => {
+test("spent, played and counted did rules read their event type's index, not every event the game sent", async () => {
 	const seen: { sql: string; args: unknown[] }[] = [];
 	// Only prepare(...).bind(...).all() is used by projectQuery, so the fake records those and passes them on.
 	const db = {
@@ -323,6 +327,7 @@ test("spent and counted did rules read their event type's index, not every event
 	} as unknown as D1Database;
 	for (const rule of [
 		{ kind: "spent", op: ">=", amount: 1 },
+		{ kind: "played", op: ">=", seconds: 10 },
 		{ kind: "did", event: { type: "progress" }, min: 2 },
 		{ kind: "did", event: { type: "design", name: "shop:*" }, max: 3, within_days: 7 },
 	] satisfies Rule[]) {
@@ -337,6 +342,54 @@ test("spent and counted did rules read their event type's index, not every event
 			assert.ok(!lines.some((l) => /events_by_install/.test(l)), `${rule.kind}: ${lines.join("\n")}`);
 		}
 	}
+});
+
+test("played adds up an install's sessions, from the start of each to its end or last error", async () => {
+	const { id, key } = await game("Played");
+	// One session: its events, each at a second after its start.
+	const session = (install: string, n: number, events: [type: string, at: number][], day = now) =>
+		post(
+			batch({
+				key,
+				install,
+				session: `session-${install}-${n}`,
+				events: events.map(([type, at], i) => ({
+					type,
+					...(type === "error" || type === "design" ? { name: "x" } : {}),
+					n: i,
+					ts: day - 3_600_000 * n + at * 1000,
+				})),
+			}),
+		);
+	// A bot: gone at once. Someone who came twice for 6 seconds. A crash at 30 seconds, whose end never arrived.
+	await session("install-bot1", 1, [
+		["session_start", 0],
+		["error", 0.1],
+		["session_end", 0.2],
+	]);
+	for (const n of [1, 2])
+		await session("install-two6", n, [
+			["session_start", 0],
+			["design", 3],
+			["session_end", 6],
+		]);
+	await session("install-boom", 1, [
+		["session_start", 0],
+		["error", 30],
+	]);
+	const played = (op: ">=" | "<", seconds: number): SegmentDef => ({
+		match: "all",
+		rules: [{ kind: "played", op, seconds }],
+	});
+	assert.equal(await lastDau(id, null), 3);
+	assert.equal(await lastDau(id, played(">=", 10)), 2, "the bot is left out");
+	assert.equal(await lastDau(id, played("<", 10)), 1, "and can be looked at alone");
+	assert.equal(await lastDau(id, played(">=", 12)), 2, "two sessions of 6 seconds make 12");
+	assert.equal(await lastDau(id, played(">=", 12.5)), 1);
+	assert.equal(await lastDau(id, played(">=", 31)), 0);
+	// An install whose sessions are all past the lookback has played for no time.
+	const before = { from: addDays(today, -500), to: addDays(today, -400) };
+	assert.equal(await dauTotal(id, played(">=", 10), before), 0);
 });
 
 test("a segmented run and an unsegmented one never share a memo entry", async () => {

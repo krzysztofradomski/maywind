@@ -86,7 +86,7 @@ A saved set of rules, matching all of them or any of them, that picks players (p
 _Avoid_: cohort (that is installs by first day), audience, filter (the platform, runtime, version and country pickers)
 
 **Rule**:
-One condition in a segment: an install's platform, runtime, version or country; when it was first seen; that it did, or did not do, an event; how much it spent; or an event field compared to a value. An event is picked by type, and optionally by name (a trailing * makes it a prefix) and status.
+One condition in a segment: an install's platform, runtime, version or country; when it was first seen; that it did, or did not do, an event; how much it spent; how long it played; or an event field compared to a value. An event is picked by type, and optionally by name (a trailing * makes it a prefix) and status.
 _Avoid_: filter, condition, criterion
 
 **Headline**:

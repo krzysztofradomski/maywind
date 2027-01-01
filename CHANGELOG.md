@@ -7,6 +7,13 @@ What changed in Maywind, newest first, a day at a time.
 
 ## 1 January 2027
 
+- Bots no longer count as players of web games. Crawlers and headless browsers opened the game, often failed to draw it, and
+  left within a second, which pulled retention down and the share of sessions with an error up. The web SDK, and Godot's web
+  export, now send nothing from a browser that says it is run by a program. Your own browser tests are one: pass
+  `automated: true` to have them send. Games get this when you build them with the new SDK
+- A segment can pick players by how long they played. "Played for at least 10 seconds" leaves out bots and failed starts, also in
+  the data you already have: the Segments page offers it to a game that has no segments yet
+- In Godot, a game that waits for its config no longer waits forever when `start` has no `endpoint`
 - An error keeps its group when you ship a new web build. Vite, Rollup and esbuild put a hash in each file's name, and a new hash
   used to make the same error a new one: alerts fired again, and a resolved error could not show as regressed. Errors from such
   builds get a new group once, with the first event after you update Maywind

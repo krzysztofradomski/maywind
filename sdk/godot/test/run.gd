@@ -72,6 +72,10 @@ func _run() -> void:
 			_contract.cleanDetail[i].input = JSON.parse_string(inputs[i].get_string(1).replace("\\u0000", "\\u0001"))
 	_test("the constants are the contract's")
 	_constants()
+	_test("it tells a program's browser from a player's as the TS SDK does")
+	_automated()
+	_test("without an endpoint a game waiting for its config goes on")
+	_no_endpoint()
 	_test("it judges every event as the TS SDK does")
 	_problems()
 	_test("event fields are validated, copied and serialized")
@@ -159,6 +163,21 @@ func _kinds(sdk: Node) -> Array:
 
 
 # --- the contract
+
+
+func _automated() -> void:
+	check(SDK.AUTOMATED == "(?i)" + _contract.automated.pattern, "the pattern")
+	check(_contract.automated.cases.size() >= 6, "cases")
+	for c in _contract.automated.cases:
+		check(SDK.is_automated(c.input) == c.expect, c.input)
+
+
+func _no_endpoint() -> void:
+	var sdk: Node = SDK.new()
+	check(not sdk.start({key = "pk_test", version = "1.2.3"}), "start says it is off")
+	check(sdk.config_loaded, "no config is coming")
+	check(sdk.config("speed", 1.5) == 1.5, "the fallback")
+	sdk.free()
 
 
 func _constants() -> void:

@@ -44,7 +44,7 @@ What every SDK does the same way:
 - **Platform and runtime** are detected: the OS (`ios`, `android`, `windows`, `macos`, `linux`, `tvos`, `visionos`
   or `other`) and whether the game runs in a `browser` or as an installed `app`. Only those words are sent.
 - **Privacy.** Each install gets a random id tied to no device or person. No device id is read, and no IP
-  address, user agent or device id is put in an event (the web SDK reads the user agent only to find the OS). Players can opt out from inside the game; it is remembered and drops what was queued.
+  address, user agent or device id is put in an event (the web SDK reads the user agent only to find the OS and to notice a bot). Players can opt out from inside the game; it is remembered and drops what was queued.
 
 **Choose the event address once.** Every shipped build sends to it, so it is permanent. Avoid `analytics`,
 `telemetry` or `track` in the hostname: ad blockers drop requests that contain them.
@@ -79,11 +79,16 @@ maywind.init({
 | `flushInterval` | `10000`  | How often queued events are sent, in milliseconds                                                 |
 | `performance`   | `true`   | Measure load time, web vitals and frame rate                                                      |
 | `errors`        | `true`   | Report uncaught errors and unhandled rejections                                                   |
+| `automated`     | `false`  | Send from a browser that a program runs too: a crawler, or your own browser tests                 |
 
 `init` throws when `key` or `version` is missing, and does nothing the second time. Calls before `init` do nothing.
 Without an `endpoint` it writes one warning to the console and stays off: nothing is sent, `config` gives its fallbacks
 and `ready` resolves. So a build whose endpoint comes from a variable can leave it unset, which keeps your own test
 builds out of your numbers.
+
+It stays off in the same way in a browser that a program runs, so crawlers and headless browsers don't count as players:
+where `navigator.webdriver` is true, or the user agent says bot, crawler, spider or headless. Your own Playwright or Selenium
+tests are such programs; `automated: true` lets them send.
 
 ### Events
 

@@ -2974,6 +2974,23 @@ test("the Segments page builds a segment rule by rule, counts its installs live,
 	await click("Delete");
 	await until(() => /No saved segments yet/.test(text($(".main"))), "an empty list");
 	assert.ok(!(await savedSegments()).some((s) => s.id === "kite_fliers"));
+
+	// A game without segments is offered the one that leaves bots out, ready to save.
+	await click("Start with players who stayed 10 seconds");
+	assert.match(text(await rule(1)), /from its start to its end or last error/);
+	const stayed = { match: "all", rules: [{ kind: "played", op: ">=", seconds: 10 }] };
+	await until(() => {
+		const seg = queryOf(lastRequest("/segment-count?")).get("seg");
+		assert.deepEqual(JSON.parse(seg ?? "null"), stayed);
+		return true;
+	}, "its count");
+	await type("Seconds", "30", await rule(1));
+	await click("Save segment");
+	await until(() => lastRequest("PUT /api/games/demo/segments/stayed_10_seconds"), "the save");
+	await until(() => !(control("Save segment") as PageButton | undefined)?.disabled, "the save to finish");
+	const kept = (await savedSegments()).find((s) => s.id === "stayed_10_seconds");
+	assert.deepEqual(kept?.def, { match: "all", rules: [{ kind: "played", op: ">=", seconds: 30 }] });
+	await server("/api/games/demo/segments/stayed_10_seconds", { method: "DELETE" });
 });
 
 test("a widget whose segment was deleted says so and shows all installs", async (t) => {

@@ -21,6 +21,7 @@ A segment has up to 10 rules, and matches `all` of them or `any` of them. A rule
 - **Did an event.** At least or at most some number of times, within N days.
 - **Did not do an event.**
 - **Spent.** At least, or less than, an amount, optionally in one currency.
+- **Played for.** At least, or less than, a number of seconds.
 - **An event field** compared to a value.
 
 An event is picked by type, and optionally by name (end it with `*` for a prefix) and status.
@@ -30,8 +31,10 @@ An event is picked by type, and optionally by name (end it with `*` for a prefix
 - "Spent" without a currency adds amounts as they are across currencies. A segment rule does not convert, even when a
   [reporting currency](/docs/data/currency/) is set.
 - "Within N days" counts back from the last day of the chart's period.
-- A rule that reads events (did, did not, spent and field) without "within N days" looks at the 365 days before the last day
+- A rule that reads events (did, did not, spent, played for and field) without "within N days" looks at the 365 days before the last day
   of the chart's period, never further back.
+- "Played for" adds up a player's sessions, each from its start to its end or its last error. "At least 10 seconds" leaves out
+  bots and players whose game never started, who otherwise count as new players that never come back.
 - Field rules with `>` or `<` match only fields stored as numbers. `=` and `!=` are strict about type, so the text "50" is not
   the number 50.
 

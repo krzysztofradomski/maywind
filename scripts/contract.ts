@@ -7,6 +7,7 @@
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import {
+	AUTOMATED,
 	cleanDetail,
 	cleanMessage,
 	configQuery,
@@ -413,6 +414,17 @@ const CONFIG_ASKS: Parameters<typeof configQuery>[0][] = [
 	{ key: "pk_é/?#", install: "a-b_c-d_e1", platform: "visionos", runtime: "app", version: "2.0" },
 	{ key: "pk_!'()*~", install: "install-abc1", platform: "linux", runtime: "app", version: "1.0.0" },
 ];
+// User agents: programs, then a player's browser and a phone by Cubot.
+const USER_AGENTS = [
+	"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36",
+	"Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+	"Mozilla/5.0 (compatible; Baiduspider/2.0)",
+	"CCBot/2.0 (https://commoncrawl.org/faq/)",
+	"Bot",
+	"",
+	"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+	"Mozilla/5.0 (Linux; Android 13; CUBOT P80) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36",
+];
 const EVENT_KEYS = ["pk_abc123", "pk a&b=c", "pk_é/?#", "pk_!'()*~"];
 
 /** Each port's test that calls every function the API table gives it. A port joins this list when it lands. */
@@ -429,6 +441,10 @@ export function contract() {
 		paths: PATHS,
 		platforms: [...PLATFORMS],
 		runtimes: [...RUNTIMES],
+		automated: {
+			pattern: AUTOMATED.source,
+			cases: USER_AGENTS.map((input) => ({ input, expect: AUTOMATED.test(input) })),
+		},
 		eventTypes: EVENT_TYPES,
 		named: NAMED,
 		status: STATUS,

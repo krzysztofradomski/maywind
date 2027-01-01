@@ -17,6 +17,7 @@ const KINDS: [Kind, string][] = [
 	["did", "Did something"],
 	["did_not", "Never did something"],
 	["spent", "Spent"],
+	["played", "Played for"],
 	["field", "Did something with a field value"],
 ];
 const TYPES: [Matcher["type"], string][] = [
@@ -35,6 +36,7 @@ const FRESH: { [K in Kind]: Extract<Rule, { kind: K }> } = {
 	did: { kind: "did", event: { type: "progress" } },
 	did_not: { kind: "did_not", event: { type: "error" } },
 	spent: { kind: "spent", op: ">=", amount: 0.01 },
+	played: { kind: "played", op: ">=", seconds: 10 },
 	field: { kind: "field", event: { type: "design" }, field: "", op: "=", value: "" },
 };
 // The two rules whose meaning is easy to get wrong, in plain words (R3-12), and how far back a rule that reads events
@@ -43,6 +45,14 @@ const WITHIN = "Days are counted back from the last day of the chart's period.";
 const BEFORE = `${DEFAULT_LOOKBACK_DAYS} days before the last day of the chart's period`;
 const LOOKBACK = `${WITHIN} Left empty, it looks at the ${BEFORE}.`;
 const UNCONVERTED = "Without a currency, amounts in different currencies are added up as they are, without conversion.";
+
+// What a game without segments is offered first: a bot, or a player whose game never drew, is gone within a second.
+const STAYED: Draft = {
+	id: null,
+	name: "Stayed 10 seconds",
+	def: { match: "all", rules: [FRESH.played] },
+	edited: true,
+};
 
 const num = (v: string) => (v.trim() === "" ? undefined : Number(v));
 /** An id made from a name: "Kite fliers" is kite_fliers. */
@@ -363,6 +373,31 @@ function RuleRow({
 				</>
 			);
 			break;
+		case "played":
+			hint = `Adds up a player's sessions in the ${BEFORE}, each from its start to its end or last error.`;
+			fields = (
+				<>
+					<Pick
+						label="Comparison"
+						value={rule.op}
+						options={[
+							[">=", "at least"],
+							["<", "less than"],
+						]}
+						off={off}
+						set={(op) => set({ ...rule, op })}
+					/>
+					<Text
+						label="Seconds"
+						type="number"
+						width={90}
+						value={rule.seconds}
+						off={off}
+						set={(v) => set({ ...rule, seconds: Number(v) })}
+					/>
+				</>
+			);
+			break;
 		case "field":
 			hint = `Looks at the ${BEFORE}. A value of digits is compared as a number; > and < match only fields that hold numbers.`;
 			fields = (
@@ -497,6 +532,14 @@ export function SegmentsPage() {
 						Payers on Windows, players who finished the tutorial this week, players who never saw an ad: a segment
 						narrows every chart to the players its rules pick.
 					</p>
+					{edit && (
+						<>
+							<p>Bots and failed starts are gone within a second. Leave them out with players who stayed a little.</p>
+							<button type="button" class="btn" onClick={() => setDraft(STAYED)}>
+								Start with players who stayed 10 seconds
+							</button>
+						</>
+					)}
 				</div>
 			) : (
 				<div class="segpage">

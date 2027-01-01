@@ -1,4 +1,6 @@
 # gdlint settings for the Godot addon: 120 columns, as Biome uses for the rest of the repository.
 max-line-length: 120
+# The addon is one script to copy into a game, as maywind.js is one file.
+max-file-lines: 1200
 # problem() mirrors problem() in sdk/wire.ts: one early return per rule, as there.
 max-returns: 15

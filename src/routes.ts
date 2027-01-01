@@ -824,7 +824,7 @@ export const ROUTES: Route[] = [
 		path: "/games/:game/segments/:segment",
 		body: {
 			name: "Segment name, up to 80 characters.",
-			def: 'Definition: { "match": "all" or "any", "rules": [...] } with 1 to 10 rules of kind attr, first_seen, did, did_not, spent or field.',
+			def: 'Definition: { "match": "all" or "any", "rules": [...] } with 1 to 10 rules of kind attr, first_seen, did, did_not, spent, played or field.',
 		},
 		need: "analyse",
 		summary: "Save a segment.",

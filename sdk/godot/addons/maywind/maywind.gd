@@ -50,6 +50,8 @@ const MESSAGE_TOO_LONG := "Message too long to keep"
 const MAX_DETAIL := 4000
 const MAX_FIELDS := 16
 const MAX_FIELD_TEXT := 100
+## A web export in a program's browser (a crawler, or one with no window) says so in its user agent.
+const AUTOMATED := "(?i)(?:^|[^u])bot|crawl|spider|headless"
 const FLUSH_INTERVAL_MS := 10000
 const NEW_SESSION_AFTER_MS := 5 * 60 * 1000
 const EVENT_TYPES := [
@@ -111,8 +113,9 @@ var _currency_rule := RegEx.create_from_string("^[A-Z]{3}$")
 ## Starts the SDK: a session, the remote config download, and sending every 10 seconds. Runs once. Options: key,
 ## version and endpoint (required), performance (default true), memory (sample memory every 60 seconds, default true),
 ## dir (default user://maywind/<key>), previous_keys (for a build with a new key: the game's earlier keys, newest first,
-## so players keep their install id and opt-out; not used with dir). Returns false when key, version or endpoint is
-## missing.
+## so players keep their install id and opt-out; not used with dir), automated (send from a web export that a program
+## opened too: a crawler or your own browser tests; default false). Returns false, and sends nothing, when key, version
+## or endpoint is missing or a program opened the page.
 func start(options: Dictionary) -> bool:
 	if _started:
 		return true
@@ -124,7 +127,10 @@ func start(options: Dictionary) -> bool:
 	var endpoint = options.get("endpoint")
 	if not endpoint:
 		push_error("Maywind.start needs endpoint, your deployment's address. Nothing is sent without it.")
-		return false
+		return _stay_off()
+	if OS.has_feature("web") and not options.get("automated", false) and _in_automated_browser():
+		push_warning("maywind: a program runs this browser, so nothing is sent. The option automated = true sends.")
+		return _stay_off()
 	_started = true
 	_key = key
 	_version = version
@@ -163,6 +169,13 @@ func start(options: Dictionary) -> bool:
 	_start_session()
 	_load_config_then_flush()
 	return true
+
+
+## No config is coming: a game waiting for it goes on with its fallbacks.
+func _stay_off() -> bool:
+	config_loaded = true
+	config_ready.emit()
+	return false
 
 
 ## Call when the game can be played (menu shown, first level loaded): sends the milliseconds since start, once per
@@ -716,6 +729,19 @@ static func detect_platform() -> String:
 		"visionOS":
 			return "visionos"
 	return "other"
+
+
+## Whether a web export's browser is run by a program, not a player.
+static func _in_automated_browser() -> bool:
+	return (
+		JavaScriptBridge.eval("navigator.webdriver === true") == true
+		or is_automated(str(JavaScriptBridge.eval("navigator.userAgent")))
+	)
+
+
+## Whether a user agent is a program's (AUTOMATED in sdk/wire.ts).
+static func is_automated(user_agent: String) -> bool:
+	return RegEx.create_from_string(AUTOMATED).search(user_agent) != null
 
 
 # --- the queue, files and sessions

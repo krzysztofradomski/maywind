@@ -23,7 +23,7 @@ can offer players.
 
 - No IP addresses and no user agents. Every web request carries both. Maywind uses the address only to count
   requests against its rate limits, never reads the user agent, and stores neither. The web SDK reads the browser's user agent on
-  the device to find the OS, and puts only the platform word in what it sends.
+  the device to find the OS and to notice a bot, and puts only the platform word in what it sends.
 - No advertising id, vendor id or hardware id. The SDKs do not read them.
 - No cookies. The SDK uses local storage for its queue, install id and cached config.
 - No invocation logs or traces. They are off, because they record request metadata.
@@ -74,6 +74,18 @@ A few developers can outweigh a small game's players. Three ways to keep your ow
 - **Your own devices, in the released game.** Opt them out once, as above. In a browser you can do it without a new build:
   open the game, run `localStorage.setItem("mw_off", "1")` in the browser's console, and reload.
 - **What you sent already.** Erase your install, as below. Opt out first, or your next session makes it a new player.
+
+## Bots and automated tests
+
+Crawlers and headless browsers open web games too. Each visit would count as a new player who leaves within a second, often
+with an error, because such a browser has no WebGL. So in a browser run by a program the web SDK, and a Godot web export, send
+nothing and download nothing: `config` gives its fallbacks, and the console says so once. They tell by the browser's
+`navigator.webdriver` and by a user agent that says bot, crawler, spider or headless, both read on the device only. A bot
+that hides what it is still counts. To leave those out of a chart, use a [segment](/docs/analysis/segments/) of players who
+played for at least a few seconds.
+
+Your own browser tests (Playwright, Selenium) are programs as well. To have them send, pass `automated: true` to `init`, or
+`automated = true` to `Maywind.start` in Godot.
 
 ## Erasure
 

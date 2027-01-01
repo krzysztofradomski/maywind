@@ -25,6 +25,9 @@ export type Rule =
 	/** Spent: the sum of an install's purchases. Without a currency the amounts are added up as they are, across
 	 *  currencies (4.99 USD + 500 JPY = 504.99), with no conversion. */
 	| { kind: "spent"; op: ">=" | "<"; amount: number; currency?: string }
+	/** Played: how long an install played, in seconds: its sessions' lengths added up, each from its start to its end or
+	 *  its last error (a crash can keep the end from arriving). */
+	| { kind: "played"; op: ">=" | "<"; seconds: number }
 	/** Field: did a matching event whose field compares so. > and < match only fields stored as numbers. = and != are
 	 *  strict about type: the text "50" is not the number 50. */
 	| { kind: "field"; event: Matcher; field: string; op: "=" | "!=" | ">" | "<"; value: string | number };
@@ -40,7 +43,7 @@ export const MAX_COMPARED = 4;
 export const MAX_SEGMENT_VALUES = 40;
 const MAX_VALUES = 20;
 const MAX_WITHIN_DAYS = 365;
-/** How far back a did, did not, spent or field rule without within_days looks: this many days before the period's last
+/** How far back a did, did not, spent, played or field rule without within_days looks: this many days before the period's last
  *  day, so no rule reads a game's whole history (R3-25). */
 export const DEFAULT_LOOKBACK_DAYS = 365;
 const MAX_TEXT = 500; // error messages are free text; everything else is a NAME
@@ -58,9 +61,9 @@ const ATTR_SQL = {
 	country: "COALESCE(country, 'unknown')",
 } as const;
 const ATTR_OP = { is: "IN", is_not: "NOT IN" } as const;
-const SPENT_OP = { ">=": ">=", "<": "<" } as const;
+const SUM_OP = { ">=": ">=", "<": "<" } as const; // what spent and played compare their sum with
 const FIELD_OP = { "=": "=", "!=": "!=", ">": ">", "<": "<" } as const;
-const KINDS = ["attr", "first_seen", "did", "did_not", "spent", "field"] as const;
+const KINDS = ["attr", "first_seen", "did", "did_not", "spent", "played", "field"] as const;
 
 // --- checking
 
@@ -156,7 +159,7 @@ function checkRule(r: unknown): Rule {
 		case "did_not":
 			return { kind: "did_not", event: checkMatcher(r.event), ...checkWithin(r) };
 		case "spent": {
-			if (!oneOf(r.op, Object.keys(SPENT_OP) as (keyof typeof SPENT_OP)[])) return fail('op must be ">=" or "<".');
+			if (!oneOf(r.op, Object.keys(SUM_OP) as (keyof typeof SUM_OP)[])) return fail('op must be ">=" or "<".');
 			if (typeof r.amount !== "number" || !Number.isFinite(r.amount))
 				return fail("amount must be a number, like 4.99.");
 			if (r.currency !== undefined && (typeof r.currency !== "string" || !/^[A-Z]{3}$/.test(r.currency)))
@@ -167,6 +170,12 @@ function checkRule(r: unknown): Rule {
 				amount: r.amount,
 				...(r.currency !== undefined ? { currency: r.currency as string } : {}),
 			};
+		}
+		case "played": {
+			if (!oneOf(r.op, Object.keys(SUM_OP) as (keyof typeof SUM_OP)[])) return fail('op must be ">=" or "<".');
+			if (typeof r.seconds !== "number" || !Number.isFinite(r.seconds) || r.seconds <= 0)
+				return fail("seconds must be a number over 0, like 10.");
+			return { kind: "played", op: r.op, seconds: r.seconds };
 		}
 		case "field": {
 			const event = checkMatcher(r.event);
@@ -282,8 +291,11 @@ function ruleSql(r: Rule, v: Record<string, unknown>): string {
 		case "spent": {
 			// An install that never paid has spent 0, so "spent < 5" keeps it and "spent >= 0" is everyone.
 			const cur = r.currency === undefined ? "" : ` AND currency = ${slot(v, P, r.currency)}`;
-			return `install_id IN (SELECT i.install_id FROM inst i LEFT JOIN (SELECT install_id, SUM(value) AS s FROM ev WHERE type = 'business'${cur} AND ${lookback(v, undefined)} GROUP BY +install_id) p ON p.install_id = i.install_id WHERE COALESCE(p.s, 0) ${SPENT_OP[r.op]} ${slot(v, P, r.amount)})`;
+			return `install_id IN (SELECT i.install_id FROM inst i LEFT JOIN (SELECT install_id, SUM(value) AS s FROM ev WHERE type = 'business'${cur} AND ${lookback(v, undefined)} GROUP BY +install_id) p ON p.install_id = i.install_id WHERE COALESCE(p.s, 0) ${SUM_OP[r.op]} ${slot(v, P, r.amount)})`;
 		}
+		// Three types of event say how long a session was, found by their type: a fraction of what a game sends.
+		case "played":
+			return `install_id IN (SELECT i.install_id FROM inst i LEFT JOIN (SELECT install_id, SUM(ms) AS ms FROM (SELECT install_id, MAX(ts) - MIN(ts) AS ms FROM ev WHERE type IN ('session_start', 'session_end', 'error') AND ${lookback(v, undefined)} GROUP BY +install_id, session_id) GROUP BY install_id) p ON p.install_id = i.install_id WHERE COALESCE(p.ms, 0) ${SUM_OP[r.op]} ${slot(v, P, r.seconds)} * 1000)`;
 		case "field": {
 			// The path is a value too: $."key" (quoted, so a dotted key is one key, not a nested one).
 			// > and < compare numbers only: in SQLite any text is greater than any number, so "lots" would be > 10.

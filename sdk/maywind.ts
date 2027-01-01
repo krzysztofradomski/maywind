@@ -24,6 +24,7 @@
 
 import {
 	type AdAction,
+	AUTOMATED,
 	CONTROL,
 	cleanDetail,
 	cleanMessage,
@@ -71,13 +72,14 @@ export type Options = {
 	flushInterval?: number; // ms, default 10000
 	errors?: boolean; // capture uncaught browser errors and rejections; default true
 	performance?: boolean; // measure web vitals, load time and frame rate; default true
+	automated?: boolean; // send from a crawler's or a test's browser too; default false
 };
 
 type Event = WireEvent & { s: string; v: string }; // queued with the session and version it happened in
 type Variant = { name: string; weight: number; values: Record<string, unknown> };
 type Remote = { v: number; values: Record<string, unknown>; experiments: { id: string; variants: Variant[] }[] };
 
-let opts: (Options & Required<Omit<Options, "previousKeys">>) | null = null;
+let opts: (Options & Required<Omit<Options, "previousKeys" | "automated">>) | null = null;
 let where: { platform: Platform; runtime: Runtime } = { platform: "other", runtime: "browser" };
 let queue: Event[] = [];
 let seq = 0; // the next event number in this session
@@ -153,16 +155,22 @@ const HINTS: Record<string, Platform> = {
 	macOS: "macos",
 	Linux: "linux",
 };
-type Nav = { userAgent?: string; userAgentData?: { platform?: string }; maxTouchPoints?: number };
-function osOf(nav: Nav): Platform {
-	const hint = nav.userAgentData?.platform;
+type Nav = {
+	userAgent?: string;
+	userAgentData?: { platform?: string };
+	maxTouchPoints?: number;
+	webdriver?: boolean;
+};
+const nav = (): Nav => (typeof navigator === "undefined" ? {} : navigator);
+function osOf(n: Nav): Platform {
+	const hint = n.userAgentData?.platform;
 	if (hint) return HINTS[hint] ?? "other";
-	const ua = nav.userAgent ?? "";
+	const ua = n.userAgent ?? "";
 	if (/Android/.test(ua)) return "android";
 	if (/iPhone|iPad|iPod/.test(ua)) return "ios";
 	if (/Windows/.test(ua)) return "windows";
 	// iPadOS Safari says it is a Mac; a Mac has no touch screen.
-	if (/Macintosh|Mac OS X/.test(ua)) return (nav.maxTouchPoints ?? 0) > 1 ? "ios" : "macos";
+	if (/Macintosh|Mac OS X/.test(ua)) return (n.maxTouchPoints ?? 0) > 1 ? "ios" : "macos";
 	if (/CrOS/.test(ua)) return "other";
 	if (/Linux|X11/.test(ua)) return "linux";
 	return "other";
@@ -173,13 +181,12 @@ function detect(): { platform: Platform; runtime: Runtime } {
 		Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };
 		__TAURI_INTERNALS__?: unknown;
 	};
-	const nav: Nav = typeof navigator === "undefined" ? {} : navigator;
 	if (g.Capacitor?.isNativePlatform?.()) {
 		const p = g.Capacitor.getPlatform?.();
-		return { platform: p === "ios" || p === "android" ? p : osOf(nav), runtime: "app" };
+		return { platform: p === "ios" || p === "android" ? p : osOf(nav()), runtime: "app" };
 	}
-	const app = /Electron\//.test(nav.userAgent ?? "") || g.__TAURI_INTERNALS__ !== undefined;
-	return { platform: osOf(nav), runtime: app ? "app" : "browser" };
+	const app = /Electron\//.test(nav().userAgent ?? "") || g.__TAURI_INTERNALS__ !== undefined;
+	return { platform: osOf(nav()), runtime: app ? "app" : "browser" };
 }
 
 function push(e: Omit<Event, "ts" | "s" | "v" | "n">) {
@@ -474,9 +481,14 @@ function entry(name: string, o: Options): string {
 export function init(o: Options): void {
 	if (opts) return;
 	if (!o.key || !o.version || !encodable(o.key)) throw new Error("maywind.init needs key and version");
-	// The type asks for it, but a build variable that isn't set gets here as undefined, and must not stop the game.
-	if (!o.endpoint) {
-		console.warn("maywind: init needs endpoint, your deployment's address. Nothing is sent without it.");
+	// The type asks for an endpoint, but a build variable that isn't set gets here as undefined, and must not stop the game.
+	const why = !o.endpoint
+		? "init needs endpoint, your deployment's address. Nothing is sent without it."
+		: !o.automated && (nav().webdriver || AUTOMATED.test(nav().userAgent ?? ""))
+			? "a program runs this browser (a crawler or a test), so nothing is sent. init({ automated: true }) sends."
+			: null;
+	if (why) {
+		console.warn(`maywind: ${why}`);
 		resolveReady(); // no config is coming: a game waiting for it goes on with its fallbacks
 		return;
 	}

@@ -6,6 +6,43 @@
 	},
 	"platforms": ["ios", "android", "windows", "macos", "linux", "tvos", "visionos", "other"],
 	"runtimes": ["browser", "app"],
+	"automated": {
+		"pattern": "(?:^|[^u])bot|crawl|spider|headless",
+		"cases": [
+			{
+				"input": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36",
+				"expect": true
+			},
+			{
+				"input": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+				"expect": true
+			},
+			{
+				"input": "Mozilla/5.0 (compatible; Baiduspider/2.0)",
+				"expect": true
+			},
+			{
+				"input": "CCBot/2.0 (https://commoncrawl.org/faq/)",
+				"expect": true
+			},
+			{
+				"input": "Bot",
+				"expect": true
+			},
+			{
+				"input": "",
+				"expect": false
+			},
+			{
+				"input": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+				"expect": false
+			},
+			{
+				"input": "Mozilla/5.0 (Linux; Android 13; CUBOT P80) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36",
+				"expect": false
+			}
+		]
+	},
 	"eventTypes": ["session_start", "session_end", "progress", "design", "error", "business", "resource", "ad", "perf"],
 	"named": ["progress", "design", "business", "resource", "ad", "perf"],
 	"status": {
