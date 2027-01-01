@@ -291,7 +291,7 @@ public enum Contract {
 	/// The query of an event post: the key, so the server rate-limits before it reads the body (`eventQuery`).
 	static func eventQuery(key: String) -> String { "k=\(encode(key))" }
 	/// This package's own version; the README states it, and a test checks the two agree.
-	static let sdkVersion = "1.0.0"
+	static let sdkVersion = "2.0.0"
 	/// What each batch's `sdk` says (SDK_ID in sdk/wire.ts).
 	static let sdkId = "swift/" + sdkVersion
 	static let maxEvents = 100

@@ -38,7 +38,7 @@ const ERROR_WHITESPACE := (
 )
 ## This addon's own version, sent as "godot/<SDK_VERSION>" on every batch. Keep it equal to plugin.cfg's version: the
 ## tests fail when they differ.
-const SDK_VERSION := "0.1.0"
+const SDK_VERSION := "0.2.0"
 const MAX_EVENTS := 100
 const MAX_QUEUE := 500
 ## The most bytes of encoded JSON one batch may take (a browser's keepalive limit; every SDK keeps to it).

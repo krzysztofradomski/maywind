@@ -35,7 +35,7 @@ Tauri builds.
 - Queues events on disk, sends them in batches and retries when offline. See [Offline and queues](/docs/offline-and-queues/).
 - Downloads remote config and keeps the last values for offline use, and picks the A/B variant for the install.
 - Lets the player opt out. See [Privacy and opt-out](/docs/privacy-and-opt-out/).
-- Reports the SDK id (such as `ts/1.0.0`) in each batch, so the Setup page can show which builds a game runs.
+- Reports the SDK id (such as `ts/2.0.0`) in each batch, so the Setup page can show which builds a game runs.
 
 ## Where they differ
 

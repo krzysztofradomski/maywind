@@ -22,6 +22,9 @@ What changed in Maywind, newest first, a day at a time.
   minutes away, not only at launch, and runs the game's `onConfig` functions
 - An outage no longer has every open game asking again every 10 seconds. After each failed send the SDKs wait twice as long, up
   to 5 minutes, and go back to 10 seconds once one works. Nothing is lost: events wait in the queue as before
+- New SDK versions carry all of this: TypeScript and Swift 2.0.0, Rust and C++ 0.4.0, and Godot 0.2.0, in the GitHub release
+  `sdk-v2.0.0`. Setup shows when a game still runs an older one. Coming from the release before, pass your `endpoint` to
+  `init`: no SDK has a default any more, and without one it sends nothing
 - Errors from a minified game can show the file and line you wrote, like `src/boss.ts:42:7`. Add the build's source maps on the
   Errors page, or send them with one `curl` from the script that deploys the game. They are kept for 90 days, for editors and above
 - A new Players page shows what one player did, session by session and step by step. Open it from an error's stack, from the

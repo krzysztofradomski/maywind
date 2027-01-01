@@ -25,6 +25,7 @@ function notes(tag: string): string {
 
 The newest release's files are always at ${REPOSITORY}/releases/latest/download/maywind.js (and the other names).
 Deploy the Worker of this version before you ship a game built with these SDKs.
+What changed, a day at a time: ${REPOSITORY}/blob/${tag}/CHANGELOG.md
 `;
 }
 

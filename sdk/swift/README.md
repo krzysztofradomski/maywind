@@ -39,7 +39,7 @@ try Maywind.start(
 | `dataDirectory`  | Application Support/maywind/`<key>` | Where the queue, install id and cached config are kept (Caches on tvOS, which keeps no Application Support)                                    |
 | `previousKeys`   | `[]`                                | For a build with a new key: the game's earlier keys, newest first, so players keep their install id and opt-out. Not used with `dataDirectory` |
 
-SDK version: **1.0.0**. Every batch says `swift/1.0.0`, so the admin can tell which build of the SDK a game runs.
+SDK version: **2.0.0**. Every batch says `swift/2.0.0`, so the admin can tell which build of the SDK a game runs.
 
 `start` throws `Maywind.StartError.missingKeyOrVersion` when either is empty, or `.dataDirectory` when the folder
 can't be made. It runs once; later calls do nothing. Calls before `start` do nothing. Every function is safe to call

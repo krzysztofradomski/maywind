@@ -9,6 +9,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { DEMO_PERIODS, type DemoIndex, demoKey, type ReelEvent } from "../admin/src/demo.ts";
 import { addDays, type Filters, query } from "../admin/src/lib.ts";
 import { DEMO_RETENTION, OVERVIEW, PRESETS } from "../admin/src/presets.ts";
+import { TS_SDK_VERSION } from "../sdk/wire.ts";
 import { METRIC, SEGMENTS } from "../src/catalogue.ts";
 import { DEMO_ERRORS, DEMO_ID, DEMO_PARTS, seedDemo, simulateLive } from "../src/demo.ts";
 import { fingerprint } from "../src/fingerprint.ts";
@@ -202,7 +203,7 @@ export async function buildDemoData(out: string) {
 	for (let back = 0; back < 7; back++) {
 		const day = addDays(today, -back);
 		insertHealth.run(DEMO_ID, day, "ok", 400 - back * 23, null);
-		insertHealth.run(DEMO_ID, day, "sdk:ts/1.0.0", 400 - back * 23, null);
+		insertHealth.run(DEMO_ID, day, `sdk:ts/${TS_SDK_VERSION}`, 400 - back * 23, null);
 	}
 	insertHealth.run(
 		DEMO_ID,

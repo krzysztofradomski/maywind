@@ -265,7 +265,7 @@ func queuedNs(_ core: Core) -> [Int64] { core.locked { $0.queue.map { $0.e.n! } 
 	#expect(b["version"] as? String == "1.2.3")
 	#expect(b["platform"] as? String == Contract.platform)
 	#expect(b["runtime"] as? String == "app")
-	#expect(b["sdk"] as? String == "swift/1.0.0")
+	#expect(b["sdk"] as? String == "swift/2.0.0")
 	#expect(isSdkId(b["sdk"] as? String ?? ""))
 	#expect((b["install"] as? String)?.count == 32)
 	#expect(b["install"] as? String == Core.read(dir, Contract.installFile))

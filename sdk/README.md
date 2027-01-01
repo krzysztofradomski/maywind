@@ -59,7 +59,7 @@ One file with no dependencies, about 8 KB compressed. Download [`maywind.js`](ht
 [`maywind.d.ts`](https://github.com/krzysztofradomski/maywind/releases/latest/download/maywind.d.ts) for its types) from the newest [SDK release](https://github.com/krzysztofradomski/maywind/releases/latest) on GitHub. Your
 admin's Setup page and `/sdk/maywind.js` on your deployment serve the same file, as of the Maywind you run.
 
-SDK version: **1.0.0**. Every batch says which SDK and version sent it (`ts/1.0.0`; the others send `rust/`, `swift/`,
+SDK version: **2.0.0**. Every batch says which SDK and version sent it (`ts/2.0.0`; the others send `rust/`, `swift/`,
 `godot/` or `cpp/` and their own version), so the admin can tell which build of an SDK a game runs.
 
 ```ts

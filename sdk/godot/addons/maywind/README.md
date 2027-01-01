@@ -34,7 +34,7 @@ func _ready() -> void:
 | `automated`      | `false`                | Send from a web export that a program opened too: a crawler, or your own browser tests                                               |
 | `flush_interval` | `10.0`                 | How often queued events are sent, in seconds                                                                                         |
 
-SDK version: **0.1.0** (plugin.cfg's version). Every batch says `godot/0.1.0`, so the admin can tell which build of the
+SDK version: **0.2.0** (plugin.cfg's version). Every batch says `godot/0.2.0`, so the admin can tell which build of the
 addon a game runs.
 
 `start` returns `false` (and prints an error) when `key`, `version` or `endpoint` is missing. It runs once; later calls return

@@ -30,10 +30,10 @@ import {
  *  game's SDKs with. A test holds each to its package's own version. */
 export const SDK_VERSIONS: Record<string, string> = {
 	ts: TS_SDK_VERSION,
-	rust: "0.3.0",
-	swift: "1.0.0",
-	godot: "0.1.0",
-	cpp: "0.3.0",
+	rust: "0.4.0",
+	swift: "2.0.0",
+	godot: "0.2.0",
+	cpp: "0.4.0",
 };
 
 export type Filters = {
