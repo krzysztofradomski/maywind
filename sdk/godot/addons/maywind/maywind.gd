@@ -69,7 +69,14 @@ const STATUS := {
 const PERF_BOOT := "boot"
 const PERF_MEMORY := "memory_mb"
 const MEMORY_INTERVAL_MS := 60000
-const STORAGE := {"queue": "mw_q", "install": "mw_id", "optOut": "mw_off", "config": "mw_cfg", "ab": "mw_ab"}
+const STORAGE := {
+	"queue": "mw_q",
+	"install": "mw_id",
+	"optOut": "mw_off",
+	"config": "mw_cfg",
+	"ab": "mw_ab",
+	"source": "mw_src",
+}
 ## The most an event number may be: JavaScript's largest safe integer, which the server also accepts.
 const MAX_SEQ := 9007199254740991
 
@@ -82,6 +89,7 @@ var _version := ""
 var _endpoint := ""
 var _dir := ""
 var _install := ""
+var _source := ""  # where a web player came from on their first visit, when that is known
 var _platform := ""
 var _runtime := ""
 var _performance := true
@@ -145,9 +153,13 @@ func start(options: Dictionary) -> bool:
 	_platform = detect_platform()
 	_runtime = "browser" if OS.has_feature("web") else "app"
 	_install = _read(STORAGE.install).strip_edges()
+	_source = _read(STORAGE.source)
 	if _install.is_empty():
 		_install = Crypto.new().generate_random_bytes(16).hex_encode()
 		_write(STORAGE.install, _install)
+		if _runtime == "browser":  # the first visit
+			_source = _visit_source()
+			_write(STORAGE.source, _source)
 	var saved = _parse(_read(STORAGE.queue))
 	if saved is Array:  # a damaged event is dropped: it would stop every send, or take its batch down with it
 		for e in saved:
@@ -757,6 +769,25 @@ static func is_automated(user_agent: String) -> bool:
 	return RegEx.create_from_string(AUTOMATED).search(user_agent) != null
 
 
+static func _visit_source() -> String:
+	return source_of(
+		str(JavaScriptBridge.eval("new URLSearchParams(location.search).get('utm_source') || ''")),
+		str(JavaScriptBridge.eval("document.referrer ? new URL(document.referrer).hostname : ''")),
+		str(JavaScriptBridge.eval("location.hostname"))
+	)
+
+
+## Where a web player came from (sourceOf in sdk/wire.ts): the link's utm_source, else the site that linked here, else
+## "direct", which a page of the game's own site is too.
+static func source_of(campaign: String, referrer: String, host: String) -> String:
+	var other := RegEx.create_from_string("[^a-z0-9_.:/-]+")
+	var clean := func(s: String) -> String: return other.sub(s.strip_edges().to_lower(), "_", true).left(64)
+	var from: String = clean.call(campaign)
+	if from == "" and referrer.trim_prefix("www.") != host.trim_prefix("www."):
+		from = clean.call(referrer.trim_prefix("www."))
+	return from if from != "" else "direct"
+
+
 # --- the queue, files and sessions
 
 
@@ -891,6 +922,8 @@ func _next_batch(queue: Array, from: int = 0) -> Dictionary:
 		events = [],
 		sdk = "godot/" + SDK_VERSION,
 	}
+	if _source != "":
+		batch.source = _source
 	if report:
 		batch.ab = _assigned
 	var keys := []

@@ -49,7 +49,16 @@ export function demoKey(path: string, today: string): { file: string; key: strin
 	const from = p.get("from");
 	const to = p.get("to");
 	const segment = p.get("segment");
-	if (!from || !to || p.get("runtime") || p.get("version") || p.get("country") || p.get("seg") || p.get("grain"))
+	if (
+		!from ||
+		!to ||
+		p.get("runtime") ||
+		p.get("version") ||
+		p.get("country") ||
+		p.get("source") ||
+		p.get("seg") ||
+		p.get("grain")
+	)
 		return null;
 	// A segment's answers are a file of their own, for all platforms; its id names the file, so it must be a plain one.
 	if (segment && (p.get("platform") || !/^[a-z0-9_]{1,40}$/.test(segment))) return null;

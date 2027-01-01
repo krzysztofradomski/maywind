@@ -61,7 +61,8 @@ const metricQuery = {
 	runtime: "Filter by runtime: browser or app.",
 	version: "Filter by game version.",
 	country: "Filter by two-letter country code.",
-	dim: "Breakdown: platform, runtime, version, country, name, status, item or field, where the metric supports it. field splits by the values of one event field and needs field=; the 7 values with the largest total are shown and the rest (and a value named Other) are grouped as Other; events without the field are grouped as none.",
+	source: "Filter by where a web player's first visit came from: a utm_source, a site's host, or direct.",
+	dim: "Breakdown: platform, runtime, version, country, source, name, status, item or field, where the metric supports it. field splits by the values of one event field and needs field=; the 7 values with the largest total are shown and the rest (and a value named Other) are grouped as Other; events without the field are grouped as none.",
 	event: "Event name, exact or a prefix ending in *; up to 200 characters.",
 	...segmentQuery,
 };
@@ -980,7 +981,7 @@ export const ROUTES: Route[] = [
 		},
 		need: "analyse",
 		summary:
-			"Read a game's installs by install id, a page at a time: { installs, next }, each with its first day, platform, runtime, version and country. Ask again with after=next until next is null.",
+			"Read a game's installs by install id, a page at a time: { installs, next }, each with its first day, platform, runtime, version, country and source. Ask again with after=next until next is null.",
 		handler: (c) => api.rawInstalls(c),
 	},
 	{
@@ -1173,7 +1174,7 @@ export const needsEveryGame = (route: Pick<Route, "path">): boolean => DEPLOYMEN
 const SHARE_READS = new Set(["GET /me", "GET /games/:game", "GET /games/:game/dashboards"]);
 const SHARE_METRIC = "GET /games/:game/metrics/:metric";
 // The metric route's parameters a shared chart's viewer may change: the period and the filter bar.
-const SHARE_FREE = new Set(["from", "to", "platform", "runtime", "version", "country"]);
+const SHARE_FREE = new Set(["from", "to", "platform", "runtime", "version", "country", "source"]);
 
 // False when a share link may not use this route with these parameters. The one allowlist for share principals:
 // everything else (segments, funnels, errors, the audit log, members, tokens, config, experiments, any write) is

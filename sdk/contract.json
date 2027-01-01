@@ -43,6 +43,56 @@
 			}
 		]
 	},
+	"source": [
+		{
+			"campaign": "",
+			"referrer": "",
+			"host": "game.test",
+			"expect": "direct"
+		},
+		{
+			"campaign": "",
+			"referrer": "www.reddit.com",
+			"host": "game.test",
+			"expect": "reddit.com"
+		},
+		{
+			"campaign": "",
+			"referrer": "itch.io",
+			"host": "html-classic.itch.zone",
+			"expect": "itch.io"
+		},
+		{
+			"campaign": "",
+			"referrer": "www.game.test",
+			"host": "game.test",
+			"expect": "direct"
+		},
+		{
+			"campaign": "newsletter",
+			"referrer": "mail.test",
+			"host": "game.test",
+			"expect": "newsletter"
+		},
+		{
+			"campaign": "  Winter News! 2027 ",
+			"referrer": "",
+			"host": "game.test",
+			"expect": "winter_news_2027"
+		},
+		{
+			"campaign": "   ",
+			"referrer": "itch.io",
+			"host": "game.test",
+			"expect": "itch.io"
+		},
+		{
+			"campaign": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+			"referrer": "",
+			"host": "game.test",
+			"expect": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+		}
+	],
 	"eventTypes": ["session_start", "session_end", "progress", "design", "error", "business", "resource", "ad", "perf"],
 	"named": ["progress", "design", "business", "resource", "ad", "perf"],
 	"status": {
@@ -489,7 +539,8 @@
 		"install": "mw_id",
 		"optOut": "mw_off",
 		"config": "mw_cfg",
-		"ab": "mw_ab"
+		"ab": "mw_ab",
+		"source": "mw_src"
 	},
 	"seqRule": "0 at the start of a session, +1 per event",
 	"perf": {

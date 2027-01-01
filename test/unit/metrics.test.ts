@@ -299,6 +299,71 @@ test("runtime splits and filters the metrics as platform does, and the game list
 	assert.deepEqual(game.meta.runtimes.sort(), ["app", "browser"]);
 });
 
+test("where players came from splits and filters the metrics, and costs reads only when asked for", async () => {
+	const { id, key } = await newGame("Sources");
+	const come = (install: string, source: string | undefined, sessions = 1) =>
+		Promise.all(
+			Array.from({ length: sessions }, (_, i) =>
+				post(batch({ key, install, session: `session-${install}-${i}`, source })),
+			),
+		);
+	await come("install-it01", "itch.io", 2);
+	await come("install-it02", "itch.io");
+	await come("install-rd01", "reddit.com");
+	await come("install-old1", undefined);
+	// The first answer stays, and one that comes late (an offline player's first batch was lost) fills the gap.
+	await come("install-it01", "elsewhere.test");
+	const f = { from: today, to: today };
+	const run = (metric: string, over: { dim?: Dim; source?: string } = {}) =>
+		runMetric({ db: env.DB, id, f: { ...f, source: over.source ?? null }, dim: over.dim ?? null }, metric);
+	const totals = (r: unknown) => Object.fromEntries((r as SeriesResult).series.map((s) => [s.key, s.values[0]]));
+	assert.deepEqual(totals(await run("dau", { dim: "source" })), { "itch.io": 2, "reddit.com": 1, unknown: 1 });
+	assert.deepEqual(totals(await run("new_installs", { dim: "source" })), {
+		"itch.io": 2,
+		"reddit.com": 1,
+		unknown: 1,
+	});
+	assert.equal(((await run("dau", { source: "itch.io" })) as SeriesResult).total, 2);
+	assert.equal(((await run("new_installs", { source: "itch.io" })) as SeriesResult).total, 2);
+	const table = (await run("sources")) as TableResult;
+	assert.deepEqual(
+		new Map(table.rows.map((r) => [r.segment, [r.installs, r.new_installs]])),
+		new Map([
+			["itch.io", [2, 2]],
+			["reddit.com", [1, 1]],
+			["unknown", [1, 1]],
+		]),
+	);
+	assert.deepEqual((await api<Game>(`/games/${id}`)).body.meta.sources, ["itch.io", "reddit.com"]);
+
+	// The source is the install's, looked up per event only by a query that names it.
+	const reads = async (over: Parameters<typeof run>[1]) => {
+		let n = 0;
+		const db = {
+			prepare: (sql: string) => ({
+				bind: (...args: unknown[]) => ({
+					all: async () => {
+						const r = await env.DB.prepare(sql)
+							.bind(...args)
+							.all();
+						n += r.meta.rows_read;
+						return r;
+					},
+				}),
+			}),
+		} as unknown as D1Database; // only what projectQuery uses
+		await runMetric({ db, id, f: { ...f, source: over?.source ?? null }, dim: over?.dim ?? null }, "dau");
+		return n;
+	};
+	const plain = await env.DB.prepare(
+		"SELECT day, platform, COUNT(DISTINCT install_id) FROM events WHERE project_id = ? AND day = ? GROUP BY 1, 2",
+	)
+		.bind(id, today)
+		.all();
+	assert.equal(await reads({ dim: "platform" }), plain.meta.rows_read, "what the events alone take");
+	assert.ok((await reads({ dim: "source" })) > plain.meta.rows_read, "and the installs' rows when split by source");
+});
+
 test("web vitals are the 75th percentile, per day and over the period; frame rate is the average", async () => {
 	const { id, key } = (await api<Created>("/games", { method: "POST", body: { name: "Vitals" } })).body;
 	const yesterday = now - 86400000;

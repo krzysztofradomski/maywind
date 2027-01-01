@@ -69,6 +69,7 @@ test("the build makes an answer for every chart on every dashboard, for each per
 				runtime: "",
 				version: "",
 				country: "",
+				source: "",
 				compare: false,
 				segment,
 				segments: null,
@@ -136,6 +137,7 @@ test("a request the demo has no answer for is recognised as such", () => {
 	assert.deepEqual(at("from=2026-10-05&to=2026-11-03"), { file: "30-all", key: "/games/demo/metrics/dau~before" });
 	for (const [qs, why] of [
 		["from=2026-11-04&to=2026-12-03&country=PL", "a country"],
+		["from=2026-11-04&to=2026-12-03&source=itch.io", "a source"],
 		["from=2026-11-04&to=2026-12-03&version=1.1.0", "a version"],
 		["from=2026-11-01&to=2026-11-20", "a hand-picked range"],
 		["from=2026-11-03&to=2026-12-02", "a period that does not end today"],

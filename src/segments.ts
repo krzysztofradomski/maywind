@@ -18,7 +18,12 @@ export type Matcher = {
 	status?: string;
 };
 export type Rule =
-	| { kind: "attr"; attr: "platform" | "runtime" | "version" | "country"; op: "is" | "is_not"; values: string[] }
+	| {
+			kind: "attr";
+			attr: "platform" | "runtime" | "version" | "country" | "source";
+			op: "is" | "is_not";
+			values: string[];
+	  }
 	| { kind: "first_seen"; within_days?: number; from?: string; to?: string }
 	| { kind: "did"; event: Matcher; min?: number; max?: number; within_days?: number }
 	| { kind: "did_not"; event: Matcher; within_days?: number }
@@ -53,12 +58,13 @@ export const MAX_MATCHER_BYTES = 1024;
 
 // The SQL each choice stands for. A rule picks a key; only these strings are written into the query.
 // Platform, runtime and version are what the install started on (as the filters read them); a country the edge did
-// not give is "unknown", as in breakdowns.
+// not give, and a source the SDK did not, is "unknown", as in breakdowns.
 const ATTR_SQL = {
 	platform: "platform",
 	runtime: "runtime",
 	version: "version",
 	country: "COALESCE(country, 'unknown')",
+	source: "COALESCE(source, 'unknown')",
 } as const;
 const ATTR_OP = { is: "IN", is_not: "NOT IN" } as const;
 const SUM_OP = { ">=": ">=", "<": "<" } as const; // what spent and played compare their sum with
@@ -123,7 +129,7 @@ function checkRule(r: unknown): Rule {
 	switch (r.kind) {
 		case "attr": {
 			if (!oneOf(r.attr, Object.keys(ATTR_SQL) as (keyof typeof ATTR_SQL)[]))
-				return fail("attr must be platform, runtime, version or country.");
+				return fail("attr must be platform, runtime, version, country or source.");
 			if (!oneOf(r.op, ["is", "is_not"] as const)) return fail('op must be "is" or "is_not".');
 			if (!Array.isArray(r.values) || r.values.length < 1 || r.values.length > MAX_VALUES)
 				return fail(`values must be a list of 1 to ${MAX_VALUES} values.`);

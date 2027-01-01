@@ -113,6 +113,7 @@ test("filters become the query the API expects", () => {
 		runtime: "app",
 		version: "",
 		country: "DE",
+		source: "itch.io",
 		compare: false,
 		segment: "",
 		segments: null,
@@ -123,7 +124,7 @@ test("filters become the query the API expects", () => {
 	const q = new URLSearchParams(query(f, { dim: "version", event: null }));
 	assert.deepEqual(
 		Object.fromEntries(q),
-		{ from: r.from, to: r.to, platform: "ios", runtime: "app", country: "DE", dim: "version" },
+		{ from: r.from, to: r.to, platform: "ios", runtime: "app", country: "DE", source: "itch.io", dim: "version" },
 		"empty filters are left out",
 	);
 	assert.deepEqual(
@@ -189,6 +190,7 @@ test("the hour switch applies only to ranges of 14 days or less and to metrics f
 		runtime: "",
 		version: "",
 		country: "",
+		source: "",
 		compare: false,
 		segment: "",
 		segments: null,
@@ -329,6 +331,7 @@ const EXPLORED: Filters = {
 	runtime: "app",
 	version: "1.1.0",
 	country: "DE",
+	source: "itch.io",
 	compare: true,
 	grain: "hour",
 	segment: "whales",
@@ -385,7 +388,7 @@ test("anything odd in Explore's address falls back to the default, and reading i
 			start.slice(0, 20),
 		);
 	const f = readExplore(
-		"days=0&platform=switch&runtime=native&country=germany&version=" +
+		"days=0&platform=switch&runtime=native&country=germany&source=two%20words&version=" +
 			"v".repeat(40) +
 			"&segment=a%20b&seg=a,a,b%20c,d,e,f,g&from=2026-02-01&to=2026-01-01&cmp=yes&grain=minute",
 	).filters;
@@ -395,6 +398,7 @@ test("anything odd in Explore's address falls back to the default, and reading i
 		runtime: "",
 		version: "",
 		country: "",
+		source: "",
 		compare: false,
 		grain: "day",
 		segment: "",
@@ -429,7 +433,7 @@ test("the public demo's Explore offers only charts it has answers for", () => {
 	const charts = demoCharts();
 	for (const w of [...OVERVIEW, ...PRESETS.flatMap((p) => p.layout)])
 		assert.ok(charts.get(w.metric)?.includes(w.dim ?? null), `${w.metric} by ${w.dim}`);
-	assert.deepEqual(charts.get("custom_funnel"), [null, "platform", "runtime", "version", "country"]);
+	assert.deepEqual(charts.get("custom_funnel"), [null, "platform", "runtime", "version", "country", "source"]);
 	assert.deepEqual(charts.get("event_count"), ["name"], "split by name: its chart always is");
 	assert.equal(charts.has("field_value_dist"), false, "the demo game sends no fields");
 });

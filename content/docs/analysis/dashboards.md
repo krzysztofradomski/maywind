@@ -34,7 +34,7 @@ Charts follow the same rules everywhere.
 - A table view of the same numbers.
 - Colours that follow the thing: a platform keeps its colour on every chart.
 
-A metric can be split by a **breakdown** (platform, runtime, version, country, and where it applies name, status, item or an
+A metric can be split by a **breakdown** (platform, runtime, version, country, source, and where it applies name, status, item or an
 event field) and narrowed by a [segment](/docs/analysis/segments/). A breakdown splits. A segment filters.
 
 ## Your own dashboards

@@ -19,13 +19,13 @@ Maywind never receives your game's data. Your agreement is with Cloudflare.
 
 ## What is processed
 
-|               |                                                                                                                                                |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Subject       | Running the hosted Maywind for the customer's games                                                                                            |
-| Duration      | For as long as the customer's account lasts, then until deletion                                                                               |
-| Data subjects | The customer's players (as random install ids) and the customer's members                                                                      |
-| Data          | Events and fields the customer's games send, a random install id, platform, runtime, version and two-letter country; members' names and emails |
-| Not stored    | IP addresses and user agents                                                                                                                   |
+|               |                                                                                                                                                                                                   |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Subject       | Running the hosted Maywind for the customer's games                                                                                                                                               |
+| Duration      | For as long as the customer's account lasts, then until deletion                                                                                                                                  |
+| Data subjects | The customer's players (as random install ids) and the customer's members                                                                                                                         |
+| Data          | Events and fields the customer's games send, a random install id, platform, runtime, version, two-letter country and, for web games, the site a player first came from; members' names and emails |
+| Not stored    | IP addresses and user agents                                                                                                                                                                      |
 
 ## What the provider agrees to do
 

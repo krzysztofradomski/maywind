@@ -77,16 +77,20 @@ _Avoid_: install date, signup date
 One named number about a game with a plain-language definition, such as daily players or day-7 retention.
 _Avoid_: KPI, stat, measure
 
+**Source**:
+Where a web player's first visit came from: the link's `utm_source`, else the host of the site that linked to the game, else `direct`. It belongs to the install and never changes. A `resource` event's status is also called source (the opposite of a sink); that one is an in-game currency's, not a player's.
+_Avoid_: referrer, channel (that is where alerts go), campaign, acquisition
+
 **Breakdown**:
-A way to split a metric into groups: by platform, runtime, version, country, name, status or item.
+A way to split a metric into groups: by platform, runtime, version, country, source, name, status or item.
 _Avoid_: dimension, group-by (a segment filters; it doesn't split)
 
 **Segment**:
-A saved set of rules, matching all of them or any of them, that picks players (payers on Windows, players who finished the tutorial this week). Narrowing a chart to one filters every metric to those players; up to four can be compared as lines. It filters; it doesn't split. `SEGMENTS` in `src/catalogue.ts` is an older name for the four breakdowns and filters a player starts with (platform, runtime, version, country), not a segment.
-_Avoid_: cohort (that is installs by first day), audience, filter (the platform, runtime, version and country pickers)
+A saved set of rules, matching all of them or any of them, that picks players (payers on Windows, players who finished the tutorial this week). Narrowing a chart to one filters every metric to those players; up to four can be compared as lines. It filters; it doesn't split. `SEGMENTS` in `src/catalogue.ts` is an older name for the four breakdowns and filters a player starts with (platform, runtime, version, country, source), not a segment.
+_Avoid_: cohort (that is installs by first day), audience, filter (the platform, runtime, version, country and source pickers)
 
 **Rule**:
-One condition in a segment: an install's platform, runtime, version or country; when it was first seen; that it did, or did not do, an event; how much it spent; how long it played; or an event field compared to a value. An event is picked by type, and optionally by name (a trailing * makes it a prefix) and status.
+One condition in a segment: an install's platform, runtime, version, country or source; when it was first seen; that it did, or did not do, an event; how much it spent; how long it played; or an event field compared to a value. An event is picked by type, and optionally by name (a trailing * makes it a prefix) and status.
 _Avoid_: filter, condition, criterion
 
 **Headline**:

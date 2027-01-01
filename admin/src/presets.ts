@@ -168,10 +168,11 @@ export const PRESETS: (Dashboard & { about: string })[] = [
 	{
 		id: "audience",
 		name: "Audience",
-		about: "Who plays: platforms, countries and game versions.",
+		about: "Who plays: platforms, countries, where they come from and game versions.",
 		layout: [
 			{ metric: "dau", dim: "platform", w: 6, title: "Active players by platform" },
 			{ metric: "new_installs", dim: "country", viz: "bar", w: 6, title: "New players by country" },
+			{ metric: "sources", w: 12 },
 			{ metric: "countries", w: 12 },
 			{ metric: "platforms", w: 12 },
 			{ metric: "versions", w: 12 },

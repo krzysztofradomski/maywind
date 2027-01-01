@@ -4,14 +4,14 @@ Game analytics you run yourself, with remote config and A/B tests. Built for ind
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/krzysztofradomski/maywind)
 
-- **Admin app.** An overview that says in plain words what changed, nine default dashboards, a live view, an Explore page for any question, and custom dashboards you build from 67 metrics. Segments, custom funnels, error groups, read-only share links and a portfolio of every game are all in it.
+- **Admin app.** An overview that says in plain words what changed, nine default dashboards, a live view, an Explore page for any question, and custom dashboards you build from 68 metrics. Segments, custom funnels, error groups, read-only share links and a portfolio of every game are all in it.
 - **Remote config and A/B tests.** Change a number in the admin and players get it on their next launch, with no new build.
 - **MCP server.** Claude, ChatGPT, Cursor and other agents can answer "where do players quit?" and tune the config.
-- **SDK.** One TypeScript file, no dependencies, about 7 KB compressed.
+- **SDK.** One TypeScript file, no dependencies, about 8 KB compressed.
 
 It is one Cloudflare Worker with a D1 (SQLite) database. One deployment serves every game you make.
 
-**Privacy.** Each install gets a random id that is not tied to a device or a person. Maywind stores no IP addresses and no user agents. It stores a two-letter country code that Cloudflare derives at the edge. Workers invocation logs and traces are off, because they record request metadata. Players can opt out from inside your game.
+**Privacy.** Each install gets a random id that is not tied to a device or a person. Maywind stores no IP addresses and no user agents. It stores a two-letter country code that Cloudflare derives at the edge and, for web games, the site a player first came from. Workers invocation logs and traces are off, because they record request metadata. Players can opt out from inside your game.
 
 Error text is cleaned of URL query strings, credentials and home-folder names before it is stored, though cleaning finds paths and URLs, not names: [what it covers and what it doesn't](https://maywind.app/docs/errors-and-stacks/).
 

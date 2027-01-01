@@ -118,6 +118,8 @@ admin erases an install by it.
   even as the page goes away (the events stay queued until the next send has them confirmed). Coming back after more than 5 minutes starts a new session and downloads the config again (`config_changed`, not `config_ready`). Closing the window saves
   the queue, which is sent at the next launch: holding the quit for a request would mean switching off
   `auto_accept_quit` behind your back. The autoload keeps working while the scene tree is paused.
+- **Where players came from.** A web export keeps the link's `utm_source` or the host of the site that linked to the game
+  from a player's first visit, and sends it with each batch.
 - **Frame rate.** Counted from this node's `_process`, with the share of frames slower than 50 ms, and sent with the
   session's end once there are 60 frames. `performance = false` turns it off.
 - **Time to playable and memory.** `Maywind.playable()` sends the milliseconds since `start` as the `boot`

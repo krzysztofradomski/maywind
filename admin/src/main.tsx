@@ -185,7 +185,16 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 	}, [askable]);
 	// Filters belong to a game: a version or country from one game means nothing in another.
 	useEffect(() => {
-		setF((f) => ({ ...f, platform: "", runtime: "", version: "", country: "", segment: "", segments: null }));
+		setF((f) => ({
+			...f,
+			platform: "",
+			runtime: "",
+			version: "",
+			country: "",
+			source: "",
+			segment: "",
+			segments: null,
+		}));
 		setPicking(false);
 	}, [gameId]);
 	useEffect(() => {

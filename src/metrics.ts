@@ -43,6 +43,7 @@ export type Filters = {
 	runtime?: string | null;
 	version?: string | null;
 	country?: string | null;
+	source?: string | null;
 	/** "hour" buckets a series by the UTC hour (only metrics flagged hourly, and ranges of at most MAX_HOURLY_DAYS). */
 	grain?: Grain;
 };
@@ -148,7 +149,7 @@ const bucket = (c: Ctx, ts = "ts") =>
 
 // f = the project's events narrowed by the filters; fi = its installs narrowed the same way (version = first version).
 // With a segment, both keep only the installs in seg, so every metric respects it without a change of its own.
-// Every query can use :platform, :runtime, :version, :country, :from and :to; pass anything else it needs by name.
+// Every query can use :platform, :runtime, :version, :country, :source, :from and :to; pass anything else it needs by name.
 const NARROW = SEGMENTS.map((s) => `(:${s} IS NULL OR ${s} = :${s})`).join(" AND ");
 const scope = (seg?: string) => {
 	const only = seg ? " AND install_id IN (SELECT install_id FROM seg)" : "";
@@ -160,12 +161,12 @@ const scope = (seg?: string) => {
 const SCOPE = scope();
 
 function q<T = Record<string, number | string | null>>(c: Ctx, sql: string, more: Record<string, unknown> = {}) {
-	const { platform = null, runtime = null, version = null, country = null, from, to } = c.f;
+	const { platform = null, runtime = null, version = null, country = null, source = null, from, to } = c.f;
 	const seg = c.segment ? compileSegment(c.segment) : null;
 	// A key quoted into a json path, so a dotted name is one key; runMetric has checked it against NAME (no quote in it).
 	const path = c.dim === "field" ? { dim_path: `$."${c.field}"` } : {};
 	const values = withSegmentValues(
-		{ platform, runtime, version, country, from, to, ...path, ...more },
+		{ platform, runtime, version, country, source, from, to, ...path, ...more },
 		seg?.values ?? {},
 	);
 	const full = `${seg ? scope(seg.sql) : SCOPE} ${sql}`;
@@ -245,6 +246,7 @@ const DIM_SQL: Record<Dim, string> = {
 	runtime: "runtime",
 	version: "version",
 	country: "COALESCE(country, 'unknown')",
+	source: "COALESCE(source, 'unknown')",
 	name: "COALESCE(name, 'none')",
 	status: "COALESCE(status, 'none')",
 	item: "COALESCE(item, 'none')",
@@ -257,6 +259,9 @@ const ALL = "all";
 const isSegment = (d: Dim | null | undefined): d is (typeof SEGMENTS)[number] =>
 	!!d && (SEGMENTS as readonly string[]).includes(d);
 const dimSql = (c: Ctx) => (c.dim ? DIM_SQL[c.dim] : `'${ALL}'`);
+// The same split read from an install, where the query joins fi as i to events that have the column too.
+const dimOfInstall = ({ dim }: Ctx) =>
+	dim === "country" || dim === "source" ? `COALESCE(i.${dim}, 'unknown')` : isSegment(dim) ? `i.${dim}` : `'${ALL}'`;
 
 // key -> day -> value
 type Grid = Map<string, Map<string, number>>;
@@ -338,7 +343,7 @@ async function installDaily(c: Ctx): Promise<Grid> {
 // An install's hour is the hour of its first event on its first day. ponytail: an install with no event left in f on that
 // day (a filter by version can do that) is not counted, where the daily count (read from inst) would be.
 async function installHourly(c: Ctx): Promise<Grid> {
-	const dim = c.dim === "country" ? "COALESCE(i.country, 'unknown')" : isSegment(c.dim) ? `i.${c.dim}` : `'${ALL}'`;
+	const dim = dimOfInstall(c);
 	return grid(
 		await q<Row3>(
 			c,
@@ -376,7 +381,7 @@ async function cohorts(
 	cells: { d0: string; k: string; n: number; v: number }[];
 	missing?: string[];
 }> {
-	const dimI = c.dim === "country" ? "COALESCE(i.country, 'unknown')" : isSegment(c.dim) ? `i.${c.dim}` : `'${ALL}'`;
+	const dimI = dimOfInstall(c);
 	const sizes = q<{ d0: string; k: string; size: number }>(
 		c,
 		`SELECT i.first_day AS d0, ${dimI} AS k, COUNT(*) AS size FROM fi i WHERE i.first_day BETWEEN :from AND :to GROUP BY d0, k`,
@@ -478,7 +483,7 @@ const retentionCurve = (data: Awaited<ReturnType<typeof cohorts>>): CurveResult 
 // end plus the curve's longest day), so neither scans its event type's whole history. Their values are named :rt0,
 // :rt1, ... (matcherSql), apart from a segment's :sg names.
 async function eventCohorts(c: Ctx, start: Matcher, back: Matcher, maxN: number) {
-	const dimI = c.dim === "country" ? "COALESCE(i.country, 'unknown')" : isSegment(c.dim) ? `i.${c.dim}` : `'${ALL}'`;
+	const dimI = dimOfInstall(c);
 	const values: Record<string, unknown> = { rt_lo: c.f.from, rt_hi: addDays(c.f.to, maxN) };
 	const first = `st AS MATERIALIZED (SELECT install_id, MIN(day) AS d0 FROM ev
          WHERE ${matcherSql(start, "rt", values)} AND day BETWEEN :from AND :to GROUP BY install_id)`;
@@ -1419,6 +1424,7 @@ const RUN: Record<string, (c: Ctx) => Promise<Result>> = {
 	platforms: (c) => segments(c, "platform"),
 	versions: (c) => segments(c, "version"),
 	countries: (c) => segments(c, "country"),
+	sources: (c) => segments(c, "source"),
 };
 
 // --- error groups
@@ -1901,6 +1907,9 @@ export async function fieldKeys(
 	return Object.fromEntries(out);
 }
 
+// The filter bar offers this many sources: any site can link to a game, so the list has no end of its own.
+const MAX_SOURCES = 100;
+
 export async function meta(db: D1Database, id: string) {
 	const since = addDays(today(), -120);
 	// D1 limits how many SELECTs one UNION can hold, so these run side by side instead.
@@ -1928,10 +1937,11 @@ export async function meta(db: D1Database, id: string) {
 			.filter((r) => r.kind === kind && r.v !== null)
 			.sort((a, b) => b.n - a.n)
 			.map((r) => String(r.v));
-	const [first] = await projectQuery<{ d: string | null; n: number }>(
+	// One read of the installs for how many there are, since when, and where they came from, the busiest source first.
+	const from = await projectQuery<{ source: string | null; d: string; n: number }>(
 		db,
 		id,
-		"SELECT MIN(first_day) AS d, COUNT(*) AS n FROM inst",
+		"SELECT source, MIN(first_day) AS d, COUNT(*) AS n FROM inst GROUP BY source ORDER BY n DESC",
 	);
 	return {
 		fields: await fieldKeys(db, id),
@@ -1940,6 +1950,7 @@ export async function meta(db: D1Database, id: string) {
 		platforms: pick("platform"),
 		runtimes: pick("runtime"),
 		countries: pick("country"),
+		sources: from.flatMap((r) => r.source ?? []).slice(0, MAX_SOURCES),
 		events: pick("event"),
 		stages: pick("stage"),
 		currencies: pick("currency"),
@@ -1948,8 +1959,8 @@ export async function meta(db: D1Database, id: string) {
 			.filter((r) => r.kind === "version")
 			.sort((a, b) => (String(a.d) < String(b.d) ? -1 : 1))
 			.map((r) => ({ version: String(r.v), first_day: String(r.d), installs: r.n })),
-		first_day: first?.d ?? null,
-		installs: Number(first?.n ?? 0),
+		first_day: from.reduce<string | null>((d, r) => (d === null || r.d < d ? r.d : d), null),
+		installs: from.reduce((n, r) => n + r.n, 0),
 	};
 }
 

@@ -97,7 +97,15 @@ function filters(p: URLSearchParams): Filters {
 	if (platform && !isPlatform(platform)) throw new HttpError(400, `platform must be one of ${PLATFORMS.join(", ")}.`);
 	const runtime = p.get("runtime") || null;
 	if (runtime && !isRuntime(runtime)) throw new HttpError(400, `runtime must be one of ${RUNTIMES.join(", ")}.`);
-	return { from, to, platform, runtime, version: p.get("version") || null, country: p.get("country") || null };
+	return {
+		from,
+		to,
+		platform,
+		runtime,
+		version: p.get("version") || null,
+		country: p.get("country") || null,
+		source: p.get("source") || null,
+	};
 }
 
 export async function body(req: Request): Promise<Record<string, unknown>> {

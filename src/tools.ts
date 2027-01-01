@@ -65,6 +65,11 @@ const versionArg = {
 	description: 'Only this game version, exactly as the game reports it, e.g. "1.0.1". Omit for all.',
 };
 const countryArg = { type: "string", description: 'Only this country, as a two-letter code, e.g. "DE". Omit for all.' };
+const sourceArg = {
+	type: "string",
+	description:
+		'Only web players whose first visit came from here: a link\'s utm_source, a site\'s host like "itch.io", or "direct". Omit for all.',
+};
 // An event as retention's start and back take it: a type, and optionally a name (or a prefix ending in *) and a status.
 const matcherArg = (description: string) => ({
 	type: "object",
@@ -82,6 +87,7 @@ const filterProps = {
 	runtime: runtimeArg,
 	version: versionArg,
 	country: countryArg,
+	source: sourceArg,
 };
 const METRIC_LIST = GROUPS.map(
 	(g) =>
@@ -110,7 +116,7 @@ export const TOOLS = [
 			"One report on how a game is doing over the last N days, with the same numbers for the N days before so you can compare: " +
 			"active and new players, sessions and their length, D1/D7 retention, revenue (in currency: the game's main one, or with converted true every currency in the deployment's reporting currency), error-free sessions; the findings the admin shows " +
 			"(what changed, which stage players stop at); the level progression funnel; top custom events, top errors and the platform split. " +
-			"Filter by platform, version or country to compare builds, e.g. call it once for version 1.0.0 and once for 1.0.1. " +
+			"Filter by platform, version, country or source to compare builds, e.g. call it once for version 1.0.0 and once for 1.0.1. " +
 			"Start here for 'how is X doing', 'where do players quit', 'is retention improving', 'did the new version help'. " +
 			"NOT for the full error list (use search_errors) or one number over time or by breakdown (use get_metric). " +
 			"Players are counted as installs (anonymous random ids), so one person on two devices counts twice.",
@@ -176,7 +182,7 @@ export const TOOLS = [
 				metric: { type: "string", enum: METRICS.map((m) => m.id) },
 				breakdown: {
 					type: "string",
-					enum: ["platform", "runtime", "version", "country", "name", "status", "item", "field"],
+					enum: ["platform", "runtime", "version", "country", "source", "name", "status", "item", "field"],
 					description:
 						'Split the metric by this. Omit for one line. "field" splits by the values of one event field (name it in field).',
 				},
@@ -196,7 +202,7 @@ export const TOOLS = [
 						"an id the game has no segment for fails with the segments it has. Two of a segment's rules read differently from what you may expect: " +
 						'"within N days" counts back from the last day of the range asked for, not from today; ' +
 						"spent without a currency adds up amounts in different currencies as they are, unconverted. " +
-						"NOT for splitting by platform, version or country: use breakdown or the filters.",
+						"NOT for splitting by platform, version, country or source: use breakdown or the filters.",
 				},
 				funnel: {
 					type: "string",
@@ -366,7 +372,15 @@ function ctxFor(env: Env, id: string, args: Json): Ctx & { days: number } {
 		id,
 		days,
 		memo: new Map(),
-		f: { from: addDays(to, -(days - 1)), to, platform, runtime, version: str(args, "version", { max: 32 }), country },
+		f: {
+			from: addDays(to, -(days - 1)),
+			to,
+			platform,
+			runtime,
+			version: str(args, "version", { max: 32 }),
+			country,
+			source: str(args, "source", { max: 64 }),
+		},
 	};
 }
 
@@ -470,7 +484,13 @@ function retentionArg(args: Json, metric: string): Ctx["retention"] {
 
 const shown = (c: Ctx) => ({
 	range: { from: c.f.from, to: c.f.to, timezone: "UTC" },
-	filter: { platform: c.f.platform, runtime: c.f.runtime, version: c.f.version, country: c.f.country },
+	filter: {
+		platform: c.f.platform,
+		runtime: c.f.runtime,
+		version: c.f.version,
+		country: c.f.country,
+		source: c.f.source,
+	},
 });
 // search_errors lists at most this many groups.
 const MAX_ERRORS = 40;

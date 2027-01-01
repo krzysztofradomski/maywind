@@ -339,7 +339,11 @@ test("a comparison page needs the date it was checked and its sources", () => {
 
 test("every page that gives the web SDK's size gives the size of the file the build makes", () => {
 	const kb = Math.round(gzipSync(readFileSync("public/sdk/maywind.js")).length / 1000);
-	const claims = [...pages, ["README.md", readFileSync("README.md", "utf8")] as const].flatMap(([path, text]) =>
+	// The changelog says what the size was on the day of an entry.
+	const claims = [
+		...[...pages].filter(([path]) => path !== "/changelog/"),
+		["README.md", readFileSync("README.md", "utf8")] as const,
+	].flatMap(([path, text]) =>
 		[...text.matchAll(/(\d+)(?:&nbsp;|\s)KB\s(?:compressed|script)/g)].map((m) => `${path}: ${m[1]}`),
 	);
 	assert.ok(claims.length >= 6, "the landing page, the FAQ, the docs and the README give it");
@@ -1142,7 +1146,7 @@ test("the landing page's opening names every SDK and links to it, and gives the 
 	const sdks = [...pages.keys()].filter((p) => /^\/docs\/sdks\/[^/]+\/$/.test(p));
 	assert.ok(sdks.length >= 5, "the docs have a page for each SDK");
 	for (const path of sdks) assert.ok(hero.includes(`href="${path}"`), `${path} is linked from the opening`);
-	assert.match(hero, /JavaScript and TypeScript<\/a>\s*\(7&nbsp;KB\)/);
+	assert.match(hero, /JavaScript and TypeScript<\/a>\s*\(8&nbsp;KB\)/);
 });
 
 test("Unreal is never listed without saying that it hasn't been tested, and Unity isn't listed", () => {

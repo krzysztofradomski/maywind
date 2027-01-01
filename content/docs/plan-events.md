@@ -16,6 +16,8 @@ The SDK calls below are the TypeScript ones. The other SDKs have the same calls.
 - Sessions: start and end, from `init` and from time in the background.
 - The platform and the runtime, found by the SDK. Only that one word is sent, never the user agent.
 - The country, a two-letter code that Cloudflare finds at the edge.
+- In a browser: the site or the `utm_source` a player's first visit came from. Share the game as
+  `https://your-game.example/?utm_source=newsletter` and its players show up as `newsletter`.
 - In a browser: load, response and frame-rate [measurements](/docs/measurements/), and uncaught [errors](/docs/errors-and-stacks/).
 
 That is enough for active players, new players, retention, session length and the audience pages. The rest is up to you.

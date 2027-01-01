@@ -190,6 +190,7 @@ async function events(req: Request, env: Env, url: URL): Promise<Response> {
 			batch.rows.map(async (r) => ({
 				...r,
 				country,
+				source: batch.source,
 				fp: r.type === "error" ? await fingerprint(r.name!, r.detail) : null,
 			})),
 		),

@@ -3162,7 +3162,7 @@ test("on the public demo's address the app opens without signing in and shows ca
 
 		// The filters it has answers for work; the others are not offered.
 		const filters = $(".filters");
-		for (const gone of ["From", "To", "Version", "Country"])
+		for (const gone of ["From", "To", "Version", "Country", "Source"])
 			assert.ok(field(gone, filters) === undefined, `no "${gone}" filter`);
 		const month = text($$(".kpi b")[0]);
 		await click("7 days");
@@ -3524,6 +3524,7 @@ test("a widget for an unknown metric, a failed request and an empty period each 
 				fields: {},
 				runtimes: [],
 				countries: [],
+				sources: [],
 				events: [],
 				stages: [],
 				currencies: [],
@@ -3540,6 +3541,7 @@ test("a widget for an unknown metric, a failed request and an empty period each 
 			runtime: "",
 			version: "",
 			country: "",
+			source: "",
 			compare: false,
 			segment: "",
 			segments: null,

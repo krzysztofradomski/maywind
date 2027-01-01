@@ -16,7 +16,8 @@ lines.
 
 A segment has up to 10 rules, and matches `all` of them or `any` of them. A rule is one of:
 
-- **An attribute.** Platform, runtime, version or country is, or is not, one of a list.
+- **An attribute.** Platform, runtime, version, country or source is, or is not, one of a list. The source is where a web
+  player first came from, like `itch.io`.
 - **First seen.** Within N days, or between two dates.
 - **Did an event.** At least or at most some number of times, within N days.
 - **Did not do an event.**

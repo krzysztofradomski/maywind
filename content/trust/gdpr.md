@@ -14,6 +14,8 @@ promise that your use of Maywind complies. Ask a lawyer about your own game.
 - A random **install id**. It is not tied to a device or a person. One person on two devices is two installs.
 - The game version, the OS and the runtime (`browser` or `app`), as single words.
 - A two-letter **country** from Cloudflare's lookup.
+- For web games, the **site or campaign** a player's first visit came from: a host like `itch.io`, or the link's
+  `utm_source`. Don't put a person's name or address in a `utm_source`.
 - The events and fields your game chooses to send.
 
 It does not store IP addresses or user agents. Whether a random install id is personal data depends on the law you work

@@ -48,6 +48,7 @@ export const STORAGE = {
 	optOut: "mw_off",
 	config: "mw_cfg",
 	ab: "mw_ab",
+	source: "mw_src",
 } as const;
 /** The event number `n`: it counts events within a session, starting at 0 when the SDK starts a session and going up
  *  by 1 per queued event, held in memory and stored with each queued event. A retried batch keeps its session, so it
@@ -287,6 +288,21 @@ export type WireBatch = {
 	ab?: Record<string, string>; // experiment -> variant, sent when it changes
 	/** Which SDK and version built the batch, e.g. "ts/1.0.0" (see SDK_ID). The Worker ignores a bad one. */
 	sdk?: string;
+	/** Where a web player came from on their first visit (sourceOf), the same in every batch. The Worker ignores a bad one. */
+	source?: string;
+};
+
+/** Where a web player came from: the link's utm_source, else the site that linked here (only its host), else "direct",
+ *  which a page of the game's own site (`host`) is too. Lower case, and cut to a NAME. */
+export const sourceOf = (campaign: string, referrer: string, host: string): string => {
+	const clean = (s: string) =>
+		s
+			.trim()
+			.toLowerCase()
+			.replace(/[^a-z0-9_.:/-]+/g, "_")
+			.slice(0, 64);
+	const site = (s: string) => s.replace(/^www\./, "");
+	return clean(campaign) || (site(referrer) === site(host) ? "" : clean(site(referrer))) || "direct";
 };
 
 /** How many events from the front of the queue go in the next batch: the leading run that shares a session and a

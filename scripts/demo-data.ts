@@ -162,6 +162,7 @@ export async function buildDemoData(out: string) {
 				runtime: "",
 				version: "",
 				country: "",
+				source: "",
 				compare: false,
 				segment,
 				segments: null,

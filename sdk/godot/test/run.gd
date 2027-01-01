@@ -85,6 +85,8 @@ func _run() -> void:
 	if "--contract-only" in OS.get_cmdline_user_args():
 		_finish("all passed (contract only)")
 		return
+	_test("it names where a web player came from as the TS SDK does")
+	await _source()
 	_test("it picks the variant the TS SDK picks")
 	_assign()
 	_test("it splits a queue into the batches the TS SDK sends")
@@ -172,6 +174,21 @@ func _automated() -> void:
 	check(_contract.automated.cases.size() >= 6, "cases")
 	for c in _contract.automated.cases:
 		check(SDK.is_automated(c.input) == c.expect, c.input)
+
+
+func _source() -> void:
+	check(_contract.source.size() >= 8, "cases")
+	for c in _contract.source:
+		check(SDK.source_of(c.campaign, c.referrer, c.host) == c.expect, str(c))
+	var fake := _fake()
+	var sdk := await _open(fake, _dir())
+	check(not fake.posts[0].has("source"), "an installed game has no site it came from")
+	sdk._source = "itch.io"
+	sdk.design("x")
+	await sdk.flush()
+	check(fake.posts[-1].source == "itch.io", "sent with the batch")
+	sdk.queue_free()
+	fake.queue_free()
 
 
 func _no_endpoint() -> void:

@@ -5,7 +5,8 @@
 //
 // Reading. Each query sees pre-filtered views of ONE project:
 //   ev      = its events, each with its rid (the row's id, which grows as events are written: src/export.ts pages by it)
-//   inst    = its installs (first-seen day, platform, runtime, version, country)
+//             and its install's source (looked up in install_log, one row per event, only by a query that names it)
+//   inst    = its installs (first-seen day, platform, runtime, version, country, source)
 //   asg     = its A/B assignments project = its row     health  = its integration health (day, reason, n, sample)
 //   mem     = which saved segments each install is in (refreshed daily)
 // and may not name the real tables, so a query cannot read another tenant's rows even if it forgets a WHERE.
@@ -15,7 +16,7 @@
 import { hex } from "./bytes.ts";
 
 const SCOPE = [
-	"ev AS (SELECT rowid AS rid, * FROM events WHERE project_id = ?1)",
+	"ev AS (SELECT rowid AS rid, *, (SELECT source FROM install_log AS i WHERE i.project_id = ?1 AND i.install_id = events.install_id) AS source FROM events WHERE project_id = ?1)",
 	"inst AS (SELECT * FROM install_log WHERE project_id = ?1)",
 	"asg AS (SELECT * FROM assignments WHERE project_id = ?1)",
 	"project AS (SELECT * FROM projects WHERE id = ?1)",
@@ -392,6 +393,8 @@ export type EventRow = {
 	/** The event's number within its session: a row with one is stored once per install and session, however often it is sent. */
 	n?: number | null;
 	country: string | null;
+	/** Where the install came from on its first visit: kept with the install, not the event. */
+	source?: string | null;
 	ts: number;
 	day: string;
 };
@@ -447,7 +450,7 @@ export async function recordHealth(db: D1Database, projectId: string, reason: st
 }
 
 // Appends events for one project, in one transaction, and keeps what follows from them in step: each install's first
-// day (and the platform, runtime, version and country it started on) and its A/B assignments. A project that does not exist
+// day (and the platform, runtime, version and country it started on, and where it came from) and its A/B assignments. A project that does not exist
 // gets nothing written. `health` rows (the batch's outcome) go in the same transaction.
 // `generated` is for rows this Worker made up itself (the demo game), where thousands must fit in a few statements:
 // their values are written into the SQL text. Never set it for anything a client sent: those stay bound parameters.
@@ -496,9 +499,18 @@ export async function append(
 		),
 		...inserts(
 			db,
-			"install_log (project_id, install_id, first_day, platform, runtime, version, country)",
-			"ON CONFLICT DO UPDATE SET first_day = MIN(first_day, excluded.first_day), country = COALESCE(country, excluded.country)",
-			[...firsts.values()].map((e) => [projectId, e.install_id, e.day, e.platform, e.runtime, e.version, e.country]),
+			"install_log (project_id, install_id, first_day, platform, runtime, version, country, source)",
+			"ON CONFLICT DO UPDATE SET first_day = MIN(first_day, excluded.first_day), country = COALESCE(country, excluded.country), source = COALESCE(source, excluded.source)",
+			[...firsts.values()].map((e) => [
+				projectId,
+				e.install_id,
+				e.day,
+				e.platform,
+				e.runtime,
+				e.version,
+				e.country,
+				e.source ?? null,
+			]),
 			inline,
 		),
 		...inserts(

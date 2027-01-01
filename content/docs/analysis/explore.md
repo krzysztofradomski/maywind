@@ -11,9 +11,9 @@ order: 2
 ## What you can do
 
 - Pick a **metric** from the list. There are {{fact:metric_count}}, in {{fact:metric_groups}} groups. See the [Metrics reference](/docs/metrics/).
-- **Split** it by a breakdown: platform, runtime, version, country and, where the metric allows it, name, status, item or an
+- **Split** it by a breakdown: platform, runtime, version, country, source and, where the metric allows it, name, status, item or an
   event field.
-- **Filter** it by platform, runtime, version or country.
+- **Filter** it by platform, runtime, version, country or source.
 - **Narrow** it to a saved [segment](/docs/analysis/segments/), or **compare** up to four segments as lines.
 - Chart it **by day or by hour**. Hourly works for the metrics marked hourly, over up to 14 days. See below.
 - For the metrics that need them, pick a saved [funnel](/docs/analysis/funnels/), or the start and return events of

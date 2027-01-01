@@ -42,6 +42,9 @@ What every SDK does the same way:
 - **SDK id.** Each batch says which SDK and version sent it (`sdk`), so the Setup page's Health card can show them.
 - **Remote config** is downloaded at each session's start and cached, so the last values work offline. An A/B variant is picked on
   the device from the install id, so an install keeps its variant without the server knowing who it is.
+- **Where web players came from.** In a browser the SDK keeps one word from a player's first visit and sends it with each
+  batch (`source`): the link's `utm_source`, else the host of the site that linked to the game, else `direct`. Installed
+  games send none, so the Rust, Swift and C++ SDKs have nothing to do here.
 - **Platform and runtime** are detected: the OS (`ios`, `android`, `windows`, `macos`, `linux`, `tvos`, `visionos`
   or `other`) and whether the game runs in a `browser` or as an installed `app`. Only those words are sent.
 - **Privacy.** Each install gets a random id tied to no device or person. No device id is read, and no IP
@@ -52,7 +55,7 @@ What every SDK does the same way:
 
 ## TypeScript
 
-One file with no dependencies, about 7 KB compressed. Download [`maywind.js`](https://github.com/krzysztofradomski/maywind/releases/latest/download/maywind.js) (and
+One file with no dependencies, about 8 KB compressed. Download [`maywind.js`](https://github.com/krzysztofradomski/maywind/releases/latest/download/maywind.js) (and
 [`maywind.d.ts`](https://github.com/krzysztofradomski/maywind/releases/latest/download/maywind.d.ts) for its types) from the newest [SDK release](https://github.com/krzysztofradomski/maywind/releases/latest) on GitHub. Your
 admin's Setup page and `/sdk/maywind.js` on your deployment serve the same file, as of the Maywind you run.
 
@@ -155,7 +158,7 @@ Rust, C++ and Godot, `maywind_install_id` in C, `Maywind.installId()` in Swift);
   closed. A beacon gets no reply, so its events stay queued until the next send has them confirmed; the Worker stores
   an event it receives twice once. A session ends when the page is hidden; one hidden more than 5 minutes starts a new session, and downloads the config again, when it shows.
 - **Storage.** The queue, the install id, the cached config and the opt-out are kept in `localStorage`. The game's
-  data is kept per game key (`mw_q:<key>`, `mw_cfg:<key>`, `mw_ab:<key>`), so games sharing a site never send each
+  data is kept per game key (`mw_q:<key>`, `mw_cfg:<key>`, `mw_ab:<key>`, `mw_src:<key>`), so games sharing a site never send each
   other's events; the install id (`mw_id`) and the opt-out (`mw_off`) are the player's on that browser. Private
   browsing may lose them between visits.
 - **Performance.** Time to first byte, first and largest contentful paint, page load, interaction delay, layout

@@ -202,7 +202,7 @@ test("installs page by install id, each once", async () => {
 	await append(
 		env.DB,
 		game,
-		["c", "a", "e", "b", "d"].map((i) => row(i, firstDay[i] ?? "2026-11-05", { country: "DE" })),
+		["c", "a", "e", "b", "d"].map((i) => row(i, firstDay[i] ?? "2026-11-05", { country: "DE", source: "itch.io" })),
 	);
 	const first = await installPage(env.DB, game, { after: "", limit: 2 });
 	assert.deepEqual(
@@ -217,6 +217,7 @@ test("installs page by install id, each once", async () => {
 		runtime: "browser",
 		version: "1.0.0",
 		country: "DE",
+		source: "itch.io",
 	});
 	const second = await installPage(env.DB, game, { after: "b", limit: 2 });
 	assert.deepEqual(

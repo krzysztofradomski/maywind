@@ -53,6 +53,7 @@ type Post = {
 		platform?: string;
 		runtime?: string;
 		sdk?: string;
+		source?: string;
 	};
 	status: number;
 };
@@ -491,6 +492,55 @@ test("the timer waits longer after each failed send, up to 5 minutes, and sends 
 		sdk.design(name);
 		assert.deepEqual(await tried(1), [1]);
 	}
+});
+
+test("a player's first visit says where they came from, and every later batch repeats it", async (t) => {
+	const game = await newGame();
+	t.after(() => Reflect.deleteProperty(globalThis, "location"));
+	const visit = (href: string, referrer = "") => {
+		const { hostname, search } = new URL(href);
+		Object.assign(globalThis, { location: { hostname, search } });
+		Object.assign(page.document, { referrer });
+	};
+	const sent = () => net.posts.at(-1)?.body.source;
+	const firstVisit = async (href: string, referrer?: string) => {
+		browser();
+		visit(href, referrer);
+		await start(game);
+		return sent();
+	};
+	assert.equal(await firstVisit("https://game.test/", "https://www.reddit.com/r/WebGames/"), "reddit.com");
+	assert.equal(await firstVisit("https://game.test/?utm_source=Winter%20News", "https://mail.test/"), "winter_news");
+	assert.equal(await firstVisit("https://game.test/play", "https://game.test/"), "direct", "its own site's page");
+	assert.equal(await firstVisit("https://game.test/", "not an address"), "direct");
+	assert.equal(await firstVisit("https://game.test/"), "direct");
+
+	// The next launch comes from somewhere else: the first visit's answer stays.
+	assert.equal(await firstVisit("https://game.test/", "https://itch.io/"), "itch.io");
+	visit("https://game.test/?utm_source=later", "https://else.test/");
+	await start(game);
+	assert.equal(sent(), "itch.io");
+	const row = await env.DB.prepare("SELECT source FROM install_log WHERE project_id = ? AND install_id = ?")
+		.bind(game.id, page.storage.get("mw_id"))
+		.first<{ source: string | null }>();
+	assert.equal(row?.source, "itch.io");
+
+	// Another game on the same site is a first visit of its own, and a player from before this was measured is not one.
+	const other = await newGame();
+	await start(other);
+	assert.equal(sent(), "later");
+	browser({ mw_id: "install-from-before", [`mw_q:${game.key}`]: "[]" });
+	visit("https://game.test/", "https://itch.io/");
+	await start(game);
+	assert.equal(sent(), undefined);
+
+	// An installed app (Capacitor here) has no site it came from.
+	browser();
+	visit("https://localhost/");
+	Object.assign(globalThis, { Capacitor: { isNativePlatform: () => true, getPlatform: () => "ios" } });
+	await start(game);
+	assert.equal(net.posts.at(-1)?.body.runtime, "app");
+	assert.equal(sent(), undefined);
 });
 
 test("two games on one site never send each other's saved events or use each other's cached config", async () => {

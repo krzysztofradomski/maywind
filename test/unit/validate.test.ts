@@ -350,6 +350,13 @@ test("error messages and detail redact URL secrets and home directories; empty d
 	assert.equal(accepted(batch({}, { type: "error", name: "boom", status: "error", detail: "" })).rows[0].detail, null);
 });
 
+test("where a player came from is kept when it is a name, and ignored when it isn't", () => {
+	assert.equal(accepted(batch({ source: "itch.io" })).source, "itch.io");
+	assert.equal(accepted(batch({})).source, null);
+	for (const source of [7, "", "two words", "x".repeat(65), { a: 1 }, null])
+		assert.equal(accepted(batch({ source })).source, null, JSON.stringify(source));
+});
+
 test("a bad sdk value is ignored, not refused", () => {
 	assert.equal(accepted(batch({ sdk: "ts/1.0.0" })).sdk, "ts/1.0.0");
 	assert.equal(accepted(batch({})).sdk, null);

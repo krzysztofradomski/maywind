@@ -46,11 +46,11 @@ export function FilterBar({ compare = true }: { compare?: boolean }) {
 	const dates = (from: string, to: string) =>
 		setFilters(from && to ? { from, to } : { from: undefined, to: undefined });
 	// The demo has answers for a platform or a segment, not both at once: picking one clears the other.
-	const pick = (key: "platform" | "runtime" | "version" | "country", value: string) =>
+	const pick = (key: "platform" | "runtime" | "version" | "country" | "source", value: string) =>
 		setFilters(
 			viewer && key === "platform" && value ? { platform: value, segment: "", segments: null } : { [key]: value },
 		);
-	const select = (key: "platform" | "runtime" | "version" | "country", label: string, options: string[]) =>
+	const select = (key: "platform" | "runtime" | "version" | "country" | "source", label: string, options: string[]) =>
 		options.length > 1 && (
 			<select
 				class={`select${filters[key] ? " on" : ""}`}
@@ -123,6 +123,7 @@ export function FilterBar({ compare = true }: { compare?: boolean }) {
 			{game && !viewer && select("runtime", "Runtime", game.meta.runtimes)}
 			{game && !viewer && select("version", "Version", game.meta.versions.map((v) => v.version).reverse())}
 			{game && !viewer && select("country", "Country", game.meta.countries)}
+			{game && !viewer && select("source", "Source", game.meta.sources)}
 			{compare && (
 				<label class="switch">
 					<input
@@ -1132,6 +1133,7 @@ export function SharedView() {
 			platforms: about.data.meta.platforms,
 			runtimes: [],
 			countries: [],
+			sources: [],
 			events: [],
 			stages: [],
 			currencies: [],

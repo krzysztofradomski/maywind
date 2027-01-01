@@ -69,6 +69,8 @@ const returns = (p: Player) =>
 const HEROES = ["kiya", "tomo", "wren", "oku"];
 const heroOf = (id: string) =>
 	HEROES[Array.from(id, (c) => c.charCodeAt(0)).reduce((n, c) => n + c, 0) % HEROES.length];
+// Where the browser players of the demo first came from, by the player's number.
+const SOURCES = ["itch.io", "direct", "reddit.com", "itch.io", "newsletter", "direct", "itch.io", "reddit.com"];
 const difficultyOf = (level: number) => (level >= 8 ? "hard" : level >= 4 ? "normal" : "easy");
 
 // The errors the generator makes, with the stack each arrives with (the generator sends the message only; seedDemo adds
@@ -118,6 +120,7 @@ type Player = {
 	platform: string;
 	runtime: string;
 	country: string;
+	source?: string | null;
 	level: number;
 	coins: number;
 	payer: boolean;
@@ -167,6 +170,7 @@ function session(
 			detail: null,
 			fp: null,
 			country: p.country,
+			source: p.source,
 			ts: t,
 			day: day(),
 		});
@@ -295,6 +299,7 @@ export async function seedDemo(env: Env, part: number) {
 			platform,
 			runtime,
 			country: pick(r, COUNTRIES),
+			source: runtime === "browser" ? SOURCES[j % SOURCES.length] : null,
 			level: 1,
 			coins: 0,
 			payer: r() < 0.1,

@@ -12,7 +12,7 @@ import { Icon } from "./widgets.tsx";
 
 type Kind = Rule["kind"];
 const KINDS: [Kind, string][] = [
-	["attr", "Platform, runtime, version or country"],
+	["attr", "Platform, runtime, version, country or source"],
 	["first_seen", "First seen"],
 	["did", "Did something"],
 	["did_not", "Never did something"],
@@ -228,6 +228,7 @@ function RuleRow({
 							["runtime", "runtime"],
 							["version", "version"],
 							["country", "country"],
+							["source", "source"],
 						]}
 						off={off}
 						set={(attr) => set({ ...rule, attr })}

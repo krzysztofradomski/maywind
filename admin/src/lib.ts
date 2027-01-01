@@ -289,6 +289,8 @@ export type Game = {
 		platforms: string[];
 		runtimes: string[];
 		countries: string[];
+		/** Where web players' first visits came from, the busiest first. */
+		sources: string[];
 		events: string[];
 		stages: string[];
 		currencies: string[];
@@ -385,6 +387,7 @@ export type Filters = {
 	runtime: string;
 	version: string;
 	country: string;
+	source: string;
 	compare: boolean;
 	/** "hour" draws hourly charts where it can (see hourlyGrain); absent means by day. */
 	grain?: "day" | "hour";
@@ -401,6 +404,7 @@ export const EVERYONE: Filters = {
 	runtime: "",
 	version: "",
 	country: "",
+	source: "",
 	compare: false,
 	segment: "",
 	segments: null,
@@ -508,6 +512,7 @@ export function query(f: Filters, extra: Record<string, string | null | undefine
 		runtime: f.runtime,
 		version: f.version,
 		country: f.country,
+		source: f.source,
 		segment: f.segment,
 	};
 	// extra wins, an empty value included: { segment: "" } asks for all installs whatever the filter bar says.
@@ -530,6 +535,7 @@ const FILTER_KEYS = [
 	"runtime",
 	"version",
 	"country",
+	"source",
 	"segment",
 	"seg",
 	"cmp",
@@ -556,6 +562,7 @@ function readFilters(p: URLSearchParams): Filters {
 	const runtime = p.get("runtime");
 	const version = p.get("version") ?? "";
 	const country = p.get("country") ?? "";
+	const source = p.get("source") ?? "";
 	const segment = p.get("segment") ?? "";
 	const compared = [...new Set((p.get("seg") ?? "").split(",").filter((id) => NAME.test(id)))];
 	return {
@@ -565,6 +572,7 @@ function readFilters(p: URLSearchParams): Filters {
 		runtime: isRuntime(runtime) ? runtime : "",
 		version: version.length <= 32 ? version : "",
 		country: /^[A-Z]{2}$/.test(country) ? country : "",
+		source: NAME.test(source) ? source : "",
 		compare: p.get("cmp") === "1",
 		grain: p.get("grain") === "hour" ? "hour" : "day",
 		segment: NAME.test(segment) ? segment : "",
@@ -627,6 +635,7 @@ export function exploreQuery(spec: WidgetSpec, f: Filters): string {
 	set("runtime", f.runtime);
 	set("version", f.version);
 	set("country", f.country);
+	set("source", f.source);
 	set("segment", f.segment);
 	if (f.segments) p.set("seg", f.segments.join(","));
 	set("cmp", f.compare && "1");
@@ -635,8 +644,8 @@ export function exploreQuery(spec: WidgetSpec, f: Filters): string {
 }
 
 /** The dashboard widget that shows what Explore shows: its chart, by the hour if it is drawn so, for the segment it
- *  is narrowed to or the segments it compares. The period and the platform, runtime, version and country filters
- *  stay the dashboard's own. */
+ *  is narrowed to or the segments it compares. The period and the platform, runtime, version, country and source
+ *  filters stay the dashboard's own. */
 export function exploreWidget(spec: WidgetSpec, f: Filters): WidgetSpec {
 	const def = METRIC[spec.metric];
 	const oneLine = !spec.dim && (def.kind === "series" || def.kind === "curve");

@@ -30,10 +30,17 @@ export const ID = INSTALL_ID;
 const SDK_VERSION = /^\d+\.\d+\.\d+([-+][0-9A-Za-z.]+)?$/;
 export const VERSION = /^[A-Za-z0-9._+-]{1,32}$/;
 
-type Row = Omit<EventRow, "country" | "fp">; // the country comes from the request, not the payload
+type Row = Omit<EventRow, "country" | "fp" | "source">; // the country comes from the request, not the payload
 
-/** `sdk` is the batch's SDK id, or null when it sent none or a bad one: that never refuses a batch. */
-export type Batch = { key: string; sdk: string | null; rows: Row[]; ab: [experiment: string, variant: string][] };
+/** `sdk` is the batch's SDK id and `source` where its player came from, or null when it sent none or a bad one: that never
+ *  refuses a batch. */
+export type Batch = {
+	key: string;
+	sdk: string | null;
+	source: string | null;
+	rows: Row[];
+	ab: [experiment: string, variant: string][];
+};
 
 /** Why a batch was refused. `key` is the batch's key when it sent one that is a string (it may not be a game's).
  *  `reason` is what the health page counts it as (`error` says "bad ts" for a time too old or too far ahead; the
@@ -134,6 +141,7 @@ export function validate(body: unknown, now = Date.now()): Batch | Refusal {
 	return {
 		key: b.key,
 		sdk: typeof b.sdk === "string" && SDK_ID.test(b.sdk) && SDK_VERSION.test(b.sdk.split("/")[1]) ? b.sdk : null,
+		source: typeof b.source === "string" && NAME.test(b.source) ? b.source : null,
 		rows,
 		ab,
 	};

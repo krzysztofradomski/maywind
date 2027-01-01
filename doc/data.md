@@ -49,14 +49,15 @@ Text sent by games is untrusted: treat `name`, `item`, `fields` and `detail` as 
 
 One line per install, in `installs/` files and in the raw installs API.
 
-| Field       | Type           | Meaning                                               |
-| ----------- | -------------- | ----------------------------------------------------- |
-| `install`   | string         | The install id.                                       |
-| `first_day` | string         | The UTC day the install was first seen, `YYYY-MM-DD`. |
-| `platform`  | string         | The install's platform.                               |
-| `runtime`   | string         | The install's runtime.                                |
-| `version`   | string         | The game version the install was first seen on.       |
-| `country`   | string or null | Two-letter country code; null when unknown.           |
+| Field       | Type           | Meaning                                                                                                                                                                  |
+| ----------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `install`   | string         | The install id.                                                                                                                                                          |
+| `first_day` | string         | The UTC day the install was first seen, `YYYY-MM-DD`.                                                                                                                    |
+| `platform`  | string         | The install's platform.                                                                                                                                                  |
+| `runtime`   | string         | The install's runtime.                                                                                                                                                   |
+| `version`   | string         | The game version the install was first seen on.                                                                                                                          |
+| `country`   | string or null | Two-letter country code; null when unknown.                                                                                                                              |
+| `source`    | string or null | Where a web player's first visit came from: a `utm_source`, a site's host or `direct`; null for installed games and when unknown. In files written since 1 January 2027. |
 
 ## Loading the files
 
@@ -208,7 +209,7 @@ Metabase has no DuckDB driver of its own; use the community DuckDB driver (`meta
    CREATE OR REPLACE TABLE warehouse.events AS SELECT * FROM events;
    ```
 
-   Do the same for `installs` (columns `install`, `first_day`, `platform`, `runtime`, `version`, `country`) if you want them.
+   Do the same for `installs` (columns `install`, `first_day`, `platform`, `runtime`, `version`, `country`, `source`) if you want them.
 
 2. In Metabase, Admin > Databases > Add database > DuckDB, and give the path of `maywind.duckdb` (the Metabase server must be able to read the file).
 3. Refresh the file on a schedule (a daily job that reruns step 1 after the export has finished, for example at 04:00 UTC). DuckDB lets one process write a file at a time, so refresh when no one is querying, or write a new file and swap it in.

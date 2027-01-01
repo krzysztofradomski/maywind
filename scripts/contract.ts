@@ -43,6 +43,7 @@ import {
 	SEQ_RULE,
 	STATUS,
 	STORAGE,
+	sourceOf,
 	variantFor,
 } from "../sdk/wire.ts";
 
@@ -440,6 +441,17 @@ const USER_AGENTS = [
 	"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
 	"Mozilla/5.0 (Linux; Android 13; CUBOT P80) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36",
 ];
+// A first visit: the link's utm_source, the host of the page that linked, and the game's own host.
+const VISITS: [campaign: string, referrer: string, host: string][] = [
+	["", "", "game.test"],
+	["", "www.reddit.com", "game.test"],
+	["", "itch.io", "html-classic.itch.zone"],
+	["", "www.game.test", "game.test"],
+	["newsletter", "mail.test", "game.test"],
+	["  Winter News! 2027 ", "", "game.test"],
+	["   ", "itch.io", "game.test"],
+	["x".repeat(70), "", "game.test"],
+];
 const EVENT_KEYS = ["pk_abc123", "pk a&b=c", "pk_é/?#", "pk_!'()*~"];
 
 /** Each port's test that calls every function the API table gives it. A port joins this list when it lands. */
@@ -460,6 +472,12 @@ export function contract() {
 			pattern: AUTOMATED.source,
 			cases: USER_AGENTS.map((input) => ({ input, expect: AUTOMATED.test(input) })),
 		},
+		source: VISITS.map(([campaign, referrer, host]) => ({
+			campaign,
+			referrer,
+			host,
+			expect: sourceOf(campaign, referrer, host),
+		})),
 		eventTypes: EVENT_TYPES,
 		named: NAMED,
 		status: STATUS,

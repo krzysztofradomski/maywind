@@ -202,7 +202,7 @@ There is no plugin for either.
 
 ### How big is the SDK?
 
-The TypeScript SDK is one file with no dependencies, about 7 KB compressed.
+The TypeScript SDK is one file with no dependencies, about 8 KB compressed.
 
 ### Does it work offline?
 
@@ -220,8 +220,8 @@ Yes. `optOut(true)` stops sending and deletes queued events, and the choice is r
 
 ### What does Maywind store about players?
 
-A random install id, the OS and runtime, the game version, the events your game sends and a two-letter country code. It
-stores no IP addresses and no user agents. Cloudflare's invocation logs and traces are off in the default setup.
+A random install id, the OS and runtime, the game version, the events your game sends, a two-letter country code and, for
+web games, the site a player first came from. It stores no IP addresses and no user agents. Cloudflare's invocation logs and traces are off in the default setup.
 
 ### Is an install id personal data?
 

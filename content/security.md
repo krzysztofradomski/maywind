@@ -22,7 +22,8 @@ account, and your game's data stays there. One deployment serves every game you 
 ## What is stored, and what never is
 
 Maywind stores no IP addresses, no user agents and nothing else that identifies a device or a person. Country is the
-two-letter code Cloudflare gives each request. Each install is a random id. Cloudflare's invocation logs and traces are
+two-letter code Cloudflare gives each request. For web games it keeps the host of the site a player first came from, not
+the page. Each install is a random id. Cloudflare's invocation logs and traces are
 off in the default configuration, because they record request metadata.
 
 It does store what your game sends: event types and names, numbers, fields you choose, the OS and runtime, the game

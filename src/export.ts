@@ -188,7 +188,7 @@ export async function installPage(
 	const installs = await projectQuery<RawInstall>(
 		db,
 		projectId,
-		`SELECT install_id AS install, first_day, platform, runtime, version, country FROM inst
+		`SELECT install_id AS install, first_day, platform, runtime, version, country, source FROM inst
 			WHERE ${o.day === undefined ? "" : "first_day = :day AND "}install_id > :after ORDER BY install_id LIMIT :limit`,
 		{ after: o.after, limit: o.limit, day: o.day },
 	);

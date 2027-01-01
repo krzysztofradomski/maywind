@@ -33,8 +33,8 @@ Hosted plans: {{fact:hosted_plans}}. When a hosted admin exists, it will work li
 
 - **Account data.** For each member: name, email address and a salted password hash.
 - **Games' data.** Events and installs that your games send, as you configure them. For this, we act as your processor
-  under the [data processing agreement](/legal/dpa/). We store no IP addresses and no user agents, and only a two-letter
-  country.
+  under the [data processing agreement](/legal/dpa/). We store no IP addresses and no user agents. We store a two-letter
+  country and, for web games, the name of the site or campaign a player first came from.
 - **The audit log.** Who changed what and when, kept for 400 days. It never holds passwords or tokens.
 - **Two sign-in cookies.** See [cookies](/legal/cookies/).
 - **The AI agent.** A question is sent to a model on Cloudflare Workers AI along with the numbers it reads, or to the

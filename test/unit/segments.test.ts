@@ -133,6 +133,22 @@ test("compiled SQL contains no value text", () => {
 	assert.deepEqual(values, { sg0: "taken", sg1: "design", sg2: "a" });
 });
 
+test("a rule picks players by where they came from", async () => {
+	const { id, key } = await game("Sources");
+	for (const [install, source] of [
+		["install-it01", "itch.io"],
+		["install-it02", "itch.io"],
+		["install-di01", "direct"],
+		["install-na01", undefined],
+	])
+		await post(batch({ key, install, session: `session-${install}`, source }));
+	const from = (op: "is" | "is_not", ...values: string[]): SegmentDef =>
+		checkSegment({ match: "all", rules: [{ kind: "attr", attr: "source", op, values }] });
+	assert.equal(await lastDau(id, from("is", "itch.io")), 2);
+	assert.equal(await lastDau(id, from("is_not", "itch.io")), 2);
+	assert.equal(await lastDau(id, from("is", "unknown")), 1, "as in breakdowns");
+});
+
 test("payers on windows: dau narrowed to them", async () => {
 	const { id, key } = await game("Payers");
 	const play = (install: string, platform: string, pay: boolean) =>

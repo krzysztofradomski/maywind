@@ -67,6 +67,7 @@ function demoFilters(f: Filters): Filters {
 		runtime: "",
 		version: "",
 		country: "",
+		source: "",
 		grain: "day",
 		platform: segmented ? "" : f.platform,
 	};

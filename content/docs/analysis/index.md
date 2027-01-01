@@ -31,7 +31,7 @@ second calculation, so it agrees with the chart it links to.
 Pick today, the last 7, 14, 30 or 90 days, or your own dates. The page compares the period with the one before, except
 for today alone, which isn't over yet. Days are UTC.
 
-Narrow a page to one platform, runtime, version or country, or to a saved [segment](/docs/analysis/segments/).
+Narrow a page to one platform, runtime, version, country or source (where web players first came from), or to a saved [segment](/docs/analysis/segments/).
 
 ## Ask about this
 

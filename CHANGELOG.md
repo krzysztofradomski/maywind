@@ -11,6 +11,11 @@ What changed in Maywind, newest first, a day at a time.
   left within a second, which pulled retention down and the share of sessions with an error up. The web SDK, and Godot's web
   export, now send nothing from a browser that says it is run by a program. Your own browser tests are one: pass
   `automated: true` to have them send. Games get this when you build them with the new SDK
+- Maywind shows where web players come from. The web SDK, and Godot's web export, keep one word from a player's first visit: the
+  link's `utm_source`, else the site that linked to the game, like itch.io, else direct. The Audience dashboard has a table of
+  sources with the day 1 retention and revenue of each, and every metric can be split and filtered by source, segments included.
+  Installed games have no source, and players you already have show as unknown. Share links as
+  `https://your-game.example/?utm_source=newsletter` to tell campaigns apart. Exported installs have a new `source` field
 - A segment can pick players by how long they played. "Played for at least 10 seconds" leaves out bots and failed starts, also in
   the data you already have: the Segments page offers it to a game that has no segments yet
 - A game left open gets new config. Every SDK now downloads the remote config again when a player comes back after more than 5

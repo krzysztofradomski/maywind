@@ -47,6 +47,7 @@ import {
 	retryTicks,
 	type Severity,
 	STORAGE,
+	sourceOf,
 	TS_SDK_VERSION,
 	variantFor,
 	type WireBatch,
@@ -64,6 +65,7 @@ const { install: ID, optOut: OFF } = STORAGE;
 let Q: string = STORAGE.queue;
 let CFG: string = STORAGE.config;
 let AB: string = STORAGE.ab;
+let SRC: string = STORAGE.source;
 
 export type Options = {
 	key: string;
@@ -96,6 +98,7 @@ let inFlight: Event[] = []; // what flush is waiting on a reply for
 let warned = false;
 let values: Record<string, unknown> = {};
 let assigned: Record<string, string> = {};
+let source: string | null = null; // where this player came from on their first visit, when that is known
 const listeners = new Set<() => void>();
 let resolveReady: () => void;
 
@@ -383,6 +386,7 @@ function nextBatch(q: Event[]) {
 		version: first.v,
 		events: [],
 		sdk: `ts/${SDK_VERSION}`,
+		...(source ? { source } : {}),
 		...(reportAb ? { ab: assigned } : {}),
 	};
 	const n = leadingRun(
@@ -488,6 +492,16 @@ function entry(name: string, o: Options): string {
 	return own;
 }
 
+// This visit's source: sourceOf, from what the browser says.
+function visitSource(): string {
+	const link = attempt(() => new URLSearchParams(location.search).get("utm_source")) ?? "";
+	return sourceOf(
+		link,
+		attempt(() => new URL(document.referrer).hostname) ?? "",
+		attempt(() => location.hostname) ?? "",
+	);
+}
+
 export function init(o: Options): void {
 	if (opts) return;
 	if (!o.key || !o.version || !encodable(o.key)) throw new Error("maywind.init needs key and version");
@@ -508,6 +522,14 @@ export function init(o: Options): void {
 	Q = entry(STORAGE.queue, o);
 	CFG = entry(STORAGE.config, o);
 	AB = entry(STORAGE.ab, o);
+	SRC = entry(STORAGE.source, o);
+	source = store.get(SRC);
+	// The game keeps its queue (an empty one too) and its config here from the first visit on: with neither, this is it.
+	// A player who opted out has no queue either, so theirs is not guessed.
+	if (!source && where.runtime === "browser" && !optedOut() && store.get(Q) === null && store.get(CFG) === null) {
+		source = visitSource();
+		store.set(SRC, source);
+	}
 	if (optedOut()) store.del(Q); // opting out before init couldn't: the key wasn't known
 	// ponytail: one saved queue per game, so two open tabs overwrite each other's saved queue (a batch both send is stored once, by session and n). Key it per tab if that shows up.
 	try {

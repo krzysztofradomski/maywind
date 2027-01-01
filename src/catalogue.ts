@@ -2,7 +2,7 @@
 // Pure data, imported by both the Worker (to run metrics) and the admin app (to describe and pick them).
 
 export type Unit = "count" | "percent" | "seconds" | "ms" | "mb" | "money" | "number";
-export type Dim = "platform" | "runtime" | "version" | "country" | "name" | "status" | "item" | "field";
+export type Dim = "platform" | "runtime" | "version" | "country" | "source" | "name" | "status" | "item" | "field";
 type Kind = "series" | "table" | "cohort" | "curve" | "funnel" | "histogram" | "scatter";
 type Group =
 	| "Engagement"
@@ -34,7 +34,7 @@ export type MetricDef = {
 };
 
 /** The dimensions every event and install has, which every metric can be split and filtered by. */
-export const SEGMENTS = ["platform", "runtime", "version", "country"] as const;
+export const SEGMENTS = ["platform", "runtime", "version", "country", "source"] as const;
 const SEG: Dim[] = [...SEGMENTS];
 
 /** The longest range an hourly chart covers: 14 days is 336 buckets. */
@@ -752,6 +752,15 @@ export const METRICS: MetricDef[] = [
 		kind: "table",
 		about: "The same numbers per country. Country comes from Cloudflare's edge; the IP address is never stored.",
 	},
+	{
+		id: "sources",
+		title: "Where players come from",
+		group: "Audience",
+		unit: "count",
+		kind: "table",
+		about:
+			"The same numbers per source: where a web player's first visit came from. It is the link's utm_source, else the site that linked to the game, else direct. Unknown is every installed app, and players from before the SDK measured it. Use it to see which sites bring players who stay and pay.",
+	},
 ];
 
 /** Each metric by id. Ids arrive from URLs, links and agents, so the lookup has no prototype: METRIC.constructor is
@@ -792,6 +801,7 @@ export const DIM_LABEL: Record<Dim, string> = {
 	runtime: "Runtime",
 	version: "Version",
 	country: "Country",
+	source: "Source",
 	name: "Name",
 	status: "Status",
 	item: "Item",

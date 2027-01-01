@@ -17,6 +17,9 @@ can offer players.
   `other`, and `browser` or `app`.
 - **The game's version**, as your game sets it.
 - **A country.** A two-letter code that Cloudflare finds at the edge. On celld your own proxy supplies it.
+- **Where a web player came from.** One word from their first visit: the link's `utm_source`, else the host of the site that
+  linked to the game, like `itch.io`, else `direct`. Never the page's address or anything after the host. Installed games
+  have none.
 - **The events your game sends.** Names, values and fields are yours to choose.
 
 ## What is not stored
