@@ -88,7 +88,7 @@ then $0.0001 each.
 | --------------------------- | ------------------ | ------------------ |
 | 100 (57,000 events a month) | $0                 | $0                 |
 | 2,000 (1.1 million events)  | About $7           | $5                 |
-| 10,000 (5.7 million events) | About $177         | About $43          |
+| 10,000 (5.7 million events) | About $177         | About $39          |
 
 PostHog's figures are our arithmetic from their bands; the same sums give their own two examples. They leave out feature
 flags, session replay, error tracking and identified events.

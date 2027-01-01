@@ -336,6 +336,20 @@ test("where players came from splits and filters the metrics, and costs reads on
 	);
 	assert.deepEqual((await api<Game>(`/games/${id}`)).body.meta.sources, ["itch.io", "reddit.com"]);
 
+	// Any site can link to a game, and anyone with its key can invent one: the list stays short, the totals whole.
+	const many = (await newGame("Many sources")).id;
+	await env.DB.prepare(
+		`WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 300)
+		INSERT INTO install_log (project_id, install_id, first_day, platform, runtime, version, source)
+		SELECT ?, 'i' || n, date('2026-12-01', '+' || (n % 9) || ' day'), 'ios', 'browser', '1', iif(n <= 3, 'top.test', 's' || n) FROM i`,
+	)
+		.bind(many)
+		.run();
+	const m = (await api<Game>(`/games/${many}`)).body.meta;
+	assert.equal(m.sources.length, 100);
+	assert.equal(m.sources[0], "top.test", "the busiest first");
+	assert.deepEqual([m.installs, m.first_day], [300, "2026-12-01"]);
+
 	// The source is the install's, looked up per event only by a query that names it.
 	const reads = async (over: Parameters<typeof run>[1]) => {
 		let n = 0;

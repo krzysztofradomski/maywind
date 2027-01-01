@@ -1907,7 +1907,7 @@ export async function fieldKeys(
 	return Object.fromEntries(out);
 }
 
-// The filter bar offers this many sources: any site can link to a game, so the list has no end of its own.
+// The filter bar offers this many sources.
 const MAX_SOURCES = 100;
 
 export async function meta(db: D1Database, id: string) {
@@ -1938,10 +1938,13 @@ export async function meta(db: D1Database, id: string) {
 			.sort((a, b) => b.n - a.n)
 			.map((r) => String(r.v));
 	// One read of the installs for how many there are, since when, and where they came from, the busiest source first.
-	const from = await projectQuery<{ source: string | null; d: string; n: number }>(
+	// Any site can link to a game, so the sources have no end of their own: only the busiest leave the database.
+	const from = await projectQuery<{ source: string | null; d: string; total: number }>(
 		db,
 		id,
-		"SELECT source, MIN(first_day) AS d, COUNT(*) AS n FROM inst GROUP BY source ORDER BY n DESC",
+		`SELECT source, MIN(d) OVER () AS d, SUM(n) OVER () AS total
+			FROM (SELECT source, MIN(first_day) AS d, COUNT(*) AS n FROM inst GROUP BY source) ORDER BY n DESC LIMIT :max`,
+		{ max: MAX_SOURCES + 1 }, // one may be the players without a source
 	);
 	return {
 		fields: await fieldKeys(db, id),
@@ -1959,8 +1962,8 @@ export async function meta(db: D1Database, id: string) {
 			.filter((r) => r.kind === "version")
 			.sort((a, b) => (String(a.d) < String(b.d) ? -1 : 1))
 			.map((r) => ({ version: String(r.v), first_day: String(r.d), installs: r.n })),
-		first_day: from.reduce<string | null>((d, r) => (d === null || r.d < d ? r.d : d), null),
-		installs: from.reduce((n, r) => n + r.n, 0),
+		first_day: from[0]?.d ?? null,
+		installs: from[0]?.total ?? 0,
 	};
 }
 
