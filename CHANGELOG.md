@@ -22,6 +22,8 @@ What changed in Maywind, newest first, a day at a time.
   minutes away, not only at launch, and runs the game's `onConfig` functions
 - An outage no longer has every open game asking again every 10 seconds. After each failed send the SDKs wait twice as long, up
   to 5 minutes, and go back to 10 seconds once one works. Nothing is lost: events wait in the queue as before
+- The admin warns before the database is full, which would stop new events: Settings shows its size, and from 80% of
+  Cloudflare's limit (500 MB on Workers Free, 10 GB on Workers Paid) every page says so to who manages the deployment
 - Each event writes 7 rows to the database instead of 8, and takes about a tenth less space: an index no query used is gone.
   Workers Free holds the events of 100 players a day for about 2½ years. The pricing page's figures are measured again
 - In Godot, a game that waits for its config no longer waits forever when `start` has no `endpoint`

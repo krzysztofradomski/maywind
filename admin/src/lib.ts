@@ -462,7 +462,25 @@ export type Me = Pick<Principal, "kind" | "name" | "role" | "games"> & {
 	// Signed in through Cloudflare Access: no passwords or invite links, and sign-out goes through Access.
 	access?: boolean;
 	features: Record<string, boolean>;
+	/** The database's size, for who manages the deployment; null when the host doesn't say. */
+	database_bytes?: number | null;
 };
+
+// What one D1 database may hold on each Cloudflare plan (content/pricing.md gives the source and the date).
+const DATABASE_LIMITS = [
+	{ plan: "Workers Free", bytes: 500e6, limit: "500 MB" },
+	{ plan: "Workers Paid", bytes: 10e9, limit: "10 GB" },
+] as const;
+/** How full the database is. The Worker can't know its plan, so the size is judged against the smallest limit it hasn't
+ *  passed: `near` from 80% of it. */
+export function databaseFill(bytes: number) {
+	const [free, paid] = DATABASE_LIMITS;
+	const { plan, limit, bytes: max } = bytes <= free.bytes ? free : paid;
+	const mb = bytes / 1e6;
+	const size =
+		mb >= 1000 ? `${+(mb / 1000).toFixed(1)} GB` : `${mb >= 10 ? Math.round(mb) : Math.round(mb * 10) / 10} MB`;
+	return { size, plan, limit, near: bytes >= max * 0.8 };
+}
 // Sessions allow writes within their role; the server remains the authority for each call.
 export const principal = (me: Me): Principal => ({ ...me, id: null, write: true });
 

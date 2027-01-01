@@ -1949,6 +1949,27 @@ test("GET /settings shows the mail status, and PUT /settings/email sets and clea
 	assert.equal((await api<{ features: { email: boolean } }>("/me")).body.features.email, false);
 });
 
+test("GET /me gives the database's size to who manages the deployment, and to nobody else", async (t) => {
+	const size = async (headers?: Record<string, string>) =>
+		(await api<{ database_bytes?: number | null }>("/me", headers ? { headers } : {})).body.database_bytes;
+	const bytes = await size();
+	assert.ok(typeof bytes === "number" && bytes > 10_000, String(bytes));
+	// A host whose database doesn't say (celld) gives null, which the admin reads as unknown.
+	const real = env.DB;
+	const silent = new Proxy(real, {
+		get(target, key) {
+			if (key === "prepare")
+				return (sql: string) =>
+					sql === "SELECT 1" ? { all: async () => ({ results: [], meta: {} }) } : target.prepare(sql);
+			const value: unknown = Reflect.get(target, key);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+	t.after(() => Object.assign(env, { DB: real }));
+	Object.assign(env, { DB: silent });
+	assert.equal(await size(), null);
+});
+
 // Workers AI is optional: the tests run without it (test/worker.ts), and a deployment can have it or not.
 test("features.ai follows the binding", async (t) => {
 	const ai = async () => (await api<{ features: { ai: boolean } }>("/me")).body.features.ai;

@@ -54,6 +54,8 @@ event as it arrives. Answers for [agent tools](/docs/ai/mcp/), reports and alert
   2,000 events for the same reason. The bucket export of a big day can exceed it, so it needs Workers Paid beyond small games.
 - **50 D1 queries and 50 subrequests** per invocation. A job tick spends at most 45 of each. A chat with the agent reserves its
   queries and stops at 30.
+- **500 MB** in the database (10 GB on Workers Paid). The Settings page shows its size, and the admin warns from 80%. See
+  [How long events are kept](/docs/data/retention/#how-long-events-are-kept).
 - **1,000 KV writes** a day. The status heartbeat uses some 24.
 - **10,000 Workers AI neurons** a day, free on Free and Paid. See [Costs](/docs/ai/costs/).
 - **Email Service on Free** sends only to verified recipients.

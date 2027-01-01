@@ -3,7 +3,7 @@
 // every game manage it; the Worker
 // checks each change.
 import { useEffect, useState } from "preact/hooks";
-import { api, type GameListItem, useApi } from "./lib.ts";
+import { api, databaseFill, type GameListItem, useApi } from "./lib.ts";
 import { Confirm, Once, useChange } from "./team.tsx";
 
 type MailStatus = {
@@ -856,7 +856,42 @@ function StatusPageCard({ status }: { status: Status }) {
 	);
 }
 
-export function SettingsPage() {
+/** Above every page while the database is nearly full: once it is, no new event is stored. */
+export function DatabaseNotice({ bytes }: { bytes: number | null }) {
+	const fill = bytes === null ? null : databaseFill(bytes);
+	if (!fill?.near) return null;
+	return (
+		<p class="note" role="status">
+			The database holds {fill.size}, and on {fill.plan} it stops at {fill.limit}. Once it is full, new events are not
+			stored. <a href="#/settings">See what to do</a>
+		</p>
+	);
+}
+
+function DatabaseCard({ bytes }: { bytes: number | null }) {
+	const fill = bytes === null ? null : databaseFill(bytes);
+	if (!fill) return null;
+	return (
+		<section class="panel stack settings-card">
+			<h2>Database</h2>
+			<p>
+				Every game's events share one database. It holds <b>{fill.size}</b>. Cloudflare stops it at 500 MB on Workers
+				Free and at 10 GB on Workers Paid; once it is full, new events are not stored.
+			</p>
+			{fill.near && (
+				<p class="err" role="status">
+					That is more than 80% of the {fill.limit} {fill.plan} allows.
+				</p>
+			)}
+			<p>
+				To keep it from filling, set how many days a game keeps its events on its Setup page, under Keep events. The
+				space of deleted events is used again. To keep older events, send them to your own bucket below first.
+			</p>
+		</section>
+	);
+}
+
+export function SettingsPage({ bytes }: { bytes: number | null }) {
 	const status = useApi<Settings>("/settings");
 	return (
 		<>
@@ -869,6 +904,7 @@ export function SettingsPage() {
 			<div class="stack">
 				<EmailCard status={status} />
 				<ChannelsCard mail={status.data?.email ?? null} />
+				<DatabaseCard bytes={bytes} />
 				<DataCard />
 				<CurrencyCard status={status} />
 				<AiCard />

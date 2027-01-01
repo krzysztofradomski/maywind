@@ -16,6 +16,9 @@ The daily `prune` job, from 03:00 UTC, deletes the events of days before the cut
 Export a day to your bucket first if you want to keep it. The [export](/docs/data/exports/) runs the day after, long before
 any retention period.
 
+The **Settings** page shows how much the database holds. From 80% of what Cloudflare allows (500 MB on Workers Free, 10 GB on
+Workers Paid), every page of the admin says so to those who manage the deployment. Once it is full, new events are not stored.
+
 This is the game's **retention period**. It is not [retention](/docs/analysis/retention/), the share of installs that come back.
 
 ## Erasing an install

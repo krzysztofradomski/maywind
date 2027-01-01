@@ -10,6 +10,7 @@ import {
 	bucketLabel,
 	bucketTitle,
 	change,
+	databaseFill,
 	dayLabel,
 	dimLabel,
 	exploreQuery,
@@ -704,4 +705,20 @@ test("a proposal that only reorders the rules shows the new order as its own row
 			["Reordered", "a, c → c, a"],
 		],
 	);
+});
+
+test("the database's size is judged against the limit it is heading for: Workers Free's, then Workers Paid's", () => {
+	const at = (mb: number) => {
+		const f = databaseFill(mb * 1e6);
+		return [f.size, f.plan, f.limit, f.near];
+	};
+	assert.deepEqual(at(0.4), ["0.4 MB", "Workers Free", "500 MB", false]);
+	assert.deepEqual(at(399), ["399 MB", "Workers Free", "500 MB", false]);
+	assert.deepEqual(at(400), ["400 MB", "Workers Free", "500 MB", true]);
+	assert.deepEqual(at(499.9), ["500 MB", "Workers Free", "500 MB", true]);
+	// Past 500 MB it can only be on Workers Paid.
+	assert.deepEqual(at(501), ["501 MB", "Workers Paid", "10 GB", false]);
+	assert.deepEqual(at(7990), ["8 GB", "Workers Paid", "10 GB", false]);
+	assert.deepEqual(at(8000), ["8 GB", "Workers Paid", "10 GB", true]);
+	assert.deepEqual(at(10_200), ["10.2 GB", "Workers Paid", "10 GB", true]);
 });

@@ -597,6 +597,34 @@ test("the AI card names the provider when AI_BASE_URL is set", async (t) => {
 	assert.match(text(card()), /a Workers AI model your provider won't know/);
 });
 
+test("a nearly full database says so on every page, and Settings says what to do", async (t) => {
+	const real = env.DB;
+	let bytes = 120e6;
+	const DB = new Proxy(real, {
+		get(target, key) {
+			if (key === "prepare")
+				return (sql: string) =>
+					sql === "SELECT 1"
+						? { all: async () => ({ results: [], meta: { size_after: bytes } }) }
+						: target.prepare(sql);
+			const value: unknown = Reflect.get(target, key);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+	Object.assign(env, { DB });
+	t.after(() => Object.assign(env, { DB: real }));
+	const card = () => $$("section.panel").find((s) => text($("h2", s)) === "Database");
+	await open("#/settings");
+	await until(() => /It holds 120 MB/.test(text(card())), "the size");
+	assert.equal($(".err", card()), null, "far from full");
+	bytes = 431e6;
+	await open("#/");
+	await until(() => /The database holds 431 MB, and on Workers Free it stops at 500 MB/.test(text()), "the notice");
+	await open("#/settings");
+	await until(() => /more than 80% of the 500 MB Workers Free allows/.test(text(card())), "the warning");
+	assert.doesNotMatch(text(), /See what to do/, "the card says it here");
+});
+
 // --- settings: email and channels
 
 test("configure From, send a test, see it worked", async (t) => {

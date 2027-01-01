@@ -33,7 +33,7 @@ import { ArrangePage, DashboardPage, LivePage, newDashboard, Overview, SharedVie
 import { arranged, PRESETS } from "./presets.ts";
 import { ReportsPage } from "./reports.tsx";
 import { SegmentsPage } from "./segments.tsx";
-import { SettingsPage } from "./settings.tsx";
+import { DatabaseNotice, SettingsPage } from "./settings.tsx";
 import { AuditPage, InvitePage, PasswordPage, TeamPage, TokensPage } from "./team.tsx";
 import { Icon } from "./widgets.tsx";
 
@@ -355,7 +355,7 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 		) : globalPage === "password" && ownPassword ? (
 			<PasswordPage />
 		) : globalPage === "settings" && deployment ? (
-			<SettingsPage />
+			<SettingsPage bytes={account?.database_bytes ?? null} />
 		) : globalPage === "reports" && deployment ? (
 			<ReportsPage portfolio />
 		) : !gameId && ["team", "tokens", "audit", "password", "settings", "reports"].includes(globalPage) ? (
@@ -592,6 +592,7 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 				</nav>
 				<main class="main" key={`${globalPage}/${gameId}/${page}/${sub}`}>
 					{viewer && <p class="note">This is a public demo with made-up data. Nothing here can be changed.</p>}
+					{deployment && globalPage !== "settings" && <DatabaseNotice bytes={account?.database_bytes ?? null} />}
 					{body}
 				</main>
 			</div>

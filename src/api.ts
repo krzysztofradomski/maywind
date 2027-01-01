@@ -26,6 +26,7 @@ import {
 	saveExperiment,
 } from "./config.ts";
 import {
+	databaseBytes,
 	eraseInstall,
 	eraseProject,
 	listProjects,
@@ -65,7 +66,7 @@ import {
 	today,
 } from "./metrics.ts";
 import { mailStatus } from "./notify.ts";
-import { can, canAddGames, canEditTemplates } from "./roles.ts";
+import { can, canAddGames, canEditTemplates, canManageDeployment } from "./roles.ts";
 import { dispatch, type PublicCtx, type RouteCtx } from "./routes.ts";
 import { deleteSaved, getSaved, listSaved, putSaved, SavedError, type SavedKind } from "./saved.ts";
 import {
@@ -383,6 +384,8 @@ export async function me(c: RouteCtx): Promise<Response> {
 			email: (await mailStatus(c.env, c.env.DB, c.url.hostname)).ready,
 			ai: Reflect.get(c.env, "AI") !== undefined || !!c.env.AI_BASE_URL,
 		},
+		// The size of the database every game shares, for who can do something about it: full, it takes no more events.
+		...(canManageDeployment(c.p) ? { database_bytes: await databaseBytes(c.env.DB) } : {}),
 	});
 }
 

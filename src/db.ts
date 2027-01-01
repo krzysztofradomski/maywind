@@ -591,6 +591,12 @@ export async function setUpGame(
 	return { id: row.id, name: row.name, key: row.public_key, created };
 }
 
+/** How many bytes the whole database takes, which D1 says with every answer; null on a host that doesn't (celld). */
+export async function databaseBytes(db: D1Database): Promise<number | null> {
+	const { meta } = await db.prepare("SELECT 1").all();
+	return typeof meta?.size_after === "number" ? meta.size_after : null;
+}
+
 /** A deployment-wide setting, or null when unset. */
 export async function getSetting(db: D1Database, key: string): Promise<string | null> {
 	const row = await db.prepare("SELECT value FROM settings WHERE key = ?").bind(key).first<{ value: string }>();
