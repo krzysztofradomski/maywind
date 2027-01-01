@@ -3,6 +3,8 @@
 For anyone changing the code: what each file does, how it is tested, and what the pipeline checks. The rules every change must
 keep are in [AGENTS.md](../AGENTS.md), and how to send one is in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
+Designed but not built: [the daily summary table](daily-summary.md), which would make charts read far fewer rows.
+
 ## The files
 
 | File                                        | What it does                                                                                                                                                                   |
