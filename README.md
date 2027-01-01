@@ -2,6 +2,10 @@
 
 Game analytics you run yourself, with remote config and A/B tests. Built for indie games on the web, itch.io, iOS and Android (Capacitor) and desktop (Electron/Steam), and for native games through SDKs for Rust, Swift, Godot and C++.
 
+**[Try the live demo](https://demo.maywind.app)**: a made-up game with made-up players, no sign-up.
+
+[![Maywind's overview of the demo game: players are up 78%, day 1 retention rose, and level 6 is where players stop.](site/shots/overview.webp)](https://demo.maywind.app)
+
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/krzysztofradomski/maywind)
 
 - **Admin app.** An overview that says in plain words what changed, nine default dashboards, a live view, an Explore page for any question, and custom dashboards you build from 68 metrics. Segments, custom funnels, error groups, one player's session step by step, read-only share links and a portfolio of every game are all in it.

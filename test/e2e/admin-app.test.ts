@@ -1610,7 +1610,12 @@ test("the overview shows the numbers the API gives, a finding as its headline, a
 		$$(".legend span", byPlatform).map((sp) => [text(sp), $("i", sp)?.style.background]),
 	);
 	const versions = await loaded("Version adoption");
-	assert.equal($$(".flag", versions).length, 0, "a chart split by version does not also flag versions");
+	const marks = $$(".flag text", versions).map(text);
+	assert.ok(marks.length >= 1, "config changes and experiments are flagged on any chart by day");
+	assert.ok(
+		!marks.some((m) => /^\d+\.\d/.test(m)),
+		`split by version, it does not also flag versions: ${marks.join(", ")}`,
+	);
 	await loaded("Progression funnel");
 	assert.match(text(widget("Progression funnel")), /biggest drop/);
 	await loaded("Top errors");
