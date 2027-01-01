@@ -25,6 +25,7 @@ import { MAX_PLAYER_EVENTS } from "./players.ts";
 import * as reports from "./reports.ts";
 import { canManageDeployment, SHARE_ASKS } from "./roles.ts";
 import * as settings from "./settings.ts";
+import { MAP_DAYS, MAX_MAP_BYTES } from "./sourcemaps.ts";
 import * as team from "./team.ts";
 
 export type PublicCtx = {
@@ -44,6 +45,8 @@ type RouteInfo = {
 	summary: string;
 	query?: Record<string, string>;
 	body?: Record<string, string>;
+	/** The body is a file, kept as it is sent: what it holds. The audit log doesn't read it. */
+	file?: string;
 };
 export type Route = RouteInfo &
 	(
@@ -1040,6 +1043,22 @@ export const ROUTES: Route[] = [
 	},
 	{
 		method: "GET",
+		path: "/games/:game/maps/:file",
+		need: "analyse",
+		summary: "Read a source map, as it was sent.",
+		handler: (c) => api.mapRead(c),
+	},
+	{
+		method: "PUT",
+		path: "/games/:game/maps/:file",
+		need: "analyse",
+		file: `The source map: JSON, at most ${MAX_MAP_BYTES / 1024 / 1024} MB.`,
+		summary: `Keep a build's source map for ${MAP_DAYS} days, so the admin shows where minified errors were written. The address ends in the map's file name, which is the script's with .map after it, such as index-Ks-ZzjNn.js.map. Sending it again replaces it and starts the ${MAP_DAYS} days afresh.`,
+		audit: "error.map",
+		handler: (c) => api.mapSave(c),
+	},
+	{
+		method: "GET",
 		path: "/games/:game/health",
 		need: "read",
 		summary: "Read integration health: batches by reason, the SDKs seen, the last events.",
@@ -1274,7 +1293,7 @@ export async function dispatch(req: Request, env: Env, url: URL): Promise<Respon
 		throw new HttpError(403, "A share link shows its own dashboard's charts only, as they are drawn there.");
 	if (!can(p, route.need, params.game)) throw new HttpError(403, "Your role can't do that.");
 	// Clone before the handler consumes the body; DELETE and reset requests may have no body.
-	const requestCopy = route.audit ? req.clone() : null;
+	const requestCopy = route.audit && !route.file ? req.clone() : null;
 	const response = await route.handler({ req, env, url, p, params, game });
 	if (route.audit && response.status >= 200 && response.status < 300) {
 		const raw: unknown = await requestCopy?.json().catch(() => null);

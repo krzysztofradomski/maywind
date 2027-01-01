@@ -15,7 +15,7 @@ stops.
 | ------------------ | ------------------------------------------------------------------------------------------- |
 | Workers            | Every request: events in, config out, the admin, the API, MCP, and the jobs every 5 minutes |
 | D1                 | The events and everything else. Reads and writes are counted in rows                        |
-| KV                 | Each game's key, its live config, and the status heartbeat                                  |
+| KV                 | Each game's key, its live config, the status heartbeat, and your source maps                |
 | Workers AI         | The [agent](/docs/ai/agent/) only, and only if you use it                                   |
 | Email Service      | Email [channels](/docs/notifications/channels/) only, and only if you turn it on            |
 | R2                 | The [export](/docs/data/exports/) only, and only if you choose it                           |
@@ -56,7 +56,8 @@ event as it arrives. Answers for [agent tools](/docs/ai/mcp/), reports and alert
   queries and stops at 30.
 - **500 MB** in the database (10 GB on Workers Paid). The Settings page shows its size, and the admin warns from 80%. See
   [How long events are kept](/docs/data/retention/#how-long-events-are-kept).
-- **1,000 KV writes** a day. The status heartbeat uses some 24.
+- **1,000 KV writes** a day. The status heartbeat uses some 24, and each [source map](/docs/errors-and-stacks/#source-maps) you
+  send one.
 - **10,000 Workers AI neurons** a day, free on Free and Paid. See [Costs](/docs/ai/costs/).
 - **Email Service on Free** sends only to verified recipients.
 

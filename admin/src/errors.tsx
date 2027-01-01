@@ -7,6 +7,7 @@ import { Spark } from "./charts.tsx";
 import { ago, api, can, fmt, principal, query, useApi, useApp } from "./lib.ts";
 import { FilterBar } from "./pages.tsx";
 import { Pick } from "./segments.tsx";
+import { AddMaps, Stack, useMaps } from "./stack.tsx";
 import { useChange } from "./team.tsx";
 import { Icon } from "./widgets.tsx";
 
@@ -44,6 +45,7 @@ function GroupDetail({
 	// What was typed, until it is saved; before that the group's stored note shows. (The page keys this by group.)
 	const [typed, setTyped] = useState<string | null>(null);
 	const { busy, error: problem, run } = useChange();
+	const { maps, missing, reload: readAgain } = useMaps(gameId, data?.stacks.map((s) => s.detail) ?? [], edit);
 	if (error) return <p class="err">{error}</p>;
 	if (!data) return <p class="muted">Loading…</p>;
 	const { group, stacks } = data;
@@ -106,7 +108,7 @@ function GroupDetail({
 						)}
 					</small>
 					{s.message !== group.message && <div class="mono">{s.message}</div>}
-					{s.detail && <pre>{s.detail}</pre>}
+					{s.detail && <Stack detail={s.detail} maps={maps} />}
 					{s.fields && (
 						<small>
 							Fields: <code>{s.fields}</code>
@@ -114,6 +116,7 @@ function GroupDetail({
 					)}
 				</div>
 			))}
+			{missing.length > 0 && <AddMaps gameId={gameId} missing={missing} added={readAgain} />}
 			{edit ? (
 				<>
 					<label class="field">

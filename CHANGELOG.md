@@ -22,6 +22,8 @@ What changed in Maywind, newest first, a day at a time.
   minutes away, not only at launch, and runs the game's `onConfig` functions
 - An outage no longer has every open game asking again every 10 seconds. After each failed send the SDKs wait twice as long, up
   to 5 minutes, and go back to 10 seconds once one works. Nothing is lost: events wait in the queue as before
+- Errors from a minified game can show the file and line you wrote, like `src/boss.ts:42:7`. Add the build's source maps on the
+  Errors page, or send them with one `curl` from the script that deploys the game. They are kept for 90 days, for editors and above
 - A new Players page shows what one player did, session by session and step by step. Open it from an error's stack, from the
   players seen last, or with the install id a player sends you. It is for editors and above, and the public demo has it too
 - Charts mark the days a config was published and an experiment started or stopped, beside the new versions they already

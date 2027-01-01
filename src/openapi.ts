@@ -48,7 +48,8 @@ export function openapi(origin: string): Record<string, unknown> {
 		}
 		if (route.method === "POST" && route.path === "/invites/:token")
 			errors[410] = "Invitation expired or already used.";
-		if (route.body || route.query) errors[400] = "Invalid request body or query parameters.";
+		if (route.file) Object.assign(errors, { 411: "Content-Length missing.", 413: "The file is too large." });
+		if (route.body || route.query || route.file) errors[400] = "Invalid request body or query parameters.";
 		for (const [code, description] of Object.entries(errors))
 			responses[code] = {
 				description,
@@ -86,6 +87,14 @@ export function openapi(origin: string): Record<string, unknown> {
 									},
 								},
 							},
+						},
+					}
+				: {}),
+			...(route.file
+				? {
+						requestBody: {
+							required: true,
+							content: { "application/json": { schema: { type: "object", description: route.file } } },
 						},
 					}
 				: {}),

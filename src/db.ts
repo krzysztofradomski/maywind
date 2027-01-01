@@ -14,6 +14,7 @@
 // counts them and two helpers can't claim the same one. A name with no value is an error; a value nobody names is ignored.
 
 import { hex } from "./bytes.ts";
+import { deleteMaps } from "./sourcemaps.ts";
 
 const SCOPE = [
 	"ev AS (SELECT rowid AS rid, *, (SELECT source FROM install_log AS i WHERE i.project_id = ?1 AND i.install_id = events.install_id) AS source FROM events WHERE project_id = ?1)",
@@ -371,6 +372,7 @@ export async function eraseProject(db: D1Database, keys: KVNamespace, id: string
 	]);
 	if (!reset) for (const key of [row?.public_key, row?.previous_key]) if (key) await keys.delete(key);
 	await keys.delete(liveConfigKey(id));
+	if (!reset) await deleteMaps(keys, id);
 }
 
 // --- writing

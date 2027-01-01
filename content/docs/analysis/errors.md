@@ -14,7 +14,8 @@ The **Errors** page lists **error groups**: errors with the same fingerprint, or
 - Its message and severity.
 - How many times it happened, and how many players hit it.
 - The versions and platforms it was seen in, and when it was first and last seen.
-- The last five stack traces, each with a link to [what that player did](/docs/analysis/players/) before it.
+- The last five stack traces, each with a link to [what that player did](/docs/analysis/players/) before it. With the build's
+  [source maps](/docs/errors-and-stacks/#source-maps) they name the files and lines you wrote.
 - A note.
 
 ## Statuses

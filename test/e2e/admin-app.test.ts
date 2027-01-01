@@ -239,6 +239,8 @@ function openBrowser(hash = "#/") {
 			const change = name.startsWith("GET ") ? null : name;
 			if (!change) requests.push(name);
 			const headers = new Headers(init.headers);
+			// A browser says how long a text body is.
+			if (typeof init.body === "string") headers.set("content-length", String(Buffer.byteLength(init.body)));
 			if (jar) headers.set("cookie", jar);
 			if (edge) headers.set("cf-access-jwt-assertion", edge.token);
 			const answer = handle(
@@ -2546,6 +2548,42 @@ test("an error's stack leads to what that player did, step by step, as text", as
 	await type("Install id", "install-gone1");
 	await click("Open player");
 	await until(() => /knows no such install/.test(text($(".main .err"))), "nobody by that id");
+});
+
+test("a minified stack is read through the build's source maps, once they are added", async () => {
+	const { id, key } = await server<Created>("/api/games", { method: "POST", body: { name: "Maps One" } });
+	const sent = "Error: too strong\n    at s (https://game.test/assets/index-Ks-ZzjNn.js:1:9)";
+	await ingest(key, "install-maps1", [{ type: "session_start" }, { type: "error", name: "too strong", detail: sent }]);
+	await open(`#/g/${id}/errors`);
+	const input = await until(() => field("Source maps"), "the way to add maps");
+	assert.match(text($(".errdetail")), /No source map for index-Ks-ZzjNn\.js/);
+	assert.equal(text($(".errdetail pre")), text({ textContent: sent } as PageElement), "as it came until then");
+
+	const choose = async (name: string, content: string) => {
+		Object.defineProperty(input, "files", { configurable: true, value: [new File([content], name)] });
+		input.dispatchEvent(new win.Event("change", { bubbles: true }));
+		await tick();
+	};
+	await choose("index-Ks-ZzjNn.js.map", "nope");
+	await until(() => /index-Ks-ZzjNn\.js\.map is not a source map/.test(text($(".errdetail .err"))), "the refusal");
+	// Column 9 (from 1) is the second part: line 42, column 7 of boss.ts.
+	const map = {
+		version: 3,
+		sources: ["../../src/<b>boss.ts"],
+		sourcesContent: ["secret code"],
+		mappings: "AAAA,QAyCM",
+	};
+	await choose("index-Ks-ZzjNn.js.map", JSON.stringify(map));
+	await until(() => /src\/<b>boss\.ts:42:7/.test(text($(".errdetail pre"))), "the place it was written at");
+	assert.equal($("b", $(".errdetail pre")), null, "a map's text is text");
+	assert.match(text($(".errdetail .assent")), /index-Ks-ZzjNn\.js:1:9/, "what was sent is still there");
+	assert.equal(field("Source maps"), undefined, "nothing is missing any more");
+	const kept = await server<Record<string, unknown>>(`/api/games/${id}/maps/index-Ks-ZzjNn.js.map`);
+	assert.equal(kept.sourcesContent, undefined, "the source code stays at home");
+
+	// The player's own page reads its stacks the same way.
+	location.hash = `#/g/${id}/players/install-maps1`;
+	await until(() => /src\/<b>boss\.ts:42:7/.test(text($(".trail pre"))), "the same place in the player's steps");
 });
 
 // --- integration health on the setup page

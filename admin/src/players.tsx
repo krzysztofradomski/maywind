@@ -7,6 +7,8 @@ import type { Unit } from "../../src/catalogue.ts";
 import type { OnePlayer, PlayerEvent, PlayerSession, RecentPlayer } from "../../src/player-types.ts";
 import { ago, fmt, useApi, useApp } from "./lib.ts";
 import { describe } from "./pages.tsx";
+import type { SourceMap } from "./sourcemap.ts";
+import { Stack, useMaps } from "./stack.tsx";
 
 const moment = (ts: number) => `${new Date(ts).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 /** A session's clock: 0:07, 12:30, 1:02:03. */
@@ -41,7 +43,7 @@ const tone = (e: PlayerEvent) =>
 				? "var(--line-2)"
 				: "var(--wind)";
 
-function Session({ s, open }: { s: PlayerSession; open: boolean }) {
+function Session({ s, open, maps }: { s: PlayerSession; open: boolean; maps: ReadonlyMap<string, SourceMap> }) {
 	const errors = s.events.filter((e) => e.type === "error").length;
 	return (
 		<details class="panel session" open={open}>
@@ -67,7 +69,7 @@ function Session({ s, open }: { s: PlayerSession; open: boolean }) {
 							<span class={e.type === "perf" ? "muted" : undefined}>{describe(e)}</span>{" "}
 							{amount(e) && <b>{amount(e)}</b>} {e.item && <span class="muted">({e.item})</span>}
 							{e.fields && <code>{e.fields}</code>}
-							{e.detail && <pre>{e.detail}</pre>}
+							{e.detail && <Stack detail={e.detail} maps={maps} />}
 						</div>
 					</li>
 				))}
@@ -78,6 +80,7 @@ function Session({ s, open }: { s: PlayerSession; open: boolean }) {
 
 function Player({ gameId, id }: { gameId: string; id: string }) {
 	const { data, error } = useApi<OnePlayer>(`/games/${gameId}/installs/${encodeURIComponent(id)}`);
+	const { maps } = useMaps(gameId, data?.sessions.flatMap((s) => s.events.map((e) => e.detail)) ?? [], true);
 	if (error)
 		return (
 			<p class="err" role="alert">
@@ -98,7 +101,7 @@ function Player({ gameId, id }: { gameId: string; id: string }) {
 			</div>
 			{sessions.length === 0 && <p class="muted">The game no longer keeps any of this player's events.</p>}
 			{sessions.map((s, i) => (
-				<Session key={s.session} s={s} open={i === 0} />
+				<Session key={s.session} s={s} open={i === 0} maps={maps} />
 			))}
 			{more && (
 				<p class="muted">These are this player's latest 1,000 events. The Data page downloads the older ones.</p>

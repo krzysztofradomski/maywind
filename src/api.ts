@@ -81,6 +81,7 @@ import {
 	type SegmentDef,
 	SegmentError,
 } from "./segments.ts";
+import { readMap, saveMap } from "./sourcemaps.ts";
 import { edgeCache } from "./status.ts";
 import { asText, ID } from "./validate.ts";
 
@@ -926,6 +927,16 @@ export async function oneInstall(c: RouteCtx): Promise<Response> {
 	const found = await onePlayer(c.env.DB, game, install);
 	if (!found) throw new HttpError(404, "This game knows no such install.");
 	return json(found);
+}
+
+export async function mapSave(c: RouteCtx): Promise<Response> {
+	await saveMap(c.env.KEYS, c.params.game, c.params.file, c.req);
+	return json({ ok: true });
+}
+
+export async function mapRead(c: RouteCtx): Promise<Response> {
+	const map = await readMap(c.env.KEYS, c.params.game, c.params.file);
+	return new Response(map, { headers: { "content-type": "application/json" } });
 }
 
 export async function gameLive(c: RouteCtx): Promise<Response> {

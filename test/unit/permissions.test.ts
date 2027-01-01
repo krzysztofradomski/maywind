@@ -120,6 +120,7 @@ for (const route of ROUTES) {
 				"/tokens/:token",
 				"/games/:game/errors/:fp",
 				"/games/:game/installs/:install",
+				"/games/:game/maps/:file",
 				"/games/:game/installs/:install/erase",
 				"/games/:game/experiments/:experiment/rollout",
 				"/games/:game/shares/:share",
