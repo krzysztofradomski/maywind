@@ -33,6 +33,10 @@ function rustIdentity(symbol: string, runtime = false): string {
 		.replace(/\{closure#\d+\}/g, "{closure}");
 }
 
+// The hash Vite (Rollup, esbuild) puts before the extension, index-Ks-ZzjNn.js: 8 characters of base64url. A name of
+// 8 lower-case letters is taken for a word; a random hash has no capital or digit about once in a thousand.
+const VITE_HASH = /-(?=[\w-]{0,7}[A-Z\d])[\w-]{8}(?=\.\w+$)/;
+
 // JS and Apple frames retain their symbol and file base name. Rust uses only the symbol,
 // so stripped release builds and debug builds share the same identity.
 function identity(symbol: string, location: string): string {
@@ -52,7 +56,7 @@ function identity(symbol: string, location: string): string {
 		file.startsWith("libsystem_")
 	)
 		return "";
-	return `${symbol}@${file.replace(/[a-f0-9]{6,}|\d+/gi, "#")}`;
+	return `${symbol}@${file.replace(VITE_HASH, "-#").replace(/[a-f0-9]{6,}|\d+/gi, "#")}`;
 }
 
 function firstFrame(detail: string | null): string {

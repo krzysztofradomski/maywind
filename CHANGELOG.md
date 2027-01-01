@@ -5,6 +5,12 @@ What changed in Maywind, newest first, a day at a time.
 <!-- https://maywind.app/changelog/ is built from this file and isn't deployed with the app: after changing the file, push it
      and run `pnpm run deploy:site`. -->
 
+## 1 January 2027
+
+- An error keeps its group when you ship a new web build. Vite, Rollup and esbuild put a hash in each file's name, and a new hash
+  used to make the same error a new one: alerts fired again, and a resolved error could not show as regressed. Errors from such
+  builds get a new group once, with the first event after you update Maywind
+
 ## 30 December 2026
 
 - The Overview no longer asks you to set up the SDK when a game that already has players had none in the chosen period, today

@@ -70,6 +70,21 @@ test("bundle hashes, queries, directories and locations do not split the same bu
 	);
 });
 
+// Names a real `vite build` (8.4) gave its chunks: 8 characters of base64url, which may hold - and _ themselves.
+test("the hash Vite puts in a file's name does not split the same bug", async () => {
+	const first = await fingerprint("boom", "at spawn (https://game.test/assets/index-Ks-ZzjNn.js:1:1728)");
+	for (const file of ["index-2IGiTCxm.js", "index-BupqCpua.js", "index-D_57r9WC.js", "index-B_-0vEMR.js"])
+		assert.equal(await fingerprint("boom", `at spawn (https://game.test/assets/${file}:4:2)`), first, file);
+	// One build's hash is hex by chance, or from another bundler: still the same file.
+	assert.equal(await fingerprint("boom", "at spawn (index-3f9a1c2b.js:1:2)"), first);
+	// The name before the hash still tells files apart, and a plain word of eight letters is no hash.
+	assert.notEqual(await fingerprint("boom", "at spawn (three-2IGiTCxm.js:1:2)"), first);
+	assert.notEqual(
+		await fingerprint("boom", "at spawn (level-mountain.js:1:2)"),
+		await fingerprint("boom", "at spawn (level-villages.js:1:2)"),
+	);
+});
+
 test("fingerprint scans only 50 lines and 300 characters per line within its CPU budget", async () => {
 	const empty = await fingerprint("boom", null);
 	assert.equal(await fingerprint("boom", `${"ignored\n".repeat(50)}at spawn (game.js:1:2)`), empty);

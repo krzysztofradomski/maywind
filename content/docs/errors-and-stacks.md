@@ -49,8 +49,8 @@ The Worker computes a **fingerprint** from an error's message and the first line
 one fingerprint form one **error group**, so one bug counts once however many players hit it. A group made of errors sent
 without a stack is keyed by its message.
 
-A minified web bundle groups less well across builds. Its function names change from one build to the next, so the same bug in
-two builds can count as two.
+The hash a bundler adds to a file's name (`index-Ks-ZzjNn.js`) is left out, so a new build alone doesn't start a new group.
+Minified function names can still change from one build to the next, and then the same bug in two builds counts as two.
 
 ## The Errors page
 
