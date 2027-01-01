@@ -98,6 +98,12 @@ function GroupDetail({
 				<div class="stack" key={`${i}/${s.ts}${s.version}`}>
 					<small class="muted">
 						{ago(s.ts)} ago, {s.version} on {s.platform}
+						{s.install && (
+							<>
+								{" · "}
+								<a href={`#/g/${gameId}/players/${s.install}`}>What this player did</a>
+							</>
+						)}
 					</small>
 					{s.message !== group.message && <div class="mono">{s.message}</div>}
 					{s.detail && <pre>{s.detail}</pre>}

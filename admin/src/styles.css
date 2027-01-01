@@ -1027,6 +1027,53 @@ table.data tr:hover td {
 	font-size: 11.5px;
 	font-variant-numeric: tabular-nums;
 }
+/* One player's session: a clock, a dot and what happened, one step a line. */
+.session summary {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 4px 12px;
+	cursor: pointer;
+}
+.session summary h2 {
+	margin: 0;
+}
+.trail {
+	list-style: none;
+	margin: 12px 0 0;
+	padding: 0;
+	font-size: 13px;
+}
+.trail li {
+	display: grid;
+	grid-template-columns: 56px 8px minmax(0, 1fr);
+	gap: 10px;
+	align-items: baseline;
+	padding: 4px 0;
+}
+.trail time {
+	color: var(--ink-3);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+}
+.trail i {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+}
+.trail div {
+	overflow-wrap: anywhere;
+}
+.trail code {
+	margin-left: 6px;
+	color: var(--ink-2);
+	font-size: 12px;
+}
+.trail pre {
+	margin: 6px 0 0;
+	white-space: pre-wrap;
+}
 @media (max-width: 900px) {
 	.livewrap {
 		grid-template-columns: 1fr;

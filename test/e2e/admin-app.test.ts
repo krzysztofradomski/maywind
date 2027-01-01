@@ -2514,6 +2514,40 @@ test("the Errors page lists groups as text, resolves one with a note, and lists 
 	assert.match(lastRequest("/errors?"), /regressed=1/);
 });
 
+test("an error's stack leads to what that player did, step by step, as text", async () => {
+	const { id, key } = await server<Created>("/api/games", { method: "POST", body: { name: "Players One" } });
+	const hostile = "<img src=x onerror=alert(1)>";
+	await ingest(key, "install-play1", [
+		{ type: "session_start" },
+		{ type: "progress", name: "level-1", status: "start" },
+		{ type: "business", name: "coin_pack", value: 1.99, currency: "USD" },
+		{ type: "error", name: hostile, detail: "<i>stack</i>\n    at spawn (game.js:1:2)" },
+	]);
+	await open(`#/g/${id}/errors`);
+	await until(() => $(".errdetail pre"), "the stack");
+	const link = $$(".errdetail a").find((a) => text(a) === "What this player did");
+	assert.equal(link?.getAttribute("href"), `#/g/${id}/players/install-play1`);
+	location.hash = link?.getAttribute("href") ?? "";
+	await until(() => $$(".trail li").length === 4, "the player's steps");
+	const steps = $$(".trail li").map(text);
+	assert.match(steps[0], /started playing/);
+	assert.match(steps[1], /started level-1/);
+	assert.match(steps[2], /bought coin_pack \$1\.99/);
+	assert.ok(steps[3].includes(`error: ${hostile}`), steps[3]);
+	assert.match(steps[3], /<i>stack<\/i>/);
+	assert.equal($("img", $(".main")), null, "no markup from the game became an element");
+	assert.match(text($(".session summary")), /4 events.*1 error/);
+
+	// The list of players seen last, and an id typed by hand.
+	location.hash = `#/g/${id}/players`;
+	const row = await until(() => $("table[aria-label='Players seen last'] tbody tr"), "the player");
+	assert.match(text(row), /^install-play/);
+	assert.ok(control("Open player")?.hasAttribute("disabled"), "no id yet");
+	await type("Install id", "install-gone1");
+	await click("Open player");
+	await until(() => /knows no such install/.test(text($(".main .err"))), "nobody by that id");
+});
+
 // --- integration health on the setup page
 
 const GENERIC_FIX = "Update the SDK and compare the sample with what the SDK sends.";

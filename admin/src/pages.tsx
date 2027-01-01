@@ -1207,7 +1207,8 @@ type LiveData = {
 	stages: { name: string; n: number }[];
 };
 
-const describe = (e: LiveEvent) => {
+/** What an event says happened, in a few words: the Live page's feed and the Players page's steps. */
+export const describe = (e: Pick<LiveEvent, "type" | "name" | "status" | "value">) => {
 	switch (e.type) {
 		case "session_start":
 			return "started playing";

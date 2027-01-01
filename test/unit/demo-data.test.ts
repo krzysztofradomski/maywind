@@ -10,6 +10,7 @@ import { DEMO_RETENTION, demoCharts, OVERVIEW, PRESETS } from "../../admin/src/p
 import { SEGMENTS as BREAKDOWNS, METRIC } from "../../src/catalogue.ts";
 import type { StatusGroup } from "../../src/error-types.ts";
 import type { HealthReport, SeriesResult, Summary, TableResult } from "../../src/metrics.ts";
+import type { OnePlayer, RecentPlayer } from "../../src/player-types.ts";
 
 // `pnpm test` builds first; these are the build's files, as the Worker serves them.
 const DIR = "public/demo-data";
@@ -46,6 +47,7 @@ test("the build makes an answer for every chart on every dashboard, for each per
 		readdirSync(DIR).sort(),
 		[
 			"index.json",
+			"players.json",
 			...DEMO_PERIODS.flatMap((d) => [
 				...["all", ...PLATFORMS].map((p) => `${d}-${p}.json`),
 				...SEGMENTS.map((s) => `${d}-segment-${s}.json`),
@@ -322,4 +324,19 @@ test("the demo answers the Config and A/B tests pages: its test shows a verdict,
 		/nothing here can be changed/,
 		"a visitor rolls nothing out",
 	);
+});
+
+test("the demo lists players and answers each one's page, and no error links to a player it doesn't hold", async () => {
+	serveFiles();
+	const { players } = await demoApi<{ players: RecentPlayer[] }>("/games/demo/recent-installs");
+	assert.equal(players.length, 12);
+	for (const p of players) {
+		const one = await demoApi<OnePlayer>(`/games/demo/installs/${p.install}`);
+		assert.equal(one.install.install, p.install);
+		assert.ok(one.sessions.length > 0 && one.sessions[0].events.length > 0, p.install);
+	}
+	for (const nobody of ["install-nobody", "constructor", "__proto__"])
+		await assert.rejects(demoApi(`/games/demo/installs/${nobody}`), /only the players it lists/);
+	for (const { stacks } of Object.values(index.error_details))
+		for (const s of stacks) assert.equal(s.install, undefined);
 });

@@ -4,7 +4,7 @@ Game analytics you run yourself, with remote config and A/B tests. Built for ind
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/krzysztofradomski/maywind)
 
-- **Admin app.** An overview that says in plain words what changed, nine default dashboards, a live view, an Explore page for any question, and custom dashboards you build from 68 metrics. Segments, custom funnels, error groups, read-only share links and a portfolio of every game are all in it.
+- **Admin app.** An overview that says in plain words what changed, nine default dashboards, a live view, an Explore page for any question, and custom dashboards you build from 68 metrics. Segments, custom funnels, error groups, one player's session step by step, read-only share links and a portfolio of every game are all in it.
 - **Remote config and A/B tests.** Change a number in the admin and players get it on their next launch, with no new build.
 - **MCP server.** Claude, ChatGPT, Cursor and other agents can answer "where do players quit?" and tune the config.
 - **SDK.** One TypeScript file, no dependencies, about 8 KB compressed.

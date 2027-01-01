@@ -5,7 +5,8 @@
 // This module finds the canned answer for a request, moves its dates so the demo always ends today, and plays
 // a short recording of made-up players on a loop for the Live page.
 
-import type { StatusGroup } from "../../src/error-types.ts";
+import type { ErrorStack, StatusGroup } from "../../src/error-types.ts";
+import type { RecentPlayer } from "../../src/player-types.ts";
 
 const DAY = 86400000;
 const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -34,7 +35,8 @@ export type DemoIndex = {
 	segment_counts: Record<string, unknown>; // GET /games/<id>/segment-count?segment=<id>, by segment
 	funnels: { funnels: { id: string; name: string }[] }; // GET /games/<id>/funnels
 	errors: { groups: StatusGroup[] }; // GET /games/<id>/errors for the last 90 days; the status and version filters are applied here
-	error_details: Record<string, { group: StatusGroup; stacks: unknown[] }>; // GET /games/<id>/errors/<id>, by group id
+	error_details: Record<string, { group: StatusGroup; stacks: ErrorStack[] }>; // GET /games/<id>/errors/<id>, by group id
+	players: { players: RecentPlayer[] }; // GET /games/<id>/recent-installs, each answered whole in the players file
 	config: unknown; // GET /games/<id>/config: the settings, the rules and the versions
 	experiments: unknown; // GET /games/<id>/experiments: each test with its results and verdict
 	reelMs: number; // how long the recording of live players runs before it repeats
@@ -184,6 +186,13 @@ export async function demoApi<T>(path: string, method = "GET"): Promise<T> {
 	// The id comes from the address: an own key only ("constructor" is not an error group).
 	const group = route.startsWith(`${game}/errors/`) ? route.slice(`${game}/errors/`.length) : null;
 	if (group !== null && Object.hasOwn(index.error_details, group)) return moved(index.error_details[group], shift) as T;
+	if (route === `${game}/recent-installs`) return moved(index.players, shift) as T;
+	const player = route.startsWith(`${game}/installs/`) ? route.slice(`${game}/installs/`.length) : null;
+	if (player !== null) {
+		const known = await file("players");
+		if (Object.hasOwn(known, player)) return moved(known[player], shift) as T;
+		throw new Error("The demo knows only the players it lists.");
+	}
 	if (route === `${game}/live`) return demoLive(index, Number(new URLSearchParams(search).get("since")) || 0) as T;
 	const at = demoKey(path, today);
 	const answer = at ? (await file(at.file))[at.key] : undefined;

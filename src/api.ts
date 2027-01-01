@@ -1,6 +1,6 @@
 // Admin JSON API handlers and sign-in, used by the admin app.
 
-import { isPlatform, isRuntime, NAME, PLATFORMS, RUNTIMES } from "../sdk/wire.ts";
+import { INSTALL_ID, isPlatform, isRuntime, NAME, PLATFORMS, RUNTIMES } from "../sdk/wire.ts";
 import { ACCESS_LOGOUT, ACCESS_ONLY, accessEmail, accessOn } from "./access.ts";
 import {
 	authenticate,
@@ -67,6 +67,7 @@ import {
 	today,
 } from "./metrics.ts";
 import { mailStatus } from "./notify.ts";
+import { onePlayer, recentPlayers } from "./players.ts";
 import { can, canAddGames, canEditTemplates, canManageDeployment } from "./roles.ts";
 import { dispatch, type PublicCtx, type RouteCtx } from "./routes.ts";
 import { deleteSaved, getSaved, listSaved, putSaved, SavedError, type SavedKind } from "./saved.ts";
@@ -915,6 +916,18 @@ export async function rawInstalls(c: RouteCtx): Promise<Response> {
 	return json(await installPage(c.env.DB, c.params.game, installQuery(c.url.searchParams)));
 }
 
+export async function recentInstalls(c: RouteCtx): Promise<Response> {
+	return json({ players: await recentPlayers(c.env.DB, c.params.game) });
+}
+
+export async function oneInstall(c: RouteCtx): Promise<Response> {
+	const { game, install } = c.params;
+	if (!INSTALL_ID.test(install)) throw new HttpError(400, "That is not an install id, as installId() gives it.");
+	const found = await onePlayer(c.env.DB, game, install);
+	if (!found) throw new HttpError(404, "This game knows no such install.");
+	return json(found);
+}
+
 export async function gameLive(c: RouteCtx): Promise<Response> {
 	return json(await live(c.env.DB, c.params.game, Number(c.url.searchParams.get("since")) || 0));
 }
@@ -939,7 +952,8 @@ export async function errorList(c: RouteCtx): Promise<Response> {
 }
 
 export async function errorOne(c: RouteCtx): Promise<Response> {
-	const found = await errorDetail(await metricCtx(c), c.params.fp);
+	// Who hit it leads to the Players page, which is for members who analyse.
+	const found = await errorDetail(await metricCtx(c), c.params.fp, can(c.p, "analyse", c.params.game));
 	if (!found) throw new HttpError(404, "No such error group in this period.");
 	const { stacks, ...group } = found;
 	return json({ group, stacks });

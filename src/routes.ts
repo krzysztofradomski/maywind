@@ -21,6 +21,7 @@ import { HttpError } from "./http.ts";
 import { JOBS, listJobs, runDue } from "./jobs.ts";
 import { allowed, clientAddress, SHARE_REQUESTS } from "./limit.ts";
 import { openapi } from "./openapi.ts";
+import { MAX_PLAYER_EVENTS } from "./players.ts";
 import * as reports from "./reports.ts";
 import { canManageDeployment, SHARE_ASKS } from "./roles.ts";
 import * as settings from "./settings.ts";
@@ -525,6 +526,21 @@ export const ROUTES: Route[] = [
 			"Turn off a game's old key. It can't be undone: within about 5 minutes, builds that use it are refused and get no remote config, and the events they send are lost. 409 when there is no old key.",
 		audit: "game.retire_key",
 		handler: (c) => api.retireGameKey(c),
+	},
+	{
+		method: "GET",
+		path: "/games/:game/recent-installs",
+		need: "analyse",
+		summary:
+			"List the players in the game's latest 2,000 events, the last seen first: { players }, at most 50, each with its install id, last event, platform, version, country, and its sessions and errors among those events.",
+		handler: (c) => api.recentInstalls(c),
+	},
+	{
+		method: "GET",
+		path: "/games/:game/installs/:install",
+		need: "analyse",
+		summary: `Read what one player did: { install, sessions, more }. sessions holds its latest ${MAX_PLAYER_EVENTS} events by session, the newest session first and each one's events in the order they happened; more is true when the game holds older ones. 404 when the game doesn't know the install.`,
+		handler: (c) => api.oneInstall(c),
 	},
 	{
 		method: "POST",

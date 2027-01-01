@@ -22,6 +22,9 @@ can offer players.
   have none.
 - **The events your game sends.** Names, values and fields are yours to choose.
 
+Members who can edit a game can open [one install's events](/docs/analysis/players/), to see what led to an error. They see the
+random id, never a person.
+
 ## What is not stored
 
 - No IP addresses and no user agents. Every web request carries both. Maywind uses the address only to count

@@ -23,6 +23,8 @@ export type ErrorGroup = {
 	spark: number[];
 };
 export type ErrorStack = {
+	/** Who hit it; left out for a reader who may not see one player's events. */
+	install?: string;
 	ts: number;
 	version: string;
 	platform: string;

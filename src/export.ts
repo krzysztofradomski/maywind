@@ -19,21 +19,12 @@
 import { EVENT_TYPES } from "../sdk/wire.ts";
 import { fromBase64Url, toBase64Url } from "./bytes.ts";
 import { projectQuery } from "./db.ts";
-import { MAX_PAGE, MAX_RANGE_DAYS, PAGE, type RawEvent } from "./export-files.ts";
+import { MAX_PAGE, MAX_RANGE_DAYS, PAGE, type RawEvent, type RawInstall } from "./export-files.ts";
 import { HttpError } from "./http.ts";
 import { isDate } from "./segments.ts";
 
 // The files are made in the browser (the admin's Data page) as well as here: they live in a module of their own.
-export { type RawEvent, toCsv, toNdjson } from "./export-files.ts";
-
-export type RawInstall = {
-	install: string;
-	first_day: string;
-	platform: string;
-	runtime: string;
-	version: string;
-	country: string | null;
-};
+export { type RawEvent, type RawInstall, toCsv, toNdjson } from "./export-files.ts";
 
 const MAX_INSTALL_ID = 64; // as ingest takes them (ID in src/validate.ts)
 

@@ -30,6 +30,7 @@ import {
 } from "./lib.ts";
 import { ConfigPage, ExperimentsPage, GamesPage, Login, SetupPage } from "./manage.tsx";
 import { ArrangePage, DashboardPage, LivePage, newDashboard, Overview, SharedView } from "./pages.tsx";
+import { PlayersPage } from "./players.tsx";
 import { arranged, PRESETS } from "./presets.ts";
 import { ReportsPage } from "./reports.tsx";
 import { SegmentsPage } from "./segments.tsx";
@@ -268,6 +269,7 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 						{ label: "Segments", hint: "Page", run: () => go(g("segments")) },
 						{ label: "Funnels", hint: "Page", run: () => go(g("funnels")) },
 						{ label: "Errors", hint: "Page", run: () => go(g("errors")) },
+						...(analyse || viewer ? [{ label: "Players", hint: "Page", run: () => go(g("players")) }] : []),
 						...(analyse
 							? [
 									{ label: "Alerts", hint: "Page", run: () => go(g("alerts")) },
@@ -387,6 +389,8 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 			<FunnelsPage />
 		) : page === "errors" ? (
 			<ErrorsPage />
+		) : page === "players" && (analyse || viewer) ? (
+			<PlayersPage id={sub} />
 		) : page === "alerts" && analyse ? (
 			<AlertsPage />
 		) : page === "reports" && analyse ? (
@@ -484,6 +488,11 @@ function Shell({ viewer, me: account }: { viewer: boolean; me: Me | null }) {
 								<Nav to="errors" icon="alert">
 									Errors
 								</Nav>
+								{(analyse || viewer) && (
+									<Nav to="players" icon="person">
+										Players
+									</Nav>
+								)}
 								{analyse && (
 									<>
 										<Nav to="alerts" icon="bell">

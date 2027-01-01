@@ -1585,7 +1585,7 @@ export async function errorGroup(c: Ctx, id: string): Promise<ErrorGroupDetail |
 	if (!group) return null;
 	const stacks = await q<ErrorStack>(
 		c,
-		`SELECT ts, version, platform, name AS message, detail, fields FROM f
+		`SELECT install_id AS install, ts, version, platform, name AS message, detail, fields FROM f
       WHERE type = 'error' AND day BETWEEN :from AND :to AND ${IN_TIME}${only.sql} AND (detail IS NOT NULL OR fields IS NOT NULL)
       ORDER BY ts DESC LIMIT ${MAX_ERROR_STACKS}`,
 		{ ...only.values, ...tsRange(c.f) },

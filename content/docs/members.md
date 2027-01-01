@@ -12,7 +12,7 @@ to a list of selected games (up to 200 existing game ids).
 ## Roles
 
 - **Viewer.** Reads metrics, dashboards, live events, remote config and experiment results. Cannot change them.
-- **Editor.** Reads everything a viewer can, saves and deletes custom dashboards, publishes remote config, and saves and deletes experiments.
+- **Editor.** Reads everything a viewer can, downloads raw events and opens one [player's events](/docs/analysis/players/), saves and deletes custom dashboards, publishes remote config, and saves and deletes experiments.
 - **Admin.** Does everything an editor can, renames and deletes games, and manages members within their own access. Can add games only with access to all games.
 - **Owner.** Does everything an admin can, across all games, whatever the selected games list says. Can give any role, including owner.
 

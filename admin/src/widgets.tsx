@@ -70,6 +70,7 @@ const PATHS: Record<string, string> = {
 	alert: "M12 3 2 20h20L12 3Zm0 7v5m0 3h.01",
 	bell: "M6 16V11a6 6 0 1 1 12 0v5l2 2H4l2-2Zm4 4h4",
 	mail: "M3 6h18v12H3zM3 7l9 6 9-6",
+	person: "M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 9a7 7 0 0 1 14 0",
 	people: "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-6 9a6 6 0 0 1 12 0m2-9a3 3 0 1 0 0-6m4 15a6 6 0 0 0-4-5.6",
 };
 /** Text with a Copy button. A `secret` (a value shown once) starts hidden, with a button to show it. */

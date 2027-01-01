@@ -22,6 +22,8 @@ What changed in Maywind, newest first, a day at a time.
   minutes away, not only at launch, and runs the game's `onConfig` functions
 - An outage no longer has every open game asking again every 10 seconds. After each failed send the SDKs wait twice as long, up
   to 5 minutes, and go back to 10 seconds once one works. Nothing is lost: events wait in the queue as before
+- A new Players page shows what one player did, session by session and step by step. Open it from an error's stack, from the
+  players seen last, or with the install id a player sends you. It is for editors and above, and the public demo has it too
 - Charts mark the days a config was published and an experiment started or stopped, beside the new versions they already
   marked, and the tooltip says what changed. Labels no longer run into each other
 - The admin warns before the database is full, which would stop new events: Settings shows its size, and from 80% of

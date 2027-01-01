@@ -48,6 +48,7 @@ Every other page of a game's analysis:
 - [x] [Retention](/docs/analysis/retention/): day-N retention, the curve and retention from any event
 - [x] [Distributions and the feature matrix](/docs/analysis/distributions/)
 - [x] [Errors](/docs/analysis/errors/): error groups, statuses and regressions
+- [x] [Players](/docs/analysis/players/): what one player did, step by step
 - [x] [Portfolio](/docs/analysis/portfolio/): every game side by side
 - [x] [Sharing](/docs/analysis/sharing/): read-only share links and templates
 - [x] [Metrics reference](/docs/metrics/): every metric, generated from the code

@@ -126,10 +126,16 @@ export async function listErrors(
 	return shown.sort((a, b) => Number(b.regressed) - Number(a.regressed));
 }
 
-/** One group with its status and last stacks, or null (not an id, or no events in the period). */
-export async function errorDetail(c: Ctx, id: string): Promise<(ErrorGroupDetail & StatusFields) | null> {
+/** One group with its status and last stacks, or null (not an id, or no events in the period). `installs` leaves each
+ *  stack's install id in, for a reader who may see one player's events. */
+export async function errorDetail(
+	c: Ctx,
+	id: string,
+	installs = false,
+): Promise<(ErrorGroupDetail & StatusFields) | null> {
 	const group = await errorGroup(c, id);
 	if (!group) return null;
+	if (!installs) group.stacks = group.stacks.map(({ install: _, ...stack }) => stack);
 	const saved = await stored(c.db, c.id, id);
 	return { ...group, ...join(group, saved.get(id), await regressions(c, saved, [group])) };
 }

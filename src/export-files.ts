@@ -20,6 +20,16 @@ export type RawEvent = {
 	day: string;
 };
 
+export type RawInstall = {
+	install: string;
+	first_day: string;
+	platform: string;
+	runtime: string;
+	version: string;
+	country: string | null;
+	source: string | null;
+};
+
 /** The most events (or installs) one page holds. */
 export const MAX_PAGE = 10_000;
 /** The default page. */

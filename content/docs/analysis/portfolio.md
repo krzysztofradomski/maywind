@@ -3,7 +3,7 @@
 title: Portfolio
 description: Every game you can see side by side on the Games page, with a total row, 7 or 30 days against the period before.
 section: Analysis
-order: 8
+order: 9
 ---
 
 The **Games** page shows every game you can see side by side. It is the **portfolio**.

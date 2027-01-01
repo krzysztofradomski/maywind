@@ -41,6 +41,12 @@ function database(db: DatabaseSync) {
 	};
 }
 
+// How many of the players seen last the demo's Players page lists, each with its sessions.
+const DEMO_PLAYERS = 12;
+type ErrorAnswer = DemoIndex["error_details"][string];
+// An error's stacks link to who hit it, whom the demo may not hold: it shows them without the link.
+const unlinked = (d: ErrorAnswer): ErrorAnswer => ({ ...d, stacks: d.stacks.map(({ install: _, ...s }) => s) });
+
 // The demo game's saved segments: the segment picker, comparing segments and the Segments page show these.
 const DEMO_SEGMENTS = [
 	{ id: "payers", name: "Payers", def: { match: "all", rules: [{ kind: "spent", op: ">=", amount: 0.01 }] } },
@@ -211,6 +217,15 @@ export async function buildDemoData(out: string) {
 	const errorPeriod = `from=${addDays(today, -89)}&to=${today}`;
 	const errors = (await ask(`${game}/errors?${errorPeriod}`)) as DemoIndex["errors"];
 
+	// The Players page: the players seen last, and each one's sessions in a file of their own.
+	const recent = ((await ask(`${game}/recent-installs`)) as DemoIndex["players"]).players.slice(0, DEMO_PLAYERS);
+	save(
+		"players",
+		Object.fromEntries(
+			await Promise.all(recent.map(async (p) => [p.install, await ask(`${game}/installs/${p.install}`)] as const)),
+		),
+	);
+
 	// A minute and a half of made-up players for the Live page, recorded once and replayed on a loop.
 	const index: Omit<DemoIndex, "reel" | "reelMs"> = {
 		generated: today,
@@ -221,14 +236,14 @@ export async function buildDemoData(out: string) {
 		segments: (await ask(`${game}/segments`)) as DemoIndex["segments"],
 		funnels: (await ask(`${game}/funnels`)) as DemoIndex["funnels"],
 		errors,
+		players: { players: recent },
 		// What the Config and A/B tests pages ask: the demo's test and the verdict the server gives it.
 		config: await ask(`${game}/config`),
 		experiments: await ask(`${game}/experiments`),
 		error_details: Object.fromEntries(
 			await Promise.all(
 				errors.groups.map(
-					async (g) =>
-						[g.id, (await ask(`${game}/errors/${g.id}?${errorPeriod}`)) as DemoIndex["error_details"][string]] as const,
+					async (g) => [g.id, unlinked((await ask(`${game}/errors/${g.id}?${errorPeriod}`)) as ErrorAnswer)] as const,
 				),
 			),
 		),
@@ -246,7 +261,7 @@ export async function buildDemoData(out: string) {
 		)
 		.all(start, DEMO_ID) as unknown as ReelEvent[];
 	save("index", { ...index, reelMs: 90000, reel } satisfies DemoIndex);
-	return { files: DEMO_PERIODS.length * views.length + 1, bytes };
+	return { files: DEMO_PERIODS.length * views.length + 2, bytes };
 }
 
 if (import.meta.main) {
