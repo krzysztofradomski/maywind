@@ -125,7 +125,8 @@ Yes. The Overview says in plain words what changed against the period before and
 ### Does it track errors?
 
 Yes. Errors are grouped by fingerprint, so one bug counts once. A group that comes back in a newer version is marked as
-regressed. The SDK reports uncaught browser errors by itself.
+regressed. The SDK reports uncaught browser errors by itself. Add your build's source maps and a minified stack shows
+[the file and line you wrote](/docs/errors-and-stacks/).
 
 ### Can I share a dashboard with a publisher?
 

@@ -36,6 +36,10 @@ Choose the event address once. Every shipped build sends to it, so it is permane
 
 - **The platform and where it runs.** The OS (`windows`, `macos`, `linux`, `ios`, `android` and so on) and `browser`
   or `app`. Only those words are sent, never the user agent. An iPad's Safari counts as `ios`.
+- **Where players come from.** One word from the first visit: the link's `utm_source`, else the site that linked to your
+  game, else direct. The Audience dashboard compares the sources by day 1 retention and revenue.
+- **Bots.** Crawlers and headless browsers send nothing, so they don't count as players. Pass `automated: true` to have
+  your own browser tests send.
 - **Errors.** Uncaught errors and unhandled promise rejections are reported with their stack, at most 10 a minute.
   Turn this off with `errors: false`.
 - **Performance.** Time to first byte, first and largest contentful paint, page load, interaction delay, layout shift,
