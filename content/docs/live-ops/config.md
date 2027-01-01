@@ -7,7 +7,8 @@ order: 1
 ---
 
 **Remote config** is a set of named settings that a game downloads at launch. Change a number on the **Config** page and
-players get it on their next launch, with no new build.
+players get it on their next launch, with no new build. A game left open gets it when its player comes back after more than
+5 minutes away.
 
 ## What goes in it
 
@@ -33,6 +34,9 @@ on or off.
 const speed = maywind.config("level6_wind_speed", 1); // always give a fallback
 maywind.onConfig(() => applySettings()); // fresh values arrived: apply them
 ```
+
+`onConfig` also runs when a player comes back after more than 5 minutes, in the middle of whatever the game was doing. If a
+value must not change there, read it once, where a level starts for example.
 
 The fallback is what the game uses before the first download and when a key is missing. Config is cached on the device, so
 the last known values work offline. A player who [opted out](/docs/privacy-and-opt-out/#opt-out) downloads nothing, so their

@@ -53,6 +53,7 @@ const MAX_FIELD_TEXT := 100
 ## A web export in a program's browser (a crawler, or one with no window) says so in its user agent.
 const AUTOMATED := "(?i)(?:^|[^u])bot|crawl|spider|headless"
 const FLUSH_INTERVAL_MS := 10000
+const RETRY_MAX_MS := 5 * 60 * 1000  # the longest the timer waits before it tries to send again
 const NEW_SESSION_AFTER_MS := 5 * 60 * 1000
 const EVENT_TYPES := [
 	"session_start", "session_end", "progress", "design", "error", "business", "resource", "ad", "perf"
@@ -101,6 +102,8 @@ var _assigned := {}
 var _warned := false
 var _dirty := false
 var _sending := false
+var _failures := 0  # failed sends in a row
+var _ticks := 0  # flush intervals since the last try
 var _frames := {"n": 0, "slow": 0, "ms": 0.0}
 var _http: HTTPRequest
 var _config_http: HTTPRequest
@@ -290,6 +293,7 @@ func flush() -> void:
 	if not _started or _sending:
 		return
 	_sending = true
+	_ticks = 0
 	while not _opted_out and not _queue.is_empty():
 		var next := _next_batch(_queue)
 		var err := _http.request(
@@ -299,11 +303,14 @@ func flush() -> void:
 			next.body
 		)
 		if err != OK:
+			_failures += 1
 			break
 		var reply: Array = await _http.request_completed
 		var status: int = reply[1]
 		if reply[0] != HTTPRequest.RESULT_SUCCESS or status >= 500 or status == 429:
+			_failures += 1
 			break  # offline or busy: retry later
+		_failures = 0
 		# Sent, or refused for good. Matched by identity: events may have been dropped from the front meanwhile.
 		var sent: Array = next.events
 		_queue = _queue.filter(func(e): return not sent.any(func(s): return is_same(s, e)))
@@ -660,6 +667,12 @@ static func _json_bytes(value: Variant) -> int:
 	return JSON.stringify(value).to_utf8_buffer().size()
 
 
+## After how many flush intervals the timer sends again (retryTicks in sdk/wire.ts): the next one, or after failed sends
+## in a row the 2nd, 4th, 8th..., at most RETRY_MAX_MS later.
+static func retry_ticks(failures: int, interval_ms: float) -> int:
+	return maxi(1, mini(1 << mini(failures, 20), int(RETRY_MAX_MS / interval_ms)))
+
+
 ## FNV-1a: a stable hash, so an install always lands in the same variant without the server knowing who it is. Over
 ## UTF-8 bytes where the TS SDK hashes UTF-16 code units: install and experiment ids are ASCII, where the two agree.
 static func fnv1a(s: String) -> int:
@@ -844,7 +857,9 @@ func _save() -> void:
 
 
 func _tick() -> void:
-	await flush()
+	_ticks += 1
+	if _ticks >= retry_ticks(_failures, _timer.wait_time * 1000.0):
+		await flush()
 	# OS.get_static_memory_usage() counts nothing in release exports and only Godot's own allocations in debug ones.
 	if OS.is_debug_build():
 		_sample_memory(Time.get_ticks_msec(), OS.get_static_memory_usage())
@@ -899,7 +914,10 @@ func _load_config() -> void:
 	_config_skipped = _opted_out
 	var query := config_query(_key, _install, _platform, _runtime, _version)
 	var url := "%s%s?%s" % [_endpoint, CONFIG_PATH, query]
-	if not _opted_out and _config_http.request(url) == OK:
+	var err := OK if _opted_out else _config_http.request(url)
+	if err == ERR_BUSY:
+		return  # the download under way will do
+	if not _opted_out and err == OK:
 		var reply: Array = await _config_http.request_completed
 		if reply[0] == HTTPRequest.RESULT_SUCCESS and reply[1] == 200:
 			var text := (reply[3] as PackedByteArray).get_string_from_utf8()
@@ -908,8 +926,9 @@ func _load_config() -> void:
 				_write(STORAGE.config, text)
 				_apply_remote(remote)
 	# Offline: the cached copy stays.
-	config_loaded = true
-	config_ready.emit()
+	if not config_loaded:  # a later download only changes values: a game may start at this signal
+		config_loaded = true
+		config_ready.emit()
 
 
 func _apply_remote(r: Dictionary) -> void:
@@ -967,7 +986,7 @@ func _hidden() -> void:
 	_save()
 
 
-## The game is back. After more than 5 minutes away, a new session starts.
+## The game is back. After more than 5 minutes away, a new session starts and the config is downloaded again.
 func _shown() -> void:
 	if _paused_at < 0:
 		return
@@ -975,6 +994,7 @@ func _shown() -> void:
 	_paused_at = -1
 	if away > NEW_SESSION_AFTER_MS:
 		_start_session()
+		_load_config_then_flush()
 
 
 ## On a web export the page may be going away: hand what is queued to the browser, which sends it even then. A beacon

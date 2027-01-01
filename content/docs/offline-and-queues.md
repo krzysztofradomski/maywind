@@ -17,7 +17,9 @@ A game cannot count on a network. The SDKs save events first and send them when 
 
 ## When sending fails
 
-- **Offline, a server error (5xx) or a rate limit (429):** the batch stays in the queue and is tried again.
+- **Offline, a server error (5xx) or a rate limit (429):** the batch stays in the queue and is tried again. Each failure
+  doubles the wait, from 10 seconds to at most 5 minutes, until a send works. A `flush()` from the game, and the send when the
+  game goes to the background, don't wait.
 - **A refusal (4xx):** the SDK drops that batch and logs the reason once, because trying again would fail the same way. The
   Health card on the Setup page shows what was refused and why.
 
@@ -41,7 +43,8 @@ See [Exports](/docs/data/exports/).
 ## Remote config offline
 
 Config is cached on the device. The last known values work offline, and `config("key", fallback)` always returns something.
-When fresh values arrive, `onConfig` runs.
+When fresh values arrive, `onConfig` runs. The SDK asks for them at launch, and when a player comes back after more than 5
+minutes.
 
 ## Known limit
 

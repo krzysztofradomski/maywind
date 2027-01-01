@@ -135,8 +135,8 @@ Yes. An editor can make a read-only share link for a custom dashboard. It can ex
 
 ### How does remote config work?
 
-You change a value in the admin and players get it on their next launch. The game reads values with a fallback, for
-example `maywind.config("level6_wind_speed", 1)`.
+You change a value in the admin and players get it on their next launch, or when they come back to an open game after more
+than 5 minutes. The game reads values with a fallback, for example `maywind.config("level6_wind_speed", 1)`.
 
 ### Can I target part of my players?
 

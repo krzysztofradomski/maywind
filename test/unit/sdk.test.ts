@@ -467,6 +467,32 @@ test("a failed send keeps the events, across a restart, until the server takes t
 	assert.equal(new Set(rows.map((r) => r.install_id)).size, 1);
 });
 
+test("the timer waits longer after each failed send, up to 5 minutes, and sends at every tick again once one works", async () => {
+	const game = await newGame();
+	net.mode = 503;
+	const sdk = await start(game); // the first send fails
+	// The timer's ticks at which the SDK tried to send, of the next `n`.
+	const tried = async (n: number) => {
+		const at: number[] = [];
+		for (let tick = 1; tick <= n; tick++) {
+			const before = net.posts.length;
+			page.intervals[0]();
+			await drain();
+			if (net.posts.length > before) at.push(tick);
+		}
+		return at;
+	};
+	assert.deepEqual(await tried(120), [2, 6, 14, 30, 60, 90, 120], "20, 40, 80, 160, then 300 seconds apart");
+	// Asked to send now, it does; and a send that works ends the waiting.
+	net.mode = "online";
+	await sdk.flush();
+	assert.equal(savedQueue(), "[]");
+	for (const name of ["one", "two"]) {
+		sdk.design(name);
+		assert.deepEqual(await tried(1), [1]);
+	}
+});
+
 test("two games on one site never send each other's saved events or use each other's cached config", async () => {
 	// Pages of different games can share an origin (a portal serving many games): saved state belongs to one key.
 	const a = await newGame();
@@ -980,6 +1006,33 @@ test("going to the background ends the session with its length; coming back afte
 		[0, 1],
 		"a session that starts after a break counts from 0",
 	);
+});
+
+test("coming back after five minutes downloads the config again, so a game left open doesn't keep old values", async (t) => {
+	const game = await newGame();
+	t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	const sdk = await start(game);
+	let told = 0;
+	sdk.onConfig(() => told++);
+	assert.equal(net.configs.length, 1);
+	hide();
+	t.mock.timers.tick(60000);
+	show();
+	await drain();
+	assert.equal(net.configs.length, 1, "not after a short look elsewhere");
+	hide();
+	t.mock.timers.tick(6 * 60000);
+	show();
+	await drain();
+	assert.equal(net.configs.length, 2);
+	assert.equal(told, 1, "the game hears of it");
+	// A player who opted out causes no request, this one included.
+	sdk.optOut();
+	hide();
+	t.mock.timers.tick(6 * 60000);
+	show();
+	await drain();
+	assert.equal(net.configs.length, 2);
 });
 
 // The monotonic clock, set by hand: playable() measures with performance.now(), not the wall clock.

@@ -44,6 +44,7 @@ import {
 	problem,
 	queueOverflow,
 	type Runtime,
+	retryTicks,
 	type Severity,
 	STORAGE,
 	TS_SDK_VERSION,
@@ -89,6 +90,8 @@ let bootStart = 0; // performance.now() when this session started
 let bootSent = false;
 let hiddenAt = 0;
 let sending = false;
+let failures = 0; // failed sends in a row
+let ticks = 0; // flush intervals since the last send
 let inFlight: Event[] = []; // what flush is waiting on a reply for
 let warned = false;
 let values: Record<string, unknown> = {};
@@ -400,17 +403,23 @@ const post = (url: string, body: string) =>
 		keepalive: new TextEncoder().encode(body).length <= MAX_BATCH_BYTES,
 	});
 
-/** Sends queued events. Failed sends stay queued and are retried on the next flush or launch. */
+/** Sends queued events. Failed sends stay queued and are retried later: on the next flush, launch, or by the timer, which
+ *  waits longer after each failure. */
 export async function flush(): Promise<void> {
 	if (!opts || sending || optedOut()) return;
 	sending = true;
+	ticks = 0;
 	try {
 		while (queue.length && !optedOut()) {
 			const { n, body, ab } = nextBatch(queue);
 			const done = queue.slice(0, n);
 			inFlight = done;
 			const res = await post(`${opts.endpoint}${PATHS.events}?${eventQuery(opts.key)}`, body);
-			if (res.status >= 500 || res.status === 429) break; // retry later
+			if (res.status >= 500 || res.status === 429) {
+				failures++;
+				break; // retry later
+			}
+			failures = 0;
 			queue = queue.filter((e) => !done.includes(e)); // sent, or refused for good (4xx); flushNow may have run meanwhile
 			// A refusal is nearly always a setup mistake (wrong key, odd version string): say so once, where a developer looks.
 			if (!res.ok && !warned) {
@@ -421,7 +430,7 @@ export async function flush(): Promise<void> {
 			save();
 		}
 	} catch {
-		// offline: keep the queue
+		failures++; // offline: keep the queue
 	} finally {
 		sending = false;
 		inFlight = [];
@@ -453,6 +462,7 @@ function onVisibility() {
 		flushNow();
 	} else if (hiddenAt && Date.now() - hiddenAt > NEW_SESSION_AFTER_MS) {
 		startSession();
+		void loadConfig().then(flush);
 	}
 }
 
@@ -516,7 +526,10 @@ export function init(o: Options): void {
 	startSession();
 	if (opts.performance) measure();
 	if (opts.errors && typeof window !== "undefined") captureErrors();
-	setInterval(flush, opts.flushInterval);
+	const every = opts.flushInterval;
+	setInterval(() => {
+		if (++ticks >= retryTicks(failures, every)) void flush();
+	}, every);
 	addEventListener("pagehide", flushNow);
 	// The browser tells a tab what the game's other tabs store: a choice made in one holds in all of them.
 	addEventListener("storage", (e) => {

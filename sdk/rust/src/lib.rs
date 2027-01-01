@@ -62,6 +62,8 @@ const MAX_DETAIL: usize = 4000;
 const MAX_FIELDS: usize = 16;
 const MAX_FIELD_TEXT: usize = 100;
 const FLUSH_INTERVAL: Duration = Duration::from_millis(10_000);
+/// The longest the timer waits before it tries to send again.
+const RETRY_MAX: Duration = Duration::from_secs(5 * 60);
 const NEW_SESSION_AFTER_MS: u64 = 5 * 60 * 1000;
 const EVENT_TYPES: [&str; 9] = [
 	"session_start",
@@ -454,7 +456,8 @@ pub fn pause() {
 	with(|c| c.pause());
 }
 
-/// Call when the game comes back. After more than 5 minutes away, a new session starts.
+/// Call when the game comes back. After more than 5 minutes away, a new session starts and the remote config is
+/// downloaded again: `on_config` functions run when it arrives.
 pub fn resume() {
 	with(|c| c.resume());
 }
@@ -1063,8 +1066,9 @@ struct State {
 	session_start: u64,
 	paused_at: Option<u64>,
 	opted_out: bool,
-	/// The config download was skipped because the player had opted out: it is made when they opt back in.
-	config_skipped: bool,
+	/// The sending thread has a config download to make: the player came back after a long break, or opts back in after
+	/// it was skipped.
+	config_due: bool,
 	values: Map<String, Value>,
 	assigned: BTreeMap<String, String>,
 	frames: Frames,
@@ -1075,6 +1079,9 @@ struct State {
 	warned: bool,
 	dirty: bool,
 	kick: bool,
+	/// Failed sends in a row, and flush intervals since the last try.
+	failures: u32,
+	ticks: u32,
 	stopped: bool,
 }
 
@@ -1110,6 +1117,13 @@ fn with(f: impl FnOnce(&Arc<Core>)) {
 
 fn push(e: Event) {
 	with(|c| c.push(e));
+}
+
+/// After how many flush intervals the timer sends again (`retryTicks` in sdk/wire.ts): the next one, or after failed
+/// sends in a row the 2nd, 4th, 8th..., at most `RETRY_MAX` later.
+fn retry_ticks(failures: u32, interval: Duration) -> u32 {
+	let most = RETRY_MAX.as_millis() / interval.as_millis().max(1);
+	(1u32 << failures.min(20)).min(most as u32).max(1)
 }
 
 fn now_ms() -> u64 {
@@ -1344,16 +1358,25 @@ impl Core {
 			if st.stopped {
 				return;
 			}
-			st.kick = false;
-			let load = st.config_skipped && !st.opted_out;
+			let asked = std::mem::take(&mut st.kick);
+			let load = st.config_due && !st.opted_out;
 			drop(st);
 			if load {
 				self.load_config();
 			}
-			self.flush(REQUEST_WAIT);
+			if self.tick() || asked {
+				self.flush(REQUEST_WAIT);
+			}
 			self.tick_memory(Instant::now(), resident_mb);
 			self.save();
 		}
+	}
+
+	/// One flush interval has passed: whether the timer sends now, or waits longer after failed sends.
+	fn tick(&self) -> bool {
+		let mut st = lock(&self.state);
+		st.ticks = st.ticks.saturating_add(1);
+		st.ticks >= retry_ticks(st.failures, self.flush_interval)
 	}
 
 	/// Sends `boot`, the time since the session started, the first time it is called in a session.
@@ -1463,7 +1486,7 @@ impl Core {
 	fn load_config(&self) {
 		let skip = {
 			let mut st = lock(&self.state);
-			st.config_skipped = st.opted_out;
+			st.config_due = st.opted_out;
 			st.opted_out
 		};
 		let query = config_query(&self.key, &self.install, PLATFORM, RUNTIME, &self.version);
@@ -1506,6 +1529,7 @@ impl Core {
 	/// (4xx) is dropped; one it can't take now (5xx, 429, offline) stays for the next try.
 	fn flush(&self, wait: Duration) {
 		let _one_at_a_time = lock(&self.sending);
+		lock(&self.state).ticks = 0;
 		loop {
 			let (ids, body, ab) = {
 				let st = lock(&self.state);
@@ -1559,12 +1583,17 @@ impl Core {
 				.build()
 				.header("content-type", "text/plain")
 				.send(body.as_str());
-			let Ok(mut res) = sent else { return }; // offline: keep the queue
+			let Ok(mut res) = sent else {
+				lock(&self.state).failures += 1;
+				return; // offline: keep the queue
+			};
 			let status = res.status().as_u16();
 			if status >= 500 || status == 429 {
+				lock(&self.state).failures += 1;
 				return; // retry later
 			}
 			let mut st = lock(&self.state);
+			st.failures = 0;
 			// Sent, or refused for good. Matched by id: events may have been dropped from the front meanwhile.
 			st.queue.retain(|q| !ids.contains(&q.id));
 			st.dirty = true;
@@ -1634,6 +1663,9 @@ impl Core {
 		if let Some(at) = st.paused_at.take() {
 			if now_ms().saturating_sub(at) > NEW_SESSION_AFTER_MS {
 				self.start_session(&mut st);
+				st.config_due = true;
+				st.kick = true;
+				self.wake.notify_all();
 			}
 		}
 	}

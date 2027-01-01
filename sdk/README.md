@@ -26,12 +26,13 @@ What every SDK does the same way:
 
 - **Events** are queued, kept on disk, and sent in batches every 10 seconds and when the game goes to the background.
   Up to 500, and at most 1,000,000 bytes of JSON, wait while offline (the oldest go first) and are retried at the
-  next send or launch. A batch carries at most 100 events and 60,000 bytes of JSON, under a browser's 64 KiB limit
+  next send or launch. While sends fail the timer waits longer, 20 seconds, then 40, up to 5 minutes. A batch carries at most 100 events and 60,000 bytes of JSON, under a browser's 64 KiB limit
   for a request that outlives the page.
 - **An event the server would refuse** (a name with spaces, a zero `earn`, a currency that isn't three capital
   letters, an empty error message) is dropped with a warning before it is queued, so it can't take its batch with it.
   If the server refuses a batch anyway (a wrong key, a version with spaces), the SDK says why once.
-- **Sessions** start when the SDK starts and again after more than 5 minutes in the background.
+- **Sessions** start when the SDK starts and again after more than 5 minutes in the background, and the remote config is
+  downloaded again with them.
 - **Event numbers.** Each queued event gets `n`, its number within its session: 0 for the first, then +1. A batch
   that is sent again after a lost reply carries the same numbers, and the Worker stores it once. Nothing is
   written to disk for the counter, and no two processes or windows share a session.
@@ -39,7 +40,7 @@ What every SDK does the same way:
   up to 4000 characters. The Worker cleans error text before storing it: query strings, fragments and credentials of
   URLs and home-folder names are removed.
 - **SDK id.** Each batch says which SDK and version sent it (`sdk`), so the Setup page's Health card can show them.
-- **Remote config** is downloaded at start and cached, so the last values work offline. An A/B variant is picked on
+- **Remote config** is downloaded at each session's start and cached, so the last values work offline. An A/B variant is picked on
   the device from the install id, so an install keeps its variant without the server knowing who it is.
 - **Platform and runtime** are detected: the OS (`ios`, `android`, `windows`, `macos`, `linux`, `tvos`, `visionos`
   or `other`) and whether the game runs in a `browser` or as an installed `app`. Only those words are sent.
@@ -152,7 +153,7 @@ Rust, C++ and Godot, `maywind_install_id` in C, `Maywind.installId()` in Swift);
 
 - **Lifecycle.** Events are sent every 10 seconds, and with `navigator.sendBeacon` when the page is hidden or
   closed. A beacon gets no reply, so its events stay queued until the next send has them confirmed; the Worker stores
-  an event it receives twice once. A session ends when the page is hidden; one hidden more than 5 minutes starts a new session when it shows.
+  an event it receives twice once. A session ends when the page is hidden; one hidden more than 5 minutes starts a new session, and downloads the config again, when it shows.
 - **Storage.** The queue, the install id, the cached config and the opt-out are kept in `localStorage`. The game's
   data is kept per game key (`mw_q:<key>`, `mw_cfg:<key>`, `mw_ab:<key>`), so games sharing a site never send each
   other's events; the install id (`mw_id`) and the opt-out (`mw_off`) are the player's on that browser. Private

@@ -59,6 +59,7 @@ fn the_constants_are_the_contracts() {
 	assert_eq!(c["maxFieldText"], MAX_FIELD_TEXT);
 	assert_eq!(c["flushIntervalMs"], FLUSH_INTERVAL.as_millis() as u64);
 	assert_eq!(c["newSessionAfterMs"], NEW_SESSION_AFTER_MS);
+	assert_eq!(c["retryMaxMs"], RETRY_MAX.as_millis() as u64);
 	assert_eq!(strings(&c["eventTypes"]), EVENT_TYPES);
 	assert_eq!(strings(&c["named"]), NAMED);
 	let status = c["status"].as_object().expect("statuses");
@@ -524,6 +525,64 @@ fn offline_or_busy_keeps_the_queue_for_the_next_launch_and_a_refusal_drops_it() 
 	.unwrap();
 	unreachable.flush(REQUEST_WAIT);
 	assert_eq!(kinds(&unreachable), ["session_start"], "offline: kept");
+}
+
+#[test]
+fn the_timer_waits_longer_after_each_failed_send_as_the_ts_sdk_does() {
+	let cases = contract()["retryTicks"].as_array().expect("cases").clone();
+	assert!(cases.len() >= 10);
+	for c in cases {
+		let n = |key: &str| c[key].as_u64().unwrap();
+		let got = retry_ticks(n("failures") as u32, Duration::from_millis(n("intervalMs")));
+		assert_eq!(u64::from(got), n("expect"), "{c}");
+	}
+	let fake = Fake::new();
+	*lock(&fake.status) = 503;
+	let core = open(&fake, &temp_dir());
+	core.flush(REQUEST_WAIT);
+	// The timer's ticks at which it sends, of the next `n`.
+	let tried = |n: u32| -> Vec<u32> {
+		(1..=n)
+			.filter(|_| {
+				let due = core.tick();
+				if due {
+					core.flush(REQUEST_WAIT);
+				}
+				due
+			})
+			.collect()
+	};
+	assert_eq!(tried(90), [2, 6, 14, 30, 60, 90], "at most 5 minutes apart");
+	assert_eq!(fake.posts().len(), 7);
+	*lock(&fake.status) = 204;
+	core.flush(REQUEST_WAIT); // asked to send now, it does
+	assert!(lock(&core.state).queue.is_empty());
+	assert_eq!(tried(3), [1, 2, 3], "a send that works ends the waiting");
+}
+
+#[test]
+fn coming_back_after_a_long_break_downloads_the_config_again() {
+	let fake = Fake::new();
+	let core = Arc::new(open(&fake, &temp_dir()));
+	let sending = Arc::clone(&core);
+	let thread = thread::spawn(move || sending.run());
+	eventually("the first send", || fake.posts().len() == 1);
+	*lock(&fake.config) = r#"{"v":1,"values":{"speed":2},"experiments":[]}"#.into();
+	core.record_pause();
+	core.resume();
+	core.pause();
+	eventually("the pause is sent", || fake.sent().len() == 3);
+	assert_eq!(fake.queries(CONFIG_PATH).len(), 1, "not after a short break");
+	lock(&core.state).paused_at = Some(now_ms() - NEW_SESSION_AFTER_MS - 1);
+	core.resume();
+	eventually("the new config applies", || {
+		lock(&core.state).values.get("speed").is_some()
+	});
+	eventually("the new session is sent", || fake.sent().len() == 4);
+	assert_eq!(fake.queries(CONFIG_PATH).len(), 2);
+	lock(&core.state).stopped = true;
+	core.wake.notify_all();
+	thread.join().unwrap();
 }
 
 #[test]

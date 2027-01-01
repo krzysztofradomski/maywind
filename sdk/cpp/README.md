@@ -140,7 +140,7 @@ maywind::init("pk_new", "1.1.0", "https://your-maywind.example");
 
 ```cpp
 maywind::pause();    // the window lost focus or the app went to the background
-maywind::resume();   // it's back; after more than 5 minutes away, a new session starts
+maywind::resume();   // it's back; after more than 5 minutes away, a new session starts and the config is downloaded again
 maywind::frame();    // once per frame, if you want frame rate on the Performance dashboard
 maywind::playable(); // the game can be played: sends the time since init as `boot`, once per session
 maywind::memory(412.5); // resident memory in MB; sampled every 60 seconds on Linux and Android, not on Apple or Windows

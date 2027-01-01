@@ -117,7 +117,7 @@ A browser tells the TypeScript SDK when the page is hidden or closed. A native g
 
 ```rust
 maywind::pause();    // the window lost focus or the app went to the background
-maywind::resume();   // it's back; after more than 5 minutes away, a new session starts
+maywind::resume();   // it's back; after more than 5 minutes away, a new session starts and the config is downloaded again
 maywind::frame();    // once per frame, if you want frame rate on the Performance dashboard
 maywind::shutdown(); // before exit: ends the session and sends, waiting at most 2 seconds
 ```

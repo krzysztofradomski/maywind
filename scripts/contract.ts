@@ -36,7 +36,9 @@ import {
 	PLATFORMS,
 	problem,
 	queueOverflow,
+	RETRY_MAX_MS,
 	RUNTIMES,
+	retryTicks,
 	SDK_ID,
 	SEQ_RULE,
 	STATUS,
@@ -414,6 +416,19 @@ const CONFIG_ASKS: Parameters<typeof configQuery>[0][] = [
 	{ key: "pk_é/?#", install: "a-b_c-d_e1", platform: "visionos", runtime: "app", version: "2.0" },
 	{ key: "pk_!'()*~", install: "install-abc1", platform: "linux", runtime: "app", version: "1.0.0" },
 ];
+// Failed sends in a row, and the flush interval in milliseconds.
+const RETRIES: [failures: number, intervalMs: number][] = [
+	[0, 10_000],
+	[1, 10_000],
+	[2, 10_000],
+	[4, 10_000],
+	[5, 10_000],
+	[40, 10_000],
+	[3, 3000],
+	[9, 3000],
+	[3, 90_000],
+	[5, 600_000],
+];
 // User agents: programs, then a player's browser and a phone by Cubot.
 const USER_AGENTS = [
 	"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36",
@@ -552,6 +567,12 @@ export function contract() {
 			"a\r\n\u0301b\r\ud83c\udffbc",
 		].map((input) => ({ input, expect: cleanDetail(input) })),
 		flushIntervalMs: FLUSH_INTERVAL_MS,
+		retryMaxMs: RETRY_MAX_MS,
+		retryTicks: RETRIES.map(([failures, intervalMs]) => ({
+			failures,
+			intervalMs,
+			expect: retryTicks(failures, intervalMs),
+		})),
 		newSessionAfterMs: NEW_SESSION_AFTER_MS,
 		storage: STORAGE,
 		seqRule: SEQ_RULE,

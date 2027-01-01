@@ -93,7 +93,7 @@ size_t maywind_install_id(char *out, size_t cap);
 
 /* The game went to the background or lost focus: ends the session, reports frame rate, sends. */
 void maywind_pause(void);
-/* The game is back. After more than 5 minutes away, a new session starts. */
+/* The game is back. After more than 5 minutes away, a new session starts and the remote config is downloaded again. */
 void maywind_resume(void);
 /* The game can be played (menu shown, first level loaded): sends the milliseconds since maywind_init, once per
  * session. After a new session starts, the next call measures from that session's start. */

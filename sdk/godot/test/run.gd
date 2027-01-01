@@ -123,6 +123,8 @@ func _run() -> void:
 	await _config()
 	_test("going to the background ends the session with its frame rate")
 	await _sessions()
+	_test("after each failed send the timer waits longer, up to 5 minutes")
+	await _slow_retries()
 	_test("playable sends boot once per session; memory is sent and sampled")
 	await _boot_and_memory()
 	_test("every call in the API table")
@@ -191,6 +193,9 @@ func _constants() -> void:
 	check(c.maxFieldText == SDK.MAX_FIELD_TEXT, "field text limit")
 	check(c.flushIntervalMs == SDK.FLUSH_INTERVAL_MS, "flush interval")
 	check(c.newSessionAfterMs == SDK.NEW_SESSION_AFTER_MS, "session timeout")
+	check(c.retryMaxMs == SDK.RETRY_MAX_MS and c.retryTicks.size() >= 10, "the longest wait")
+	for r in c.retryTicks:
+		check(SDK.retry_ticks(r.failures, r.intervalMs) == r.expect, str(r))
 	check(c.eventTypes == SDK.EVENT_TYPES and c.named == SDK.NAMED, "event types")
 	check(c.status == SDK.STATUS, "statuses")
 	check(c.storage == SDK.STORAGE, "storage names")
@@ -574,6 +579,29 @@ func _previous_keys() -> void:
 	fake.queue_free()
 
 
+## After each failed send the timer waits longer, and a send that works ends the waiting.
+func _slow_retries() -> void:
+	var fake := _fake()
+	fake.status = 503
+	var sdk := await _open(fake, _dir())
+	sdk._timer.wait_time = 10.0
+	var tried := []
+	for tick in range(1, 31):
+		var before: int = fake.bodies.size()
+		await sdk._tick()
+		if fake.bodies.size() > before:
+			tried.append(tick)
+	check(tried == [2, 6, 14, 30], str(tried))
+	fake.status = 204
+	await sdk.flush()
+	check(sdk._queue.is_empty(), "asked to send now, it does")
+	sdk.design("next")
+	await sdk._tick()
+	check(sdk._queue.is_empty(), "sent at the next tick again")
+	sdk.queue_free()
+	fake.queue_free()
+
+
 func _config() -> void:
 	var fake := _fake()
 	var dir := _dir()
@@ -621,6 +649,31 @@ func _sessions() -> void:
 	sdk._shown()
 	check(sdk._session != session and _kinds(sdk)[-1] == "session_start", "a new session after a long break")
 	sdk.queue_free()
+
+	# Coming back after a long break downloads the config again; config_ready is for the start alone.
+	fake.status = 204
+	var back := await _open(fake, _dir())
+	var asked := func(): return fake.targets.filter(func(t): return t.begins_with("/v1/c")).size()
+	var before: int = asked.call()
+	var readies := [0]
+	back.config_ready.connect(func(): readies[0] += 1)
+	fake.config_text = '{"v":1,"values":{"speed":2},"experiments":[]}'
+	back._hidden()
+	back._shown()
+	await back.flush()
+	check(asked.call() == before, "not after a short break")
+	back._hidden()
+	back._paused_at -= SDK.NEW_SESSION_AFTER_MS + 1
+	back._shown()
+	await back.config_changed
+	check(back.config("speed", 1) == 2 and asked.call() == before + 1, "the new config")
+	for i in 300:  # its send follows the download by itself
+		if back._queue.is_empty():
+			break
+		await process_frame
+	check(readies[0] == 0, "a game that starts at config_ready isn't started twice")
+	check(fake.sent[-1] == "session_start:", "the new session is sent")
+	back.queue_free()
 	fake.queue_free()
 
 

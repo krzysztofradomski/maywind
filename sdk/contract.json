@@ -430,6 +430,59 @@
 		}
 	],
 	"flushIntervalMs": 10000,
+	"retryMaxMs": 300000,
+	"retryTicks": [
+		{
+			"failures": 0,
+			"intervalMs": 10000,
+			"expect": 1
+		},
+		{
+			"failures": 1,
+			"intervalMs": 10000,
+			"expect": 2
+		},
+		{
+			"failures": 2,
+			"intervalMs": 10000,
+			"expect": 4
+		},
+		{
+			"failures": 4,
+			"intervalMs": 10000,
+			"expect": 16
+		},
+		{
+			"failures": 5,
+			"intervalMs": 10000,
+			"expect": 30
+		},
+		{
+			"failures": 40,
+			"intervalMs": 10000,
+			"expect": 30
+		},
+		{
+			"failures": 3,
+			"intervalMs": 3000,
+			"expect": 8
+		},
+		{
+			"failures": 9,
+			"intervalMs": 3000,
+			"expect": 100
+		},
+		{
+			"failures": 3,
+			"intervalMs": 90000,
+			"expect": 3
+		},
+		{
+			"failures": 5,
+			"intervalMs": 600000,
+			"expect": 1
+		}
+	],
 	"newSessionAfterMs": 300000,
 	"storage": {
 		"queue": "mw_q",

@@ -13,6 +13,10 @@ What changed in Maywind, newest first, a day at a time.
   `automated: true` to have them send. Games get this when you build them with the new SDK
 - A segment can pick players by how long they played. "Played for at least 10 seconds" leaves out bots and failed starts, also in
   the data you already have: the Segments page offers it to a game that has no segments yet
+- A game left open gets new config. Every SDK now downloads the remote config again when a player comes back after more than 5
+  minutes away, not only at launch, and runs the game's `onConfig` functions
+- An outage no longer has every open game asking again every 10 seconds. After each failed send the SDKs wait twice as long, up
+  to 5 minutes, and go back to 10 seconds once one works. Nothing is lost: events wait in the queue as before
 - In Godot, a game that waits for its config no longer waits forever when `start` has no `endpoint`
 - An error keeps its group when you ship a new web build. Vite, Rollup and esbuild put a hash in each file's name, and a new hash
   used to make the same error a new one: alerts fired again, and a resolved error could not show as regressed. Errors from such

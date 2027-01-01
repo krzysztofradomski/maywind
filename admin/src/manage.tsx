@@ -551,7 +551,7 @@ export function ConfigPage() {
 					<h1>Remote config</h1>
 					<p class="sub">
 						Settings your game downloads when it starts. Change a number here and players get it on their next launch,
-						with no new build and no store review.
+						or when they come back after 5 minutes away, with no new build and no store review.
 					</p>
 				</div>
 				<div class="actions">

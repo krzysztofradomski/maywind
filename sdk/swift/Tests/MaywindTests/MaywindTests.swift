@@ -42,6 +42,7 @@ func event(_ json: [String: Any]) -> Event {
 	#expect(contract["maxFieldText"] as? Int == Contract.maxFieldText)
 	#expect(contract["flushIntervalMs"] as? Double == Contract.flushInterval * 1000)
 	#expect((contract["newSessionAfterMs"] as? NSNumber)?.int64Value == Contract.newSessionAfterMs)
+	#expect(contract["retryMaxMs"] as? Double == Contract.retryMax * 1000)
 	#expect(contract["eventTypes"] as? [String] == Contract.eventTypes)
 	#expect(contract["named"] as? [String] == Contract.named)
 	#expect(contract["status"] as? [String: [String]] == Contract.status)
@@ -361,6 +362,33 @@ func queuedNs(_ core: Core) -> [Int64] { core.locked { $0.queue.map { $0.e.n! } 
 	#expect(kinds(again) == ["design"], "offline: kept")
 }
 
+@Test func theTimerWaitsLongerAfterEachFailedSendAsTheTSSDKDoes() throws {
+	let cases = contract["retryTicks"] as! [[String: Any]]
+	#expect(cases.count >= 10)
+	for c in cases {
+		let got = retryTicks(c["failures"] as! Int, every: (c["intervalMs"] as! Double) / 1000)
+		#expect(got == c["expect"] as? Int, "\(c)")
+	}
+	let fake = Fake()
+	fake.status = 503
+	let core = try open(fake, tempDir())
+	core.send(wait: 5)
+	// The timer's ticks at which it sends, of the next `n`.
+	let tried = { (n: Int) in
+		(1...n).filter { _ in
+			let due = core.tick(every: 10)
+			if due { core.send(wait: 5) }
+			return due
+		}
+	}
+	#expect(tried(90) == [2, 6, 14, 30, 60, 90], "at most 5 minutes apart")
+	#expect(fake.posts.count == 7)
+	fake.status = 204
+	core.send(wait: 5)  // asked to send now, it does
+	#expect(kinds(core).isEmpty)
+	#expect(tried(3) == [1, 2, 3], "a send that works ends the waiting")
+}
+
 @Test func theQueueKeepsTheNewest500AndSends100AtATime() throws {
 	let fake = Fake()
 	let core = try open(fake, tempDir())
@@ -527,7 +555,8 @@ func queuedNs(_ core: Core) -> [Int64] { core.locked { $0.queue.map { $0.e.n! } 
 }
 
 @Test func goingToTheBackgroundEndsTheSessionWithItsFrameRateAndALongBreakStartsANewOne() throws {
-	let core = try open(Fake(), tempDir())
+	let fake = Fake()
+	let core = try open(fake, tempDir())
 	for i in 0...90 {
 		// 60 frames of 16 ms and 30 of 100 ms
 		core.frame(at: Double(i <= 60 ? i * 16 : 960 + (i - 60) * 100) / 1000)
@@ -541,12 +570,18 @@ func queuedNs(_ core: Core) -> [Int64] { core.locked { $0.queue.map { $0.e.n! } 
 	#expect(e[3].0 == "session_end")
 	let session = core.locked { $0.session }
 	core.shown()
+	core.queue.sync {}
 	#expect(core.locked { $0.session } == session, "back within 5 minutes: the same session")
+	#expect(fake.queries(Contract.configPath).isEmpty)
 	core.hidden()
+	fake.config = #"{"v":1,"values":{"speed":2},"experiments":[]}"#
 	core.locked { $0.pausedAt = nowMs() - Contract.newSessionAfterMs - 1 }
 	core.shown()
 	#expect(core.locked { $0.session } != session)
-	#expect(kinds(core).last == "session_start")
+	core.queue.sync {}
+	#expect(fake.sent.last == "session_start:")
+	#expect(core.config("speed", as: Int.self) == 2, "and the config is downloaded again")
+	#expect(fake.queries(Contract.configPath).count == 1)
 }
 
 @Test func quittingSendsWhatIsQueued() throws {

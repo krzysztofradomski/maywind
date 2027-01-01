@@ -25,7 +25,14 @@ export const AUTOMATED = /(?:^|[^u])bot|crawl|spider|headless/i;
 export const MAX_QUEUE = 500;
 /** How often an SDK sends what it has queued, in milliseconds. */
 export const FLUSH_INTERVAL_MS = 10_000;
-/** Back after this long in the background, the game starts a new session. */
+/** The longest an SDK waits before it tries to send again. */
+export const RETRY_MAX_MS = 5 * 60 * 1000;
+/** After how many flush intervals the timer sends again: the next one, or after failed sends in a row (offline, 429, 5xx)
+ *  the 2nd, 4th, 8th..., at most RETRY_MAX_MS later. So an outage, or a day's quota used up, isn't met by every open game
+ *  asking again every 10 seconds. A send the game asks for, or one made as it goes to the background, doesn't wait. */
+export const retryTicks = (failures: number, intervalMs: number): number =>
+	Math.max(1, Math.min(2 ** failures, Math.floor(RETRY_MAX_MS / intervalMs)));
+/** Back after this long in the background, the game starts a new session and downloads the config again. */
 export const NEW_SESSION_AFTER_MS = 5 * 60 * 1000;
 /** Error messages are cut to this many characters. */
 export const MAX_MESSAGE = 300;

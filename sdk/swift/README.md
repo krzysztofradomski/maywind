@@ -119,9 +119,9 @@ admin erases an install by it.
 ## What it does by itself
 
 - **Lifecycle.** On iOS, tvOS and visionOS, going to the background ends the session, reports frame rate and sends
-  inside a background task; coming back after more than 5 minutes starts a new session; quitting sends, waiting at
+  inside a background task; coming back after more than 5 minutes starts a new session and downloads the config again; quitting sends, waiting at
   most 2 seconds. On macOS the same happens when the app resigns and regains active, and when it quits. Events are
-  also sent every 10 seconds.
+  also sent every 10 seconds, less often while sends fail.
 - **Frame rate.** A `CADisplayLink` counts the frames shown while the game is in front, and the share slower than
   50 ms; both go with the session's end once there are 60 frames. `performance: false` turns it off. Not on macOS.
 - **Time to playable and memory.** `Maywind.playable()` sends the milliseconds since `start` as the `boot`

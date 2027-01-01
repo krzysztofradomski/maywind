@@ -305,6 +305,8 @@ public enum Contract {
 	static let maxFields = 16
 	static let maxFieldText = 100
 	static let flushInterval: TimeInterval = 10
+	/// The longest the timer waits before it tries to send again, in seconds.
+	static let retryMax: TimeInterval = 5 * 60
 	static let newSessionAfterMs: Int64 = 5 * 60 * 1000
 	static let eventTypes = [
 		"session_start", "session_end", "progress", "design", "error", "business", "resource", "ad", "perf",
@@ -802,6 +804,9 @@ struct State {
 	var bootSent = false
 	var lastMemory: Double?
 	var warned = false
+	/// Failed sends in a row, and flush intervals since the last try.
+	var failures = 0
+	var ticks = 0
 	var dirty = false
 	var loaded = false
 	var waiters: [CheckedContinuation<Void, Never>] = []
@@ -810,6 +815,12 @@ struct State {
 
 /// An event's encoded JSON as the queue file saves it, in bytes.
 func savedBytes(_ e: Event) -> Int { (try? JSONEncoder().encode(e).count) ?? 0 }
+
+/// After how many flush intervals the timer sends again (`retryTicks` in sdk/wire.ts): the next one, or after failed
+/// sends in a row the 2nd, 4th, 8th..., at most `Contract.retryMax` later.
+func retryTicks(_ failures: Int, every interval: TimeInterval) -> Int {
+	max(1, min(1 << min(failures, 20), Int(Contract.retryMax / interval)))
+}
 
 func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
@@ -939,7 +950,15 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 		try? Data(text.utf8).write(to: dir.appendingPathComponent(name), options: .atomic)
 	}
 
-	/// The config download, then a send every 10 seconds.
+	/// One flush interval has passed: whether the timer sends now, or waits longer after failed sends.
+	func tick(every interval: TimeInterval) -> Bool {
+		locked { st in
+			st.ticks += 1
+			return st.ticks >= retryTicks(st.failures, every: interval)
+		}
+	}
+
+	/// The config download, then a send every 10 seconds, or less often while sends fail.
 	func run(every interval: TimeInterval = Contract.flushInterval) {
 		queue.async {
 			self.loadConfig()
@@ -948,9 +967,10 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 		let t = DispatchSource.makeTimerSource(queue: queue)
 		t.schedule(deadline: .now() + interval, repeating: interval)
 		t.setEventHandler { [weak self] in
-			self?.send(wait: 30)
-			self?.tickMemory(at: uptime(), read: residentMB)
-			self?.save()
+			guard let self else { return }
+			if self.tick(every: interval) { self.send(wait: 30) }
+			self.tickMemory(at: uptime(), read: residentMB)
+			self.save()
 		}
 		t.resume()
 		timer = t
@@ -1167,6 +1187,7 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 	func send(wait: TimeInterval) {
 		let encoder = JSONEncoder()
 		encoder.outputFormatting = .sortedKeys
+		locked { $0.ticks = 0 }
 		while true {
 			let next: (ids: [Int], body: Data, ab: String?)? = locked { st in
 				guard !st.optedOut, let first = st.queue.first?.e else { return nil }
@@ -1200,9 +1221,13 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 			req.httpMethod = "POST"
 			req.setValue("text/plain", forHTTPHeaderField: "content-type")
 			req.httpBody = next.body
-			guard let reply = request(req), reply.status < 500, reply.status != 429 else { return }  // retry later
+			guard let reply = request(req), reply.status < 500, reply.status != 429 else {
+				locked { $0.failures += 1 }
+				return  // retry later
+			}
 			let ok = (200..<300).contains(reply.status)
 			let warn: Bool = locked { st in
+				st.failures = 0
 				// Sent, or refused for good. Matched by id: events may have been dropped from the front meanwhile.
 				st.queue.removeAll { next.ids.contains($0.id) }
 				st.dirty = true
@@ -1264,12 +1289,19 @@ final class Core: @unchecked Sendable {  // unchecked: `state` is only touched w
 		save()
 	}
 
-	/// The game is back. After more than 5 minutes away, a new session starts.
+	/// The game is back. After more than 5 minutes away, a new session starts and the config is downloaded again.
 	func shown() {
-		locked { st in
-			guard let at = st.pausedAt else { return }
+		let long: Bool = locked { st in
+			guard let at = st.pausedAt else { return false }
 			st.pausedAt = nil
-			if nowMs() - at > Contract.newSessionAfterMs { startSession(&st) }
+			guard nowMs() - at > Contract.newSessionAfterMs else { return false }
+			startSession(&st)
+			return true
+		}
+		guard long else { return }
+		queue.async {
+			self.loadConfig()
+			self.send(wait: 30)
 		}
 	}
 
