@@ -21,7 +21,7 @@ belong to the game.
 | Custom events | What is used: counts, players and value  of your own events, the feature matrix                                       |
 | Quality       | How stable the game is: error-free sessions, errors by severity, version and platform, top errors                     |
 | Performance   | How fast it runs: load, response and frame rate by platform and version, boot time and memory                         |
-| Audience      | Who plays: platforms, versions and countries                                                                          |
+| Audience      | Who plays and where they come from: platforms, versions, countries, sources                                           |
 
 Every chart has a definition one click away: the "i" on the chart.
 
@@ -31,6 +31,8 @@ Charts follow the same rules everywhere.
 
 - One axis, thin marks, and a legend when there are two or more series.
 - A tooltip that lists every series.
+- On a daily chart, a line marks each day a new version, a config change or an experiment's start or stop went live, so you
+  see what moved the numbers. The tooltip says what it was.
 - A table view of the same numbers.
 - Colours that follow the thing: a platform keeps its colour on every chart.
 

@@ -7,7 +7,6 @@ import type { Matcher } from "../../src/segments.ts";
 import {
 	CohortHeatmap,
 	DataTable,
-	type Flag,
 	FunnelBars,
 	FunnelStream,
 	Histogram,
@@ -20,6 +19,7 @@ import {
 	addDays,
 	type Bins,
 	binTable,
+	chartFlags,
 	copy,
 	csv,
 	dimLabel,
@@ -432,10 +432,8 @@ export function Widget({
 				</div>
 			);
 		else {
-			const flags: Flag[] = (game?.meta.versions ?? [])
-				.map((v) => ({ i: data.days.indexOf(v.first_day), label: v.version }))
-				.filter((f) => f.i > 0)
-				.slice(-4);
+			// A chart split by version shows the versions themselves.
+			const versions = spec.dim === "version" ? [] : (game?.meta.versions ?? []);
 			body = (
 				<TimeChart
 					x={data.days}
@@ -443,7 +441,7 @@ export function Widget({
 					unit={data.unit}
 					currency={currency}
 					kind={viz as "line" | "area" | "bar"}
-					flags={spec.dim === "version" ? [] : flags}
+					flags={chartFlags(data.days, versions, game?.changes)}
 					label={title}
 				/>
 			);

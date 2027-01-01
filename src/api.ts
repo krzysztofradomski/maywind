@@ -19,6 +19,7 @@ import { type Dim, METRIC } from "./catalogue.ts";
 import {
 	ConfigError,
 	deleteExperiment,
+	gameChanges,
 	getConfig,
 	listExperiments,
 	publishConfig,
@@ -875,7 +876,8 @@ export async function readGame(c: RouteCtx): Promise<Response> {
 			name: c.game?.name,
 			meta: { platforms: about.platforms, money: about.money, reporting: about.reporting },
 		});
-	return json({ ...c.game, ingest_url: c.env.INGEST_URL || c.url.origin, meta: about });
+	const changes = await gameChanges(c.env.DB, c.params.game);
+	return json({ ...c.game, ingest_url: c.env.INGEST_URL || c.url.origin, meta: about, changes });
 }
 
 // grain=hour asks for hourly buckets. Whether the metric and the range allow it is runMetric's to say (and it says why).

@@ -8,6 +8,7 @@ import {
 	bucketTitle,
 	dayLabel,
 	entityColor,
+	type Flag,
 	fmt,
 	quadrant,
 	type Scatter,
@@ -18,7 +19,6 @@ import {
 
 /** key identifies a line (unique in its chart); label is what the legend and tooltip show, the key when absent. */
 export type Line = { key: string; label?: string; values: (number | null)[]; color?: string; quiet?: boolean };
-export type Flag = { i: number; label: string };
 
 function niceMax(max: number, unit: Unit) {
 	if (!(max > 0)) return unit === "percent" ? 100 : 4;
@@ -108,6 +108,18 @@ export function TimeChart({
 	const labelFn = xLabel as (v: string | number) => string;
 	const titleFn = xTitle as (v: string | number) => string;
 
+	// Where each flag's label goes: right of its line, or left of it at the chart's right edge. One that would overlap an
+	// earlier flag's is left out (null); the tooltip names every change.
+	const taken: [number, number][] = [];
+	const flagLabels = flags.map((f) => {
+		const width = f.label.length * 6;
+		const end = xs(f.i) + 4 + width > w;
+		const from = end ? xs(f.i) - 4 - width : xs(f.i) + 4;
+		if (taken.some(([a, b]) => from < b + 6 && from + width > a - 6)) return null;
+		taken.push([from, from + width]);
+		return { x: end ? xs(f.i) - 4 : xs(f.i) + 4, anchor: end ? ("end" as const) : ("start" as const) };
+	});
+
 	const path = (values: (number | null)[]) => {
 		let d = "",
 			pen = false;
@@ -161,12 +173,14 @@ export function TimeChart({
 								</text>
 							),
 					)}
-					{flags.map((f) => (
-						<g class="flag" key={f.label}>
+					{flags.map((f, k) => (
+						<g class="flag" key={f.i}>
 							<line x1={xs(f.i)} x2={xs(f.i)} y1={pad.t - 4} y2={pad.t + ih} />
-							<text x={xs(f.i) + 4} y={pad.t - 8}>
-								{f.label}
-							</text>
+							{flagLabels[k] && (
+								<text x={flagLabels[k].x} y={pad.t - 8} text-anchor={flagLabels[k].anchor}>
+									{f.label}
+								</text>
+							)}
 						</g>
 					))}
 					{hover !== null &&
@@ -251,6 +265,11 @@ export function TimeChart({
 							<b>{fmt(s.values[hover], unit, currency)}</b>
 						</div>
 					))}
+					{flags
+						.find((f) => f.i === hover)
+						?.notes.map((note) => (
+							<p key={note}>{note}</p>
+						))}
 				</div>
 			)}
 		</div>

@@ -3346,7 +3346,26 @@ test("TimeChart: axis, gaps, bars, flags and what happens with nothing to draw",
 					unit: "percent",
 					label: "Win rate",
 					series: [{ key: "Win rate", values: [60, null, 80] }],
-					flags: [{ i: 1, label: "1.1.0" }],
+					flags: [
+						{ i: 1, label: "1.1.0", notes: ["New version: 1.1.0", "Config version 7: <b>Slower</b>"] },
+						{ i: 2, label: "config 8", notes: ["Config version 8"] },
+					],
+				}),
+			),
+			h(
+				"div",
+				{ id: "crowded" },
+				h(c.TimeChart, {
+					x: Array.from({ length: 300 }, (_, i) => i),
+					xLabel: ((v: number) => `Day ${v}`) as never,
+					unit: "count",
+					label: "Crowded",
+					series: [{ key: "Crowded", values: Array.from({ length: 300 }, () => 1) }],
+					flags: [
+						{ i: 150, label: "2.0", notes: [] },
+						{ i: 149, label: "config 1", notes: [] },
+						{ i: 151, label: "config 2", notes: [] },
+					],
 				}),
 			),
 			h(
@@ -3393,6 +3412,14 @@ test("TimeChart: axis, gaps, bars, flags and what happens with nothing to draw",
 		"a missing day breaks the line instead of drawing through zero",
 	);
 	assert.equal(text($(".flag text", line)), "1.1.0");
+	assert.equal($$(".flag text", line)[1].getAttribute("text-anchor"), "end", "a label at the right edge stays inside");
+	const crowded = $("#crowded", root);
+	assert.equal($$(".flag line", crowded).length, 3);
+	assert.deepEqual(
+		$$(".flag text", crowded).map(text),
+		["2.0"],
+		"labels that would overlap an earlier one are left out",
+	);
 	assert.equal($("svg", line)?.getAttribute("role"), "img");
 	const chart = $("svg", line);
 	assert.ok(chart);

@@ -285,6 +285,8 @@ export type Game = {
 	ingest_url: string;
 	/** Days of events the game keeps; null keeps them until the game is deleted. */
 	retention_days: number | null;
+	/** What the team changed in the live game, newest first; left out for a share link. */
+	changes?: { day: string; label: string; note: string }[];
 	meta: {
 		platforms: string[];
 		runtimes: string[];
@@ -304,6 +306,32 @@ export type Game = {
 		installs: number;
 	};
 };
+/** A day a chart marks: a short label above the plot, and what happened in words for the tooltip. */
+export type Flag = { i: number; label: string; notes: string[] };
+/** The days a daily chart marks: the newest 4 new versions, and the newest 6 other days with a config change or an
+ *  experiment that started or stopped. A day is one mark. The period's first day has nothing before it to compare with,
+ *  so it gets none. Versions come first: TimeChart gives an earlier mark's label the room. */
+export function chartFlags(
+	days: (string | number)[],
+	versions: Game["meta"]["versions"],
+	changes: Game["changes"] = [],
+): Flag[] {
+	const at = (day: string) => days.indexOf(day);
+	const flags = versions
+		.map((v) => ({ i: at(v.first_day), label: v.version, notes: [`New version: ${v.version}`] }))
+		.filter((f) => f.i > 0)
+		.slice(-4);
+	let others = 0;
+	for (const c of changes) {
+		const i = at(c.day);
+		if (i <= 0) continue;
+		const same = flags.find((f) => f.i === i);
+		if (same) same.notes.push(c.note);
+		else if (others++ < 6) flags.push({ i, label: c.label, notes: [c.note] });
+	}
+	return flags;
+}
+
 /** The names to suggest for a chart's event= (the "Only this event" box): the stages for a progression chart (which
  *  reads progress events), the custom events, the currencies money is paid in, or the in-game currencies. Error text is
  *  searched, never suggested. */

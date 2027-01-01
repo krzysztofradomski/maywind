@@ -596,3 +596,44 @@ test("the goal, variants and weights are fixed once an experiment starts", async
 	assert.equal(await statusOf(id, "fixed"), "running", "a refusal writes nothing");
 	assert.equal((await save({ status: "stopped" })).status, 200);
 });
+
+test("a game lists its config versions and experiments by day, newest first, for its charts to mark", async () => {
+	type Listed = { changes?: { day: string; label: string; note: string }[] };
+	const made = (await api<Created>("/games", { method: "POST", body: { name: "Marked" } })).body;
+	const game = `/games/${made.id}`;
+	assert.deepEqual((await api<Listed>(game)).body.changes, []);
+	await api(`${game}/config`, { method: "PUT", body: { values: { speed: 1 }, note: "<b>Slower</b> start" } });
+	await api(`${game}/config`, { method: "PUT", body: { values: { speed: 2 } } });
+	const variants = [
+		{ name: "control", weight: 1, values: {} },
+		{ name: "fast", weight: 1, values: { speed: 3 } },
+	];
+	await api(`${game}/experiments`, { method: "PUT", body: { id: "pace", name: "Pace", status: "running", variants } });
+	await api(`${game}/experiments`, {
+		method: "PUT",
+		body: { id: "idea", name: "Only a draft", status: "draft", variants },
+	});
+	await api(`${game}/experiments`, { method: "PUT", body: { id: "pace", name: "Pace", status: "stopped", variants } });
+	const at = (day: string) => Date.parse(`${day}T23:59:00Z`);
+	await env.DB.batch([
+		env.DB.prepare("UPDATE configs SET published_at = ? WHERE project_id = ? AND version = 1").bind(
+			at("2026-11-01"),
+			made.id,
+		),
+		env.DB.prepare("UPDATE configs SET published_at = ? WHERE project_id = ? AND version = 2").bind(
+			at("2026-11-04"),
+			made.id,
+		),
+		env.DB.prepare("UPDATE experiments SET started_at = ?, stopped_at = ? WHERE project_id = ? AND id = 'pace'").bind(
+			at("2026-11-02"),
+			at("2026-11-03"),
+			made.id,
+		),
+	]);
+	assert.deepEqual((await api<Listed>(game)).body.changes, [
+		{ day: "2026-11-04", label: "config 2", note: "Config version 2" },
+		{ day: "2026-11-03", label: "test stopped", note: "Experiment stopped: Pace" },
+		{ day: "2026-11-02", label: "test started", note: "Experiment started: Pace" },
+		{ day: "2026-11-01", label: "config 1", note: "Config version 1: <b>Slower</b> start" },
+	]);
+});

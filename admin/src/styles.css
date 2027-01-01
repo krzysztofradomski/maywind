@@ -801,6 +801,11 @@ td .delta {
 	font: 500 12px var(--ui);
 	color: var(--ink-3);
 }
+.tip p {
+	margin: 5px 0 0;
+	color: var(--ink-2);
+	font-size: 12px;
+}
 .tip div {
 	display: flex;
 	align-items: center;

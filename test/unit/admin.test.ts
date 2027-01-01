@@ -10,6 +10,7 @@ import {
 	bucketLabel,
 	bucketTitle,
 	change,
+	chartFlags,
 	databaseFill,
 	dayLabel,
 	dimLabel,
@@ -721,4 +722,34 @@ test("the database's size is judged against the limit it is heading for: Workers
 	assert.deepEqual(at(7990), ["8 GB", "Workers Paid", "10 GB", false]);
 	assert.deepEqual(at(8000), ["8 GB", "Workers Paid", "10 GB", true]);
 	assert.deepEqual(at(10_200), ["10.2 GB", "Workers Paid", "10 GB", true]);
+});
+
+test("a chart marks the days of new versions, config changes and experiments, one mark a day", () => {
+	const days = Array.from({ length: 30 }, (_, i) => `2026-12-${String(i + 1).padStart(2, "0")}`);
+	const version = (v: string, day: string) => ({ version: v, first_day: day, installs: 1 });
+	const change = (label: string, day: string) => ({ day, label, note: `${label} in words` });
+	assert.deepEqual(
+		chartFlags(
+			days,
+			[version("1.0", "2026-12-01"), version("1.1", "2026-12-10"), version("0.9", "2026-10-01")],
+			[change("config 3", "2026-12-20"), change("config 2", "2026-12-10"), change("config 1", "2026-11-30")],
+		),
+		[
+			{ i: 9, label: "1.1", notes: ["New version: 1.1", "config 2 in words"] },
+			{ i: 19, label: "config 3", notes: ["config 3 in words"] },
+		],
+		"nothing from before the period, nor on its first day; a version names a day it shares",
+	);
+	// A game tuned every day keeps its newest marks, and versions don't compete with config changes for room.
+	const many = chartFlags(
+		days,
+		days.map((d, i) => version(`1.${i}`, d)),
+		[...days].reverse().map((d, i) => change(`config ${30 - i}`, d)),
+	);
+	assert.deepEqual(
+		many.map((f) => f.i),
+		[26, 27, 28, 29, 25, 24, 23, 22, 21, 20],
+	);
+	assert.deepEqual(chartFlags(["2026-12-01T00", "2026-12-01T01"], [version("1", "2026-12-01")], []), []);
+	assert.deepEqual(chartFlags(days, [], undefined), [], "a share link's game lists no changes");
 });

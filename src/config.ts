@@ -57,6 +57,26 @@ export async function getConfig(db: D1Database, projectId: string) {
 	return { version: history[0]?.version ?? 0, values: history[0]?.values ?? {}, rules, history };
 }
 
+/** What the team changed in the live game, by UTC day, newest first: config versions published, experiments started and
+ *  stopped. The charts mark these days (admin/src/lib.ts chartFlags). */
+export async function gameChanges(db: D1Database, projectId: string) {
+	const { results } = await db
+		.prepare(
+			`SELECT date(ts / 1000, 'unixepoch') AS day, label, note FROM (
+				SELECT published_at AS ts, 'config ' || version AS label,
+					'Config version ' || version || COALESCE(': ' || NULLIF(note, ''), '') AS note
+				FROM configs WHERE project_id = ?1
+				UNION ALL SELECT started_at, 'test started', 'Experiment started: ' || name
+				FROM experiments WHERE project_id = ?1 AND started_at IS NOT NULL
+				UNION ALL SELECT stopped_at, 'test stopped', 'Experiment stopped: ' || name
+				FROM experiments WHERE project_id = ?1 AND stopped_at IS NOT NULL
+			) ORDER BY ts DESC LIMIT 100`,
+		)
+		.bind(projectId)
+		.all<{ day: string; label: string; note: string }>();
+	return results;
+}
+
 export async function listExperiments(db: D1Database, projectId: string): Promise<Experiment[]> {
 	const { results } = await db
 		.prepare(

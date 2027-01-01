@@ -396,6 +396,7 @@ function RuleRow({
 						off={off}
 						set={(v) => set({ ...rule, seconds: Number(v) })}
 					/>
+					<span class="muted">seconds</span>
 				</>
 			);
 			break;
@@ -527,7 +528,7 @@ export function SegmentsPage() {
 				</div>
 			</div>
 			{!draft ? (
-				<div class="panel">
+				<div class="panel stack">
 					<h2>No saved segments yet</h2>
 					<p>
 						Payers on Windows, players who finished the tutorial this week, players who never saw an ad: a segment
